@@ -28,6 +28,7 @@ import { menuScansSummary, menuWallSnapshot } from '../menu-opens.service.js';
 import * as printerProfiles from '../printer-profiles.service.js';
 import * as superService from '../super.service.js';
 import * as superCard from '../super-card.service.js';
+import * as moduleCatalog from '../module-catalog.service.js';
 import * as menuImport from '../import/menu-import.service.js';
 import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
@@ -118,6 +119,7 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       status?: unknown;
       contact?: unknown;
       note?: unknown;
+      connect?: unknown;
     };
     try {
       const updated = await superService.patchStoreModules(storeId, body);
@@ -157,6 +159,82 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       if (error instanceof MenuImportError) return reply.code(400).send({ error: errorMessage(error) });
       throw error;
+    }
+  });
+
+  // The module catalog and the registry of releases (СА3-А, migration 120):
+  // what an online module is and which release is current, so a store gets a
+  // module by a tick (`connect` on the PATCH above). None of these moves a store.
+  const catalogFail = (error: unknown, reply: FastifyReply) => {
+    if (error instanceof moduleCatalog.ModuleCatalogError) {
+      return reply.code(error.status).send({ error: errorMessage(error) });
+    }
+    throw error;
+  };
+
+  fastify.get('/super/modules', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return moduleCatalog.listCatalog();
+  });
+
+  fastify.post('/super/modules', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    try {
+      const created = await moduleCatalog.createCatalogModule((request.body ?? {}) as moduleCatalog.CatalogModuleInput);
+      logger.info('pos super: catalog module created', { ip: request.ip, moduleId: created.id });
+      return reply.code(201).send(created);
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  fastify.patch('/super/modules/:id', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as moduleCatalog.CatalogModuleInput;
+    try {
+      const updated = await moduleCatalog.updateCatalogModule(id, body);
+      logger.info('pos super: catalog module edited', { ip: request.ip, moduleId: id, fields: Object.keys(body) });
+      return updated;
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  // «Зареєструвати реліз»: the page has already read the build's signed
+  // manifest in the browser (the same check a till makes before `import()`),
+  // and sends what the manifest says. The server checks the address names this
+  // module and a version; it cannot fetch a gated bundle itself.
+  fastify.post('/super/modules/:id/releases', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    try {
+      const result = await moduleCatalog.registerCatalogRelease(id, (request.body ?? {}) as Record<string, unknown>);
+      logger.info('pos super: module release registered', {
+        ip: request.ip,
+        moduleId: id,
+        version: result.release.version,
+        status: result.status,
+      });
+      return reply.code(result.status === 'registered' ? 201 : 200).send(result);
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  // «Зробити поточним»: the release a tick connects from now on. The stores
+  // that already run the module stay where they are — moving them is
+  // `/super/module-remotes/repoint`, the operator's own step.
+  fastify.post('/super/modules/:id/current', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { release_id?: unknown };
+    try {
+      const module = await moduleCatalog.setCurrentRelease(id, body.release_id);
+      logger.info('pos super: module current release set', { ip: request.ip, moduleId: id, version: module.current?.version });
+      return module;
+    } catch (error) {
+      return catalogFail(error, reply);
     }
   });
 

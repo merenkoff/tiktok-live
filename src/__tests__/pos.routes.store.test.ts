@@ -6,10 +6,12 @@
 //
 // store.routes + analytics.routes + qr.routes + gtin.routes.
 //
-// PATCH /store is the store owner's settings surface and the only place the
-// module set and the module-remote map can be written, so its validation is
-// covered closely — a bad remote URL landing in `module_remotes` would be a
-// script-injection vector for every web cashier of that store.
+// PATCH /store is the store owner's settings surface: the module set
+// (`enabled_modules`) is written here, while the module-remote map is NOT —
+// which online modules a store runs, and from which address, is the super
+// admin's (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-А). The owner's route ignores
+// the key, and that is covered closely: a remote URL an owner could paste into
+// `module_remotes` would be a script every web cashier of that store imports.
 //
 // The QR and GTIN suites stay on the near side of the network: every assertion
 // here is about a request that is rejected *before* the outbound provider call.
@@ -20,7 +22,6 @@ import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
 import { DEFAULT_ENABLED_MODULES } from '../pos/core/modules.js';
 import { STORE_PATCH_COLUMNS } from '../pos/analytics.service.js';
-import { updateFiscalSettings } from '../pos/fiscal/settings.service.js';
 import {
   applyPosMigrations,
   auth,
@@ -221,100 +222,83 @@ describe.skipIf(!hasDb)('POS store, analytics, QR & GTIN routes', () => {
       });
     });
 
-    describe('module_remotes', () => {
-      it('400s a non-object', async () => {
-        for (const bad of [['a'], null, 'x']) {
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(store.ownerToken),
-            payload: { module_remotes: bad },
-          });
-          expect(res.statusCode).toBe(400);
-          expect(res.json().error).toBe('module_remotes must be an object');
-        }
-      });
-
-      it('accepts https, root-relative and localhost URLs', async () => {
-        const temp = await createTestStore('rrem');
-        try {
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                products: 'https://cdn.example.com/products/remote-entry.js',
-                stock: '/modules/stock/remote-entry.js',
-                analytics: 'http://localhost:5173/analytics/remote-entry.js',
-              },
-            },
-          });
-          expect(res.statusCode).toBe(200);
-          expect(res.json().module_remotes).toEqual({
-            products: 'https://cdn.example.com/products/remote-entry.js',
-            stock: '/modules/stock/remote-entry.js',
-            analytics: 'http://localhost:5173/analytics/remote-entry.js',
-          });
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
-      });
+    describe('module_remotes — not the owner’s to write', () => {
+      const STORED = {
+        stock: 'https://cdn.example.com/stock.js',
+        tables: {
+          url: 'https://the-live.shop/api/modules/tables/2.9.3/remote-entry.js',
+          title: 'Столи',
+          routePath: '/tables',
+          nav: [{ label: 'Столи', location: 'cashier-primary', order: 60 }],
+        },
+      };
+      const withStored = async (prefix: string): Promise<TestStore> => {
+        const temp = await createTestStore(prefix);
+        await pool.query(`UPDATE pos_stores SET module_remotes = $1::jsonb WHERE id = $2`, [
+          JSON.stringify(STORED),
+          temp.storeId,
+        ]);
+        return temp;
+      };
+      const stored = async (storeId: number) =>
+        (await pool.query(`SELECT module_remotes FROM pos_stores WHERE id = $1`, [storeId])).rows[0].module_remotes;
 
       it.each([
-        ['plain http', 'http://evil.example.com/remote-entry.js'],
-        ['protocol-relative', '//evil.example.com/remote-entry.js'],
-        ['data URI', 'data:text/javascript,alert(1)'],
-        ['javascript URI', 'javascript:alert(1)'],
-        ['junk', 'not-a-url'],
-      ])('silently drops a %s remote', async (_label, url) => {
-        const temp = await createTestStore('rremdrop');
+        ['an address of the owner’s own', { products: 'https://evil.example.com/remote-entry.js' }],
+        ['an empty map, which used to disconnect everything', {}],
+        ['the stored map with one module taken out', { stock: STORED.stock }],
+        ['a list', ['a']],
+        ['null', null],
+        ['a string', 'x'],
+      ])('ignores %s and still saves the rest of the form', async (_label, sent) => {
+        // Ignored, not refused: a cabinet tab left open across the deploy sends
+        // the map with every save, and its other fields must still be saved.
+        const temp = await withStored('rremign');
         try {
           const res = await app.inject({
             method: 'PATCH',
             url: '/api/pos/store',
             headers: auth(temp.ownerToken),
-            payload: { module_remotes: { products: url } },
+            payload: { name: 'Нова назва', module_remotes: sent },
           });
           expect(res.statusCode).toBe(200);
-          expect(res.json().module_remotes).toEqual({});
+          expect(res.json().name).toBe('Нова назва');
+          expect(res.json().module_remotes).toEqual(STORED);
+          expect(await stored(temp.storeId)).toEqual(STORED);
         } finally {
           await dropTestStore(temp.storeId);
         }
       });
 
-      it('drops a remote pointed at a core module id', async () => {
-        const temp = await createTestStore('rremcore');
+      it('lets a fiscal-* or vertical-* entry in by no back door', async () => {
+        const temp = await createTestStore('rremdoor');
         try {
+          const entry = (path: string) => ({
+            url: 'https://cdn.example.com/x/remote-entry.js',
+            title: 'X',
+            routePath: path,
+            nav: [{ label: 'X', location: 'cashier-primary', order: 1 }],
+          });
           const res = await app.inject({
             method: 'PATCH',
             url: '/api/pos/store',
             headers: auth(temp.ownerToken),
-            payload: { module_remotes: { settings: 'https://cdn.example.com/x.js' } },
+            payload: { module_remotes: { 'fiscal-checkbox': entry('/fiscal'), 'vertical-flowers': entry('/flowers') } },
           });
-          expect(res.json().module_remotes).toEqual({});
+          expect(res.statusCode).toBe(200);
+          expect(await stored(temp.storeId)).toEqual({});
         } finally {
           await dropTestStore(temp.storeId);
         }
       });
 
-      it('surfaces the stored remotes on the session payload', async () => {
-        const temp = await createTestStore('rremme');
+      it('still shows the owner and the till what the support connected', async () => {
+        const temp = await withStored('rremme');
         try {
-          await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: { module_remotes: { stock: 'https://cdn.example.com/stock.js' } },
-          });
-          const me = await app.inject({
-            method: 'GET',
-            url: '/api/pos/me',
-            headers: auth(temp.ownerToken),
-          });
-          expect(me.json().store.module_remotes).toEqual({
-            stock: 'https://cdn.example.com/stock.js',
-          });
+          const settings = await app.inject({ method: 'GET', url: '/api/pos/store', headers: auth(temp.ownerToken) });
+          expect(settings.json().module_remotes).toEqual(STORED);
+          const me = await app.inject({ method: 'GET', url: '/api/pos/me', headers: auth(temp.ownerToken) });
+          expect(me.json().store.module_remotes).toEqual(STORED);
         } finally {
           await dropTestStore(temp.storeId);
         }
@@ -439,116 +423,6 @@ describe.skipIf(!hasDb)('POS store, analytics, QR & GTIN routes', () => {
       });
     });
 
-    describe('fiscal-* module remote guard', () => {
-      it('rejects a second fiscal-* remote', async () => {
-        const temp = await createTestStore('rremfiscal2');
-        try {
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                'fiscal-checkbox': {
-                  url: 'https://cdn.example.com/a/remote-entry.js',
-                  title: 'A',
-                  routePath: '/fiscal',
-                  nav: [{ label: 'A', location: 'cashier-primary', order: 1 }],
-                },
-                'fiscal-vchasno': {
-                  url: 'https://cdn.example.com/b/remote-entry.js',
-                  title: 'B',
-                  routePath: '/fiscal',
-                  nav: [{ label: 'B', location: 'cashier-primary', order: 1 }],
-                },
-              },
-            },
-          });
-          // Without this, the desktop cache (keyed on moduleId + semver) would
-          // let a second bundle sit there doing nothing, and a route collision
-          // between the two would resolve silently by array order.
-          expect(res.statusCode).toBe(400);
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
-      });
-
-      it('rejects a fiscal-* remote that disagrees with the configured ПРРО provider', async () => {
-        const temp = await createTestStore('rremfiscal3');
-        try {
-          await updateFiscalSettings(temp.storeId, { provider: 'checkbox' });
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                'fiscal-vchasno': {
-                  url: 'https://cdn.example.com/x/remote-entry.js',
-                  title: 'X',
-                  routePath: '/fiscal',
-                  nav: [{ label: 'X', location: 'cashier-primary', order: 1 }],
-                },
-              },
-            },
-          });
-          expect(res.statusCode).toBe(400);
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
-      });
-
-      it('accepts a single fiscal-* remote matching the configured provider', async () => {
-        const temp = await createTestStore('rremfiscal4');
-        try {
-          await updateFiscalSettings(temp.storeId, { provider: 'checkbox' });
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                'fiscal-checkbox': {
-                  url: 'https://cdn.example.com/x/remote-entry.js',
-                  title: 'X',
-                  routePath: '/fiscal',
-                  nav: [{ label: 'X', location: 'cashier-primary', order: 1 }],
-                },
-              },
-            },
-          });
-          expect(res.statusCode).toBe(200);
-          expect(res.json().module_remotes).toHaveProperty('fiscal-checkbox');
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
-      });
-
-      it('accepts a fiscal-* remote before any provider is configured', async () => {
-        const temp = await createTestStore('rremfiscal5');
-        try {
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                'fiscal-checkbox': {
-                  url: 'https://cdn.example.com/x/remote-entry.js',
-                  title: 'X',
-                  routePath: '/fiscal',
-                  nav: [{ label: 'X', location: 'cashier-primary', order: 1 }],
-                },
-              },
-            },
-          });
-          expect(res.statusCode).toBe(200);
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
-      });
-    });
-
     describe('every patchable column actually reaches the column', () => {
       // The fence around the bug below. `PATCH /store` copies each field out of
       // the body by hand — there is no loop — so a column can sit in
@@ -578,15 +452,18 @@ describe.skipIf(!hasDb)('POS store, analytics, QR & GTIN routes', () => {
         cash_rounding: [50, 10],
         age_check: [true, false],
         enabled_modules: [['products', 'stock'], ['customers']],
-        module_remotes: [{ stock: 'https://cdn.example.com/stock/remote-entry.js' }, {}],
         nav_overrides: [{ [NAV_KEY]: { label: 'Продаж' } }, {}],
         live_tiktok_username: ['shopdemo', null],
       };
 
+      // Columns `updateStore` writes for somebody else: the module-remote map is
+      // the super admin's, and the owner's route ignores it (covered above).
+      const NOT_THE_OWNERS = ['module_remotes'];
+
       it('covers every column the service is willing to write', () => {
         // Adding a column to `STORE_PATCH_COLUMNS` without a case here fails
         // right away; the case then fails until the route carries it.
-        expect(Object.keys(CASES).sort()).toEqual([...STORE_PATCH_COLUMNS].sort());
+        expect([...Object.keys(CASES), ...NOT_THE_OWNERS].sort()).toEqual([...STORE_PATCH_COLUMNS].sort());
       });
 
       it.each(Object.keys(CASES))('writes %s', async (column) => {
@@ -709,30 +586,6 @@ describe.skipIf(!hasDb)('POS store, analytics, QR & GTIN routes', () => {
           store.storeId,
         ]);
         expect(after.rows[0].vertical).toBe('clothing');
-      });
-
-      it('rejects a vertical-* remote for a vertical this store is not on', async () => {
-        const temp = await createTestStore('rremvert');
-        try {
-          const res = await app.inject({
-            method: 'PATCH',
-            url: '/api/pos/store',
-            headers: auth(temp.ownerToken),
-            payload: {
-              module_remotes: {
-                'vertical-flowers': {
-                  url: 'https://cdn.example.com/f/remote-entry.js',
-                  title: 'Квіти',
-                  routePath: '/flowers',
-                  nav: [{ label: 'Квіти', location: 'cashier-primary', order: 80 }],
-                },
-              },
-            },
-          });
-          expect(res.statusCode).toBe(400);
-        } finally {
-          await dropTestStore(temp.storeId);
-        }
       });
     });
   });

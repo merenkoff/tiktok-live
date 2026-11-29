@@ -13,7 +13,7 @@
 import { parseVersionFromUrl, remoteUrlOf } from '../../lib/moduleRemoteForm';
 import { verticalTitle } from '../../lib/vertical';
 import type { ModuleRemoteEntry, VerticalId } from '../../types';
-import type { SuperStoreRow } from '../superApi';
+import type { SuperCatalogModule, SuperStoreRow } from '../superApi';
 
 export type Remotes = Record<string, string | ModuleRemoteEntry>;
 
@@ -23,6 +23,12 @@ export interface StoreDraft {
   /** Module ids switched on, in no particular order. */
   enabled: string[];
   remotes: Remotes;
+  /**
+   * Modules ticked in the catalog and not saved yet (СА3-А). Only ids: the
+   * server composes each entry from the module's card and its current release,
+   * so what is connected is what the catalog says at the moment of the save.
+   */
+  connect: string[];
 }
 
 export function draftOf(store: SuperStoreRow): StoreDraft {
@@ -31,6 +37,7 @@ export function draftOf(store: SuperStoreRow): StoreDraft {
     attribution: store.attribution === true,
     enabled: [...store.enabled_modules],
     remotes: { ...store.module_remotes },
+    connect: [],
   };
 }
 
@@ -59,7 +66,8 @@ export interface DraftChange {
 export function describeChanges(
   store: SuperStoreRow,
   draft: StoreDraft,
-  titleOf: (id: string) => string = (id) => id
+  titleOf: (id: string) => string = (id) => id,
+  catalog: readonly SuperCatalogModule[] = []
 ): DraftChange[] {
   const out: DraftChange[] = [];
 
@@ -80,6 +88,12 @@ export function describeChanges(
     const off = store.enabled_modules.filter((id) => !now.has(id));
     if (on.length) out.push({ text: `Увімкнути: ${on.map(titleOf).join(', ')}` });
     if (off.length) out.push({ text: `Вимкнути: ${off.map(titleOf).join(', ')}` });
+  }
+
+  for (const id of draft.connect) {
+    const module = catalog.find((m) => m.id === id);
+    const version = module?.current?.version;
+    out.push({ text: `Підключити «${module?.title ?? id}»${version ? ` · версія ${version}` : ''}` });
   }
 
   const before = store.module_remotes;

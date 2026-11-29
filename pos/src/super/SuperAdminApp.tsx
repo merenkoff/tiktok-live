@@ -10,12 +10,14 @@ import { getSuperToken, superApi, superErrorText } from './superApi';
 import { OverviewPage } from './OverviewPage';
 import { StoresPage } from './StoresPage';
 import { StorePage } from './StorePage';
+import { ModulePage } from './ModulePage';
 import { ModulesPage } from './ModulesPage';
 import { LeadsPage } from './LeadsPage';
 import { LicensesPage } from './LicensesPage';
 import { MenuScansPage } from './MenuScansPage';
 import { PrintersPage } from './PrintersPage';
 import { SuperLayout } from './shell/SuperLayout';
+import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
 import { Button } from './ui/Button';
 import { INPUT } from './ui/classes';
@@ -49,6 +51,7 @@ export function SuperAdminApp() {
   function logout() {
     superApi.logout();
     useSuperStores.getState().reset();
+    useModuleCatalog.getState().reset();
     setPhase('out');
   }
 
@@ -60,6 +63,7 @@ export function SuperAdminApp() {
         <Route path="stores" element={<StoresPage />} />
         <Route path="stores/:id" element={<StorePage />} />
         <Route path="modules" element={<ModulesPage />} />
+        <Route path="modules/:id" element={<ModulePage />} />
         <Route path="leads" element={<LeadsPage />} />
         <Route path="licenses" element={<LicensesPage />} />
         <Route path="menu-scans" element={<MenuScansPage />} />

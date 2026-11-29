@@ -61,6 +61,61 @@ export interface SuperStoreRow {
   health?: SuperStoreHealth;
 }
 
+/** A release of a module the server has heard of (СА3-А, migration 120). */
+export interface SuperModuleRelease {
+  id: number;
+  module_id: string;
+  version: string;
+  url: string;
+  /** The `@pos/platform` version a till needs to load the build; null — unknown. */
+  min_host_platform: number | null;
+  key_id: string | null;
+  built_at: string | null;
+  /** `upload` — the Module Release workflow; `manual` — registered here; `stores` — found in the stores once. */
+  source: 'upload' | 'manual' | 'stores';
+  created_at: string;
+}
+
+/** A module of the catalog: what it is, and the release a tick connects. */
+export interface SuperCatalogModule {
+  id: string;
+  title: string;
+  route_path: string;
+  nav: ModuleRemoteEntry['nav'];
+  icon: string | null;
+  kind: 'vertical' | 'feature' | 'fiscal';
+  /** Types of business the module is for; empty — any. */
+  verticals: string[];
+  requires: string[];
+  description: string | null;
+  sort_order: number;
+  is_active: boolean;
+  current: SuperModuleRelease | null;
+  /** Newest first. */
+  releases: SuperModuleRelease[];
+  stores: number;
+  behind: number;
+}
+
+export interface SuperModuleCatalog {
+  modules: SuperCatalogModule[];
+  /** Releases of modules the catalog has no card for yet. */
+  unlisted: Array<{ module_id: string; releases: SuperModuleRelease[] }>;
+}
+
+/** The fields of a catalog card the operator edits. */
+export interface SuperCatalogModuleInput {
+  id?: string;
+  title?: string;
+  route_path?: string;
+  nav?: ModuleRemoteEntry['nav'];
+  icon?: string | null;
+  verticals?: string[];
+  description?: string | null;
+  sort_order?: number;
+  is_active?: boolean;
+}
+
 /** Where a store stands for the operator. */
 export type SuperStoreStatus = 'demo' | 'onboarding' | 'live' | 'paused' | 'left';
 
@@ -456,9 +511,46 @@ export class SuperApi {
       status?: SuperStoreStatus;
       contact?: string | null;
       note?: string | null;
+      /**
+       * Module ids to connect from the catalog (СА3-А): the server composes
+       * each entry from the module's card and its current release. Sent only
+       * when non-empty — a server older than the catalog would ignore it.
+       */
+      connect?: string[];
     }
   ): Promise<SuperStoreRow> {
     const { data } = await this.client.patch<SuperStoreRow>(`/stores/${id}`, body);
+    return data;
+  }
+
+  /** The module catalog with its releases; throws a 404 on a server older than СА3-А. */
+  async modules(): Promise<SuperModuleCatalog> {
+    const { data } = await this.client.get<SuperModuleCatalog>('/modules');
+    return { modules: Array.isArray(data?.modules) ? data.modules : [], unlisted: Array.isArray(data?.unlisted) ? data.unlisted : [] };
+  }
+
+  async createModule(body: SuperCatalogModuleInput): Promise<SuperCatalogModule> {
+    const { data } = await this.client.post<SuperCatalogModule>('/modules', body);
+    return data;
+  }
+
+  async patchModule(id: string, body: SuperCatalogModuleInput): Promise<SuperCatalogModule> {
+    const { data } = await this.client.patch<SuperCatalogModule>(`/modules/${id}`, body);
+    return data;
+  }
+
+  /** Put a release into the registry. It moves no store and is not made current. */
+  async registerRelease(
+    id: string,
+    body: { url: string; version?: string; min_host_platform?: number; key_id?: string; built_at?: string }
+  ): Promise<{ module: SuperCatalogModule; release: SuperModuleRelease; status: 'registered' | 'already' }> {
+    const { data } = await this.client.post(`/modules/${id}/releases`, body);
+    return data;
+  }
+
+  /** The release a tick connects from now on. */
+  async setCurrentRelease(id: string, releaseId: number): Promise<SuperCatalogModule> {
+    const { data } = await this.client.post<SuperCatalogModule>(`/modules/${id}/current`, { release_id: releaseId });
     return data;
   }
 

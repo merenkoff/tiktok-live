@@ -104,7 +104,7 @@ export function isAllowedRemoteUrl(value: unknown): value is string {
   return false;
 }
 
-interface ModuleRemoteNavEntry {
+export interface ModuleRemoteNavEntry {
   label: string;
   location: NavLocation;
   order: number;
@@ -140,7 +140,7 @@ export interface ModuleRemoteEntry {
 }
 
 /** New online-only module id: kebab-case, and NOT a core / known-toggleable id. */
-function isOnlineOnlyModuleId(id: string): boolean {
+export function isOnlineOnlyModuleId(id: string): boolean {
   return (
     /^[a-z][a-z0-9-]{1,40}$/.test(id) && !isCoreModuleId(id) && !isKnownToggleableModuleId(id)
   );
@@ -174,7 +174,7 @@ function sanitizeRemoteNav(input: unknown): ModuleRemoteNavEntry[] | null {
 }
 
 /** One object-form `module_remotes` value → a clean `ModuleRemoteEntry`, or null. */
-function sanitizeModuleRemoteEntry(input: unknown): ModuleRemoteEntry | null {
+export function sanitizeModuleRemoteEntry(input: unknown): ModuleRemoteEntry | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const r = input as Record<string, unknown>;
   if (!isAllowedRemoteUrl(r.url)) return null;

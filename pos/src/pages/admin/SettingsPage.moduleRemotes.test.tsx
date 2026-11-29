@@ -2,14 +2,15 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-// The online-only module ("Прямий ефір"-style) half of Settings.
+// The module sources on the owner's Settings: shown, never edited.
 //
-// Releasing a new version of such a module means repointing its entry at a new
-// tag, and the entry has to carry title/route/nav because the desktop cashier
-// renders them from the store row before the module is ever downloaded. So the
-// two things pinned here are: an existing entry can be repointed WITHOUT losing
-// the rest of it, and the id/version come from the source's signed manifest
-// instead of being retyped.
+// Which online modules a store runs, and from which release, is the support's
+// to set — the super admin's module catalog (TechDocs/POS_SUPER_ADMIN_V2.md,
+// СА3-А). This page used to let an owner paste an address, and its «Зберегти»
+// sent the whole map back, overwriting whatever had been configured for them.
+// So what is pinned here: the owner sees what is connected and with which
+// version, has nothing to type an address into, and a save never carries
+// `module_remotes`.
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,7 +20,6 @@ import type { ModuleRemoteEntry, StoreConfig } from '../../types';
 
 const getStore = vi.fn<[], Promise<StoreConfig>>();
 const updateStore = vi.fn<[Partial<StoreConfig>], Promise<StoreConfig>>();
-const inspectRemoteManifest = vi.fn<[string], Promise<unknown>>();
 
 vi.mock('@pos/platform', async () => {
   const real = await vi.importActual<typeof import('@pos/platform')>('@pos/platform');
@@ -29,20 +29,13 @@ vi.mock('@pos/platform', async () => {
   };
 });
 
-vi.mock('../../modules/remoteVerify', async () => {
-  const real = await vi.importActual<typeof import('../../modules/remoteVerify')>(
-    '../../modules/remoteVerify'
-  );
-  return { ...real, inspectRemoteManifest: (url: string) => inspectRemoteManifest(url) };
-});
-
 const { SettingsPage } = await import('./SettingsPage');
 
-const V107 = 'https://cdn.example.test/tiktok-live@v1.0.7/remote-entry.js';
-const V108 = 'https://cdn.example.test/tiktok-live@v1.0.8/remote-entry.js';
+const LIVE = 'https://cdn.jsdelivr.net/gh/o/r@module-tiktok-live-v1.0.7/tiktok-live/remote-entry.js';
+const STOCK = 'https://the-live.shop/api/modules/stock/2.9.1/remote-entry.js';
 
 const liveEntry: ModuleRemoteEntry = {
-  url: V107,
+  url: LIVE,
   title: 'Прямий ефір',
   routePath: '/live',
   nav: [{ label: 'Ефір', location: 'cashier-primary', order: 85, match: '/live', icon: 'Video' }],
@@ -73,140 +66,57 @@ function storeConfig(over: Partial<StoreConfig> = {}): StoreConfig {
   } as StoreConfig;
 }
 
-/** The card for one online-only module, found by its id text. */
-async function moduleCard(id: string): Promise<HTMLElement> {
-  const label = await screen.findByText(`(${id})`);
-  return label.closest('div.rounded-sq') as HTMLElement;
-}
-
 beforeEach(() => {
   getStore.mockResolvedValue(storeConfig());
   updateStore.mockImplementation(async (patch) => storeConfig(patch as Partial<StoreConfig>));
-  inspectRemoteManifest.mockReset();
 });
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('Settings — repointing an online-only module', () => {
-  it('sends the new URL and keeps title, route and nav untouched', async () => {
-    const user = userEvent.setup();
+describe('Settings — module sources are the support’s to set', () => {
+  it('lists the online modules the store runs, each with its version, and offers nothing to edit', async () => {
     renderWithProviders(<SettingsPage />);
 
-    const card = await moduleCard('tiktok-live');
-    await user.click(within(card).getByRole('button', { name: 'Оновити джерело' }));
+    const list = await screen.findByTestId('online-modules');
+    expect(within(list).getByText('Прямий ефір')).toBeInTheDocument();
+    expect(within(list).getByText('версія 1.0.7')).toBeInTheDocument();
+    expect(screen.getByText(/підключає й оновлює підтримка The Live Shop/)).toBeInTheDocument();
 
-    const input = within(card).getByLabelText('Джерело модуля tiktok-live');
-    expect(input).toHaveValue(V107);
-    await user.clear(input);
-    await user.type(input, V108);
-    await user.click(within(card).getByRole('button', { name: 'Застосувати' }));
+    // No address anywhere on the page, and no way to type one.
+    expect(screen.queryByText(LIVE)).toBeNull();
+    expect(screen.queryByPlaceholderText(/Джерело/)).toBeNull();
+    for (const name of ['Додати модуль', 'Оновити джерело', 'Видалити', 'Перевірити джерело']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+  });
+
+  it('says so when no online module is connected', async () => {
+    getStore.mockResolvedValue(storeConfig({ module_remotes: {} }));
+    renderWithProviders(<SettingsPage />);
+    expect(await screen.findByText('Поки не підключено жодного.')).toBeInTheDocument();
+  });
+
+  it('marks a bundled module that runs the support’s own build — without a field for its address', async () => {
+    getStore.mockResolvedValue(storeConfig({ enabled_modules: ['stock'], module_remotes: { stock: STOCK, 'tiktok-live': liveEntry } }));
+    renderWithProviders(<SettingsPage />);
+    expect(await screen.findByText('Окрема збірка від підтримки · версія 2.9.1')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(STOCK)).toBeNull();
+  });
+
+  it('never sends module_remotes with a save, so it cannot overwrite what the support connected', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+    await screen.findByTestId('online-modules');
+
     await user.click(screen.getByRole('button', { name: /Зберегти/ }));
 
     await waitFor(() => expect(updateStore).toHaveBeenCalled());
-    const sent = updateStore.mock.calls.at(-1)![0].module_remotes as Record<
-      string,
-      ModuleRemoteEntry
-    >;
-    expect(sent['tiktok-live']).toEqual({ ...liveEntry, url: V108 });
-  });
-
-  it('rejects a source URL the backend would not accept', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<SettingsPage />);
-
-    const card = await moduleCard('tiktok-live');
-    await user.click(within(card).getByRole('button', { name: 'Оновити джерело' }));
-    const input = within(card).getByLabelText('Джерело модуля tiktok-live');
-    await user.clear(input);
-    await user.type(input, 'ftp://example.test/remote-entry.js');
-    await user.click(within(card).getByRole('button', { name: 'Застосувати' }));
-
-    expect(await within(card).findByText(/Джерело: https/)).toBeInTheDocument();
-    // Still showing the old URL — nothing was applied.
-    expect(within(card).getByText(new RegExp(V107.slice(8, 40)))).toBeInTheDocument();
-  });
-
-  it('refuses a source that describes a different module', async () => {
-    const user = userEvent.setup();
-    inspectRemoteManifest.mockResolvedValue({
-      moduleId: 'returns',
-      version: '2.0.0',
-      keyId: 'k',
-      builtAt: 'now',
-    });
-    renderWithProviders(<SettingsPage />);
-
-    const card = await moduleCard('tiktok-live');
-    await user.click(within(card).getByRole('button', { name: 'Оновити джерело' }));
-    const input = within(card).getByLabelText('Джерело модуля tiktok-live');
-    await user.clear(input);
-    await user.type(input, V108);
-    await user.click(within(card).getByRole('button', { name: 'Перевірити' }));
-
-    expect(await within(card).findByText(/описує модуль «returns»/)).toBeInTheDocument();
-  });
-
-  it('confirms a matching source with its version', async () => {
-    const user = userEvent.setup();
-    inspectRemoteManifest.mockResolvedValue({
-      moduleId: 'tiktok-live',
-      version: '1.0.8',
-      keyId: 'k',
-      builtAt: 'now',
-    });
-    renderWithProviders(<SettingsPage />);
-
-    const card = await moduleCard('tiktok-live');
-    await user.click(within(card).getByRole('button', { name: 'Оновити джерело' }));
-    const input = within(card).getByLabelText('Джерело модуля tiktok-live');
-    await user.clear(input);
-    await user.type(input, V108);
-    await user.click(within(card).getByRole('button', { name: 'Перевірити' }));
-
-    expect(await within(card).findByText(/tiktok-live 1\.0\.8/)).toBeInTheDocument();
-  });
-});
-
-describe('Settings — adding an online-only module', () => {
-  beforeEach(() => {
-    getStore.mockResolvedValue(storeConfig({ module_remotes: {} }));
-  });
-
-  it('fills the id in from the source manifest', async () => {
-    const user = userEvent.setup();
-    inspectRemoteManifest.mockResolvedValue({
-      moduleId: 'tiktok-live',
-      version: '1.0.8',
-      keyId: 'k',
-      builtAt: 'now',
-    });
-    renderWithProviders(<SettingsPage />);
-
-    const url = await screen.findByPlaceholderText('Джерело (URL remote-entry.js)');
-    await user.type(url, V108);
-    await user.click(screen.getByRole('button', { name: 'Перевірити джерело' }));
-
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('Ідентифікатор (tiktok-live)')).toHaveValue('tiktok-live')
-    );
-    expect(screen.getByText(/Підпис дійсний · tiktok-live 1\.0\.8/)).toBeInTheDocument();
-  });
-
-  it('reports an unverifiable source without blocking the form', async () => {
-    const user = userEvent.setup();
-    inspectRemoteManifest.mockRejectedValue(new Error('remote verification failed: bad signature'));
-    renderWithProviders(<SettingsPage />);
-
-    const url = await screen.findByPlaceholderText('Джерело (URL remote-entry.js)');
-    await user.type(url, V108);
-    await user.click(screen.getByRole('button', { name: 'Перевірити джерело' }));
-
-    expect(await screen.findByText(/bad signature/)).toBeInTheDocument();
-    // The id was NOT guessed, and the form is still usable.
-    expect(screen.getByPlaceholderText('Ідентифікатор (tiktok-live)')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Додати модуль' })).toBeEnabled();
+    const sent = updateStore.mock.calls.at(-1)![0];
+    expect(Object.keys(sent)).not.toContain('module_remotes');
+    // The rest of the form is still saved.
+    expect(sent).toMatchObject({ name: 'Demo', enabled_modules: [] });
   });
 });
 

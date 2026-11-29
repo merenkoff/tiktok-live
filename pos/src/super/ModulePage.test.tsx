@@ -1,0 +1,292 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// «Модулі та релізи» with the catalog, and a module's own page
+// (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-А): what is current, registering a
+// release (which makes nothing current), making one current (which moves no
+// store), and the module's card.
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ModulePage } from './ModulePage';
+import { ModulesPage } from './ModulesPage';
+import { useModuleCatalog } from './shell/useModuleCatalog';
+import { useSuperStores } from './shell/useSuperStores';
+import { superApi, type SuperModuleCatalog } from './superApi';
+import { catalogModule, release } from './testing/catalog';
+import { onlineModule, releaseUrl, storeRow } from './testing/storeRow';
+import { ToastHost } from './ui/ToastHost';
+import { clearToasts } from './ui/toast';
+
+const inspectRemoteManifest = vi.fn<(url: string) => Promise<unknown>>();
+vi.mock('../modules/remoteVerify', async () => {
+  const real = await vi.importActual<typeof import('../modules/remoteVerify')>('../modules/remoteVerify');
+  return { ...real, inspectRemoteManifest: (url: string) => inspectRemoteManifest(url) };
+});
+
+const tables = catalogModule('tables', '2.9.3', {
+  title: 'Столи',
+  route_path: '/tables',
+  icon: 'Table',
+  nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
+  verticals: ['cafe'],
+  description: 'Зали, столи й відкриті рахунки.',
+  versions: ['2.10.0', '2.9.3', '2.8.0'],
+  stores: 2,
+  behind: 1,
+});
+const CATALOG: SuperModuleCatalog = {
+  modules: [
+    tables,
+    catalogModule('pass', '2.9.1', { title: 'Роздача', verticals: ['cafe'], requires: ['tables'] }),
+    catalogModule('stocktake', null, { title: 'Інвентаризація' }),
+    catalogModule('tiktok-live', '1.1.0', { title: 'Прямий ефір', is_active: false }),
+  ],
+  unlisted: [{ module_id: 'booking', releases: [release('booking', '0.3.0')] }],
+};
+const STORES = [
+  storeRow({ id: 3, name: 'Шабля', module_remotes: { tables: onlineModule('tables', '2.9.3', { title: 'Столи' }) } }),
+  storeRow({ id: 4, name: 'Sun City', slug: 'demo-suncity', module_remotes: { tables: onlineModule('tables', '2.8.0', { title: 'Столи' }) } }),
+  storeRow({ id: 9, name: 'Evelin', slug: 'evelin', vertical: 'clothing' }),
+];
+
+beforeEach(() => {
+  vi.spyOn(superApi, 'modules').mockResolvedValue(CATALOG);
+  vi.spyOn(superApi, 'listStores').mockResolvedValue(STORES);
+  vi.spyOn(superApi, 'moduleProbeUrl').mockImplementation(async (url) => url);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  inspectRemoteManifest.mockReset();
+  useModuleCatalog.getState().reset();
+  useSuperStores.getState().reset();
+  clearToasts();
+});
+
+function Where() {
+  const { pathname } = useLocation();
+  return <output data-testid="where">{pathname}</output>;
+}
+
+function open(at: string) {
+  render(
+    <MemoryRouter initialEntries={[at]}>
+      <Routes>
+        <Route path="/super/modules" element={<ModulesPage />} />
+        <Route path="/super/modules/:id" element={<ModulePage />} />
+        <Route path="/super/stores/:id" element={<p>store page</p>} />
+      </Routes>
+      <Where />
+      <ToastHost />
+    </MemoryRouter>
+  );
+}
+
+describe('«Модулі та релізи» with the catalog', () => {
+  it('lists every module with its current release and how many stores run it', async () => {
+    open('/super/modules');
+    const card = await screen.findByTestId('catalog-card-tables');
+    expect(card).toHaveTextContent('Столи');
+    expect(card).toHaveTextContent('версія 2.9.3');
+    expect(card).toHaveTextContent('магазинів: 2 · відстає 1');
+    expect(screen.getByTestId('catalog-card-stocktake')).toHaveTextContent('немає релізу');
+    expect(screen.getByTestId('catalog-card-stocktake')).toHaveTextContent('ще не підключено');
+    expect(screen.getByTestId('catalog-card-tiktok-live')).toHaveTextContent('не пропонується');
+  });
+
+  it('measures the versions table against the catalog’s current release', async () => {
+    open('/super/modules');
+    const table = within(await screen.findByRole('region', { name: 'Версії за магазинами' }));
+    expect(table.getByText(/поточна 2\.9\.3 · відстає 1/)).toBeInTheDocument();
+    expect(within(table.getByTestId('matrix-row-4')).getByText('2.8.0 · відстає')).toBeInTheDocument();
+    expect(within(table.getByTestId('matrix-row-3')).getByText('2.9.3')).toBeInTheDocument();
+  });
+
+  it('opens a module’s page from its card', async () => {
+    const user = userEvent.setup();
+    open('/super/modules');
+    await user.click(await screen.findByTestId('catalog-card-tables'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/super/modules/tables');
+    expect(await screen.findByRole('heading', { name: 'Столи' })).toBeInTheDocument();
+  });
+
+  it('offers a card for a module whose releases arrived before it, and opens the new card', async () => {
+    const user = userEvent.setup();
+    const created = catalogModule('booking', '0.3.0', { title: 'Бронювання', route_path: '/booking' });
+    const create = vi.spyOn(superApi, 'createModule').mockResolvedValue(created);
+    open('/super/modules');
+
+    expect(await screen.findByText(/Є релізи модуля/)).toHaveTextContent('booking (0.3.0)');
+    await user.click(screen.getByRole('button', { name: 'Додати картку' }));
+    const dialog = screen.getByRole('dialog', { name: 'Новий модуль' });
+    expect(within(dialog).getByLabelText('Ідентифікатор')).toHaveValue('booking');
+    expect(within(dialog).getByLabelText('Сторінка')).toHaveValue('/booking');
+
+    // Refused in words before anything is sent.
+    await user.click(within(dialog).getByRole('button', { name: 'Створити' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Назва');
+    expect(create).not.toHaveBeenCalled();
+
+    await user.type(within(dialog).getByLabelText('Назва'), 'Бронювання');
+    await user.click(within(dialog).getByRole('button', { name: 'Кафе' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Створити' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({
+      id: 'booking',
+      title: 'Бронювання',
+      route_path: '/booking',
+      verticals: ['cafe'],
+      nav: [{ label: 'Бронювання', location: 'cashier-primary', order: 90, match: '/booking' }],
+    });
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/super/modules/booking'));
+    expect(await screen.findByRole('heading', { name: 'Бронювання' })).toBeInTheDocument();
+  });
+});
+
+describe('a module’s page', () => {
+  it('says what is current, who runs the module and what it needs', async () => {
+    open('/super/modules/pass');
+    expect(await screen.findByRole('heading', { name: 'Роздача' })).toBeInTheDocument();
+    expect(screen.getByText('Потребує').nextElementSibling).toHaveTextContent('Столи');
+    expect(screen.getByText('Для бізнесу').nextElementSibling).toHaveTextContent('Кафе');
+    expect(screen.getByText('Модуль ще не підключено в жодному магазині.')).toBeInTheDocument();
+  });
+
+  it('lists the releases newest first, marks the current one, and the stores with their versions', async () => {
+    open('/super/modules/tables');
+    const releases = within(await screen.findByRole('region', { name: 'Релізи' }));
+    expect(releases.getAllByRole('row').slice(1).map((r) => r.getAttribute('data-testid'))).toEqual(['release-2.10.0', 'release-2.9.3', 'release-2.8.0']);
+    expect(releases.getByTestId('release-2.9.3')).toHaveTextContent('поточний');
+    expect(within(releases.getByTestId('release-2.9.3')).queryByRole('button', { name: 'Зробити поточним' })).not.toBeInTheDocument();
+    expect(releases.getByTestId('release-2.10.0')).toHaveTextContent('платформа 24');
+
+    const storesOf = within(screen.getByRole('region', { name: 'Магазини з модулем' }));
+    expect(storesOf.getByRole('link', { name: /Sun City/ })).toHaveTextContent('2.8.0 · відстає');
+    expect(storesOf.getByRole('link', { name: /Шабля/ })).toHaveAttribute('href', '/super/stores/3?tab=modules');
+    // «Оновити магазини» starts from the current release's address, for this module only.
+    expect(storesOf.getByLabelText('Адреса нового релізу')).toHaveValue(releaseUrl('tables', '2.9.3'));
+    expect(storesOf.queryByRole('combobox', { name: 'Модуль' })).not.toBeInTheDocument();
+  });
+
+  it('makes a release current only after saying that no store moves', async () => {
+    const user = userEvent.setup();
+    const next = { ...tables, current: tables.releases[0] };
+    const set = vi.spyOn(superApi, 'setCurrentRelease').mockResolvedValue(next);
+    open('/super/modules/tables');
+
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Зробити поточним' }));
+    const sheet = await screen.findByRole('alertdialog', { name: 'Зробити 2.10.0 поточним релізом «Столи»?' });
+    expect(sheet).toHaveTextContent('Магазини, де модуль уже є (2), лишаються на своїх версіях');
+    await user.click(within(sheet).getByRole('button', { name: 'Скасувати' }));
+    expect(set).not.toHaveBeenCalled();
+
+    await user.click(within(screen.getByTestId('release-2.10.0')).getByRole('button', { name: 'Зробити поточним' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Зробити поточним' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith('tables', tables.releases[0].id));
+    expect(await screen.findByText('Поточний реліз «Столи» — 2.10.0.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('release-2.10.0')).toHaveTextContent('поточний'));
+    // An older release is offered too — as the step back it is.
+    await user.click(within(screen.getByTestId('release-2.8.0')).getByRole('button', { name: 'Зробити поточним' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Це старіша версія, ніж поточна.');
+  });
+
+  it('registers a release only after reading its signed manifest, and says it is not current', async () => {
+    const user = userEvent.setup();
+    const url = releaseUrl('tables', '2.11.0');
+    const added = release('tables', '2.11.0', { source: 'manual' });
+    const register = vi
+      .spyOn(superApi, 'registerRelease')
+      .mockResolvedValue({ module: { ...tables, releases: [added, ...tables.releases] }, release: added, status: 'registered' });
+    open('/super/modules/tables');
+    const form = within(await screen.findByRole('region', { name: 'Релізи' }));
+
+    // A source that describes another module registers nothing.
+    inspectRemoteManifest.mockResolvedValueOnce({ moduleId: 'pass', version: '2.11.0', minHostPlatform: 25, keyId: 'k', builtAt: 'b' });
+    await user.type(form.getByLabelText('Адреса релізу'), url);
+    expect(form.getByText('Версія з адреси: 2.11.0')).toBeInTheDocument();
+    await user.click(form.getByRole('button', { name: 'Перевірити й зареєструвати' }));
+    expect(await form.findByText(/описує модуль «pass», а запис — «tables»/)).toBeInTheDocument();
+    expect(register).not.toHaveBeenCalled();
+
+    inspectRemoteManifest.mockResolvedValueOnce({ moduleId: 'tables', version: '2.11.0', minHostPlatform: 25, keyId: 'abcdef0123456789', builtAt: '2026-11-29T10:00:00.000Z' });
+    await user.click(form.getByRole('button', { name: 'Перевірити й зареєструвати' }));
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(register).toHaveBeenCalledWith('tables', {
+      url,
+      version: '2.11.0',
+      min_host_platform: 25,
+      key_id: 'abcdef0123456789',
+      built_at: '2026-11-29T10:00:00.000Z',
+    });
+    expect(await screen.findByText('Реліз 2.11.0 зареєстровано. Поточним його робите ви.')).toBeInTheDocument();
+    // In the table, and 2.9.3 is still the current one.
+    expect(await form.findByTestId('release-2.11.0')).not.toHaveTextContent('поточний');
+    expect(form.getByTestId('release-2.9.3')).toHaveTextContent('поточний');
+    expect(form.getByLabelText('Адреса релізу')).toHaveValue('');
+  });
+
+  it('asks for the version when the address names none, and keeps the server’s refusal on screen', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(superApi, 'registerRelease').mockRejectedValue(new Error('Версія 2.9.3 модуля «tables» уже зареєстрована за іншою адресою'));
+    inspectRemoteManifest.mockResolvedValue({ moduleId: 'tables', version: '2.9.3', minHostPlatform: 0, keyId: 'k', builtAt: 'b' });
+    open('/super/modules/tables');
+    const form = within(await screen.findByRole('region', { name: 'Релізи' }));
+
+    expect(form.queryByLabelText('Версія релізу')).not.toBeInTheDocument();
+    await user.type(form.getByLabelText('Адреса релізу'), 'https://cdn.example.com/x/remote-entry.js');
+    expect(form.getByLabelText('Версія релізу')).toBeInTheDocument();
+    await user.click(form.getByRole('button', { name: 'Перевірити й зареєструвати' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('уже зареєстрована за іншою адресою');
+    // The manifest's own version stood in for the one nobody typed; an unknown platform is not sent.
+    expect(vi.mocked(superApi.registerRelease).mock.calls[0][1]).toEqual({ url: 'https://cdn.example.com/x/remote-entry.js', version: '2.9.3', key_id: 'k', built_at: 'b' });
+  });
+
+  it('edits the card and saves only when something changed', async () => {
+    const user = userEvent.setup();
+    const patch = vi.spyOn(superApi, 'patchModule').mockImplementation(async (_id, body) => ({ ...tables, title: body.title ?? tables.title, is_active: body.is_active ?? true }));
+    open('/super/modules/tables');
+    const card = within(await screen.findByRole('region', { name: 'Картка модуля' }));
+
+    expect(card.getByLabelText('Ідентифікатор')).toBeDisabled();
+    expect(card.getByRole('button', { name: 'Кафе' })).toHaveAttribute('aria-pressed', 'true');
+    expect(card.getByRole('button', { name: 'Зберегти картку' })).toBeDisabled();
+
+    await user.clear(card.getByLabelText('Назва'));
+    await user.type(card.getByLabelText('Назва'), 'Зали й столи');
+    await user.click(card.getByRole('checkbox', { name: /Пропонувати магазинам/ }));
+    await user.click(card.getByRole('button', { name: 'Зберегти картку' }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0]).toEqual([
+      'tables',
+      {
+        title: 'Зали й столи',
+        description: 'Зали, столи й відкриті рахунки.',
+        route_path: '/tables',
+        nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, match: '/tables', icon: 'Table' }],
+        icon: 'Table',
+        verticals: ['cafe'],
+        sort_order: 100,
+        is_active: false,
+      },
+    ]);
+    expect(await screen.findByText('Картку «Зали й столи» збережено.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Зали й столи' })).toBeInTheDocument();
+    expect(screen.getByText('не пропонується')).toBeInTheDocument();
+  });
+
+  it('says so for a module the catalog does not have, and on a server without a catalog', async () => {
+    open('/super/modules/zz-nope');
+    expect(await screen.findByText(/Модуля «zz-nope» немає в каталозі/)).toBeInTheDocument();
+  });
+
+  it('asks for a newer server where there is no catalog at all', async () => {
+    vi.mocked(superApi.modules).mockRejectedValue({ response: { status: 404 } });
+    open('/super/modules/tables');
+    expect(await screen.findByText(/Сервер ще не має каталогу модулів/)).toBeInTheDocument();
+  });
+});

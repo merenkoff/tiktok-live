@@ -44,17 +44,54 @@ const LEAD_CARD = () => {
   return { ...row, history: [TOUCH] };
 };
 
-async function mockSuperApi(page: Page) {
+/** A release and a card of the module catalog, as `/api/pos/super/modules` answers (СА3-А). */
+const releaseOf = (id: number, moduleId: string, version: string) => ({
+  id, module_id: moduleId, version, url: `https://the-live.shop/api/modules/${moduleId}/${version}/remote-entry.js`,
+  min_host_platform: 24, key_id: 'abcdef0123456789', built_at: '2026-11-20T10:00:00Z', source: 'upload', created_at: '2026-11-20T10:05:00Z',
+});
+const TABLES_RELEASES = [releaseOf(12, 'tables', '2.10.0'), releaseOf(11, 'tables', '2.9.3')];
+const TABLES_ENTRY = (url: string) => ({
+  url, title: 'Столи', routePath: '/tables', icon: 'Table',
+  nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
+});
+
+async function mockSuperApi(page: Page, options: { catalog?: boolean } = {}) {
   lead.status = 'new';
   lead.note = '';
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
   let currentUrl = OLD;
   let secondModules = ['returns'];
+  // «Столи» in the first store, once a tick connected it; and which of its releases is current.
+  let tablesUrl: string | null = null;
+  let tablesCurrent = 11;
+  const catalog = () => {
+    const current = TABLES_RELEASES.find((r) => r.id === tablesCurrent)!;
+    const card = (id: string, title: string, extra: Record<string, unknown>) => ({
+      id, title, route_path: `/${id}`, nav: [{ label: title, location: 'cashier-primary', order: 90, match: `/${id}` }], icon: null,
+      kind: 'feature', verticals: [], requires: [], description: null, sort_order: 100, is_active: true,
+      current: null, releases: [], stores: 0, behind: 0, ...extra,
+    });
+    return {
+      modules: [
+        card('tables', 'Столи', {
+          route_path: '/tables', nav: TABLES_ENTRY('').nav, icon: 'Table',
+          verticals: ['cafe'], description: 'Зали, столи й відкриті рахунки.', sort_order: 20,
+          current, releases: TABLES_RELEASES, stores: tablesUrl ? 1 : 0, behind: tablesUrl && tablesUrl !== current.url ? 1 : 0,
+        }),
+        card('pass', 'Роздача', { verticals: ['cafe'], requires: ['tables'], sort_order: 21, current: releaseOf(21, 'pass', '2.9.1'), releases: [releaseOf(21, 'pass', '2.9.1')] }),
+        card('stocktake', 'Інвентаризація', { sort_order: 31 }),
+      ],
+      unlisted: [],
+    };
+  };
   const stores = () => [
     {
       id: 1, name: 'Demo Store', slug: 'demo', currency: 'UAH', created_at: '2026-01-01T00:00:00Z', vertical: 'cafe',
       enabled_modules: ['returns', 'customers'],
-      module_remotes: { 'tiktok-live': { url: currentUrl, title: 'Прямий ефір', routePath: '/live', nav: [{ label: 'Ефір', location: 'cashier-primary', order: 85 }] } },
+      module_remotes: {
+        'tiktok-live': { url: currentUrl, title: 'Прямий ефір', routePath: '/live', nav: [{ label: 'Ефір', location: 'cashier-primary', order: 85 }] },
+        ...(tablesUrl ? { tables: TABLES_ENTRY(tablesUrl) } : {}),
+      },
       live_tiktok_username: 'demo.shop', fiscal: { enabled: true, provider: 'checkbox' }, staff_count: 3, last_sale_at: '2026-09-09T10:00:00Z',
     },
     {
@@ -146,6 +183,25 @@ async function mockSuperApi(page: Page) {
           inbox: { leads_new: 1, printer_reports: 0 },
         },
       });
+      return;
+    }
+    // The module catalog (СА3-А). Without it — the default here — `/modules`
+    // is the 404 below, as a server older than the catalog answers.
+    if (options.catalog && path === '/modules' && req.method() === 'GET') {
+      await route.fulfill({ json: catalog() });
+      return;
+    }
+    if (options.catalog && path === '/modules/tables/current') {
+      tablesCurrent = (body as { release_id: number }).release_id;
+      await route.fulfill({ json: catalog().modules[0] });
+      return;
+    }
+    if (path === '/stores/1' && req.method() === 'PATCH') {
+      // The server composes a ticked module's entry from its card and its current release.
+      if (((body as { connect?: string[] }).connect ?? []).includes('tables')) {
+        tablesUrl = TABLES_RELEASES.find((r) => r.id === tablesCurrent)!.url;
+      }
+      await route.fulfill({ json: stores()[0] });
       return;
     }
     if (path === '/stores/2' && req.method() === 'PATCH') {
@@ -421,4 +477,54 @@ test('a store’s own page saves its modules in one request and asks before unsa
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/super\/stores\/1$/);
   await expect(page.getByRole('heading', { name: 'Demo Store' })).toBeVisible();
+});
+
+test('a café buys «Столи»: one tick connects the current release, and the operator chooses which release is current', async ({ page }) => {
+  const calls = await mockSuperApi(page, { catalog: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
+  await page.getByRole('link', { name: 'Demo Store', exact: true }).click();
+
+  // The catalog, not a form for an address: what this café can have, with the release a tick brings.
+  const tables = page.getByTestId('catalog-tables');
+  await expect(tables).toContainText('Зали, столи й відкриті рахунки.');
+  await expect(tables).toContainText('версія 2.9.3');
+  await expect(page.getByRole('checkbox', { name: 'Модуль Інвентаризація' })).toBeDisabled();
+  await expect(page.getByTestId('catalog-stocktake')).toContainText('Недоступний: немає релізу');
+  // What the store runs from an address typed long ago stays, outside the catalog.
+  await expect(page.getByTestId('source-tiktok-live')).toContainText('версія 1.0.0');
+
+  const bar = page.getByRole('region', { name: 'Незбережені зміни' });
+  await page.getByRole('checkbox', { name: 'Модуль Столи' }).check();
+  await expect(bar).toContainText('Підключити «Столи» · версія 2.9.3');
+  await bar.getByRole('button', { name: 'Зберегти' }).click();
+  await expect(page.getByTestId('super-toast')).toContainText('Збережено: Demo Store.');
+  await expect(bar).toBeHidden();
+
+  // The request names the module; the address is the server's to put in.
+  const patch = calls.find((c) => c.path === '/stores/1' && c.body);
+  expect((patch?.body as { connect: string[] }).connect).toEqual(['tables']);
+  expect(Object.keys((patch?.body as { module_remotes: object }).module_remotes)).toEqual(['tiktok-live']);
+  await expect(page.getByRole('checkbox', { name: 'Модуль Столи' })).toBeChecked();
+  await expect(tables).toContainText('версія 2.9.3');
+
+  // «Модулі та релізи»: the catalog's cards, and the module's own page.
+  await page.getByRole('link', { name: 'Модулі та релізи' }).click();
+  await expect(page.getByTestId('catalog-card-tables')).toContainText('магазинів: 1');
+  await page.getByTestId('catalog-card-tables').click();
+  await expect(page).toHaveURL(/\/super\/modules\/tables$/);
+  await expect(page.getByRole('heading', { name: 'Столи' })).toBeVisible();
+  await expect(page.getByTestId('release-2.9.3')).toContainText('поточний');
+
+  // A newer release is registered and waits: making it current is the operator's step, and moves no store.
+  await page.getByTestId('release-2.10.0').getByRole('button', { name: 'Зробити поточним' }).click();
+  const sheet = page.getByRole('alertdialog', { name: 'Зробити 2.10.0 поточним релізом «Столи»?' });
+  await expect(sheet).toContainText('Магазини, де модуль уже є (1), лишаються на своїх версіях');
+  await sheet.getByRole('button', { name: 'Зробити поточним' }).click();
+  await expect(page.getByTestId('release-2.10.0')).toContainText('поточний');
+  expect(calls.find((c) => c.path === '/modules/tables/current')?.body).toEqual({ release_id: 12 });
+  // The store that already has «Столи» is shown as lagging, with the update form ready for it.
+  await expect(page.getByRole('region', { name: 'Магазини з модулем' }).getByRole('link', { name: /Demo Store/ })).toContainText('2.9.3 · відстає');
 });

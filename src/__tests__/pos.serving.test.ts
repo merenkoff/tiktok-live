@@ -31,6 +31,7 @@ import {
   type TestStore,
 } from './helpers/pos-fixtures.js';
 import * as bills from '../pos/bills.service.js';
+import { patchStoreModules } from '../pos/super.service.js';
 import { fireRound } from '../pos/rounds.service.js';
 
 describe.skipIf(!hasDb)('POS serving («Роздача»)', () => {
@@ -441,22 +442,14 @@ describe.skipIf(!hasDb)('POS serving («Роздача»)', () => {
       routePath: path,
       nav: [{ label: id, location: 'cashier-primary', order: 1 }],
     });
-    const alone = await app.inject({
-      method: 'PATCH',
-      url: '/api/pos/store',
-      headers: auth(other.ownerToken),
-      payload: { module_remotes: { pass: entry('pass', '/pass') } },
+    // Which modules a store runs is the super admin's to write (СА3-А).
+    await expect(patchStoreModules(other.storeId, { module_remotes: { pass: entry('pass', '/pass') } })).rejects.toThrow(
+      /"pass" needs "tables"/
+    );
+    const together = await patchStoreModules(other.storeId, {
+      module_remotes: { pass: entry('pass', '/pass'), tables: entry('tables', '/tables') },
     });
-    expect(alone.statusCode).toBe(400);
-    expect(alone.json().error).toMatch(/"pass" needs "tables"/);
-
-    const together = await app.inject({
-      method: 'PATCH',
-      url: '/api/pos/store',
-      headers: auth(other.ownerToken),
-      payload: { module_remotes: { pass: entry('pass', '/pass'), tables: entry('tables', '/tables') } },
-    });
-    expect(together.statusCode).toBe(200);
+    expect(Object.keys(together!.module_remotes).sort()).toEqual(['pass', 'tables']);
   });
 
   it('closes «Роздача» for a seller the owner kept off it', async () => {

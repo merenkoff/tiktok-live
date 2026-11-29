@@ -31,6 +31,7 @@ import { getVertical, hasVertical, verticalOrDefault } from './verticals/index.j
 import { WEIGHABLE_UNITS, WEIGHED_PRICE_PER } from './weighed.js';
 import type { AttributeValues, VerticalDefinition, VerticalId } from './verticals/types.js';
 import { isStoreStatus, storeHealth, type StoreHealth, type StoreStatus } from './super-health.js';
+import { entriesForConnect, ModuleCatalogError } from './module-catalog.service.js';
 
 export interface SuperStoreRow {
   id: number;
@@ -377,6 +378,12 @@ export async function patchStoreModules(
     status?: unknown;
     contact?: unknown;
     note?: unknown;
+    /**
+     * Module ids to connect from the catalog (СА3-А): the server composes each
+     * entry from the module's card and its current release, so the operator
+     * ticks a module instead of typing its address.
+     */
+    connect?: unknown;
   }
 ): Promise<SuperStoreRow | null> {
   const current = await getStore(storeId);
@@ -407,7 +414,35 @@ export async function patchStoreModules(
     }
     patch.enabled_modules = sanitizeEnabledModules(body.enabled_modules);
   }
-  if (body.module_remotes !== undefined) {
+  const connect = connectIdsOf(body.connect);
+  if (connect.length > 0) {
+    // The map the store would have without the ticks, then the ticked modules
+    // on top — one validation of the whole, exactly as for a typed entry.
+    const base = body.module_remotes !== undefined ? body.module_remotes : current.module_remotes;
+    if (!base || typeof base !== 'object' || Array.isArray(base)) {
+      throw new SuperValidationError('module_remotes must be an object');
+    }
+    const fiscal = await getFiscalSettings(storeId);
+    let composed: Record<string, ModuleRemoteEntry>;
+    try {
+      composed = await entriesForConnect(connect, {
+        vertical: effectiveVertical,
+        fiscalProvider: fiscal?.provider ?? null,
+        remotes: base as Record<string, unknown>,
+      });
+    } catch (error) {
+      if (error instanceof ModuleCatalogError) throw new SuperValidationError(error.message);
+      throw error;
+    }
+    const merged = await validatedRemotes(storeId, { ...(base as Record<string, unknown>), ...composed }, effectiveVertical);
+    const dropped = connect.filter((id) => !(id in merged));
+    if (dropped.length > 0) {
+      // The catalog's own card did not pass the stores' rules — a card edited
+      // around the checks. Nothing is written rather than a module silently missing.
+      throw new SuperValidationError(`Картка каталогу модуля «${dropped.join('», «')}» не проходить перевірку — виправте її на сторінці модуля`);
+    }
+    patch.module_remotes = merged;
+  } else if (body.module_remotes !== undefined) {
     patch.module_remotes = await validatedRemotes(storeId, body.module_remotes, effectiveVertical);
   } else if (vertical !== undefined) {
     // The vertical moved but the remotes did not: the entry already stored has
@@ -420,6 +455,9 @@ export async function patchStoreModules(
     await setStoreVertical(storeId, vertical);
   }
   await updateStore(storeId, patch);
+  if (patch.module_remotes && 'tables' in patch.module_remotes && !('tables' in current.module_remotes)) {
+    await ensureFirstHall(storeId);
+  }
   if (typeof body.attribution === 'boolean' && body.attribution !== current.attribution) {
     // Its own statement, like `vertical`: the column is not in
     // `STORE_PATCH_COLUMNS`, which is what keeps the owner from writing it.
@@ -429,6 +467,30 @@ export async function patchStoreModules(
   }
   if (card) await writeStoreCard(storeId, card);
   return getStore(storeId);
+}
+
+/** The ticked module ids of a patch body: a list of strings, each once. */
+function connectIdsOf(input: unknown): string[] {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input) || input.length > 20 || !input.every((id) => typeof id === 'string')) {
+    throw new SuperValidationError('connect — список id модулів');
+  }
+  return [...new Set((input as string[]).map((id) => id.trim()).filter(Boolean))];
+}
+
+/**
+ * «Столи» connected for the first time: the floor-plan editor needs one hall
+ * to draw tables into (POS_TABLES.md) — the same one `createStore` gives a
+ * store opened from a restaurant template. Only when the store has no hall at
+ * all, so reconnecting the module never adds a second «Зала».
+ */
+async function ensureFirstHall(storeId: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO pos_halls (store_id, name, sort_order, is_active)
+     SELECT $1, 'Зала', 0, TRUE
+      WHERE NOT EXISTS (SELECT 1 FROM pos_halls WHERE store_id = $1)`,
+    [storeId]
+  );
 }
 
 const CONTACT_MAX = 300;

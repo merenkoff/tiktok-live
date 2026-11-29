@@ -246,6 +246,11 @@ export const POS_MIGRATIONS = [
   // paused / left), contact, note — in a table of its own, so no store session
   // can ever read it (TechDocs/POS_SUPER_ADMIN_V2.md, СА2).
   '119_pos_super_store_cards.sql',
+  // The module catalog and the registry of releases: what an online module is
+  // and which release is current, so the super admin connects one with a tick
+  // instead of typing its address. Seeded once, from the modules that exist and
+  // the releases the stores already run (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-А).
+  '120_pos_module_catalog.sql',
 ] as const;
 
 export function readMigration(file: string): string {

@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SuperAdminApp } from './SuperAdminApp';
+import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
 import { getSuperToken, setSuperToken, superApi, type SuperOverview, type SuperStoreCard } from './superApi';
 import { onlineModule, storeRow } from './testing/storeRow';
@@ -39,6 +40,8 @@ beforeEach(() => {
   // A server older than СА2 by default: a store's page then opens on «Модулі».
   vi.spyOn(superApi, 'storeCard').mockRejectedValue(new Error('404'));
   vi.spyOn(superApi, 'overview').mockResolvedValue(OVERVIEW);
+  // …and older than the module catalog (СА3-А): its pages have their own tests.
+  vi.spyOn(superApi, 'modules').mockRejectedValue({ response: { status: 404 } });
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -48,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   useSuperStores.getState().reset();
+  useModuleCatalog.getState().reset();
   clearToasts();
   setSuperToken(null);
 });

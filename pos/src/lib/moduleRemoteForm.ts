@@ -3,8 +3,9 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 /**
- * Client-side rules for a `module_remotes` object entry, shared by the owner's
- * Settings page and the super admin (`/super`). Mirrors the backend's
+ * Client-side rules for a `module_remotes` object entry — the super admin's form
+ * (`/super`) for a module the catalog does not list. The owner's Settings page
+ * shared it until the owner stopped writing module sources. Mirrors the backend's
  * `sanitizeModuleRemoteEntry` (src/pos/core/modules.ts) closely enough to fail
  * here with a readable message instead of on save — the backend stays the
  * real gate. Pure, so it is unit-tested without React.

@@ -33,15 +33,19 @@ export function RepointPanel({
   moduleId,
   onModule,
   onDone,
+  presetUrl,
 }: {
   stores: SuperStoreRow[];
   /** The module being updated — chosen here or by a tap on the versions table. */
   moduleId: string;
-  onModule: (id: string) => void;
+  /** Absent on a module's own page: the module is that page's and is not chosen here. */
+  onModule?: (id: string) => void;
   onDone: () => void;
+  /** The address to start from — a module's current release (СА3-А). */
+  presetUrl?: string;
 }) {
   const moduleIds = useMemo(() => [...new Set(stores.flatMap((s) => Object.keys(s.module_remotes)))].sort(), [stores]);
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(presetUrl ?? '');
   const [selected, setSelected] = useState<Set<number>>(() => withModule(stores, moduleId));
   const [probe, runProbe] = useProbe();
   const [busy, setBusy] = useState(false);
@@ -57,6 +61,10 @@ export function RepointPanel({
     // The stores change with every save; only a new module resets the choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moduleId]);
+  // Another current release is another address to offer.
+  useEffect(() => {
+    if (presetUrl !== undefined) setUrl(presetUrl);
+  }, [presetUrl]);
 
   const version = parseVersionFromUrl(url);
   const rows = useMemo(
@@ -107,6 +115,9 @@ export function RepointPanel({
     }
   }
 
+  if (!onModule && withIt.length === 0) {
+    return <p className="text-[15px] text-sq-muted">Цей модуль ще не підключено в жодному магазині — оновлювати нічого.</p>;
+  }
   if (moduleIds.length === 0) {
     return (
       <p className="text-[15px] text-sq-muted">
@@ -124,16 +135,18 @@ export function RepointPanel({
         Магазини без модуля пропускаються.
       </p>
 
-      <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
-        <Field label="Модуль">
-          <select aria-label="Модуль" value={moduleId} onChange={(e) => onModule(e.target.value)} className={INPUT}>
-            {moduleIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-        </Field>
+      <div className={`grid gap-4 ${onModule ? 'lg:grid-cols-[220px_1fr]' : ''}`}>
+        {onModule && (
+          <Field label="Модуль">
+            <select aria-label="Модуль" value={moduleId} onChange={(e) => onModule(e.target.value)} className={INPUT}>
+              {moduleIds.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="Адреса нового релізу" hint="Посилання на remote-entry.js із тегу релізу або зі сховища модулів.">
           <span className="flex gap-2">
             <input

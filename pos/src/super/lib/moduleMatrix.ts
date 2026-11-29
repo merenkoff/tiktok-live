@@ -3,12 +3,14 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // «Версії за магазинами»: which store runs which version of which module —
-// read off the release addresses the stores already carry, no server needed
-// (TechDocs/POS_SUPER_ADMIN_V2.md, СА1; the registry of releases is СА5).
+// read off the release addresses the stores already carry
+// (TechDocs/POS_SUPER_ADMIN_V2.md, СА1).
 //
-// «Behind» is measured against the newest version ANY store runs, because that
-// is the only «latest» this page can know today: after a Module Release the
-// operator moves one store, and every other one lights up as lagging.
+// «Behind» is measured against the module's CURRENT release in the catalog
+// (СА3-А) — the one the operator chose. For a module the catalog does not
+// know, or on a server without a catalog, it falls back to the newest version
+// ANY store runs: after a Module Release the operator moves one store, and
+// every other one lights up as lagging.
 
 import type { SuperStoreRow } from '../superApi';
 import { remoteVersions } from './storeList';
@@ -43,8 +45,10 @@ export interface MatrixCell {
 export interface MatrixModule {
   id: string;
   title: string | null;
-  /** The newest version any store runs; null when no address pins one. */
+  /** The catalog's current release, else the newest version any store runs; null when neither is known. */
   latest: string | null;
+  /** `latest` is the catalog's current release, not a guess from the stores. */
+  fromCatalog: boolean;
   stores: number;
   behind: number;
 }
@@ -54,16 +58,30 @@ export interface ModuleMatrix {
   rows: Array<{ store: SuperStoreRow; cells: Record<string, MatrixCell | undefined> }>;
 }
 
-export function buildModuleMatrix(stores: readonly SuperStoreRow[]): ModuleMatrix {
+export function buildModuleMatrix(
+  stores: readonly SuperStoreRow[],
+  /** module id → the catalog's title and current version, where the catalog has them. */
+  catalog: ReadonlyMap<string, { title: string; current: string | null }> = new Map()
+): ModuleMatrix {
   const byModule = new Map<string, MatrixModule>();
   const rows = stores.map((store) => {
     const cells: Record<string, MatrixCell | undefined> = {};
     for (const r of remoteVersions(store)) {
       cells[r.id] = { version: r.version, url: r.url, own: r.own, behind: false };
-      const mod = byModule.get(r.id) ?? { id: r.id, title: null, latest: null, stores: 0, behind: 0 };
+      const known = catalog.get(r.id);
+      const mod =
+        byModule.get(r.id) ??
+        ({
+          id: r.id,
+          title: known?.title ?? null,
+          latest: known?.current ?? null,
+          fromCatalog: Boolean(known?.current),
+          stores: 0,
+          behind: 0,
+        } satisfies MatrixModule);
       mod.stores += 1;
       if (!mod.title && r.title) mod.title = r.title;
-      if (r.version && (mod.latest === null || compareVersions(r.version, mod.latest) > 0)) mod.latest = r.version;
+      if (!mod.fromCatalog && r.version && (mod.latest === null || compareVersions(r.version, mod.latest) > 0)) mod.latest = r.version;
       byModule.set(r.id, mod);
     }
     return { store, cells };

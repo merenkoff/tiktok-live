@@ -6,27 +6,44 @@
 // and one save, a bar that says what the save will write, a question before a
 // change that cannot be shrugged off — and the «add a source» form that used
 // to overwrite the entry it had just added.
+//
+// And СА3-А: an online module is connected with a TICK in the catalog — the
+// request carries the module's id, never an address the operator typed.
 
+import { useState } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onlineModule, releaseUrl, storeRow } from '../testing/storeRow';
 import { clearToasts, useToasts } from '../ui/toast';
-import type { SuperStoreRow } from '../superApi';
+import { catalogModule } from '../testing/catalog';
+import type { SuperModuleCatalog, SuperStoreRow } from '../superApi';
 
 const patchStore = vi.fn<(id: number, body: Record<string, unknown>) => Promise<SuperStoreRow>>();
+const modules = vi.fn<() => Promise<SuperModuleCatalog>>();
 
 vi.mock('../superApi', async () => {
   const real = await vi.importActual<typeof import('../superApi')>('../superApi');
-  return { ...real, superApi: { patchStore: (id: number, body: Record<string, unknown>) => patchStore(id, body) } };
+  return {
+    ...real,
+    superApi: { patchStore: (id: number, body: Record<string, unknown>) => patchStore(id, body), modules: () => modules() },
+  };
 });
 
 const { ModulesForm } = await import('./ModulesForm');
+const { useModuleCatalog } = await import('../shell/useModuleCatalog');
+
+// A server older than the catalog by default: the section is then the form it
+// always was. The catalog's own tests give it one.
+beforeEach(() => {
+  modules.mockRejectedValue({ response: { status: 404 } });
+});
 
 afterEach(() => {
   vi.clearAllMocks();
   clearToasts();
+  useModuleCatalog.getState().reset();
 });
 
 const store = storeRow({
@@ -103,7 +120,7 @@ describe('ModulesForm', () => {
     patchStore.mockResolvedValue(saved);
     renderForm();
 
-    await user.click(within(screen.getByTestId('source-tables')).getByRole('button', { name: 'Відключити' }));
+    await user.click(within(await screen.findByTestId('source-tables')).getByRole('button', { name: 'Відключити' }));
     expect(bar()).toHaveTextContent('Відключити «Столи» (tables)');
     await user.click(screen.getByRole('button', { name: 'Зберегти' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Зберегти' }));
@@ -128,10 +145,15 @@ describe('ModulesForm', () => {
     const user = userEvent.setup();
     renderForm();
     expect(screen.queryByText(/каса продаватиме на загальному екрані/)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Тип бізнесу' }), 'clothing');
-    await user.click(within(screen.getByTestId('source-vertical-cafe')).getByRole('button', { name: 'Відключити' }));
+    // Another type of business takes the old type's sell screen with it — the
+    // server would refuse the type while that module is still connected.
     await user.selectOptions(screen.getByRole('combobox', { name: 'Тип бізнесу' }), 'grocery');
+    expect(screen.queryByTestId('source-vertical-cafe')).not.toBeInTheDocument();
+    expect(bar()).toHaveTextContent('Відключити «Кафе» (vertical-cafe)');
     expect(screen.getByText(/каса продаватиме на загальному екрані/)).toBeInTheDocument();
+    // Clothing's sell screen ships with the app: nothing to connect, nothing to warn about.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Тип бізнесу' }), 'clothing');
+    expect(screen.queryByText(/каса продаватиме на загальному екрані/)).not.toBeInTheDocument();
   });
 
   it('adds two own sources one after another without the second overwriting the first', async () => {
@@ -160,7 +182,7 @@ describe('ModulesForm', () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.click(screen.getByRole('button', { name: 'Підключити модуль' }));
+    await user.click(await screen.findByRole('button', { name: 'Підключити модуль' }));
     const dialog = screen.getByRole('dialog', { name: 'Підключити модуль' });
     await user.type(within(dialog).getByLabelText('Джерело'), releaseUrl('debts', '2.6.5'));
     await user.type(within(dialog).getByLabelText('Ідентифікатор'), 'tables');
@@ -184,7 +206,7 @@ describe('ModulesForm', () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.click(within(screen.getByTestId('source-tables')).getByRole('button', { name: 'Змінити' }));
+    await user.click(within(await screen.findByTestId('source-tables')).getByRole('button', { name: 'Змінити' }));
     const dialog = screen.getByRole('dialog', { name: 'Змінити «Столи»' });
     expect(within(dialog).getByLabelText('Ідентифікатор')).toBeDisabled();
     await user.clear(within(dialog).getByLabelText('Назва в меню'));
@@ -193,5 +215,203 @@ describe('ModulesForm', () => {
 
     expect(screen.getByTestId('source-tables')).toHaveTextContent('Зал');
     expect(bar()).toHaveTextContent('«Зал»: назва, адреса чи місце в меню');
+  });
+});
+
+describe('ModulesForm with the module catalog (СА3-А)', () => {
+  const CATALOG: SuperModuleCatalog = {
+    modules: [
+      catalogModule('vertical-cafe', '2.9.0', { title: 'Кафе', kind: 'vertical', verticals: ['cafe'] }),
+      catalogModule('vertical-flowers', '2.9.0', { title: 'Квіти', kind: 'vertical', verticals: ['flowers'] }),
+      catalogModule('tables', '2.9.3', { title: 'Столи', verticals: ['cafe'], description: 'Зали, столи й рахунки.', versions: ['2.9.3', '2.8.0', '2.7.0'] }),
+      catalogModule('pass', '2.9.1', { title: 'Роздача', verticals: ['cafe'], requires: ['tables'] }),
+      catalogModule('debts', '2.6.5', { title: 'Борги' }),
+      catalogModule('stocktake', null, { title: 'Інвентаризація' }),
+      catalogModule('fiscal-checkbox', '2.9.0', { title: 'Фіскалізація (Checkbox)', kind: 'fiscal' }),
+      catalogModule('fiscal-cashalot', '2.9.0', { title: 'Фіскалізація (Cashalot)', kind: 'fiscal' }),
+    ],
+    unlisted: [],
+  };
+  const cafe = storeRow({
+    id: 7,
+    name: 'Пульчинелла',
+    vertical: 'cafe',
+    fiscal: { enabled: true, provider: 'cashalot' },
+    module_remotes: { 'vertical-cafe': onlineModule('vertical-cafe', '2.9.0', { title: 'Кафе' }) },
+  });
+  const card = (id: string) => screen.findByTestId(`catalog-${id}`);
+  const tick = (title: string) => screen.getByRole('checkbox', { name: `Модуль ${title}` });
+
+  beforeEach(() => {
+    modules.mockResolvedValue(CATALOG);
+  });
+
+  it('a café buys «Столи»: one tick, one save — the request carries the id, not an address', async () => {
+    const user = userEvent.setup();
+    const saved = storeRow({ ...cafe, module_remotes: { ...cafe.module_remotes, tables: onlineModule('tables', '2.9.3', { title: 'Столи' }) } });
+    patchStore.mockResolvedValue(saved);
+    // As a store's page holds it: the saved row comes back as the form's store.
+    const onSaved = vi.fn();
+    function Page() {
+      const [row, setRow] = useState(cafe);
+      return (
+        <ModulesForm
+          store={row}
+          onSaved={(next) => {
+            onSaved(next);
+            setRow(next);
+          }}
+        />
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>
+    );
+
+    expect(await card('tables')).toHaveTextContent('Зали, столи й рахунки.');
+    expect(await card('tables')).toHaveTextContent('версія 2.9.3');
+    expect(tick('Столи')).not.toBeChecked();
+    // Nothing to type an address into, and no button that asks for one by default.
+    expect(screen.queryByRole('button', { name: 'Підключити модуль' })).not.toBeInTheDocument();
+
+    await user.click(tick('Столи'));
+    expect(await card('tables')).toHaveTextContent('підключиться · 2.9.3');
+    expect(bar()).toHaveTextContent('Підключити «Столи» · версія 2.9.3');
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+    await waitFor(() => expect(patchStore).toHaveBeenCalledTimes(1));
+    const body = patchStore.mock.calls[0][1];
+    expect(body.connect).toEqual(['tables']);
+    // What the store already runs goes as it was; the ticked module is not in the map.
+    expect(Object.keys(body.module_remotes as object)).toEqual(['vertical-cafe']);
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
+    expect(onSaved).toHaveBeenCalledWith(saved);
+    // Connected now: the tick stays, with the version the store runs.
+    expect(tick('Столи')).toBeChecked();
+    expect(await card('tables')).toHaveTextContent('версія 2.9.3');
+  });
+
+  it('sends no `connect` with a save that ticks nothing', async () => {
+    const user = userEvent.setup();
+    patchStore.mockResolvedValue(storeRow({ ...cafe, enabled_modules: [...cafe.enabled_modules, 'stock'] }));
+    renderForm(cafe);
+    await card('tables');
+    await user.click(screen.getByRole('checkbox', { name: /Склад/ }));
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(patchStore).toHaveBeenCalledTimes(1));
+    expect(Object.keys(patchStore.mock.calls[0][1])).toEqual(['vertical', 'enabled_modules', 'module_remotes', 'attribution']);
+  });
+
+  it('ticks what a module works on with it, and keeps that tick while it is needed', async () => {
+    const user = userEvent.setup();
+    renderForm(cafe);
+    await card('pass');
+
+    await user.click(tick('Роздача'));
+    expect(tick('Столи')).toBeChecked();
+    expect(tick('Столи')).toBeDisabled();
+    expect(await card('tables')).toHaveTextContent('потрібен модулю «Роздача»');
+    expect(bar()).toHaveTextContent('Підключити «Столи» · версія 2.9.3 · Підключити «Роздача» · версія 2.9.1');
+
+    await user.click(tick('Роздача'));
+    expect(tick('Столи')).toBeEnabled();
+    await user.click(tick('Столи'));
+    expect(bar()).not.toBeInTheDocument();
+  });
+
+  it('greys what this store cannot have and says why; other types’ modules are not listed', async () => {
+    renderForm(cafe);
+    await card('tables');
+
+    expect(screen.queryByTestId('catalog-vertical-flowers')).not.toBeInTheDocument();
+    expect(tick('Інвентаризація')).toBeDisabled();
+    expect(await card('stocktake')).toHaveTextContent('Недоступний: немає релізу');
+    expect(tick('Фіскалізація (Checkbox)')).toBeDisabled();
+    expect(await card('fiscal-checkbox')).toHaveTextContent('Недоступний: у магазині ПРРО Cashalot');
+    expect(tick('Фіскалізація (Cashalot)')).toBeEnabled();
+    // The groups read as the operator thinks of them.
+    expect(within(screen.getByRole('group', { name: 'Для типу «Кафе»' })).getAllByRole('checkbox')).toHaveLength(3);
+    expect(within(screen.getByRole('group', { name: 'Додаткові' })).getAllByRole('checkbox')).toHaveLength(2);
+    expect(within(screen.getByRole('group', { name: 'ПРРО' })).getAllByRole('checkbox')).toHaveLength(2);
+  });
+
+  it('shows a store that lags, and moves it to the current release by one tap', async () => {
+    const user = userEvent.setup();
+    const old = storeRow({ ...cafe, module_remotes: { ...cafe.module_remotes, tables: onlineModule('tables', '2.8.0', { title: 'Столи' }) } });
+    renderForm(old);
+
+    expect(await card('tables')).toHaveTextContent('версія 2.8.0 · відстає');
+    const versions = screen.getByRole('combobox', { name: 'Версія модуля Столи' });
+    expect(within(versions).getAllByRole('option').map((o) => o.textContent)).toEqual(['2.9.3 — поточна', '2.8.0', '2.7.0']);
+
+    await user.click(within(await card('tables')).getByRole('button', { name: 'Оновити до 2.9.3' }));
+    expect(bar()).toHaveTextContent('«Столи»: версія 2.8.0 → 2.9.3');
+    expect(await card('tables')).not.toHaveTextContent('відстає');
+
+    // …or back to any registered release, from the list.
+    await user.selectOptions(versions, within(versions).getByRole('option', { name: '2.7.0' }));
+    expect(bar()).toHaveTextContent('«Столи»: версія 2.8.0 → 2.7.0');
+  });
+
+  it('unticking a connected module disconnects it — after the same question as before', async () => {
+    const user = userEvent.setup();
+    const withTables = storeRow({ ...cafe, module_remotes: { ...cafe.module_remotes, tables: onlineModule('tables', '2.9.3', { title: 'Столи' }) } });
+    patchStore.mockResolvedValue(cafe);
+    renderForm(withTables);
+    await card('tables');
+
+    await user.click(tick('Столи'));
+    expect(bar()).toHaveTextContent('Відключити «Столи» (tables)');
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(patchStore).toHaveBeenCalledTimes(1));
+    expect(Object.keys(patchStore.mock.calls[0][1].module_remotes as object)).toEqual(['vertical-cafe']);
+    expect(patchStore.mock.calls[0][1]).not.toHaveProperty('connect');
+  });
+
+  it('another type of business brings its own sell screen and lets the old one go', async () => {
+    const user = userEvent.setup();
+    renderForm(storeRow({ ...cafe, fiscal: { enabled: false, provider: null } }));
+    await card('vertical-cafe');
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Тип бізнесу' }), 'flowers');
+    expect(bar()).toHaveTextContent('Тип бізнесу: Кафе → Квіти');
+    expect(bar()).toHaveTextContent('Підключити «Квіти» · версія 2.9.0');
+    expect(bar()).toHaveTextContent('Відключити «Кафе» (vertical-cafe)');
+    expect(screen.queryByText(/каса продаватиме на загальному екрані/)).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Для типу «Квіти»' })).toBeInTheDocument();
+    // The café's own modules are not offered to a florist.
+    expect(screen.queryByTestId('catalog-tables')).not.toBeInTheDocument();
+  });
+
+  it('keeps a hand-typed module the catalog does not know, and still takes one by address', async () => {
+    const user = userEvent.setup();
+    renderForm(storeRow({ ...cafe, module_remotes: { ...cafe.module_remotes, booking: onlineModule('booking', '0.3.0', { title: 'Бронь' }) } }));
+    await card('tables');
+
+    expect(screen.getByText('Поза каталогом')).toBeInTheDocument();
+    expect(screen.getByTestId('source-booking')).toHaveTextContent('версія 0.3.0');
+    await user.click(screen.getByRole('button', { name: 'Інше джерело' }));
+    expect(screen.getByRole('dialog', { name: 'Підключити модуль' })).toBeInTheDocument();
+  });
+
+  it('opens a connected module’s address and its check on demand', async () => {
+    const user = userEvent.setup();
+    renderForm(cafe);
+    const cafeCard = await card('vertical-cafe');
+    expect(screen.queryByLabelText('Джерело vertical-cafe')).not.toBeInTheDocument();
+    await user.click(within(cafeCard).getByRole('button', { name: 'Джерело' }));
+    expect(screen.getByLabelText('Джерело vertical-cafe')).toHaveValue(releaseUrl('vertical-cafe', '2.9.0'));
+    expect(within(cafeCard).getByRole('button', { name: 'Перевірити' })).toBeInTheDocument();
+  });
+
+  it('says so when the catalog would not load, and falls back to an address', async () => {
+    modules.mockRejectedValue(new Error('boom'));
+    renderForm(cafe);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Каталог модулів не завантажився');
+    expect(screen.getByRole('button', { name: 'Підключити модуль' })).toBeInTheDocument();
+    expect(screen.getByTestId('source-vertical-cafe')).toBeInTheDocument();
   });
 });

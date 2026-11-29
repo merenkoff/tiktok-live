@@ -32,6 +32,7 @@ import {
   type TestStore,
 } from './helpers/pos-fixtures.js';
 import * as rk from '../pos/remote-kitchen.service.js';
+import { patchStoreModules } from '../pos/super.service.js';
 import * as modifiers from '../pos/modifiers.service.js';
 import { readStoreClock } from '../pos/core/storeClock.js';
 import { listOpenOrders } from '../pos/kitchen.service.js';
@@ -1281,14 +1282,10 @@ describe.skipIf(!hasDb)('POS remote kitchen («Віддалена кухня»)'
       routePath: path,
       nav: [{ label: id, location: 'cashier-primary', order: 1 }],
     });
-    const alone = await app.inject({
-      method: 'PATCH',
-      url: '/api/pos/store',
-      headers: auth(lonely.ownerToken),
-      payload: { module_remotes: { 'remote-kitchen': entry('remote-kitchen', '/remote-kitchen') } },
-    });
-    expect(alone.statusCode).toBe(400);
-    expect(alone.json().error).toMatch(/"remote-kitchen" needs "vertical-cafe"/);
+    // Which modules a store runs is the super admin's to write (СА3-А).
+    await expect(
+      patchStoreModules(lonely.storeId, { module_remotes: { 'remote-kitchen': entry('remote-kitchen', '/remote-kitchen') } })
+    ).rejects.toThrow(/"remote-kitchen" needs "vertical-cafe"/);
   });
 
   it('closes «Віддалена кухня» for a cashier the owner kept off it — the receipt stays open', async () => {
