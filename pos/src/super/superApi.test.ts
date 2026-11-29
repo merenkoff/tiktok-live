@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { SuperApi, getSuperToken, setSuperToken, superErrorText } from './superApi';
+import { SuperApi, getSuperToken, setSuperToken, superErrorText, getSuperExpiry } from './superApi';
 
 function adapterReplying(handler: (config: InternalAxiosRequestConfig) => { status: number; data: unknown }): AxiosAdapter {
   return async (config) => {
@@ -32,6 +32,8 @@ describe('SuperApi', () => {
     );
     await api.login('correct horse battery staple');
     expect(getSuperToken()).toBe('t.0k');
+    // …and keeps when the server said the session ends, for «Сесія до 18:40».
+    expect(getSuperExpiry()?.toISOString()).toBe('2099-01-01T00:00:00.000Z');
     await api.listStores();
     expect(seen[1]).toEqual({ url: '/stores', header: 't.0k' });
   });
@@ -43,6 +45,7 @@ describe('SuperApi', () => {
     api.onUnauthorized(onUnauthorized);
     await expect(api.listStores()).rejects.toBeInstanceOf(AxiosError);
     expect(getSuperToken()).toBeNull();
+    expect(getSuperExpiry()).toBeNull();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 

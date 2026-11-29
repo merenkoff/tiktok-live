@@ -211,9 +211,13 @@ export function renderModuleRoutes(ctx: RouteContext) {
         <Route
           path="/super/*"
           element={
-            <Suspense fallback={<RouteFallback />}>
-              <SuperAdminApp />
-            </Suspense>
+            // A page of the super admin that throws shows «retry», not a blank
+            // window: it is the operator's only way into every store.
+            <RouteErrorBoundary moduleId="super" title="Супер-адмін">
+              <Suspense fallback={<RouteFallback />}>
+                <SuperAdminApp />
+              </Suspense>
+            </RouteErrorBoundary>
           }
         />
       )}

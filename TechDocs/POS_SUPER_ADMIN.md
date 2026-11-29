@@ -36,11 +36,14 @@
 
 ## Что можно
 
+> Інтерфейс перероблено 2026-11-29 (каркас із боковим меню, сторінка магазину за адресою, «Модулі та
+> релізи»); маршрути сервера ті самі. Колонка «UI» нижче описує новий вигляд.
+
 | Действие | Роут | UI |
 |---|---|---|
-| Обзор | `GET /api/pos/super/stores` — id, название, slug, `enabled_modules` (эффективный набор), `module_remotes`, TikTok-ник, ПРРО (вкл/провайдер), активные сотрудники, последняя продажа | таблица; remote-модули показаны как `id версия`, если URL — релиз `module-release.yml`, иначе id + короткий URL |
-| Правка одного магазина | `PATCH /api/pos/super/stores/:id {enabled_modules?, module_remotes?, vertical?, attribution?}` | «Редагувати» в строке: чекбоксы модулей, override-URL для вбудованих, онлайн-модули (URL, «Перевірити джерело», добавить/убрать), галочка «Атрибуція The Live Shop» (чеки, цінники, QR-меню — [POS_LICENSING.md](POS_LICENSING.md) «Атрибуція в магазині»; пише лише супер-адмін, міграція `108`) |
-| Перенацелить модуль | `POST /api/pos/super/module-remotes/repoint {module_id, url, store_ids?}` | панель «Перенацілити модуль»: id, новый URL (версия из URL, проба манифеста), чекбоксы магазинов; отчёт `updated / skipped / failed` |
+| Обзор | `GET /api/pos/super/stores` — id, название, slug, `enabled_modules` (эффективный набор), `module_remotes`, TikTok-ник, ПРРО (вкл/провайдер), активные сотрудники, последняя продажа | розділ «Магазини» (`/super`): пошук, чипи типу бізнесу, фільтр ПРРО й порядок — в адресі; онлайн-модулі показані як `id версія`, якщо адреса — реліз `module-release.yml`; рядок веде на сторінку магазину; Ctrl/⌘+K у боковому меню відкриває магазин за назвою, кодом чи номером |
+| Правка одного магазина | `PATCH /api/pos/super/stores/:id {enabled_modules?, module_remotes?, vertical?, attribution?}` | сторінка магазину `/super/stores/:id`, вкладка «Модулі»: тип бізнесу, вбудовані модулі, онлайн-модулі (підключити й змінити в діалозі, «Перевірити»), власні джерела вбудованих, одна панель «Зберегти» зі списком змін; запитання перед зміною типу й відключенням модуля та перед виходом із незбереженим; галочка «Атрибуція The Live Shop» (чеки, цінники, QR-меню — [POS_LICENSING.md](POS_LICENSING.md) «Атрибуція в магазині»; пише лише супер-адмін, міграція `108`) |
+| Перенацелить модуль | `POST /api/pos/super/module-remotes/repoint {module_id, url, store_ids?}` | розділ «Модулі та релізи» (`/super/modules`), «Оновити версію модуля»: модуль, адреса нового релізу (версія з адреси, проба маніфесту), вибір магазинів («Усі / Лише ті, що відстають / Жодного»), підтвердження зі списком магазинів; звіт `updated / skipped / failed`; під ним — таблиця «Версії за магазинами» |
 | Адрес для проверки источника | `POST /api/pos/super/module-remotes/probe-url {url}` → `{url}` | «Перевірити джерело» (оба места): адрес, который касса этой копии получила бы при входе, — для закрытого модуля с токеном доставки; ничего не хранит |
 | Новый магазин | `POST /api/pos/super/stores {name, slug, template_store_id, owner_login, owner_password, owner_name?}` → 201 / 400 / 409 | кнопка «Новий магазин»: назва, код (підказка з назви), шаблон, власник, пароль; після — плашка «Передайте власнику» без пароля ([POS_ONBOARDING.md](POS_ONBOARDING.md)) |
 | Лиды с сайта | `GET /api/pos/super/leads?status=&interest=&q=&limit=&offset=`, `GET /api/pos/super/leads/:id`, `PATCH /api/pos/super/leads/:id {status?, note?}` | вкладка «Ліди» (`/super/leads`): статус-чипи, фільтр за продуктом, пошук; картка з історією заявок, статусом і нотаткою ([CRM_LEADS.md](CRM_LEADS.md)) |
@@ -120,10 +123,17 @@ manifest HTTP 403» на каждый закрытый модуль. Тепер�
 - Бэкенд: `src/pos/core/superAuth.ts` (пароль, токен, rate limit, `ensureSuper`),
   `src/pos/super.service.ts` (список, patch, repoint, `createStore`), `src/pos/routes/super.routes.ts`
   (core-группа в `pos.routes.ts`).
-- Фронтенд: `pos/src/super/` (`superApi.ts`, `SuperAdminApp` — оболонка з вкладками «Магазини» `/super`
-  і «Ліди» `/super/leads`, `StoresPage`, `LeadsPage`, `LeadCard`, `leadLabels.ts`,
-  `StoreEditor`, `RepointPanel`, `NewStoreDialog` + `storeCode.ts`, `probe.ts`), роут `/super/*` в
-  `pos/src/modules/renderRoutes.tsx` только для web-шелла, вне guard.
+- Фронтенд: `pos/src/super/` (переробка 2026-11-29, каркас і кіт): `SuperAdminApp` — вхід, повторний
+  вхід поверх відкритої сторінки після 401 і маршрути; `shell/` — `SuperLayout` (бокове меню розділів з
+  `nav.ts`), `SuperSearch` (Ctrl/⌘+K), `useSuperStores` (один кеш `GET /super/stores`), `leave.ts`;
+  `ui/` — `Button`, `Field`, `Pill`, `Table`, `Drawer`, `toast` + `ToastHost`, `useConfirm`;
+  сторінки `StoresPage` (`/super`, вигляд списку в адресі), `StorePage` (`/super/stores/:id`, вкладки
+  `?tab=`: `store/ModulesForm` з однією панеллю «Зберегти», `RemoteKitchenLinks`, `ChoiceQrImport`),
+  `ModulesPage` (`/super/modules`: `RepointPanel` і таблиця версій), `LeadsPage` + `LeadCard`,
+  `LicensesPage`, `PrintersPage`, `MenuScansPage`; `NewStoreDialog` + `storeCode.ts`, `probe.ts`;
+  чиста логіка — `lib/` (`storeList`, `storeDraft`, `moduleMatrix`, `superSearch`, `remoteEntryEdit`,
+  `leadParams`). Роут `/super/*` в `pos/src/modules/renderRoutes.tsx` только для web-шелла, вне guard,
+  в `RouteErrorBoundary`.
   Общие правила формы записи `module_remotes` — `pos/src/lib/moduleRemoteForm.ts`
   (их же использует Settings).
 - Лиды: `src/crm/` (`leads.service.ts`, `journey.ts`, `sources.ts`, `limits.ts`), три маршрута

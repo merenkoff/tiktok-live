@@ -2,10 +2,14 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { verticalTitle } from '../lib/vertical';
+import { Dialog } from '../modules/products/components/Dialog';
 import { superApi, superErrorText, type SuperStoreRow } from './superApi';
 import { STORE_CODE_RE, suggestStoreCode } from './storeCode';
+import { Button } from './ui/Button';
+import { INPUT } from './ui/classes';
+import { Field } from './ui/Field';
 
 const MIN_PASSWORD = 10;
 
@@ -35,12 +39,6 @@ export function NewStoreDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [busy, onClose]);
-
   const effectiveCode = codeTouched ? code : suggestStoreCode(name);
   const codeOk = STORE_CODE_RE.test(effectiveCode);
   const ready = name.trim() !== '' && codeOk && login.trim().length >= 3 && password.length >= MIN_PASSWORD;
@@ -68,25 +66,26 @@ export function NewStoreDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/30 p-4" onClick={() => !busy && onClose()}>
-      <form
-        role="dialog"
-        aria-label="Новий магазин"
-        className="mt-10 w-full max-w-lg space-y-4 rounded-sq bg-sq-surface p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={(e) => void submit(e)}
-        noValidate
-      >
-        <div>
-          <h2 className="text-lg font-semibold text-sq-text">Новий магазин</h2>
-          <p className="mt-1 text-sm text-sq-secondary">
-            Для нового клієнта: магазин і його власник. З шаблону береться лише налаштування — тип, модулі, remote-модулі;
-            каталог, персонал, ПРРО й QR-меню в нього будуть свої.
-          </p>
-        </div>
-
+    <Dialog
+      title="Новий магазин"
+      description="Для нового клієнта: магазин і його власник. З шаблону береться лише налаштування — тип, модулі та їхні джерела, вигляд меню; каталог, персонал, ПРРО й QR-меню в нього будуть свої."
+      testId="new-store-dialog"
+      onClose={() => !busy && onClose()}
+      onSubmit={(e) => void submit(e)}
+      footer={
+        <>
+          <Button disabled={busy} onClick={onClose}>
+            Скасувати
+          </Button>
+          <Button type="submit" variant="primary" disabled={!ready || busy}>
+            {busy ? 'Створюю…' : 'Створити магазин'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4 pb-2">
         <Field label="Назва">
-          <input aria-label="Назва" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={120} className={INPUT} />
+          <input aria-label="Назва" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} className={INPUT} />
         </Field>
         <Field
           label="Код магазину"
@@ -109,7 +108,7 @@ export function NewStoreDialog({
             className={`${INPUT} font-mono`}
           />
         </Field>
-        <Field label="Шаблон">
+        <Field label="Шаблон" hint="Магазин, чиє налаштування скопіювати. Його товари й люди не копіюються.">
           <select aria-label="Шаблон" value={templateId} onChange={(e) => setTemplateId(e.target.value)} className={INPUT}>
             <option value="">Без шаблону (одяг, модулі за замовчуванням)</option>
             {stores.map((s) => (
@@ -142,7 +141,7 @@ export function NewStoreDialog({
           hint={`Щонайменше ${MIN_PASSWORD} символів. Передайте його власнику самі — тут він більше ніде не з’явиться.`}
           invalid={password.length > 0 && password.length < MIN_PASSWORD}
         >
-          <div className="flex gap-2">
+          <span className="flex gap-2">
             <input
               aria-label="Пароль власника"
               type={showPassword ? 'text' : 'password'}
@@ -151,39 +150,16 @@ export function NewStoreDialog({
               autoComplete="new-password"
               className={`${INPUT} flex-1`}
             />
-            <button
-              type="button"
-              className="rounded-sq border border-sq-divider px-3 text-sm text-sq-secondary"
-              onClick={() => setShowPassword((v) => !v)}
-            >
-              {showPassword ? 'Сховати' : 'Показати'}
-            </button>
-          </div>
+            <Button onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Сховати' : 'Показати'}</Button>
+          </span>
         </Field>
 
-        {error && <p className="text-sm text-rose-600">{error}</p>}
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" disabled={busy} onClick={onClose} className="rounded-sq border border-sq-divider px-4 py-1.5 text-sm text-sq-secondary">
-            Скасувати
-          </button>
-          <button type="submit" disabled={!ready || busy} className="sq-btn-primary px-4 py-1.5 text-sm disabled:opacity-50">
-            {busy ? 'Створюю…' : 'Створити магазин'}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-const INPUT = 'w-full rounded-sq border border-sq-divider bg-sq-bg px-3 py-2 text-sm text-sq-text';
-
-function Field({ label, hint, invalid, children }: { label: string; hint?: string; invalid?: boolean; children: ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-sm font-medium text-sq-text">{label}</span>
-      {children}
-      {hint && <span className={`block text-xs ${invalid ? 'text-rose-600' : 'text-sq-secondary'}`}>{hint}</span>}
-    </label>
+        {error && (
+          <p role="alert" className="text-[15px] text-sq-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
   );
 }

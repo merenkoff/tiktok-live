@@ -5,6 +5,9 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { superApi, superErrorText, type SuperLeadCard, type SuperLeadStatus, type SuperLeadTouch } from './superApi';
 import { STATUS_LABEL, STATUS_ORDER, formLabel, formatWhen, interestLabel, intentLabel } from './leadLabels';
+import { Button } from './ui/Button';
+import { INPUT, chipClass } from './ui/classes';
+import { Drawer } from './ui/Drawer';
 
 /**
  * One lead: the status and the note the super admin keeps, and every form the
@@ -40,12 +43,6 @@ export function LeadCard({
     };
   }, [id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   async function save(patch: { status?: SuperLeadStatus; note?: string }) {
     setBusy(true);
     setError(null);
@@ -64,33 +61,28 @@ export function LeadCard({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose}>
-      <aside
-        role="dialog"
-        aria-label="Лід"
-        className="h-full w-full max-w-xl overflow-y-auto bg-sq-surface p-5 shadow-xl space-y-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-sq-text">{lead?.name ?? 'Без імені'}</h2>
-            {lead && (
-              <a href={`tel:${lead.phone}`} className="text-sq-blue tabular-nums">
-                {lead.phone}
-              </a>
-            )}
-            {lead && (
-              <p className="mt-1 text-sm text-sq-secondary">
-                {interestLabel(lead.interest)} · заявок: {lead.touches} · перша {formatWhen(lead.created_at)}
-              </p>
-            )}
-          </div>
-          <button type="button" onClick={onClose} className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary">
-            Закрити
-          </button>
-        </div>
-
-        {error && <p className="text-sm text-rose-600">{error}</p>}
+    <Drawer
+      label="Лід"
+      title={lead?.name ?? 'Без імені'}
+      onClose={onClose}
+      subtitle={
+        lead && (
+          <>
+            <a href={`tel:${lead.phone}`} className="tabular-nums text-sq-blue hover:underline">
+              {lead.phone}
+            </a>
+            <span className="mt-0.5 block text-[14px] text-sq-muted">
+              {interestLabel(lead.interest)} · заявок: {lead.touches} · перша {formatWhen(lead.created_at)}
+            </span>
+          </>
+        )
+      }
+    >
+      {error && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
 
         {lead && (
           <>
@@ -104,9 +96,7 @@ export function LeadCard({
                     disabled={busy}
                     aria-pressed={lead.status === s}
                     onClick={() => lead.status !== s && void save({ status: s })}
-                    className={`rounded-full px-3 py-1 text-sm disabled:opacity-60 ${
-                      lead.status === s ? 'bg-sq-text text-sq-surface' : 'border border-sq-divider text-sq-secondary hover:text-sq-text'
-                    }`}
+                    className={`${chipClass(lead.status === s)} disabled:opacity-60`}
                   >
                     {STATUS_LABEL[s]}
                   </button>
@@ -122,17 +112,12 @@ export function LeadCard({
                 maxLength={2000}
                 rows={3}
                 onChange={(e) => setNote(e.target.value)}
-                className="w-full rounded-sq border border-sq-divider bg-sq-bg px-3 py-2 text-sm text-sq-text"
+                className={INPUT}
                 placeholder="Що домовились, коли передзвонити…"
               />
-              <button
-                type="button"
-                disabled={busy || note.trim() === lead.note}
-                onClick={() => void save({ note })}
-                className="sq-btn-primary px-3 py-1.5 text-sm disabled:opacity-50"
-              >
+              <Button variant="primary" disabled={busy || note.trim() === lead.note} onClick={() => void save({ note })}>
                 Зберегти нотатку
-              </button>
+              </Button>
             </section>
 
             <section className="space-y-3">
@@ -143,14 +128,13 @@ export function LeadCard({
             </section>
           </>
         )}
-      </aside>
-    </div>
+    </Drawer>
   );
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[9rem_1fr] gap-2 text-sm">
+    <div className="grid grid-cols-[9rem_1fr] gap-2 text-[14px]">
       <span className="text-sq-secondary">{label}</span>
       <span className="text-sq-text break-words">{children}</span>
     </div>
@@ -173,15 +157,15 @@ function TouchCard({ touch }: { touch: SuperLeadTouch }) {
   const firstOrigin = originText(j.first);
   const lastOrigin = originText(j.last);
   return (
-    <div className="rounded-sq border border-sq-divider p-3 space-y-1.5" data-testid={`lead-touch-${touch.id}`}>
+    <div className="space-y-1.5 rounded-card bg-sq-empty/60 p-3.5" data-testid={`lead-touch-${touch.id}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="font-medium text-sq-text">{formLabel(touch.form_id)}</span>
-        <span className="text-xs text-sq-secondary">{formatWhen(touch.created_at)}</span>
+        <span className="font-semibold text-sq-text">{formLabel(touch.form_id)}</span>
+        <span className="text-[13px] text-sq-muted">{formatWhen(touch.created_at)}</span>
       </div>
       {touch.signals.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {touch.signals.map((s) => (
-            <span key={s} className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
+            <span key={s} className="rounded-full bg-amber-50 px-2 py-0.5 text-[13px] text-amber-900">
               {s}
             </span>
           ))}

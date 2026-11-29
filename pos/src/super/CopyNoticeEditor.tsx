@@ -5,6 +5,8 @@
 import { useState } from 'react';
 import { superApi, superErrorText, type SuperCopyNotice, type SuperNoticeSettings } from './superApi';
 import { launchesLabel } from './licenseLabels';
+import { Button } from './ui/Button';
+import { FIELD, INPUT } from './ui/classes';
 
 type GuestsChoice = 'inherit' | 'yes' | 'no';
 
@@ -66,11 +68,11 @@ export function CopyNoticeEditor({
   return (
     <div className="mt-2 border-t border-sq-divider pt-2" data-testid={`copy-notice-${instanceId}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-sq-secondary">
+        <span className="text-[13px] text-sq-secondary">
           {progress || 'запуски клієнтів копія ще не повідомляла'}
           {own && ' · свої налаштування попередження'}
         </span>
-        <button type="button" className="text-xs text-sq-accent" onClick={() => setOpen((v) => !v)}>
+        <button type="button" className="text-[13px] font-semibold text-sq-blue hover:underline" onClick={() => setOpen((v) => !v)}>
           {open ? 'Згорнути' : 'Попередження для цієї копії'}
         </button>
       </div>
@@ -87,10 +89,10 @@ export function CopyNoticeEditor({
                 setSaved(false);
               }}
               placeholder={settings.policy.text ?? settings.defaults.text}
-              className="mt-1 block w-full rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5 text-sm text-sq-text"
+              className={`mt-1 block ${INPUT} bg-white`}
               aria-label="Текст для цієї копії"
             />
-            <span className={tooLong ? 'text-rose-600' : undefined}>
+            <span className={tooLong ? 'text-sq-danger' : undefined}>
               {text.trim().length} / {settings.defaults.text_max} · порожнє — як для всіх
             </span>
           </label>
@@ -108,7 +110,7 @@ export function CopyNoticeEditor({
                   setSaved(false);
                 }}
                 placeholder={String(settings.policy.warn_after)}
-                className="mt-1 block w-28 rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5 text-sm text-sq-text tabular-nums"
+                className={`mt-1 block ${FIELD} w-28 bg-white tabular-nums`}
                 aria-label="Поріг для цієї копії"
               />
             </label>
@@ -120,7 +122,7 @@ export function CopyNoticeEditor({
                   setGuests(e.target.value as GuestsChoice);
                   setSaved(false);
                 }}
-                className="mt-1 block rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5 text-sm text-sq-text"
+                className={`mt-1 block ${FIELD} w-auto bg-white`}
                 aria-label="Показувати гостям"
               >
                 <option value="inherit">як для всіх ({settings.policy.guests ? 'так' : 'ні'})</option>
@@ -131,8 +133,9 @@ export function CopyNoticeEditor({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               disabled={saving || !thresholdOk || tooLong}
               onClick={() =>
                 void write({
@@ -141,22 +144,16 @@ export function CopyNoticeEditor({
                   guests: guests === 'inherit' ? null : guests === 'yes',
                 })
               }
-              className="sq-btn-primary px-3 py-1.5 text-sm disabled:opacity-50"
             >
               {saving ? 'Зберігаю…' : 'Зберегти для копії'}
-            </button>
+            </Button>
             {own && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void write({ warn_after: null, text: null, guests: null })}
-                className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary"
-              >
+              <Button size="sm" disabled={saving} onClick={() => void write({ warn_after: null, text: null, guests: null })}>
                 Як для всіх
-              </button>
+              </Button>
             )}
-            {saved && <span className="text-xs text-emerald-700">Збережено — копія отримає з наступним пінгом.</span>}
-            {error && <span className="text-xs text-rose-600">{error}</span>}
+            {saved && <span className="text-[13px] text-sq-success-ink">Збережено — копія отримає з наступним пінгом.</span>}
+            {error && <span role="alert" className="text-[13px] text-sq-danger">{error}</span>}
           </div>
         </div>
       )}

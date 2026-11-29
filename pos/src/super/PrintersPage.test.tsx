@@ -75,13 +75,17 @@ describe('PrintersPage', () => {
     state = { reports: [{ ...report, approved: true }], profiles: [profile] };
     const rename = vi.spyOn(superApi, 'renamePrinterProfile').mockResolvedValue({ ...profile, title: 'XP-58IIH' });
     const remove = vi.spyOn(superApi, 'removePrinterProfile').mockResolvedValue();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<PrintersPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Перейменувати' }));
     fireEvent.change(screen.getByLabelText('Нова назва'), { target: { value: 'XP-58IIH' } });
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
     await waitFor(() => expect(rename).toHaveBeenCalledWith(2, 'XP-58IIH'));
     fireEvent.click(screen.getByRole('button', { name: 'Прибрати' }));
+    // Asked in the app's own sheet — never `window.confirm`, which a desktop
+    // webview answers «no» without drawing anything.
+    expect(await screen.findByRole('alertdialog', { name: 'Прибрати «Xprinter XP-58IIH»?' })).toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('confirm-sheet-ok'));
     await waitFor(() => expect(remove).toHaveBeenCalledWith(2));
   });
 

@@ -2,33 +2,49 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useCallback, useEffect, useState } from 'react';
-import { superApi, superErrorText, type SuperLeadList, type SuperLeadRow, type SuperLeadStatus } from './superApi';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { PageHeader } from '../components/ui/Page';
+import { Megaphone, RefreshCw, Search } from '../platform/glyphs';
+import { superApi, superErrorText, type SuperLeadList, type SuperLeadRow } from './superApi';
 import { INTEREST_OPTIONS, STATUS_LABEL, STATUS_ORDER, formatWhen, interestLabel, intentLabel } from './leadLabels';
 import { LeadCard } from './LeadCard';
+import { readLeadParams, writeLeadParams, type LeadListParams } from './lib/leadParams';
+import { Button } from './ui/Button';
+import { CELL, FIELD, INPUT, ROW, chipClass } from './ui/classes';
+import { NoteRow, TableFrame, Th } from './ui/Table';
 
 const PAGE = 50;
 
 /**
  * «Ліди» — people who left a phone on the-live.shop (TechDocs/CRM_LEADS.md):
  * who, what they want, where they came from and the «hot» chips, newest
- * activity first. Read only when this tab is open; nothing here touches stores.
+ * activity first. Read only when this section is open; nothing here touches
+ * stores. The status chip, the product and the search words live in the
+ * address, so the list survives a reload.
  */
 export function LeadsPage() {
-  const [status, setStatus] = useState<SuperLeadStatus | ''>('');
-  const [interest, setInterest] = useState('');
-  const [query, setQuery] = useState('');
-  const [q, setQ] = useState('');
+  const [search, setSearch] = useSearchParams();
+  const params = useMemo(() => readLeadParams(search), [search]);
+  const { status, interest } = params;
+  // The box shows every keystroke; the address — and the server — hear of it after a pause.
+  const [query, setQuery] = useState(params.q);
+  const q = params.q;
   const [list, setList] = useState<SuperLeadList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
 
-  // The search box waits for a pause in typing before it asks the server.
+  const patch = useCallback(
+    (next: Partial<LeadListParams>) => setSearch(writeLeadParams({ ...readLeadParams(search), ...next }), { replace: true }),
+    [search, setSearch]
+  );
+
   useEffect(() => {
-    const t = window.setTimeout(() => setQ(query.trim()), 300);
+    if (query.trim() === q) return undefined;
+    const t = window.setTimeout(() => patch({ q: query }), 300);
     return () => window.clearTimeout(t);
-  }, [query]);
+  }, [query, q, patch]);
 
   const load = useCallback(
     async (offset = 0) => {
@@ -70,25 +86,28 @@ export function LeadsPage() {
   const all = list ? STATUS_ORDER.reduce((n, s) => n + list.counts[s], 0) : 0;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Статус">
-        <StatusChip active={status === ''} onClick={() => setStatus('')} label="Усі" count={all} />
-        {STATUS_ORDER.map((s) => (
-          <StatusChip
-            key={s}
-            active={status === s}
-            onClick={() => setStatus(s)}
-            label={STATUS_LABEL[s]}
-            count={list?.counts[s] ?? 0}
-          />
-        ))}
+    <div className="space-y-5">
+      <PageHeader
+        title="Ліди"
+        glyph={Megaphone}
+        subtitle="Ті, хто залишив телефон на the-live.shop: що хочуть, звідки прийшли і що робили на сайті до заявки."
+        actions={
+          <Button onClick={() => void load(0)} disabled={loading}>
+            <RefreshCw size={20} />
+            Оновити
+          </Button>
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Статус">
+          <StatusChip active={status === ''} onClick={() => patch({ status: '' })} label="Усі" count={all} />
+          {STATUS_ORDER.map((s) => (
+            <StatusChip key={s} active={status === s} onClick={() => patch({ status: s })} label={STATUS_LABEL[s]} count={list?.counts[s] ?? 0} />
+          ))}
+        </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          <select
-            aria-label="Інтерес"
-            value={interest}
-            onChange={(e) => setInterest(e.target.value)}
-            className="rounded-sq border border-sq-divider bg-sq-surface px-2 py-1.5 text-sm text-sq-text"
-          >
+          <select aria-label="Інтерес" value={interest} onChange={(e) => patch({ interest: e.target.value })} className={`${FIELD} w-auto`}>
             <option value="">Усі продукти</option>
             {INTEREST_OPTIONS.map((o) => (
               <option key={o.id} value={o.id}>
@@ -96,96 +115,88 @@ export function LeadsPage() {
               </option>
             ))}
           </select>
-          <input
-            type="search"
-            aria-label="Пошук"
-            placeholder="Ім’я або телефон"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-48 rounded-sq border border-sq-divider bg-sq-surface px-2 py-1.5 text-sm text-sq-text"
-          />
-          <button
-            type="button"
-            className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary"
-            onClick={() => void load(0)}
-          >
-            Оновити
-          </button>
+          <div className="relative w-56">
+            <Search size={16} className="pointer-events-none absolute left-3 top-[11px] text-sq-muted" />
+            <input
+              type="search"
+              aria-label="Пошук"
+              placeholder="Ім’я або телефон"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className={`${INPUT} pl-9`}
+            />
+          </div>
         </div>
       </div>
 
-      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
 
-      <div className="overflow-x-auto rounded-sq border border-sq-divider bg-sq-surface">
-        <table className="w-full min-w-[900px] text-sm">
-          <thead className="text-left text-xs uppercase text-sq-secondary">
-            <tr>
-              <th className="px-3 py-2">Коли</th>
-              <th className="px-3 py-2">Хто</th>
-              <th className="px-3 py-2">Що хоче</th>
-              <th className="px-3 py-2">Звідки</th>
-              <th className="px-3 py-2">Сигнали</th>
-              <th className="px-3 py-2">Заявок</th>
-              <th className="px-3 py-2">Статус</th>
+      <TableFrame minWidth={900}>
+        <thead>
+          <tr>
+            <Th>Коли</Th>
+            <Th>Хто</Th>
+            <Th>Що хоче</Th>
+            <Th>Звідки</Th>
+            <Th>Сигнали</Th>
+            <Th right>Заявок</Th>
+            <Th>Статус</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {list?.items.map((lead) => (
+            <tr
+              key={lead.id}
+              className={`${ROW} cursor-pointer focus:outline-none focus-visible:bg-sq-blue/[0.06]`}
+              tabIndex={0}
+              onClick={() => setOpen(lead.id)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpen(lead.id);
+                }
+              }}
+              data-testid={`lead-row-${lead.id}`}
+            >
+              <td className={`${CELL} whitespace-nowrap text-sq-secondary`}>{formatWhen(lead.last_touch_at)}</td>
+              <td className={CELL}>
+                <div className="font-semibold text-sq-text">{lead.name ?? '—'}</div>
+                <a href={`tel:${lead.phone}`} onClick={(e) => e.stopPropagation()} className="tabular-nums text-sq-blue hover:underline">
+                  {lead.phone}
+                </a>
+              </td>
+              <td className={CELL}>
+                <div className="text-sq-text">{interestLabel(lead.interest)}</div>
+                <div className="text-[13px] text-sq-muted">{intentLabel(lead.last?.intent ?? null)}</div>
+              </td>
+              <td className={`${CELL} text-sq-text`}>{lead.last?.source ?? '—'}</td>
+              <td className={CELL}>
+                <div className="flex flex-wrap gap-1">
+                  {(lead.last?.signals ?? []).map((s) => (
+                    <span key={s} className="rounded-full bg-amber-50 px-2 py-0.5 text-[13px] text-amber-900">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </td>
+              <td className={`${CELL} text-right tabular-nums text-sq-secondary`}>{lead.touches}</td>
+              <td className={`${CELL} whitespace-nowrap`}>{STATUS_LABEL[lead.status]}</td>
             </tr>
-          </thead>
-          <tbody>
-            {list?.items.map((lead) => (
-              <tr
-                key={lead.id}
-                className="cursor-pointer border-t border-sq-divider align-top hover:bg-sq-bg"
-                onClick={() => setOpen(lead.id)}
-                data-testid={`lead-row-${lead.id}`}
-              >
-                <td className="px-3 py-2 whitespace-nowrap text-sq-secondary">{formatWhen(lead.last_touch_at)}</td>
-                <td className="px-3 py-2">
-                  <div className="font-medium text-sq-text">{lead.name ?? '—'}</div>
-                  <a
-                    href={`tel:${lead.phone}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="text-sq-blue tabular-nums"
-                  >
-                    {lead.phone}
-                  </a>
-                </td>
-                <td className="px-3 py-2">
-                  <div className="text-sq-text">{interestLabel(lead.interest)}</div>
-                  <div className="text-xs text-sq-secondary">{intentLabel(lead.last?.intent ?? null)}</div>
-                </td>
-                <td className="px-3 py-2 text-sq-text">{lead.last?.source ?? '—'}</td>
-                <td className="px-3 py-2">
-                  <div className="flex flex-wrap gap-1">
-                    {(lead.last?.signals ?? []).map((s) => (
-                      <span key={s} className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
-                        {s}
-                      </span>
-                    ))}
-                  </div>
-                </td>
-                <td className="px-3 py-2 tabular-nums text-sq-secondary">{lead.touches}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{STATUS_LABEL[lead.status]}</td>
-              </tr>
-            ))}
-            {list && list.items.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-sq-secondary">
-                  Лідів за цими умовами немає.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+          ))}
+          {!list && !error && <NoteRow colSpan={7}>Завантаження…</NoteRow>}
+          {list && list.items.length === 0 && <NoteRow colSpan={7}>Лідів за цими умовами немає.</NoteRow>}
+        </tbody>
+      </TableFrame>
 
       {list && list.items.length < list.total && (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void load(list.items.length)}
-          className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary disabled:opacity-50"
-        >
+        <Button disabled={loading} onClick={() => void load(list.items.length)}>
           Показати ще ({list.total - list.items.length})
-        </button>
+        </Button>
       )}
 
       {open != null && <LeadCard id={open} onClose={() => setOpen(null)} onSaved={replaceRow} />}
@@ -195,14 +206,7 @@ export function LeadsPage() {
 
 function StatusChip({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`rounded-full px-3 py-1 text-sm ${
-        active ? 'bg-sq-text text-sq-surface' : 'border border-sq-divider text-sq-secondary hover:text-sq-text'
-      }`}
-    >
+    <button type="button" aria-pressed={active} onClick={onClick} className={chipClass(active)}>
       {label} <span className="tabular-nums opacity-70">{count}</span>
     </button>
   );

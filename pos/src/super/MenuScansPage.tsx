@@ -6,6 +6,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { superApi, superErrorText, type MenuScansSummary } from './superApi';
 import { formatWhen } from './leadLabels';
 import { wallUrl } from './wall/menuWall';
+import { PageHeader, SectionHead } from '../components/ui/Page';
+import { Monitor, QrCode, RefreshCw } from '../platform/glyphs';
+import { Button } from './ui/Button';
+import { CELL, ROW } from './ui/classes';
+import { Pill } from './ui/Pill';
+import { NoteRow, TableFrame, Th } from './ui/Table';
+import { toast } from './ui/toast';
 
 /**
  * «QR-меню» — how often guests open the places' menus (TechDocs/POS_MENU_WALL.md):
@@ -19,7 +26,7 @@ export function MenuScansPage() {
   const [loading, setLoading] = useState(false);
   const [wallKey, setWallKey] = useState<string | null>(null);
   const [wallError, setWallError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [showLink, setShowLink] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,42 +54,55 @@ export function MenuScansPage() {
     if (!link) return;
     try {
       await navigator.clipboard.writeText(link);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      toast('Посилання на віджет скопійовано.');
     } catch {
-      window.prompt('Скопіюйте посилання', link);
+      // No clipboard (an insecure origin, a refused permission): show it to be copied by hand.
+      setShowLink(true);
     }
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-sq-secondary">
-          Кожне відкриття сторінки меню чи страви за QR або посиланням — одне відкриття; прев&apos;ю месенджерів і
-          роботи не рахуються. Доба — київська.
-        </p>
-        <button
-          type="button"
-          className="ml-auto rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary"
-          onClick={() => void load()}
-          disabled={loading}
-        >
-          Оновити
-        </button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="QR-меню"
+        glyph={QrCode}
+        subtitle="Кожне відкриття сторінки меню чи страви за QR або посиланням — одне відкриття; прев’ю месенджерів і роботи не рахуються. Доба — київська."
+        actions={
+          <Button onClick={() => void load()} disabled={loading}>
+            <RefreshCw size={20} />
+            Оновити
+          </Button>
+        }
+      />
 
-      <section
-        aria-label="Віджет на телевізор"
-        className="rounded-card border border-sq-divider bg-[#0f1420] p-5 text-white shadow-card"
-      >
+      {error && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
+
+      {summary && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <Tile label="Сьогодні" value={summary.today} strong />
+          <Tile label="За 7 днів" value={summary.last7d} />
+          <Tile label="За 30 днів" value={summary.last30d} />
+          <Tile label="Усього" value={summary.total} />
+          <Tile label="Сканів столів сьогодні" value={summary.table_today} />
+        </div>
+      )}
+
+      <section aria-label="Віджет на телевізор" className="rounded-card bg-sq-heading p-5 text-white">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold">📺 Віджет на телевізор</h2>
-            <p className="max-w-xl text-sm text-white/70">
-              Сьогоднішні відкриття QR-меню наживо: усього й по годинах, заклади за популярністю, план залів кожного
-              ресторану зі сканами столів — і святкування кожного нового відкриття. Відкрийте на телевізорі й натисніть
-              «Почати».
-            </p>
+          <div className="flex min-w-0 items-start gap-3">
+            <Monitor size={32} className="mt-0.5 shrink-0" />
+            <div className="space-y-1">
+              <h2 className="text-[19px] font-bold">Віджет на телевізор</h2>
+              <p className="max-w-xl text-[14px] leading-relaxed text-white/70">
+                Сьогоднішні відкриття QR-меню наживо: усього й по годинах, заклади за популярністю, план залів кожного
+                ресторану зі сканами столів — і святкування кожного нового відкриття. Відкрийте на телевізорі й натисніть
+                «Почати».
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {link ? (
@@ -91,101 +111,87 @@ export function MenuScansPage() {
                   href={link}
                   target="_blank"
                   rel="noopener"
-                  className="inline-flex min-h-[38px] items-center rounded-full bg-gradient-to-r from-[#00aff5] to-[#2a78d6] px-5 text-sm font-semibold text-white"
+                  className="inline-flex min-h-[38px] items-center rounded-sq bg-sq-blue px-4 text-[15px] font-semibold text-white hover:bg-sq-blue-press"
                 >
                   Відкрити віджет
                 </a>
                 <button
                   type="button"
-                  className="inline-flex min-h-[38px] items-center rounded-full border border-white/20 px-4 text-sm text-white/85"
+                  className="inline-flex min-h-[38px] items-center rounded-sq px-4 text-[15px] font-semibold text-white ring-1 ring-white/25 hover:bg-white/10"
                   onClick={() => void copyLink()}
                 >
-                  {copied ? 'Скопійовано' : 'Скопіювати посилання'}
+                  Скопіювати посилання
                 </button>
               </>
             ) : (
-              <span className="text-sm text-white/70">{wallError ?? 'Отримуємо ключ…'}</span>
+              <span className="text-[14px] text-white/70">{wallError ?? 'Отримуємо ключ…'}</span>
             )}
           </div>
         </div>
-        <p className="mt-3 text-xs text-white/50">
-          Посилання несе ключ лише на читання лічильників (назви закладів і столів теж видно) — не публікуйте його.
-          Зміна <code>POS_SUPER_PASSWORD</code> відкликає ключ: тоді відкрийте віджет звідси ще раз.
+        {showLink && link && (
+          <input
+            readOnly
+            aria-label="Посилання на віджет"
+            value={link}
+            onFocus={(e) => e.currentTarget.select()}
+            className="mt-3 w-full rounded-sq bg-white/10 px-3 py-2 font-mono text-[13px] text-white outline-none"
+          />
+        )}
+        <p className="mt-3 text-[13px] text-white/50">
+          Посилання несе ключ лише на читання лічильників (назви закладів і столів теж видно) — не публікуйте його. Зміна{' '}
+          <code>POS_SUPER_PASSWORD</code> відкликає ключ: тоді відкрийте віджет звідси ще раз.
         </p>
       </section>
 
-      {error && <p className="text-sm text-rose-600">{error}</p>}
-
-      {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <Tile label="Сьогодні" value={summary.today} />
-          <Tile label="За 7 днів" value={summary.last7d} />
-          <Tile label="За 30 днів" value={summary.last30d} />
-          <Tile label="Усього" value={summary.total} />
-          <Tile label="Сканів столів сьогодні" value={summary.table_today} />
-        </div>
-      )}
-
-      <div className="overflow-x-auto rounded-sq border border-sq-divider bg-sq-surface">
-        <table className="w-full min-w-[760px] text-sm">
-          <thead className="text-left text-xs uppercase text-sq-secondary">
+      <section className="space-y-3">
+        <SectionHead title="За закладами" count={summary?.stores.length} />
+        <TableFrame minWidth={820}>
+          <thead>
             <tr>
-              <th className="px-3 py-2">Заклад</th>
-              <th className="px-3 py-2">Меню</th>
-              <th className="px-3 py-2 text-right">Сьогодні</th>
-              <th className="px-3 py-2 text-right">7 днів</th>
-              <th className="px-3 py-2 text-right">30 днів</th>
-              <th className="px-3 py-2 text-right">Усього</th>
-              <th className="px-3 py-2 text-right">Столи сьогодні</th>
-              <th className="px-3 py-2">Останнє відкриття</th>
+              <Th>Заклад</Th>
+              <Th>Меню</Th>
+              <Th right>Сьогодні</Th>
+              <Th right>7 днів</Th>
+              <Th right>30 днів</Th>
+              <Th right>Усього</Th>
+              <Th right>Столи сьогодні</Th>
+              <Th>Останнє відкриття</Th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-sq-divider">
+          <tbody>
             {summary?.stores.map((s) => (
-              <tr key={s.id} className={s.today === 0 ? 'text-sq-secondary' : 'text-sq-text'}>
-                <td className="px-3 py-2">
-                  <div className="font-medium text-sq-text">{s.name}</div>
-                  <div className="text-xs text-sq-secondary">
+              <tr key={s.id} className={`${ROW} ${s.today === 0 ? 'text-sq-secondary' : 'text-sq-text'}`}>
+                <td className={CELL}>
+                  <div className="font-semibold text-sq-text">{s.name}</div>
+                  <div className="text-[13px] text-sq-muted">
                     {s.slug} · #{s.id}
                   </div>
                 </td>
-                <td className="px-3 py-2 text-xs">{s.menu_enabled ? 'опубліковано' : 'вимкнено'}</td>
-                <td className="px-3 py-2 text-right font-semibold tabular-nums">{s.today}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{s.last7d}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{s.last30d}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{s.total}</td>
-                <td className="px-3 py-2 text-right tabular-nums">
+                <td className={CELL}>{s.menu_enabled ? <Pill tone="ok">опубліковано</Pill> : <Pill>вимкнено</Pill>}</td>
+                <td className={`${CELL} text-right font-semibold tabular-nums`}>{s.today}</td>
+                <td className={`${CELL} text-right tabular-nums`}>{s.last7d}</td>
+                <td className={`${CELL} text-right tabular-nums`}>{s.last30d}</td>
+                <td className={`${CELL} text-right tabular-nums`}>{s.total}</td>
+                <td className={`${CELL} text-right tabular-nums`}>
                   {s.tables_total > 0 ? `${s.table_today} · столів ${s.tables_total}` : s.table_today}
                 </td>
-                <td className="px-3 py-2 text-xs">{s.last_at ? formatWhen(s.last_at) : '—'}</td>
+                <td className={`${CELL} whitespace-nowrap text-[14px]`}>{s.last_at ? formatWhen(s.last_at) : '—'}</td>
               </tr>
             ))}
-            {summary && summary.stores.length === 0 && (
-              <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-sm text-sq-secondary">
-                  Жоден заклад ще не опублікував QR-меню.
-                </td>
-              </tr>
-            )}
-            {!summary && !error && (
-              <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-sm text-sq-secondary">
-                  Завантаження…
-                </td>
-              </tr>
-            )}
+            {summary && summary.stores.length === 0 && <NoteRow colSpan={8}>Жоден заклад ще не опублікував QR-меню.</NoteRow>}
+            {!summary && !error && <NoteRow colSpan={8}>Завантаження…</NoteRow>}
           </tbody>
-        </table>
-      </div>
+        </TableFrame>
+      </section>
     </div>
   );
 }
 
-function Tile({ label, value }: { label: string; value: number }) {
+function Tile({ label, value, strong }: { label: string; value: number; strong?: boolean }) {
   return (
-    <div className="rounded-sq border border-sq-divider bg-sq-surface px-4 py-3">
-      <p className="text-xs uppercase tracking-wide text-sq-secondary">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums text-sq-text">{value}</p>
+    <div className={`rounded-card px-4 py-3.5 ${strong ? 'bg-sq-blue/[0.08]' : 'bg-sq-empty/70'}`}>
+      <p className="text-[13px] font-semibold text-sq-secondary">{label}</p>
+      <p className="mt-1 text-[28px] font-bold leading-none tabular-nums text-sq-heading">{value.toLocaleString('uk-UA')}</p>
     </div>
   );
 }
