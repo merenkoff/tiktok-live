@@ -7,26 +7,30 @@
 // their guests. A new section is one line here — the sidebar, the search and
 // the page title all read this list.
 
-import { KeyRound, Megaphone, PrinterColor, Puzzle, QrCode, Store, type Glyph } from '../../platform/glyphs';
+import { Home, KeyRound, Megaphone, PrinterColor, Puzzle, QrCode, Store, type Glyph } from '../../platform/glyphs';
 
 export interface SuperNavItem {
   to: string;
   label: string;
   glyph: Glyph;
-  /** Other addresses that belong to this section (a store's own page). */
-  also?: string;
 }
 
 export interface SuperNavGroup {
-  label: string;
+  /** `null` — the row stands alone above the groups («Огляд»). */
+  label: string | null;
   items: SuperNavItem[];
 }
 
+/** «Огляд» is where the super admin opens (СА2); a store's own page lives under «Магазини». */
+export const SUPER_HOME = '/super';
+export const SUPER_STORES = '/super/stores';
+
 export const SUPER_NAV: readonly SuperNavGroup[] = [
+  { label: null, items: [{ to: SUPER_HOME, label: 'Огляд', glyph: Home }] },
   {
     label: 'Клієнти',
     items: [
-      { to: '/super', label: 'Магазини', glyph: Store, also: '/super/stores' },
+      { to: SUPER_STORES, label: 'Магазини', glyph: Store },
       { to: '/super/leads', label: 'Ліди', glyph: Megaphone },
     ],
   },
@@ -46,11 +50,11 @@ export const SUPER_NAV: readonly SuperNavGroup[] = [
 
 export const SUPER_PAGES = SUPER_NAV.flatMap((g) => g.items);
 
-/** Which section an address belongs to; «Магазини» for anything unknown. */
+/** Which section an address belongs to; «Огляд» for anything unknown. */
 export function activeSection(pathname: string): string {
-  const path = pathname.replace(/\/+$/, '') || '/super';
+  const path = pathname.replace(/\/+$/, '') || SUPER_HOME;
   const hit = SUPER_PAGES.find(
-    (item) => item.to !== '/super' && (path === item.to || path.startsWith(`${item.to}/`))
+    (item) => item.to !== SUPER_HOME && (path === item.to || path.startsWith(`${item.to}/`))
   );
-  return hit?.to ?? '/super';
+  return hit?.to ?? SUPER_HOME;
 }

@@ -10,6 +10,10 @@ import { onlineModule, releaseUrl, storeRow } from '../testing/storeRow';
 import {
   DEFAULT_STORE_PARAMS,
   countByVertical,
+  countByView,
+  healthInfo,
+  inView,
+  needsAttention,
   filterStores,
   fiscalInfo,
   lastSaleInfo,
@@ -32,14 +36,14 @@ describe('the list’s view in the address', () => {
   });
 
   it('round-trips a search, a type, the ПРРО filter and the order', () => {
-    const view = { q: 'шаб', vertical: 'cafe' as const, fiscal: 'on' as const, sort: 'name' as const };
+    const view = { q: 'шаб', vertical: 'cafe' as const, fiscal: 'on' as const, sort: 'name' as const, view: 'clients' as const };
     const text = writeStoreParams(view);
-    expect(text).toBe('?q=%D1%88%D0%B0%D0%B1&type=cafe&prro=on&sort=name');
+    expect(text).toBe('?view=clients&q=%D1%88%D0%B0%D0%B1&type=cafe&prro=on&sort=name');
     expect(readStoreParams(new URLSearchParams(text))).toEqual(view);
   });
 
   it('reads junk as the default rather than as a filter nothing matches', () => {
-    expect(readStoreParams(new URLSearchParams('type=pharmacy&prro=maybe&sort=random'))).toEqual(DEFAULT_STORE_PARAMS);
+    expect(readStoreParams(new URLSearchParams('type=pharmacy&prro=maybe&sort=random&view=secret'))).toEqual(DEFAULT_STORE_PARAMS);
   });
 });
 
@@ -137,5 +141,48 @@ describe('remoteVersions', () => {
       ['stock', null, '2.9.1', true],
       ['tables', 'Столи', '2.8.0', false],
     ]);
+  });
+});
+
+describe('the saved views (СА2)', () => {
+  const health = (band: 'ok' | 'cliff' | 'setup' | 'off', attention = false) => ({
+    band,
+    tone: band === 'cliff' ? ('danger' as const) : band === 'ok' ? ('ok' as const) : ('neutral' as const),
+    reason: band === 'cliff' ? 'продавав щодня й мовчить 4 дн.' : band === 'off' ? 'демо — не оцінюється' : 'продає як зазвичай · 40 чеків за тиждень',
+    attention,
+  });
+  const rows = [
+    storeRow({ id: 1, name: 'Шабля', status: 'live', health: health('ok') }),
+    storeRow({ id: 2, name: 'Evelin', status: 'live', health: health('cliff', true) }),
+    storeRow({ id: 3, name: 'Пульчинелла', status: 'live', health: health('ok'), fiscal_attention: { docs: 2, sessions: 0, shifts: 0 } }),
+    storeRow({ id: 4, name: 'Нова', status: 'onboarding', health: health('setup') }),
+    storeRow({ id: 5, name: 'Sun City', status: 'demo', health: health('off', true), fiscal_attention: { docs: 9, sessions: 0, shifts: 0 } }),
+    storeRow({ id: 6, name: 'Стара', status: 'left', health: health('off') }),
+  ];
+
+  it('puts a store in «Потребують уваги» for its own health or for ПРРО work stuck — never a demo', () => {
+    expect(rows.filter(needsAttention).map((s) => s.id)).toEqual([2, 3]);
+  });
+
+  it('sorts the stores into views by where they stand, and counts each for its chip', () => {
+    expect(rows.filter((s) => inView(s, 'clients')).map((s) => s.id)).toEqual([1, 2, 3]);
+    expect(rows.filter((s) => inView(s, 'away')).map((s) => s.id)).toEqual([6]);
+    expect(countByView(rows)).toEqual({ '': 6, attention: 2, clients: 3, onboarding: 1, demo: 1, away: 1 });
+    expect(filterStores(rows, { ...DEFAULT_STORE_PARAMS, view: 'attention', q: 'eve' }).map((s) => s.id)).toEqual([2]);
+  });
+
+  it('says how a store is doing in a word, with the server’s sentence beside it', () => {
+    expect(healthInfo(rows[1])).toEqual({ text: 'Замовк', tone: 'danger', reason: 'продавав щодня й мовчить 4 дн.' });
+    expect(healthInfo(rows[0]).text).toBe('Продає');
+    // A store that is not measured shows where it stands instead.
+    expect(healthInfo(rows[4])).toEqual({ text: 'Демо', tone: 'neutral', reason: 'демо — не оцінюється' });
+    expect(healthInfo(rows[5]).text).toBe('Пішов');
+  });
+
+  it('falls back to the last sale on a server that sends no health, and treats every store as a client', () => {
+    const old = storeRow({ id: 7, last_sale_at: null });
+    expect(healthInfo(old)).toEqual({ text: 'ще не продавав', tone: 'neutral', reason: '' });
+    expect(inView(old, 'clients')).toBe(true);
+    expect(needsAttention(old)).toBe(false);
   });
 });

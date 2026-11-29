@@ -135,6 +135,19 @@ async function mockSuperApi(page: Page) {
       await route.fulfill({ json: stores() });
       return;
     }
+    // «Огляд» (СА2). A store's own card (`GET /stores/:id`) is left to the 404
+    // below, as a server older than СА2 answers: the page then opens on «Модулі».
+    if (path === '/overview') {
+      await route.fulfill({
+        json: {
+          counts: { stores: 2, by_status: { live: 2 }, measured: 2, sold_today: 1, receipts_today: 7, attention: 1 },
+          attention: [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'fiscal', tone: 'danger', text: '2 документи ПРРО не зареєстровано' }],
+          onboarding: [],
+          inbox: { leads_new: 1, printer_reports: 0 },
+        },
+      });
+      return;
+    }
     if (path === '/stores/2' && req.method() === 'PATCH') {
       secondModules = (body as { enabled_modules: string[] }).enabled_modules;
       await route.fulfill({ json: stores()[1] });
@@ -178,7 +191,15 @@ test('the super admin logs in, sees every store and re-points a module release',
   await page.getByLabel('Пароль').fill(PASSWORD);
   await page.getByRole('button', { name: 'Увійти' }).click();
 
-  await expect(page.getByText('Demo Store').first()).toBeVisible();
+  // The super admin opens on «Огляд»: who needs a look today, and why.
+  await expect(page.getByRole('heading', { name: 'Огляд' })).toBeVisible();
+  const alarm = page.getByTestId('attention-1-fiscal');
+  await expect(alarm).toContainText('Demo Store');
+  await expect(alarm).toContainText('2 документи ПРРО не зареєстровано');
+  await expect(page.getByRole('link', { name: /Нових лідів: 1/ })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
+  await expect(page).toHaveURL(/\/super\/stores$/);
   await expect(page.getByText('Second Store').first()).toBeVisible();
   const demo = page.getByTestId('store-row-1');
   await expect(demo).toContainText('tiktok-live 1.0.0');
@@ -189,7 +210,7 @@ test('the super admin logs in, sees every store and re-points a module release',
   await page.getByLabel('Пошук магазину').fill('second');
   await expect(page.getByTestId('store-row-1')).toBeHidden();
   await expect(page.getByTestId('store-row-2')).toBeVisible();
-  await expect(page).toHaveURL(/\/super\?q=second$/);
+  await expect(page).toHaveURL(/\/super\/stores\?q=second$/);
   await page.getByLabel('Пошук магазину').fill('');
 
   // Re-pointing a release has its own section, with the versions table under it.
@@ -284,6 +305,7 @@ test('«Імпорт меню з ChoiceQR» previews the plan, then walks the ch
   await page.getByLabel('Пароль').fill(PASSWORD);
   await page.getByRole('button', { name: 'Увійти' }).click();
   // A store has its own page; the import is a tab of a place that cooks.
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
   await page.getByRole('link', { name: 'Demo Store', exact: true }).click();
   await expect(page).toHaveURL(/\/super\/stores\/1$/);
   await page.getByRole('button', { name: 'Імпорт меню' }).click();
@@ -314,6 +336,7 @@ test('«Новий магазин» opens a store from a template and never show
   await page.getByRole('button', { name: 'Увійти' }).click();
   await expect(page.getByText('Demo Store').first()).toBeVisible();
 
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
   await page.getByRole('button', { name: 'Новий магазин' }).click();
   const dialog = page.getByRole('dialog', { name: 'Новий магазин' });
   await dialog.getByLabel('Назва').fill('Шабля');
@@ -362,6 +385,7 @@ test('a store’s own page saves its modules in one request and asks before unsa
   await page.getByLabel('Пароль').fill(PASSWORD);
   await page.getByRole('button', { name: 'Увійти' }).click();
 
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
   await page.getByRole('link', { name: 'Second Store', exact: true }).click();
   await expect(page).toHaveURL(/\/super\/stores\/2$/);
   await expect(page.getByTestId('store-code')).toHaveText('second · #2');

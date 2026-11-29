@@ -41,7 +41,9 @@
 
 | Действие | Роут | UI |
 |---|---|---|
-| Обзор | `GET /api/pos/super/stores` — id, название, slug, `enabled_modules` (эффективный набор), `module_remotes`, TikTok-ник, ПРРО (вкл/провайдер), активные сотрудники, последняя продажа | розділ «Магазини» (`/super`): пошук, чипи типу бізнесу, фільтр ПРРО й порядок — в адресі; онлайн-модулі показані як `id версія`, якщо адреса — реліз `module-release.yml`; рядок веде на сторінку магазину; Ctrl/⌘+K у боковому меню відкриває магазин за назвою, кодом чи номером |
+| Обзор | `GET /api/pos/super/stores` — id, название, slug, `enabled_modules` (эффективный набор), `module_remotes`, TikTok-ник, ПРРО (вкл/провайдер), активные сотрудники, последняя продажа | розділ «Магазини» (`/super/stores`): вигляди «Потребують уваги / Клієнти / Підключаються / Демо…», стан магазину словом із причиною, пошук, чипи типу бізнесу, фільтр ПРРО й порядок — в адресі; онлайн-модулі показані як `id версія`, якщо адреса — реліз `module-release.yml`; рядок веде на сторінку магазину; Ctrl/⌘+K у боковому меню відкриває магазин за назвою, кодом чи номером |
+| «Огляд» | `GET /api/pos/super/overview` — лічильники, список «потребують уваги» (стан продажів, ПРРО, заблокований PIN) з реченням-причиною, клієнти, що підключаються, інші черги | початкова сторінка `/super`: чотири числа й списки; лише лічильники й назви, жодного чека |
+| Картка магазину | `GET /api/pos/super/stores/:id` — рядок списку плюс люди з останнім входом, 14 днів, ПРРО, гості, принтери, кроки підключення | вкладка «Огляд» сторінки магазину; там же статус (`demo` / `onboarding` / `live` / `paused` / `left`), контакт і нотатка оператора — `PATCH …/stores/:id {status?, contact?, note?}`, таблиця `pos_super_store_cards` (міграція `119`), якої не читає жодна сесія магазину |
 | Правка одного магазина | `PATCH /api/pos/super/stores/:id {enabled_modules?, module_remotes?, vertical?, attribution?}` | сторінка магазину `/super/stores/:id`, вкладка «Модулі»: тип бізнесу, вбудовані модулі, онлайн-модулі (підключити й змінити в діалозі, «Перевірити»), власні джерела вбудованих, одна панель «Зберегти» зі списком змін; запитання перед зміною типу й відключенням модуля та перед виходом із незбереженим; галочка «Атрибуція The Live Shop» (чеки, цінники, QR-меню — [POS_LICENSING.md](POS_LICENSING.md) «Атрибуція в магазині»; пише лише супер-адмін, міграція `108`) |
 | Перенацелить модуль | `POST /api/pos/super/module-remotes/repoint {module_id, url, store_ids?}` | розділ «Модулі та релізи» (`/super/modules`), «Оновити версію модуля»: модуль, адреса нового релізу (версія з адреси, проба маніфесту), вибір магазинів («Усі / Лише ті, що відстають / Жодного»), підтвердження зі списком магазинів; звіт `updated / skipped / failed`; під ним — таблиця «Версії за магазинами» |
 | Адрес для проверки источника | `POST /api/pos/super/module-remotes/probe-url {url}` → `{url}` | «Перевірити джерело» (оба места): адрес, который касса этой копии получила бы при входе, — для закрытого модуля с токеном доставки; ничего не хранит |
@@ -115,20 +117,22 @@ manifest HTTP 403» на каждый закрытый модуль. Тепер�
 
 ## Не в v1
 
-Сброс пароля владельца, фискальные креды, любые данные
-продаж, аудит в БД. Каждое — отдельная задача.
+Сброс пароля владельца, фискальные креды, аудит в БД. Каждое — отдельная задача.
+Данные продаж с 2026-11-29 читаются только счётчиками (чеков за день / неделю, оборот за 7 дней):
+ни одного чека, товара или покупателя супер-админ не видит.
 
 ## Код
 
 - Бэкенд: `src/pos/core/superAuth.ts` (пароль, токен, rate limit, `ensureSuper`),
-  `src/pos/super.service.ts` (список, patch, repoint, `createStore`), `src/pos/routes/super.routes.ts`
+  `src/pos/super.service.ts` (список, patch, repoint, `createStore`), `src/pos/super-health.ts` (стан магазину словом
+  і причиною — чиста функція), `src/pos/super-card.service.ts` («Огляд» і картка 360), `src/pos/routes/super.routes.ts`
   (core-группа в `pos.routes.ts`).
 - Фронтенд: `pos/src/super/` (переробка 2026-11-29, каркас і кіт): `SuperAdminApp` — вхід, повторний
   вхід поверх відкритої сторінки після 401 і маршрути; `shell/` — `SuperLayout` (бокове меню розділів з
   `nav.ts`), `SuperSearch` (Ctrl/⌘+K), `useSuperStores` (один кеш `GET /super/stores`), `leave.ts`;
   `ui/` — `Button`, `Field`, `Pill`, `Table`, `Drawer`, `toast` + `ToastHost`, `useConfirm`;
-  сторінки `StoresPage` (`/super`, вигляд списку в адресі), `StorePage` (`/super/stores/:id`, вкладки
-  `?tab=`: `store/ModulesForm` з однією панеллю «Зберегти», `RemoteKitchenLinks`, `ChoiceQrImport`),
+  сторінки `OverviewPage` (`/super`), `StoresPage` (`/super/stores`, вигляд списку в адресі), `StorePage`
+  (`/super/stores/:id`, вкладки `?tab=`: `store/StoreOverview` — картка 360, `store/ModulesForm` з однією панеллю «Зберегти», `RemoteKitchenLinks`, `ChoiceQrImport`),
   `ModulesPage` (`/super/modules`: `RepointPanel` і таблиця версій), `LeadsPage` + `LeadCard`,
   `LicensesPage`, `PrintersPage`, `MenuScansPage`; `NewStoreDialog` + `storeCode.ts`, `probe.ts`;
   чиста логіка — `lib/` (`storeList`, `storeDraft`, `moduleMatrix`, `superSearch`, `remoteEntryEdit`,

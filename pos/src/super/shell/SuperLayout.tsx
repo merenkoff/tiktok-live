@@ -49,8 +49,8 @@ export function SuperLayout({ onLogout, children }: { onLogout: () => void; chil
           className="flex gap-0.5 overflow-x-auto px-2 pb-2 select-none md:flex-1 md:flex-col md:overflow-y-auto"
         >
           {SUPER_NAV.map((group) => (
-            <div key={group.label} role="group" aria-label={group.label} className="flex gap-0.5 md:flex-col">
-              <span className="hidden px-2.5 pt-4 pb-1 text-xs font-semibold text-sq-muted md:block">{group.label}</span>
+            <div key={group.label ?? 'home'} role="group" aria-label={group.label ?? 'Головне'} className="flex gap-0.5 md:flex-col">
+              {group.label && <span className="hidden px-2.5 pt-4 pb-1 text-xs font-semibold text-sq-muted md:block">{group.label}</span>}
               {group.items.map((item) => {
                 const active = current === item.to;
                 const Icon = item.glyph;

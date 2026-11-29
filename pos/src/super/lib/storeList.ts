@@ -14,16 +14,32 @@ import { parseVersionFromUrl, remoteUrlOf } from '../../lib/moduleRemoteForm';
 import { VERTICAL_OPTIONS } from '../../lib/vertical';
 import type { VerticalId } from '../../types';
 import type { PillTone } from '../ui/Pill';
-import type { SuperStoreRow } from '../superApi';
+import type { SuperStoreRow, SuperStoreStatus } from '../superApi';
 
 export type StoreSort = 'sale' | 'created' | 'name';
 export type FiscalFilter = '' | 'on' | 'off';
+
+/**
+ * The saved views of the list (СА2): which stores, by where they stand.
+ * «Потребують уваги» is the overview's list as rows.
+ */
+export type StoreView = '' | 'attention' | 'clients' | 'onboarding' | 'demo' | 'away';
+
+export const STORE_VIEWS: ReadonlyArray<{ value: StoreView; label: string }> = [
+  { value: '', label: 'Усі' },
+  { value: 'attention', label: 'Потребують уваги' },
+  { value: 'clients', label: 'Клієнти' },
+  { value: 'onboarding', label: 'Підключаються' },
+  { value: 'demo', label: 'Демо' },
+  { value: 'away', label: 'Пауза й пішли' },
+];
 
 export interface StoreListParams {
   q: string;
   vertical: VerticalId | '';
   fiscal: FiscalFilter;
   sort: StoreSort;
+  view: StoreView;
 }
 
 export const STORE_SORTS: ReadonlyArray<{ value: StoreSort; label: string }> = [
@@ -32,7 +48,7 @@ export const STORE_SORTS: ReadonlyArray<{ value: StoreSort; label: string }> = [
   { value: 'name', label: 'Назва' },
 ];
 
-export const DEFAULT_STORE_PARAMS: StoreListParams = { q: '', vertical: '', fiscal: '', sort: 'sale' };
+export const DEFAULT_STORE_PARAMS: StoreListParams = { q: '', vertical: '', fiscal: '', sort: 'sale', view: '' };
 
 export function readStoreParams(search: URLSearchParams): StoreListParams {
   const type = search.get('type') ?? '';
@@ -43,12 +59,14 @@ export function readStoreParams(search: URLSearchParams): StoreListParams {
     vertical: VERTICAL_OPTIONS.some((v) => v.id === type) ? (type as VerticalId) : '',
     fiscal: prro === 'on' || prro === 'off' ? prro : '',
     sort: sort === 'created' || sort === 'name' ? sort : 'sale',
+    view: STORE_VIEWS.some((v) => v.value !== '' && v.value === search.get('view')) ? (search.get('view') as StoreView) : '',
   };
 }
 
 /** The query string of a view, `''` for the default one. */
 export function writeStoreParams(params: StoreListParams): string {
   const out = new URLSearchParams();
+  if (params.view) out.set('view', params.view);
   if (params.q.trim()) out.set('q', params.q.trim());
   if (params.vertical) out.set('type', params.vertical);
   if (params.fiscal) out.set('prro', params.fiscal);
@@ -73,6 +91,7 @@ export function storeHaystack(store: SuperStoreRow): string {
 export function filterStores(stores: readonly SuperStoreRow[], params: StoreListParams): SuperStoreRow[] {
   const words = fold(params.q).split(/\s+/).filter(Boolean);
   return stores.filter((store) => {
+    if (!inView(store, params.view)) return false;
     if (params.vertical && store.vertical !== params.vertical) return false;
     if (params.fiscal === 'on' && !store.fiscal.enabled) return false;
     if (params.fiscal === 'off' && store.fiscal.enabled) return false;
@@ -81,6 +100,81 @@ export function filterStores(stores: readonly SuperStoreRow[], params: StoreList
     // A bare number is an id: «12» finds store #12, not every code with «12» in it.
     return words.every((w) => (/^\d+$/.test(w) ? store.id === Number(w) || hay.includes(w) : hay.includes(w)));
   });
+}
+
+/** A server older than СА2 sends no status: every store is then a working client. */
+export const statusOf = (store: SuperStoreRow): SuperStoreStatus => store.status ?? 'live';
+
+const fiscalStuck = (store: SuperStoreRow): number => {
+  const a = store.fiscal_attention;
+  return a ? a.docs + a.sessions + a.shifts : 0;
+};
+
+/** Worth a look today: the store's own health says so, or its ПРРО has work stuck. */
+export function needsAttention(store: SuperStoreRow): boolean {
+  const status = statusOf(store);
+  if (status !== 'live' && status !== 'onboarding') return false;
+  return store.health?.attention === true || fiscalStuck(store) > 0;
+}
+
+export function inView(store: SuperStoreRow, view: StoreView): boolean {
+  const status = statusOf(store);
+  switch (view) {
+    case 'attention':
+      return needsAttention(store);
+    case 'clients':
+      return status === 'live';
+    case 'onboarding':
+      return status === 'onboarding';
+    case 'demo':
+      return status === 'demo';
+    case 'away':
+      return status === 'paused' || status === 'left';
+    default:
+      return true;
+  }
+}
+
+/** How many stores each view holds — the number on its chip. */
+export function countByView(stores: readonly SuperStoreRow[]): Record<StoreView, number> {
+  const out: Record<StoreView, number> = { '': stores.length, attention: 0, clients: 0, onboarding: 0, demo: 0, away: 0 };
+  for (const s of stores) {
+    for (const view of ['attention', 'clients', 'onboarding', 'demo', 'away'] as const) if (inView(s, view)) out[view] += 1;
+  }
+  return out;
+}
+
+export const STATUS_LABEL: Record<SuperStoreStatus, string> = {
+  demo: 'Демо',
+  onboarding: 'Підключається',
+  live: 'Працює',
+  paused: 'На паузі',
+  left: 'Пішов',
+};
+
+const BAND_LABEL: Record<NonNullable<SuperStoreRow['health']>['band'], string> = {
+  ok: 'Продає',
+  cooling: 'Слабшає',
+  cliff: 'Замовк',
+  cold: 'Мовчить',
+  dormant: 'Давно мовчить',
+  setup: 'Ще не продає',
+  off: '',
+};
+
+/**
+ * «Стан» of a store: the server's band as a word, its tone, and the sentence
+ * that explains it. A store that is not measured shows its status instead; a
+ * server older than СА2 falls back to the last sale.
+ */
+export function healthInfo(store: SuperStoreRow, now: Date = new Date()): { text: string; tone: PillTone; reason: string } {
+  const health = store.health;
+  if (!health) {
+    const sale = lastSaleInfo(store.last_sale_at, now);
+    return { text: sale.text, tone: sale.tone, reason: '' };
+  }
+  if (health.band === 'off') return { text: STATUS_LABEL[statusOf(store)], tone: 'neutral', reason: health.reason };
+  return { text: BAND_LABEL[health.band], tone: health.tone, reason: health.reason };
 }
 
 const time = (iso: string | null): number => (iso ? new Date(iso).getTime() : 0);
@@ -122,6 +216,9 @@ export function lastSaleInfo(iso: string | null, now: Date = new Date()): { text
 }
 
 const PROVIDER_TITLE: Record<string, string> = { checkbox: 'Checkbox', cashalot: 'Cashalot', vchasno: 'Вчасно.Каса', echeck: 'єЧек' };
+
+/** A ПРРО provider's own name: «Checkbox», not the id the settings store. */
+export const providerTitle = (id: string | null): string => (id ? PROVIDER_TITLE[id] ?? id : 'ПРРО');
 
 /** The ПРРО of a store in a word: which provider, and whether it is switched on. */
 export function fiscalInfo(fiscal: SuperStoreRow['fiscal']): { text: string; tone: PillTone } | null {
