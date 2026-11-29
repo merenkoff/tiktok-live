@@ -674,8 +674,9 @@ pos/src/modules/fiscal-checkbox/  # тонкий
 4. `npm run check:fiscal-checkbox-css-coverage` (прогоняется по **обоим**
    каталогам — `fiscal-core` и `fiscal-checkbox`).
 5. Тег `module-fiscal-checkbox-v<версия>` → `.github/workflows/module-release.yml`.
-6. Прописать URL в `pos_stores.module_remotes['fiscal-checkbox']` (объектная
-   форма) через Адмінка → Налаштування → Онлайн-модулі.
+6. Подключить магазину: `/super` → магазин → «Модулі» → галочка «Фіскалізація
+   (Checkbox)» (каталог модулей, с 2026-11-29; до того — Адмінка →
+   Налаштування → Онлайн-модулі, теперь там только список).
 
 ---
 

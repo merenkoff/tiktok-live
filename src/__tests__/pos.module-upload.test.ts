@@ -17,6 +17,8 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createServer } from '../api.js';
+import { pool } from '../db.js';
+import { hasDb } from './helpers/pos-fixtures.js';
 import { TRUSTED_MODULE_KEYS } from '../pos/license/moduleKeys.js';
 import { manifestSignedBy } from '../pos/license/moduleUpload.js';
 import { setModuleUploadKeysForTests } from '../pos/license/moduleDelivery.routes.js';
@@ -94,6 +96,8 @@ describe('module upload routes', () => {
     process.env.MODULE_UPLOAD_SECRET = SECRET;
     // Nothing may come from the public CDN in these tests.
     process.env.LICENSE_MODULE_UPSTREAM_BASE = 'http://127.0.0.1:59995';
+    // The origin a registered release is addressed on (and what `afterAll` cleans up by).
+    process.env.LICENSE_SERVER_URL = 'https://upload-test.invalid/';
     setModuleUploadKeysForTests(key.keys);
     app = await createServer();
   }, 60000);
@@ -102,10 +106,16 @@ describe('module upload routes', () => {
     await app?.close();
     setModuleUploadKeysForTests(null);
     await rm(storeDir, { recursive: true, force: true });
-    for (const k of ['MODULE_BUNDLES_DIR', 'MODULE_UPLOAD_SECRET', 'LICENSE_MODULE_UPSTREAM_BASE']) {
+    for (const k of ['MODULE_BUNDLES_DIR', 'MODULE_UPLOAD_SECRET', 'LICENSE_MODULE_UPSTREAM_BASE', 'LICENSE_SERVER_URL']) {
       if (env[k] === undefined) delete process.env[k];
       else process.env[k] = env[k];
     }
+    if (hasDb) {
+      // A committed upload registers its release (СА3-А); leave none behind in
+      // the database the other suites share.
+      await pool.query(`DELETE FROM pos_module_releases WHERE url LIKE 'https://upload-test.invalid/%'`);
+    }
+    await pool.end();
   });
 
   afterEach(() => {
@@ -174,6 +184,37 @@ describe('module upload routes', () => {
     expect(changed.json()).toMatchObject({ error: 'version_exists' });
     const served = await app.inject({ method: 'GET', url: '/api/modules/tables/2.9.1/remote-entry.js' });
     expect(served.body).toBe('export default 1');
+  });
+
+  it.skipIf(!hasDb)('a published build is registered as a release — and only registered (СА3-А)', async () => {
+    const id = 'zz-upload-probe';
+    const release = async () =>
+      (await pool.query(`SELECT version, url, min_host_platform, key_id, built_at, source FROM pos_module_releases WHERE module_id = $1`, [id])).rows;
+    const files = build(key, { id, version: '1.2.3' });
+    const res = await upload(id, '1.2.3', files);
+    expect(res.json()).toMatchObject({ status: 'published', registered: true, entry: `/api/modules/${id}/1.2.3/remote-entry.js` });
+    // Absolute, on the origin a till's delivery token is issued for.
+    expect(await release()).toEqual([
+      {
+        version: '1.2.3',
+        url: `https://upload-test.invalid/api/modules/${id}/1.2.3/remote-entry.js`,
+        min_host_platform: 23,
+        key_id: key.keyId,
+        built_at: new Date('2026-11-07T00:00:00.000Z'),
+        source: 'upload',
+      },
+    ]);
+    // The catalog is the operator's: an upload adds no card and picks no current release.
+    expect((await pool.query(`SELECT 1 FROM pos_module_catalog WHERE id = $1`, [id])).rows).toHaveLength(0);
+
+    // A workflow re-run registers nothing twice.
+    expect((await upload(id, '1.2.3', files)).json()).toMatchObject({ status: 'already', registered: true });
+    expect(await release()).toHaveLength(1);
+
+    // A refused upload registers nothing.
+    const stranger = ephemeralKey();
+    expect((await upload(id, '1.2.4', build(stranger, { id, version: '1.2.4' }))).statusCode).toBe(422);
+    expect(await release()).toHaveLength(1);
   });
 
   it('refuses what does not prove itself, and publishes nothing', async () => {

@@ -3,33 +3,46 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader, SectionHead } from '../components/ui/Page';
-import { Puzzle, RefreshCw } from '../platform/glyphs';
+import { Plus, Puzzle, RefreshCw } from '../platform/glyphs';
 import { RepointPanel } from './RepointPanel';
+import { KIND_LABEL } from './lib/moduleCard';
 import { buildModuleMatrix } from './lib/moduleMatrix';
+import { NewModuleDialog } from './module/NewModuleDialog';
+import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
+import type { SuperCatalogModule } from './superApi';
 import { Button } from './ui/Button';
 import { CELL, ROW } from './ui/classes';
 import { Pill } from './ui/Pill';
 import { NoteRow, TableFrame, Th } from './ui/Table';
 
 /**
- * «Модулі та релізи» (TechDocs/POS_SUPER_ADMIN_V2.md, СА1): what follows a
- * Module Release. On top — moving the stores to the new release address, which
- * used to sit, always open, above the list of stores; under it — the table the
- * operator had to keep in their head: which store runs which version of which
- * module, and which ones are behind the newest some store already has.
+ * «Модулі та релізи» (TechDocs/POS_SUPER_ADMIN_V2.md, СА1 and СА3-А). On top —
+ * the catalog: every online module, its current release and how many stores
+ * run it, each a link to the module's own page (releases, «зробити поточним»,
+ * its card). Under it — moving stores to a release address by hand, and the
+ * table the operator used to keep in their head: which store runs which
+ * version of which module, and which ones are behind the current release.
  */
 export function ModulesPage() {
+  const navigate = useNavigate();
   const { stores, error, loading, load } = useSuperStores();
+  const { catalog, error: catalogError, load: loadCatalog, upsert } = useModuleCatalog();
   const [picked, setPicked] = useState<string | null>(null);
+  const [creating, setCreating] = useState<{ presetId?: string } | null>(null);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadCatalog();
+  }, [load, loadCatalog]);
 
-  const matrix = useMemo(() => buildModuleMatrix(stores ?? []), [stores]);
+  const known = useMemo(
+    () => new Map((catalog?.modules ?? []).map((m) => [m.id, { title: m.title, current: m.current?.version ?? null }])),
+    [catalog]
+  );
+  const matrix = useMemo(() => buildModuleMatrix(stores ?? [], known), [stores, known]);
   const moduleId = picked && matrix.modules.some((m) => m.id === picked) ? picked : matrix.modules[0]?.id ?? '';
 
   return (
@@ -37,14 +50,60 @@ export function ModulesPage() {
       <PageHeader
         title="Модулі та релізи"
         glyph={Puzzle}
-        subtitle="Після кожного Module Release: перевести магазини на нову адресу релізу й побачити, хто на якій версії."
+        subtitle="Каталог модулів і їхні релізи: що підключає галочка, хто на якій версії, і як перевести магазини на нову."
         actions={
-          <Button onClick={() => void load(true)} disabled={loading}>
+          <Button
+            onClick={() => {
+              void load(true);
+              void loadCatalog(true);
+            }}
+            disabled={loading}
+          >
             <RefreshCw size={20} />
             Оновити
           </Button>
         }
       />
+
+      {catalogError && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          Каталог модулів: {catalogError}
+        </p>
+      )}
+      {catalog && (
+        <section className="space-y-3" aria-label="Каталог модулів">
+          <SectionHead
+            title="Каталог"
+            count={catalog.modules.length}
+            action={
+              <button type="button" className="inline-flex items-center gap-1 hover:underline" onClick={() => setCreating({})}>
+                <Plus size={20} />
+                Новий модуль
+              </button>
+            }
+          />
+          <p className="max-w-3xl text-[14px] text-sq-muted">
+            Модуль підключають магазину галочкою на його сторінці — він отримує поточний реліз. Новий реліз лише реєструється;
+            поточним його робите ви на сторінці модуля.
+          </p>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {catalog.modules.map((m) => (
+              <li key={m.id}>
+                <CatalogCard module={m} />
+              </li>
+            ))}
+          </ul>
+          {catalog.unlisted.map((u) => (
+            <p key={u.module_id} className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900">
+              Є релізи модуля <span className="font-mono">{u.module_id}</span> ({u.releases.map((r) => r.version).join(', ')}), а
+              картки в каталозі немає.{' '}
+              <button type="button" className="font-semibold underline" onClick={() => setCreating({ presetId: u.module_id })}>
+                Додати картку
+              </button>
+            </p>
+          ))}
+        </section>
+      )}
 
       {error && (
         <p role="alert" className="text-[15px] text-sq-danger">
@@ -53,14 +112,26 @@ export function ModulesPage() {
       )}
       {!stores && !error && <p className="text-[15px] text-sq-muted">Завантаження…</p>}
 
-      {stores && <RepointPanel stores={stores} moduleId={moduleId} onModule={setPicked} onDone={() => void load(true)} />}
+      {stores && (
+        <RepointPanel
+          stores={stores}
+          moduleId={moduleId}
+          onModule={setPicked}
+          // The address to offer is the picked module's current release, where the catalog has one.
+          presetUrl={catalog ? catalog.modules.find((m) => m.id === moduleId)?.current?.url ?? '' : undefined}
+          onDone={() => {
+            void load(true);
+            void loadCatalog(true);
+          }}
+        />
+      )}
 
       {stores && matrix.modules.length > 0 && (
         <section className="space-y-3" aria-label="Версії за магазинами">
           <SectionHead title="Версії за магазинами" count={matrix.rows.length} />
           <p className="max-w-3xl text-[14px] text-sq-muted">
-            «Відстає» — версія старіша за найновішу, що вже працює хоч в одному магазині. Натисніть назву модуля, щоб оновити
-            саме його.
+            «Відстає» — версія старіша за поточний реліз модуля в каталозі (а де каталог його не знає — за найновішу, що вже
+            працює хоч в одному магазині). Натисніть назву модуля, щоб оновити саме його.
           </p>
           <TableFrame minWidth={Math.max(640, 240 + matrix.modules.length * 150)}>
             <thead>
@@ -81,7 +152,7 @@ export function ModulesPage() {
                       {m.id}
                     </button>
                     <span className="block font-normal">
-                      {m.latest ? `остання ${m.latest}` : 'без версії'}
+                      {m.latest ? `${m.fromCatalog ? 'поточна' : 'остання'} ${m.latest}` : 'без версії'}
                       {m.behind > 0 ? ` · відстає ${m.behind}` : ''}
                     </span>
                   </Th>
@@ -122,6 +193,44 @@ export function ModulesPage() {
           </TableFrame>
         </section>
       )}
+
+      {creating && (
+        <NewModuleDialog
+          presetId={creating.presetId}
+          onClose={() => setCreating(null)}
+          onCreated={(module) => {
+            upsert(module);
+            setCreating(null);
+            navigate(`/super/modules/${module.id}`);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function CatalogCard({ module }: { module: SuperCatalogModule }) {
+  return (
+    <Link
+      to={`/super/modules/${module.id}`}
+      data-testid={`catalog-card-${module.id}`}
+      className={`block h-full rounded-card px-4 py-3 shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))] transition-colors hover:bg-sq-blue/[0.04] ${
+        module.is_active ? 'bg-white' : 'bg-sq-empty/60'
+      }`}
+    >
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-[15px] font-semibold text-sq-text">{module.title}</span>
+        <span className="font-mono text-[12px] text-sq-muted">{module.id}</span>
+      </span>
+      <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <Pill tone="neutral">{KIND_LABEL[module.kind]}</Pill>
+        {module.current ? <Pill tone="info">версія {module.current.version}</Pill> : <Pill tone="warn">немає релізу</Pill>}
+        {!module.is_active && <Pill tone="neutral">не пропонується</Pill>}
+      </span>
+      <span className="mt-1.5 block text-[13px] text-sq-muted">
+        {module.stores === 0 ? 'ще не підключено' : `магазинів: ${module.stores}`}
+        {module.behind > 0 ? ` · відстає ${module.behind}` : ''}
+      </span>
+    </Link>
   );
 }

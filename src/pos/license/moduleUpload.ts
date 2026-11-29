@@ -108,6 +108,9 @@ interface Manifest {
   moduleId: string;
   version: string;
   keyId: string;
+  /** Optional, written by `sign-remote.mjs`; a build older than them has neither. */
+  minHostPlatform?: unknown;
+  builtAt?: unknown;
   files: Record<string, string>;
 }
 
@@ -132,6 +135,10 @@ export function manifestSignedBy(
 export interface CommitResult {
   status: 'published' | 'already';
   files: number;
+  /** What the signed manifest says about the build — for the registry of releases. */
+  minHostPlatform: number | null;
+  keyId: string;
+  builtAt: string | null;
 }
 
 export async function commitStaged(
@@ -189,14 +196,20 @@ export async function commitStaged(
     }
   }
 
+  const meta = {
+    minHostPlatform:
+      typeof manifest.minHostPlatform === 'number' && Number.isInteger(manifest.minHostPlatform) ? manifest.minHostPlatform : null,
+    keyId: manifest.keyId,
+    builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : null,
+  };
   const target = finalDir(id, version, root);
   if (existsSync(target)) {
     const published = await readFile(path.join(target, 'manifest.json')).catch(() => null);
     await rm(staged, { recursive: true, force: true });
-    if (published && published.equals(manifestBytes)) return { status: 'already', files: listed.length };
+    if (published && published.equals(manifestBytes)) return { status: 'already', files: listed.length, ...meta };
     throw new ModuleUploadError(409, 'version_exists', `${id} ${version} is already published with different content — bump the version.`);
   }
   await mkdir(path.dirname(target), { recursive: true });
   await rename(staged, target);
-  return { status: 'published', files: listed.length };
+  return { status: 'published', files: listed.length, ...meta };
 }

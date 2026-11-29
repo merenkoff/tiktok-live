@@ -17,7 +17,9 @@
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { logger } from '../../logger.js';
+import { registerRelease } from '../module-catalog.service.js';
 import { licenseTokenFromRequest } from './entitlement.js';
+import { licenseServerUrl } from './service.js';
 import type { VerifyOptions } from './token.js';
 import {
   contentTypeOf,
@@ -232,7 +234,34 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
     try {
       const result = await commitStaged(id, version, uploadKeysForTests ? { keys: uploadKeysForTests } : {});
       logger.info('module upload committed', { id, version, status: result.status, files: result.files });
-      return { ...result, module_id: id, version, entry: `/api/modules/${id}/${version}/remote-entry.js` };
+      const entry = `/api/modules/${id}/${version}/remote-entry.js`;
+      // The registry of releases learns of the build (СА3-А) — a re-run too, in
+      // case the first one published and then failed here. It only registers:
+      // no store moves and the module's current release stays the operator's
+      // to choose. A failure is logged and never fails the upload — the bundle
+      // is in place, and the operator can register the address by hand.
+      let registered = false;
+      try {
+        await registerRelease({
+          moduleId: id,
+          // Absolute, on the origin a till's delivery token is issued for: a
+          // root-relative address would reach the tills without one.
+          url: `${licenseServerUrl().replace(/\/+$/, '')}${entry}`,
+          version,
+          minHostPlatform: result.minHostPlatform,
+          keyId: result.keyId,
+          builtAt: result.builtAt,
+          source: 'upload',
+        });
+        registered = true;
+      } catch (error) {
+        logger.warn('module upload: release not registered', {
+          id,
+          version,
+          error: error instanceof Error ? error.message : 'register_failed',
+        });
+      }
+      return { status: result.status, files: result.files, module_id: id, version, entry, registered };
     } catch (error) {
       return fail(error, reply, id);
     }

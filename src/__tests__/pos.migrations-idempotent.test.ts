@@ -354,6 +354,86 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     await expect(applyAll(probe)).resolves.toBeUndefined();
     expect((await read())[0]).toEqual({ slug: 'evelin', roll: false });
   });
+
+  it('fills the module catalog once (120) from the releases the stores run, and the operator’s edits survive the next boot', async () => {
+    // The boot before 120: no catalog yet, and stores that already run modules.
+    await probe.query(`DROP TABLE pos_module_catalog`);
+    await probe.query(`DROP TABLE pos_module_releases`);
+    const entry = (url: string) => ({ url, title: 'X', routePath: '/x', nav: [{ label: 'X', location: 'cashier-primary', order: 1 }] });
+    const jsd = (id: string, v: string) => `https://cdn.jsdelivr.net/gh/o/r@module-${id}-v${v}/${id}/remote-entry.js`;
+    const own = (id: string, v: string, host = 'the-live.shop') => `https://${host}/api/modules/${id}/${v}/remote-entry.js`;
+    const stores: Array<[string, Record<string, unknown>]> = [
+      // Both kinds of address, and a bare-URL override of a bundled module (never a release of the catalog).
+      ['cat-a', { tables: entry(own('tables', '2.9.3')), stocktake: entry(jsd('stocktake', '2.8.0')), stock: jsd('stock', '2.9.1') }],
+      // An older release, the same version at another address, a pre-release and a development address.
+      [
+        'cat-b',
+        {
+          tables: entry(own('tables', '2.10.0')),
+          stocktake: entry(jsd('stocktake', '2.8.0').replace('/o/r@', '/other/r@')),
+          debts: entry(jsd('debts', '2.7.0-beta.1')),
+          pass: entry('http://localhost:5013/remote-entry.js'),
+        },
+      ],
+      // An address that names ANOTHER module's release is not this module's.
+      ['cat-c', { tables: entry(own('tables', '2.8.0')), 'remote-kitchen': entry(own('tables', '9.9.9')) }],
+    ];
+    for (const [slug, remotes] of stores) {
+      await probe.query(`INSERT INTO pos_stores (name, slug, module_remotes) VALUES ($1, $1, $2::jsonb)`, [slug, JSON.stringify(remotes)]);
+    }
+
+    await expect(applyAll(probe)).resolves.toBeUndefined();
+
+    const releases = await probe.query(
+      `SELECT module_id, version, source FROM pos_module_releases ORDER BY module_id, string_to_array(version, '.')::int[]`
+    );
+    expect(releases.rows).toEqual([
+      { module_id: 'stocktake', version: '2.8.0', source: 'stores' },
+      { module_id: 'tables', version: '2.8.0', source: 'stores' },
+      { module_id: 'tables', version: '2.9.3', source: 'stores' },
+      { module_id: 'tables', version: '2.10.0', source: 'stores' },
+    ]);
+    const current = async () =>
+      (
+        await probe.query(
+          `SELECT c.id, c.title, r.version
+             FROM pos_module_catalog c LEFT JOIN pos_module_releases r ON r.id = c.current_release_id
+            ORDER BY c.sort_order`
+        )
+      ).rows;
+    const seeded = await current();
+    expect(seeded.map((r) => r.id)).toEqual([
+      'vertical-cafe',
+      'vertical-flowers',
+      'vertical-grocery',
+      'tables',
+      'pass',
+      'remote-kitchen',
+      'debts',
+      'stocktake',
+      'tiktok-live',
+      'fiscal-checkbox',
+      'fiscal-cashalot',
+    ]);
+    // 2.10.0 is newer than 2.9.3 — compared as numbers, not as text.
+    expect(seeded.find((r) => r.id === 'tables')).toMatchObject({ title: 'Столи', version: '2.10.0' });
+    expect(seeded.find((r) => r.id === 'stocktake')!.version).toBe('2.8.0');
+    expect(seeded.find((r) => r.id === 'debts')!.version).toBeNull();
+    expect(seeded.find((r) => r.id === 'remote-kitchen')!.version).toBeNull();
+
+    // The operator renames a module, picks an older release and retires another: all three stay.
+    await probe.query(
+      `UPDATE pos_module_catalog SET title = 'Зали й столи',
+              current_release_id = (SELECT id FROM pos_module_releases WHERE module_id = 'tables' AND version = '2.9.3')
+        WHERE id = 'tables'`
+    );
+    await probe.query(`DELETE FROM pos_module_catalog WHERE id = 'tiktok-live'`);
+    await expect(applyAll(probe)).resolves.toBeUndefined();
+    const after = await current();
+    expect(after.find((r) => r.id === 'tables')).toMatchObject({ title: 'Зали й столи', version: '2.9.3' });
+    expect(after.some((r) => r.id === 'tiktok-live')).toBe(false);
+    expect((await probe.query(`SELECT count(*)::int AS n FROM pos_module_releases`)).rows[0].n).toBe(4);
+  });
 });
 
 /**

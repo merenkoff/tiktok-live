@@ -1,0 +1,368 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { PageHeader, SectionHead } from '../components/ui/Page';
+import { parseVersionFromUrl, remoteUrlOf, shortUrl } from '../lib/moduleRemoteForm';
+import { verticalTitle } from '../lib/vertical';
+import { Puzzle } from '../platform/glyphs';
+import { ProbeNote } from './ProbeNote';
+import { RepointPanel } from './RepointPanel';
+import { cardDraftOf, cardInputOf, KIND_LABEL, SOURCE_LABEL, type CardDraft } from './lib/moduleCard';
+import { compareVersions } from './lib/moduleMatrix';
+import { ModuleCardFields } from './module/ModuleCardFields';
+import { useProbe } from './probe';
+import { useModuleCatalog } from './shell/useModuleCatalog';
+import { useSuperStores } from './shell/useSuperStores';
+import { superApi, superErrorText, type SuperCatalogModule, type SuperModuleRelease } from './superApi';
+import { Button } from './ui/Button';
+import { CELL, INPUT, ROW } from './ui/classes';
+import { Field } from './ui/Field';
+import { Pill } from './ui/Pill';
+import { NoteRow, TableFrame, Th } from './ui/Table';
+import { toast } from './ui/toast';
+import { useConfirm } from './ui/useConfirm';
+
+const day = (iso: string | null): string =>
+  iso ? new Date(iso).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+/**
+ * A module's own page (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-А): its releases —
+ * which is current, registering a new one — the stores that run it, and its
+ * catalog card.
+ *
+ * Two steps are kept apart on purpose. «Зробити поточним» decides what a tick
+ * connects from now on and moves no store; «Оновити магазини» moves the stores
+ * that already run the module, the ones the operator picks. A new release only
+ * registers — nothing reaches a till by itself.
+ */
+export function ModulePage() {
+  const { id = '' } = useParams();
+  const { catalog, missing, error, load, upsert } = useModuleCatalog();
+  const stores = useSuperStores((s) => s.stores);
+  const loadStores = useSuperStores((s) => s.load);
+
+  useEffect(() => {
+    void load();
+    void loadStores();
+  }, [load, loadStores]);
+
+  const module = catalog?.modules.find((m) => m.id === id);
+
+  if (missing) {
+    return <Note>Сервер ще не має каталогу модулів — оновіть API.</Note>;
+  }
+  if (error) return <Note alert>{error}</Note>;
+  if (!catalog) return <Note>Завантаження…</Note>;
+  if (!module) {
+    return (
+      <Note>
+        Модуля «{id}» немає в каталозі.{' '}
+        <Link to="/super/modules" className="text-sq-blue hover:underline">
+          До списку модулів
+        </Link>
+      </Note>
+    );
+  }
+
+  const saved = (next: SuperCatalogModule) => upsert(next);
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <Link to="/super/modules" className="text-[14px] text-sq-blue hover:underline">
+          ← Модулі та релізи
+        </Link>
+      </div>
+      <PageHeader
+        title={module.title}
+        glyph={Puzzle}
+        subtitle={module.description ?? undefined}
+        actions={
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[13px] text-sq-muted">{module.id}</span>
+            <Pill tone="neutral">{KIND_LABEL[module.kind]}</Pill>
+            {!module.is_active && <Pill tone="warn">не пропонується</Pill>}
+          </span>
+        }
+      />
+
+      <dl className="flex flex-wrap gap-x-8 gap-y-2 text-[15px]">
+        <Fact label="Поточний реліз">{module.current ? module.current.version : 'немає'}</Fact>
+        <Fact label="Магазинів">{module.stores}</Fact>
+        <Fact label="Відстає">{module.behind}</Fact>
+        <Fact label="Для бізнесу">{module.verticals.length ? module.verticals.map(verticalTitle).join(', ') : 'будь-якого'}</Fact>
+        {module.requires.length > 0 && (
+          <Fact label="Потребує">{module.requires.map((r) => catalog.modules.find((m) => m.id === r)?.title ?? r).join(', ')}</Fact>
+        )}
+      </dl>
+
+      <Releases module={module} onSaved={saved} />
+
+      <section className="space-y-3" aria-label="Магазини з модулем">
+        <SectionHead title="Магазини" count={module.stores} />
+        {!stores ? (
+          <p className="text-[15px] text-sq-muted">Завантаження…</p>
+        ) : (
+          <>
+            <StoresWithModule module={module} />
+            {module.current && (
+              <RepointPanel
+                stores={stores}
+                moduleId={module.id}
+                presetUrl={module.current.url}
+                onDone={() => {
+                  void loadStores(true);
+                  void load(true);
+                }}
+              />
+            )}
+          </>
+        )}
+      </section>
+
+      <CardForm key={module.id} module={module} onSaved={saved} />
+    </div>
+  );
+}
+
+function Note({ children, alert = false }: { children: React.ReactNode; alert?: boolean }) {
+  return (
+    <p role={alert ? 'alert' : undefined} className={`text-[15px] ${alert ? 'text-sq-danger' : 'text-sq-muted'}`}>
+      {children}
+    </p>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[13px] text-sq-muted">{label}</dt>
+      <dd className="font-semibold text-sq-text">{children}</dd>
+    </div>
+  );
+}
+
+function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m: SuperCatalogModule) => void }) {
+  const [url, setUrl] = useState('');
+  const [version, setVersion] = useState('');
+  const [probe, runProbe] = useProbe();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, confirmSheet] = useConfirm();
+
+  const named = parseVersionFromUrl(url.trim());
+
+  async function register(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    // The same check a till makes before it runs the bundle: the signed
+    // manifest, read from the address a till of this copy would get.
+    const res = await runProbe(url, module.id);
+    if (res.state !== 'ok') return;
+    setBusy(true);
+    try {
+      const done = await superApi.registerRelease(module.id, {
+        url: url.trim(),
+        version: named ?? (version.trim() || res.info.version),
+        ...(res.info.minHostPlatform > 0 ? { min_host_platform: res.info.minHostPlatform } : {}),
+        key_id: res.info.keyId,
+        built_at: res.info.builtAt,
+      });
+      onSaved(done.module);
+      toast(done.status === 'already' ? `Реліз ${done.release.version} уже був у реєстрі.` : `Реліз ${done.release.version} зареєстровано. Поточним його робите ви.`);
+      setUrl('');
+      setVersion('');
+    } catch (err) {
+      setError(superErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function makeCurrent(release: SuperModuleRelease) {
+    const older = module.current && compareVersions(release.version, module.current.version) < 0;
+    const yes = await confirm({
+      title: `Зробити ${release.version} поточним релізом «${module.title}»?`,
+      message: `Відтепер галочка підключатиме ${release.version}.${older ? ' Це старіша версія, ніж поточна.' : ''} Магазини, де модуль уже є (${module.stores}), лишаються на своїх версіях — їх оновлюють окремо, нижче.`,
+      confirmLabel: 'Зробити поточним',
+      ...(older ? { tone: 'danger' as const } : {}),
+    });
+    if (!yes) return;
+    try {
+      onSaved(await superApi.setCurrentRelease(module.id, release.id));
+      toast(`Поточний реліз «${module.title}» — ${release.version}.`);
+    } catch (err) {
+      toast(superErrorText(err), { tone: 'error' });
+    }
+  }
+
+  return (
+    <section className="space-y-3" aria-label="Релізи">
+      <SectionHead title="Релізи" count={module.releases.length} />
+      <p className="max-w-3xl text-[14px] text-sq-muted">
+        Новий реліз лише реєструється — закритий модуль сам, щойно Module Release його завантажив, відкритий — адресою нижче.
+        Поточним його робите ви, і тільки тоді його отримують нові підключення.
+      </p>
+      <TableFrame minWidth={720}>
+        <thead>
+          <tr>
+            <Th>Версія</Th>
+            <Th>Звідки</Th>
+            <Th>Каса від</Th>
+            <Th>Зібрано</Th>
+            <Th>Адреса</Th>
+            <Th> </Th>
+          </tr>
+        </thead>
+        <tbody>
+          {module.releases.map((r) => {
+            const isCurrent = module.current?.id === r.id;
+            return (
+              <tr key={r.id} className={ROW} data-testid={`release-${r.version}`}>
+                <td className={`${CELL} font-semibold`}>
+                  {r.version} {isCurrent && <Pill tone="ok">поточний</Pill>}
+                </td>
+                <td className={CELL}>{SOURCE_LABEL[r.source]}</td>
+                <td className={CELL}>{r.min_host_platform ? `платформа ${r.min_host_platform}` : '—'}</td>
+                <td className={CELL}>{day(r.built_at ?? r.created_at)}</td>
+                <td className={`${CELL} font-mono text-[12px] text-sq-muted`} title={r.url}>
+                  {shortUrl(r.url, 34)}
+                </td>
+                <td className={`${CELL} text-right`}>
+                  {!isCurrent && (
+                    <Button variant="link" size="sm" onClick={() => void makeCurrent(r)}>
+                      Зробити поточним
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+          {module.releases.length === 0 && <NoteRow colSpan={6}>Жодного релізу — зареєструйте перший, інакше модуль не підключити.</NoteRow>}
+        </tbody>
+      </TableFrame>
+
+      <form onSubmit={(e) => void register(e)} className="space-y-2 rounded-card border border-dashed border-sq-divider px-4 py-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Адреса релізу" hint="Посилання на remote-entry.js із тегу релізу або зі сховища модулів." className="min-w-0 flex-1 basis-80">
+            <input
+              aria-label="Адреса релізу"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              spellCheck={false}
+              placeholder={`https://cdn.jsdelivr.net/gh/…@module-${module.id}-v<версія>/${module.id}/remote-entry.js`}
+              className={`${INPUT} font-mono text-[13px]`}
+            />
+          </Field>
+          {url.trim() && !named && (
+            <Field label="Версія" hint="Адреса її не називає." className="w-32">
+              <input aria-label="Версія релізу" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="2.9.3" className={INPUT} />
+            </Field>
+          )}
+          <Button type="submit" disabled={busy || !url.trim()}>
+            {busy ? 'Реєструю…' : 'Перевірити й зареєструвати'}
+          </Button>
+        </div>
+        <div className="flex min-h-[20px] flex-wrap items-center gap-3 text-[14px]">
+          {named && <span className="text-sq-secondary">Версія з адреси: {named}</span>}
+          <ProbeNote probe={probe} />
+          {error && (
+            <span role="alert" className="text-sq-danger">
+              {error}
+            </span>
+          )}
+        </div>
+      </form>
+      {confirmSheet}
+    </section>
+  );
+}
+
+function StoresWithModule({ module }: { module: SuperCatalogModule }) {
+  const stores = useSuperStores((s) => s.stores);
+  const rows = useMemo(
+    () =>
+      (stores ?? [])
+        .filter((s) => module.id in s.module_remotes)
+        .map((s) => ({ store: s, version: parseVersionFromUrl(remoteUrlOf(s.module_remotes[module.id])) })),
+    [stores, module.id]
+  );
+  if (rows.length === 0) return <p className="text-[15px] text-sq-muted">Модуль ще не підключено в жодному магазині.</p>;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {rows.map(({ store, version }) => {
+        const behind = Boolean(version && module.current && compareVersions(version, module.current.version) < 0);
+        return (
+          <li key={store.id}>
+            <Link
+              to={`/super/stores/${store.id}?tab=modules`}
+              className="inline-flex items-center gap-2 rounded-sq bg-sq-empty/70 px-3 py-1.5 text-[14px] text-sq-text hover:bg-sq-empty"
+            >
+              {store.name}
+              <Pill tone={behind ? 'warn' : version ? 'ok' : 'neutral'}>
+                {version ?? 'своя адреса'}
+                {behind ? ' · відстає' : ''}
+              </Pill>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m: SuperCatalogModule) => void }) {
+  const [draft, setDraft] = useState<CardDraft>(() => cardDraftOf(module));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(cardDraftOf(module));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const res = cardInputOf(draft, module);
+    if (!res.ok) return setError(res.error);
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await superApi.patchModule(module.id, res.input);
+      onSaved(next);
+      setDraft(cardDraftOf(next));
+      toast(`Картку «${next.title}» збережено.`);
+    } catch (err) {
+      setError(superErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3" aria-label="Картка модуля">
+      <SectionHead title="Картка модуля" />
+      <p className="max-w-3xl text-[14px] text-sq-muted">
+        З картки складається запис магазину при підключенні. Зміни стосуються нових підключень — магазини, де модуль уже є,
+        тримають свій запис, а завантажений модуль малює себе сам.
+      </p>
+      <form onSubmit={(e) => void submit(e)} className="max-w-3xl space-y-4">
+        <ModuleCardFields draft={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} isNew={false} />
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="primary" disabled={busy || !dirty}>
+            {busy ? 'Зберігаю…' : 'Зберегти картку'}
+          </Button>
+          {dirty && (
+            <Button disabled={busy} onClick={() => setDraft(cardDraftOf(module))}>
+              Скасувати зміни
+            </Button>
+          )}
+          {error && (
+            <span role="alert" className="text-[15px] text-sq-danger">
+              {error}
+            </span>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}

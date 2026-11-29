@@ -5,18 +5,20 @@
 import type { FastifyInstance } from 'fastify';
 import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
 import * as analyticsService from '../analytics.service.js';
-import {
-  assertSingleFiscalRemote,
-  assertRequiredRemotes,
-  assertSingleVerticalRemote,
-  ModuleRemoteConflictError,
-  sanitizeEnabledModules,
-  sanitizeModuleRemotes,
-} from '../core/modules.js';
+import { logger } from '../../logger.js';
+import { sanitizeEnabledModules } from '../core/modules.js';
 import { sanitizeNavOverrides } from '../core/nav.js';
-import { getFiscalSettings } from '../fiscal/settings.service.js';
 import { invalidatePublicMenu } from '../public-menu/menu.service.js';
 import { errorMessage } from './_shared.js';
+
+/** JSON with every object's keys in order — two maps that say the same compare equal. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  );
+}
 
 export function registerStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/store', async (request, reply) => {
@@ -64,35 +66,18 @@ export function registerStoreRoutes(fastify: FastifyInstance): void {
         }
         patch.enabled_modules = sanitizeEnabledModules(body.enabled_modules);
       }
+      // Which online modules a store runs, and from which release, is the
+      // support's to set (the super admin's catalog, TechDocs/
+      // POS_SUPER_ADMIN_V2.md СА3-А): an owner who pasted an address here used
+      // to overwrite what was configured for them, the whole map at once. The
+      // key is IGNORED rather than refused — a cabinet tab left open across
+      // the deploy still sends the map with every save, and must not have its
+      // other fields refused for it.
       if (body.module_remotes !== undefined) {
-        if (
-          body.module_remotes === null ||
-          typeof body.module_remotes !== 'object' ||
-          Array.isArray(body.module_remotes)
-        ) {
-          return reply.code(400).send({ error: 'module_remotes must be an object' });
+        const stored = (await analyticsService.getStore(auth.storeId))?.module_remotes ?? {};
+        if (stableJson(body.module_remotes) !== stableJson(stored)) {
+          logger.info('pos store: module_remotes from the owner ignored', { storeId: auth.storeId });
         }
-        const sanitized = sanitizeModuleRemotes(body.module_remotes);
-        // Two fiscal-* entries would otherwise sit there silently: the desktop
-        // cache only downloads strictly-newer versions of a given id, and a
-        // route collision between two bundles resolves by array order with no
-        // error anywhere. See TechDocs/prro/POS_FISCAL_PRRO.md §11.4.
-        const fiscalSettings = await getFiscalSettings(auth.storeId);
-        try {
-          assertSingleFiscalRemote(sanitized, fiscalSettings?.provider ?? null);
-          // Same rule for the sell screen: one `vertical-*` bundle, and it has
-          // to be the vertical the store is actually set to, or the module
-          // downloads and is then never asked to render.
-          assertSingleVerticalRemote(sanitized, auth.vertical);
-          // And a module never comes without the one it works on («Роздача» → «Столи»).
-          assertRequiredRemotes(sanitized);
-        } catch (error) {
-          if (error instanceof ModuleRemoteConflictError) {
-            return reply.code(400).send({ error: errorMessage(error) });
-          }
-          throw error;
-        }
-        patch.module_remotes = sanitized;
       }
       if (body.nav_overrides !== undefined) {
         if (

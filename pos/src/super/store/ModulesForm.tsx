@@ -5,24 +5,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SectionHead } from '../../components/ui/Page';
-import { parseVersionFromUrl } from '../../lib/moduleRemoteForm';
 import { VERTICAL_OPTIONS } from '../../lib/vertical';
 import { useLeaveGuard } from '../../modules/products/lib/useLeaveGuard';
 import { MODULES } from '../../modules/registry';
 import { Plus } from '../../platform/glyphs';
 import type { ModuleRemoteEntry, VerticalId } from '../../types';
-import { ProbeNote } from '../ProbeNote';
 import { probeRemoteUrl, type ProbeState } from '../probe';
 import { superApi, superErrorText, type SuperStoreRow } from '../superApi';
+import { catalogGroups, outsideCatalog, tickModule, untickModule, withVertical } from '../lib/catalogView';
 import { describeChanges, draftOf, type StoreDraft } from '../lib/storeDraft';
 import { setLeaveAsk } from '../shell/leave';
+import { useModuleCatalog } from '../shell/useModuleCatalog';
 import { Button } from '../ui/Button';
 import { INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
-import { Pill } from '../ui/Pill';
 import { toast } from '../ui/toast';
 import { useConfirm } from '../ui/useConfirm';
+import { CatalogSection } from './CatalogSection';
 import { OnlineModuleDialog } from './OnlineModuleDialog';
+import { SourceRow } from './SourceRow';
 
 const toggleable = MODULES.filter((m) => !m.core);
 const TITLES = new Map<string, string>(MODULES.map((m) => [m.id, m.title]));
@@ -41,6 +42,12 @@ const VERTICAL_PREFIX = 'vertical-';
  * something differs from what is saved and says what, in words; leaving with
  * it on screen asks first; and a change that cannot be shrugged off — another
  * type of business, a module taken away — is confirmed before it is written.
+ *
+ * An online module is connected with a TICK in the catalog (СА3-А): the draft
+ * keeps only the module's id, and the server composes the entry from the
+ * module's card and its current release. Typing an address by hand stays for a
+ * module the catalog does not list, and is the whole section on a server older
+ * than the catalog.
  */
 export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved: (row: SuperStoreRow) => void }) {
   const navigate = useNavigate();
@@ -50,8 +57,14 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const [dialog, setDialog] = useState<{ editing?: { id: string; entry: ModuleRemoteEntry } } | null>(null);
   const [confirm, confirmSheet] = useConfirm();
+  const { catalog, missing: noCatalog, error: catalogError, load: loadCatalog } = useModuleCatalog();
+  const modules = useMemo(() => catalog?.modules ?? [], [catalog]);
 
-  const changes = useMemo(() => describeChanges(store, draft, titleOf), [store, draft]);
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const changes = useMemo(() => describeChanges(store, draft, titleOf, modules), [store, draft, modules]);
   const dirty = changes.length > 0;
 
   // Two ways out of a dirty page — a link (`useLeaveGuard`) and a `navigate()`
@@ -126,10 +139,15 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
         enabled_modules: draft.enabled,
         module_remotes: sent,
         attribution: draft.attribution,
+        // Only when something is ticked: the body of an ordinary save stays
+        // what it always was.
+        ...(draft.connect.length > 0 ? { connect: draft.connect } : {}),
       });
       onSaved(row);
       setDraft(draftOf(row));
-      const dropped = Object.keys(sent).filter((id) => !(id in row.module_remotes));
+      // The counters on «Модулі та релізи» moved with this save.
+      if (draft.connect.length > 0) void loadCatalog(true);
+      const dropped = [...Object.keys(sent), ...draft.connect].filter((id) => !(id in row.module_remotes));
       toast(
         dropped.length ? `Збережено. Сервер відкинув записи: ${dropped.join(', ')}.` : `Збережено: ${row.name}.`,
         dropped.length ? { tone: 'error' } : {}
@@ -145,10 +163,35 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
   const online = Object.entries(draft.remotes).filter(([, v]) => typeof v !== 'string') as Array<[string, ModuleRemoteEntry]>;
   const taken = new Set([...MODULES.map((m) => m.id), ...Object.keys(draft.remotes)]);
 
-  const verticalRemoteId = Object.keys(draft.remotes).find((id) => id.startsWith(VERTICAL_PREFIX));
+  const verticalRemoteId = [...Object.keys(draft.remotes), ...draft.connect].find((id) => id.startsWith(VERTICAL_PREFIX));
   // `vertical-clothing` ships with the app; every other vertical needs its
   // module connected below, or the till falls back to the generic catalog.
   const verticalNeedsRemote = draft.vertical !== 'clothing' && verticalRemoteId === undefined;
+
+  // The catalog is the section once the server has one; until it answers the
+  // section waits, and without one it is the form it always was.
+  const groups = useMemo(
+    () => (catalog ? catalogGroups(modules, draft, store.fiscal.provider) : null),
+    [catalog, modules, draft, store.fiscal.provider]
+  );
+  const outside = catalog ? outsideCatalog(draft, modules) : [];
+  const waiting = !catalog && !noCatalog && !catalogError;
+  const sourceRow = (id: string, entry: ModuleRemoteEntry, plain = false) => (
+    <SourceRow
+      key={id}
+      id={id}
+      title={entry.title}
+      note={`${id} · ${entry.routePath}`}
+      url={entry.url}
+      probe={probes[id]}
+      onUrl={(u) => setUrl(id, u)}
+      onProbe={() => void probe(id)}
+      onEdit={() => setDialog({ editing: { id, entry } })}
+      onRemove={() => setRemote(id, null)}
+      removeLabel="Відключити"
+      plain={plain}
+    />
+  );
 
   return (
     <div className={`space-y-8 ${dirty ? 'pb-36 sm:pb-28' : ''}`}>
@@ -163,7 +206,7 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
             aria-label="Тип бізнесу"
             className={INPUT}
             value={draft.vertical}
-            onChange={(e) => setDraft((d) => ({ ...d, vertical: e.target.value as VerticalId }))}
+            onChange={(e) => setDraft((d) => withVertical(d, e.target.value as VerticalId, modules))}
           >
             {VERTICAL_OPTIONS.map((v) => (
               <option key={v.id} value={v.id}>
@@ -175,7 +218,7 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
         {verticalNeedsRemote && (
           <p className="max-w-2xl rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900">
             Модуль <span className="font-mono">{VERTICAL_PREFIX}{draft.vertical}</span> не підключено — каса продаватиме на
-            загальному екрані. Підключіть його в «Онлайн-модулях» нижче.
+            загальному екрані. {catalog ? 'Позначте його в «Онлайн-модулях» нижче.' : 'Підключіть його в «Онлайн-модулях» нижче.'}
           </p>
         )}
       </section>
@@ -204,40 +247,68 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
         </div>
       </section>
 
-      <section className="space-y-3">
-        <SectionHead
-          title="Онлайн-модулі"
-          count={online.length}
-          action={
-            <button type="button" className="inline-flex items-center gap-1 hover:underline" onClick={() => setDialog({})}>
-              <Plus size={20} />
-              Підключити модуль
-            </button>
-          }
-        />
-        <p className="text-[14px] text-sq-muted">
-          Модулі, яких немає в застосунку: каса завантажує їх із джерела й перевіряє підпис. Версію для багатьох магазинів
-          одразу міняють у «Модулі та релізи».
-        </p>
-        {online.length === 0 && <p className="text-[15px] text-sq-muted">Не підключено жодного.</p>}
-        <div className="space-y-2">
-          {online.map(([id, entry]) => (
-            <SourceRow
-              key={id}
-              id={id}
-              title={entry.title}
-              note={`${id} · ${entry.routePath}`}
-              url={entry.url}
-              probe={probes[id]}
-              onUrl={(u) => setUrl(id, u)}
-              onProbe={() => void probe(id)}
-              onEdit={() => setDialog({ editing: { id, entry } })}
-              onRemove={() => setRemote(id, null)}
-              removeLabel="Відключити"
-            />
-          ))}
-        </div>
-      </section>
+      {groups ? (
+        <section className="space-y-4" aria-label="Онлайн-модулі">
+          <SectionHead
+            title="Онлайн-модулі"
+            count={online.length + draft.connect.length}
+            action={
+              <button type="button" className="inline-flex items-center gap-1 hover:underline" onClick={() => setDialog({})}>
+                <Plus size={20} />
+                Інше джерело
+              </button>
+            }
+          />
+          <p className="max-w-3xl text-[14px] text-sq-muted">
+            Позначте модуль — магазин отримає його поточний реліз; адресу, назву й місце в меню підставить каталог. Версію для
+            багатьох магазинів одразу й нові релізи — у «Модулі та релізи».
+          </p>
+          <CatalogSection
+            groups={groups}
+            verticalTitle={VERTICAL_OPTIONS.find((v) => v.id === draft.vertical)?.title ?? draft.vertical}
+            onTick={(id) => setDraft((d) => tickModule(d, id, modules))}
+            onUntick={(id) => setDraft((d) => untickModule(d, id))}
+            onVersion={setUrl}
+            source={(id) => {
+              const entry = draft.remotes[id];
+              return entry && typeof entry !== 'string' ? sourceRow(id, entry, true) : null;
+            }}
+          />
+          {outside.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[13px] font-semibold text-sq-secondary">Поза каталогом</p>
+              {outside.map((id) => sourceRow(id, draft.remotes[id] as ModuleRemoteEntry))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="space-y-3" aria-label="Онлайн-модулі">
+          <SectionHead
+            title="Онлайн-модулі"
+            count={online.length}
+            action={
+              waiting ? undefined : (
+                <button type="button" className="inline-flex items-center gap-1 hover:underline" onClick={() => setDialog({})}>
+                  <Plus size={20} />
+                  Підключити модуль
+                </button>
+              )
+            }
+          />
+          {catalogError && (
+            <p role="alert" className="text-[14px] text-sq-danger">
+              Каталог модулів не завантажився ({catalogError}) — модуль можна підключити адресою релізу.
+            </p>
+          )}
+          <p className="text-[14px] text-sq-muted">
+            Модулі, яких немає в застосунку: каса завантажує їх із джерела й перевіряє підпис. Версію для багатьох магазинів
+            одразу міняють у «Модулі та релізи».
+          </p>
+          {waiting && <p className="text-[15px] text-sq-muted">Завантаження каталогу…</p>}
+          {!waiting && online.length === 0 && <p className="text-[15px] text-sq-muted">Не підключено жодного.</p>}
+          <div className="space-y-2">{online.map(([id, entry]) => sourceRow(id, entry))}</div>
+        </section>
+      )}
 
       <section className="space-y-3">
         <SectionHead title="Власні джерела вбудованих модулів" count={own.length} />
@@ -324,62 +395,6 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
         />
       )}
       {confirmSheet}
-    </div>
-  );
-}
-
-function SourceRow({
-  id,
-  title,
-  note,
-  url,
-  probe,
-  onUrl,
-  onProbe,
-  onEdit,
-  onRemove,
-  removeLabel,
-}: {
-  id: string;
-  title: string;
-  note: string;
-  url: string;
-  probe: ProbeState | undefined;
-  onUrl: (url: string) => void;
-  onProbe: () => void;
-  onEdit?: () => void;
-  onRemove: () => void;
-  removeLabel: string;
-}) {
-  const version = parseVersionFromUrl(url);
-  return (
-    <div className="space-y-2 rounded-card bg-white px-4 py-3 shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))]" data-testid={`source-${id}`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-[15px] font-semibold text-sq-text">{title}</span>
-        <span className="font-mono text-[12px] text-sq-muted">{note}</span>
-        {version && <Pill tone="info">версія {version}</Pill>}
-        <span className="ml-auto flex items-center gap-4">
-          {onEdit && (
-            <Button variant="link" size="sm" onClick={onEdit}>
-              Змінити
-            </Button>
-          )}
-          <Button variant="dangerLink" size="sm" onClick={onRemove}>
-            {removeLabel}
-          </Button>
-        </span>
-      </div>
-      <div className="flex gap-2">
-        <input
-          aria-label={`Джерело ${id}`}
-          value={url}
-          onChange={(e) => onUrl(e.target.value)}
-          spellCheck={false}
-          className={`${INPUT} min-w-0 flex-1 font-mono text-[13px]`}
-        />
-        <Button onClick={onProbe}>Перевірити</Button>
-      </div>
-      {probe && <ProbeNote probe={probe} />}
     </div>
   );
 }
