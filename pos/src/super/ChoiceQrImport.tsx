@@ -3,7 +3,10 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useState } from 'react';
+import { SectionHead } from '../components/ui/Page';
 import { superApi, superErrorText, type ChoiceQrPlan, type SuperStoreRow } from './superApi';
+import { Button } from './ui/Button';
+import { INPUT } from './ui/classes';
 
 const CHUNK = 20;
 const DAYS: Array<[string, string]> = [
@@ -74,14 +77,14 @@ export function ChoiceQrImport({ store }: { store: SuperStoreRow }) {
   }
 
   return (
-    <section className="space-y-2 border-t border-sq-divider pt-4" aria-label="Імпорт меню з ChoiceQR">
-      <p className="sq-section-label">Імпорт меню з ChoiceQR</p>
-      <p className="text-xs text-sq-secondary">
+    <section className="space-y-4" aria-label="Імпорт меню з ChoiceQR">
+      <SectionHead title="Імпорт меню з ChoiceQR" />
+      <p className="max-w-3xl text-[15px] leading-relaxed text-sq-secondary">
         Категорії стануть тегами (напої — на бар, решта — на кухню), страви — картками з нульовим залишком, той самий
         напій різного об’єму — варіантами. Фото копіюються до нас. Логотип, адреса, телефон і години роботи заповнюють лише
         порожні поля профілю. Повторний імпорт нічого не дублює.
       </p>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex max-w-3xl flex-wrap gap-2">
         <input
           aria-label="Посилання на меню ChoiceQR"
           value={url}
@@ -90,32 +93,31 @@ export function ChoiceQrImport({ store }: { store: SuperStoreRow }) {
             setPlan(null);
           }}
           placeholder="https://заклад.choiceqr.com/menu"
-          className="min-w-0 flex-1 rounded-sq border border-sq-divider bg-sq-surface px-2 py-1.5 text-xs"
+          className={`${INPUT} min-w-0 flex-1`}
         />
-        <button
-          type="button"
-          disabled={busy || !url.trim()}
-          onClick={() => void preview()}
-          className="rounded-sq border border-sq-divider px-3 py-1.5 text-xs disabled:opacity-50"
-        >
+        <Button disabled={busy || !url.trim()} onClick={() => void preview()}>
           {busy && !progress ? 'Читаю…' : 'Переглянути'}
-        </button>
+        </Button>
       </div>
 
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && (
+        <p role="alert" className="max-w-3xl text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
 
       {plan && (
-        <div className="space-y-2 rounded-sq border border-sq-divider bg-sq-surface p-3" data-testid="choiceqr-plan">
-          <p className="text-xs text-sq-text">
-            <span className="font-medium">{plan.place.name}</span>
+        <div className="max-w-3xl space-y-3 rounded-card bg-white p-4 shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))]" data-testid="choiceqr-plan">
+          <p className="text-[15px] text-sq-text">
+            <span className="font-semibold">{plan.place.name}</span>
             {plan.place.address ? ` · ${plan.place.address}` : ''} · години: {hoursText(plan.place.hours)} · логотип:{' '}
             {plan.place.logo ? 'є' : 'немає'}
           </p>
-          <p className="text-xs text-sq-text" data-testid="choiceqr-totals">
+          <p className="text-[15px] text-sq-text" data-testid="choiceqr-totals">
             Тегів нових: {plan.totals.tags_new} · карток нових: {plan.totals.products_new} ({plan.totals.variants_new} варіантів) ·
             уже є: {plan.totals.products_existing} · фото: {plan.totals.photos}
           </p>
-          <ul className="space-y-1 text-xs">
+          <ul className="space-y-1 text-[14px]">
             {plan.tags.map((tag) => (
               <li key={tag.name}>
                 <details>
@@ -139,36 +141,31 @@ export function ChoiceQrImport({ store }: { store: SuperStoreRow }) {
             ))}
           </ul>
           {plan.warnings.length > 0 && (
-            <ul className="space-y-0.5 rounded-sq bg-amber-50 p-2 text-xs text-amber-900">
+            <ul className="space-y-0.5 rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900">
               {plan.warnings.map((w) => (
                 <li key={w}>{w}</li>
               ))}
             </ul>
           )}
-          <button
-            type="button"
-            disabled={busy || plan.totals.products_new === 0}
-            onClick={() => void run()}
-            className="sq-btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
-          >
+          <Button variant="primary" disabled={busy || plan.totals.products_new === 0} onClick={() => void run()}>
             {plan.totals.products_new === 0 ? 'Нічого нового' : `Імпортувати ${plan.totals.products_new}`}
-          </button>
+          </Button>
         </div>
       )}
 
       {busy && progress && (
-        <div className="space-y-1" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
-          <div className="h-2 overflow-hidden rounded-full bg-sq-bg">
+        <div className="max-w-3xl space-y-1" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
+          <div className="h-2 overflow-hidden rounded-full bg-sq-empty">
             <div className="h-full bg-sq-blue" style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` }} />
           </div>
-          <p className="text-xs text-sq-secondary">
+          <p className="text-[13px] text-sq-muted">
             {progress.done} / {progress.total}
           </p>
         </div>
       )}
 
       {result && (
-        <p role="status" className="rounded-sq bg-emerald-50 p-2 text-xs text-emerald-900">
+        <p role="status" className="max-w-3xl rounded-sq bg-sq-success/10 px-3 py-2 text-[15px] text-sq-text">
           Імпортовано карток: {result.created}
           {result.skipped ? `, уже були: ${result.skipped}` : ''}.
           {result.profile.length ? ` Профіль: ${result.profile.join(', ')}.` : ''}

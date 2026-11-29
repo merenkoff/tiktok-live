@@ -4,6 +4,8 @@
 
 import { useEffect, useState } from 'react';
 import { superApi, superErrorText, type SuperNoticePolicy, type SuperNoticeSettings } from './superApi';
+import { Button } from './ui/Button';
+import { FIELD, INPUT } from './ui/classes';
 
 /**
  * The notice a copy WITHOUT a valid licence key shows its users
@@ -66,10 +68,10 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
   };
 
   return (
-    <section className="space-y-3 rounded-sq border border-sq-divider bg-sq-surface p-4" data-testid="license-notice-settings">
+    <section className="space-y-4 rounded-card bg-white p-5 shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))]" data-testid="license-notice-settings">
       <div>
-        <h2 className="text-sm font-semibold text-sq-text">Попередження копіям без ключа</h2>
-        <p className="mt-1 text-xs text-sq-secondary">
+        <h2 className="text-[15px] font-bold text-sq-blue">Попередження копіям без ключа</h2>
+        <p className="mt-1 max-w-3xl text-[14px] text-sq-muted">
           Копія без дійсного ключа сама рахує запуски клієнтів — вхід у касу чи відкриття застосунку. Після порога
           вона показує цей текст усім користувачам смугою, яку не можна закрити. Нічого не блокує і не вимикає; копія
           з дійсним ключем не рахує й не попереджає. Налаштування копія забирає з наступним пінгом.
@@ -77,7 +79,7 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
-        <label className="block text-xs text-sq-secondary">
+        <label className="block text-[13px] font-semibold text-sq-secondary">
           Поріг запусків клієнтів
           <input
             type="number"
@@ -88,16 +90,16 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
               setWarnAfter(e.target.value);
               setSaved(false);
             }}
-            className="mt-1 block w-32 rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5 text-sm text-sq-text tabular-nums"
+            className={`mt-1 block ${FIELD} w-32 font-normal tabular-nums`}
             aria-label="Поріг запусків клієнтів"
           />
         </label>
-        <p className="pb-2 text-xs text-sq-secondary">
+        <p className="pb-2 text-[13px] text-sq-muted">
           {threshold === 0 && thresholdOk ? '0 — попередження вимкнено для всіх.' : 'Попередження з’являється після цього числа запусків. 0 вимикає.'}
         </p>
       </div>
 
-      <label className="block text-xs text-sq-secondary">
+      <label className="block text-[13px] font-semibold text-sq-secondary">
         Текст попередження
         <textarea
           rows={2}
@@ -107,15 +109,15 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
             setSaved(false);
           }}
           placeholder={settings.defaults.text}
-          className="mt-1 block w-full rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5 text-sm text-sq-text"
+          className={`mt-1 block ${INPUT} font-normal`}
           aria-label="Текст попередження"
         />
-        <span className={tooLong ? 'text-rose-600' : undefined}>
+        <span className={`mt-1 block font-normal ${tooLong ? 'text-sq-danger' : 'text-sq-muted'}`}>
           {text.trim().length} / {settings.defaults.text_max} · порожнє поле — стандартний текст, який видно сірим
         </span>
       </label>
 
-      <label className="flex items-start gap-2 text-sm text-sq-text">
+      <label className="flex max-w-3xl cursor-pointer items-start gap-3 text-[15px] text-sq-text">
         <input
           type="checkbox"
           checked={guests}
@@ -123,11 +125,11 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
             setGuests(e.target.checked);
             setSaved(false);
           }}
-          className="mt-0.5"
+          className="mt-1 h-4 w-4 shrink-0 accent-[rgb(var(--sq-blue-rgb))]"
         />
         <span>
           Показувати й гостям у QR-меню — під кожною стравою
-          <span className="block text-xs text-sq-secondary">
+          <span className="mt-0.5 block text-[14px] text-sq-muted">
             Для ВСІХ копій без ключа. Наша ліцензія дозволяє малому бізнесу працювати без ключа, тож копія без ключа —
             ще не порушник; зазвичай це вмикають для однієї копії, у її картці.
           </span>
@@ -135,16 +137,11 @@ export function LicenseNoticeSettings({ onSaved }: { onSaved?: (policy: SuperNot
       </label>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          disabled={saving || !thresholdOk || tooLong}
-          onClick={() => void save()}
-          className="sq-btn-primary px-3 py-1.5 text-sm disabled:opacity-50"
-        >
+        <Button variant="primary" disabled={saving || !thresholdOk || tooLong} onClick={() => void save()}>
           {saving ? 'Зберігаю…' : 'Зберегти'}
-        </button>
-        {saved && <span className="text-sm text-emerald-700">Збережено. Копії отримають це з наступним пінгом.</span>}
-        {error && <span className="text-sm text-rose-600">{error}</span>}
+        </Button>
+        {saved && <span className="text-[15px] text-sq-success-ink">Збережено. Копії отримають це з наступним пінгом.</span>}
+        {error && <span role="alert" className="text-[15px] text-sq-danger">{error}</span>}
       </div>
     </section>
   );

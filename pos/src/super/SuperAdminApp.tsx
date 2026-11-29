@@ -2,105 +2,88 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { FormEvent, type ReactNode, useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { FormEvent, useEffect, useState } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { AppIcon } from '../components/AppIcon';
+import { Dialog } from '../modules/products/components/Dialog';
 import { getSuperToken, superApi, superErrorText } from './superApi';
 import { StoresPage } from './StoresPage';
+import { StorePage } from './StorePage';
+import { ModulesPage } from './ModulesPage';
 import { LeadsPage } from './LeadsPage';
 import { LicensesPage } from './LicensesPage';
 import { MenuScansPage } from './MenuScansPage';
 import { PrintersPage } from './PrintersPage';
+import { SuperLayout } from './shell/SuperLayout';
+import { useSuperStores } from './shell/useSuperStores';
+import { Button } from './ui/Button';
+import { INPUT } from './ui/classes';
+import { Field } from './ui/Field';
 
 /**
- * `/super` — the cross-store admin (TechDocs/POS_SUPER_ADMIN.md). Web shell
- * only, mounted outside the store-session guard: it is opened by whoever holds
- * `POS_SUPER_PASSWORD`, not by an owner of any one store.
+ * `out` — nobody is signed in; `in` — a session; `expired` — a session whose
+ * token the server stopped accepting while a page was open.
+ */
+type Phase = 'out' | 'in' | 'expired';
+
+/**
+ * `/super` — the cross-store admin (TechDocs/POS_SUPER_ADMIN.md, and its
+ * redesign TechDocs/POS_SUPER_ADMIN_V2.md). Web shell only, mounted outside
+ * the store-session guard: it is opened by whoever holds `POS_SUPER_PASSWORD`,
+ * not by an owner of any one store.
+ *
+ * Every section has its own address, so a link or a reload lands where it
+ * was: «Магазини» (`/super`) and a store's own page (`/super/stores/:id`),
+ * «Ліди», «Модулі та релізи», «Принтери», «Ліцензії», «QR-меню».
  */
 export function SuperAdminApp() {
-  const [authed, setAuthed] = useState(() => Boolean(getSuperToken()));
+  const [phase, setPhase] = useState<Phase>(() => (getSuperToken() ? 'in' : 'out'));
 
-  useEffect(() => superApi.onUnauthorized(() => setAuthed(false)), []);
+  // A 401 with a page open is not «show the login form»: that unmounted the
+  // page and took a half-edited store with it. The page stays, a dialog asks
+  // for the password over it, and the edit is still there afterwards.
+  useEffect(() => superApi.onUnauthorized(() => setPhase((p) => (p === 'in' ? 'expired' : p))), []);
 
-  if (!authed) return <SuperLoginForm onDone={() => setAuthed(true)} />;
+  function logout() {
+    superApi.logout();
+    useSuperStores.getState().reset();
+    setPhase('out');
+  }
+
+  if (phase === 'out') return <SuperLoginForm onDone={() => setPhase('in')} />;
   return (
-    <SuperShell
-      onLogout={() => {
-        superApi.logout();
-        setAuthed(false);
-      }}
-    >
+    <SuperLayout onLogout={logout}>
       <Routes>
         <Route index element={<StoresPage />} />
+        <Route path="stores/:id" element={<StorePage />} />
+        <Route path="modules" element={<ModulesPage />} />
         <Route path="leads" element={<LeadsPage />} />
         <Route path="licenses" element={<LicensesPage />} />
         <Route path="menu-scans" element={<MenuScansPage />} />
         <Route path="printers" element={<PrintersPage />} />
         <Route path="*" element={<Navigate to="/super" replace />} />
       </Routes>
-    </SuperShell>
+      {phase === 'expired' && (
+        <ReloginDialog
+          onDone={() => {
+            setPhase('in');
+            void useSuperStores.getState().load(true);
+          }}
+          onLogout={logout}
+        />
+      )}
+    </SuperLayout>
   );
 }
 
-/**
- * Tabs, each its own address so a link or a reload lands on the same one:
- * «Магазини» (`/super`), «Ліди» (`/super/leads`, TechDocs/CRM_LEADS.md),
- * «Ліцензії» and «QR-меню» (`/super/menu-scans`, TechDocs/POS_MENU_WALL.md —
- * the opens of the guest menu and the button that opens the office television)
- * and «Принтери» (`/super/printers`, TechDocs/POS_PRINTER_PROFILES.md — the
- * printer profiles the tills reported and the ones approved for every till).
- */
-const TABS = [
-  { to: '/super', label: 'Магазини' },
-  { to: '/super/leads', label: 'Ліди' },
-  { to: '/super/licenses', label: 'Ліцензії' },
-  { to: '/super/menu-scans', label: 'QR-меню' },
-  { to: '/super/printers', label: 'Принтери' },
-] as const;
-
-function SuperShell({ onLogout, children }: { onLogout: () => void; children: ReactNode }) {
-  const { pathname } = useLocation();
-  const path = pathname.replace(/\/+$/, '');
-  const current = TABS.find((t) => t.to !== '/super' && path.startsWith(t.to))?.to ?? '/super';
-  return (
-    <div className="mx-auto max-w-6xl px-4 py-6 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-4">
-          <h1 className="text-lg font-semibold text-sq-text">Супер-адмін</h1>
-          {/* Tab roles, as on «Вигляд меню»: what the tests and screen readers use. */}
-          <nav role="tablist" aria-label="Розділ" className="inline-flex gap-1 p-[3px] rounded-xl bg-sq-empty">
-            {TABS.map((t) => (
-              <Link
-                key={t.to}
-                to={t.to}
-                role="tab"
-                aria-selected={current === t.to}
-                className={`min-h-[34px] inline-flex items-center px-3.5 rounded-[9px] text-[15px] transition-colors ${
-                  current === t.to
-                    ? 'bg-white shadow-[0_1px_3px_rgba(0,0,0,.12)] font-semibold text-sq-text'
-                    : 'font-medium text-sq-secondary hover:text-sq-text'
-                }`}
-              >
-                {t.label}
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <button type="button" className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary" onClick={onLogout}>
-          Вийти
-        </button>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function SuperLoginForm({ onDone }: { onDone: () => void }) {
+function usePasswordLogin(onDone: () => void) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!password || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -114,31 +97,84 @@ function SuperLoginForm({ onDone }: { onDone: () => void }) {
     }
   }
 
+  return { password, setPassword, busy, error, submit };
+}
+
+function SuperLoginForm({ onDone }: { onDone: () => void }) {
+  const { password, setPassword, busy, error, submit } = usePasswordLogin(onDone);
   return (
-    <div className="min-h-screen grid place-items-center bg-sq-bg px-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-sq border border-sq-divider bg-sq-surface p-6">
-        <div>
-          <h1 className="text-lg font-semibold text-sq-text">Супер-адмін</h1>
-          <p className="mt-1 text-sm text-sq-secondary">
-            Усі магазини: модулі та їхні джерела. Пароль — <code>POS_SUPER_PASSWORD</code> сервера.
-          </p>
+    <div className="grid min-h-screen place-items-center bg-sq-bg px-4 font-sans">
+      <form onSubmit={(e) => void submit(e)} className="w-full max-w-sm space-y-5 rounded-card bg-white p-7 shadow-card">
+        <div className="flex items-center gap-3">
+          <AppIcon size={44} className="shrink-0" />
+          <div>
+            <h1 className="text-[19px] font-bold text-sq-heading">Супер-адмін</h1>
+            <p className="text-[13px] text-sq-muted">The Live Shop · усі магазини</p>
+          </div>
         </div>
-        <label className="block text-sm">
-          <span className="text-sq-secondary">Пароль</span>
+        <Field label="Пароль" hint="Той, що у змінній POS_SUPER_PASSWORD на сервері.">
           <input
             type="password"
+            aria-label="Пароль"
             autoFocus
             autoComplete="off"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-sq border border-sq-divider bg-sq-bg px-3 py-2 text-sm text-sq-text"
+            className={INPUT}
           />
-        </label>
-        {error && <p className="text-sm text-rose-600">{error}</p>}
-        <button type="submit" disabled={busy || !password} className="sq-btn-primary w-full py-2 disabled:opacity-50">
+        </Field>
+        {error && (
+          <p role="alert" className="text-[15px] text-sq-danger">
+            {error}
+          </p>
+        )}
+        <Button type="submit" variant="primary" disabled={busy || !password} className="w-full">
           {busy ? 'Вхід…' : 'Увійти'}
-        </button>
+        </Button>
       </form>
     </div>
+  );
+}
+
+/** The password, asked over the page that was open when the session ended. */
+function ReloginDialog({ onDone, onLogout }: { onDone: () => void; onLogout: () => void }) {
+  const { password, setPassword, busy, error, submit } = usePasswordLogin(onDone);
+  return (
+    <Dialog
+      title="Сесія закінчилась"
+      description="Увійдіть ще раз — сторінка й усе, що ви на ній набрали, лишаться на місці."
+      size="sm"
+      testId="super-relogin"
+      // Escape and a click beside the dialog must not sign the operator out
+      // and take the page with them — leaving is the button that says so.
+      onClose={() => undefined}
+      onSubmit={(e) => void submit(e)}
+      footer={
+        <>
+          <Button onClick={onLogout} disabled={busy}>
+            Вийти
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !password}>
+            {busy ? 'Вхід…' : 'Увійти'}
+          </Button>
+        </>
+      }
+    >
+      <Field label="Пароль">
+        <input
+          type="password"
+          aria-label="Пароль"
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className={INPUT}
+        />
+      </Field>
+      {error && (
+        <p role="alert" className="mt-2 text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
+    </Dialog>
   );
 }

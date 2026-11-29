@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * `/super` — the cross-store admin (TechDocs/POS_SUPER_ADMIN.md): password
- * login, the store table, and re-pointing a module URL across stores. The API
- * is mocked; what is under test is the page and its use of the super client.
+ * `/super` — the cross-store admin (TechDocs/POS_SUPER_ADMIN.md, redesigned in
+ * TechDocs/POS_SUPER_ADMIN_V2.md): password login, the sidebar's sections, the
+ * store list and a store's own page, and re-pointing a module release across
+ * stores on «Модулі та релізи». The API is mocked; what is under test is the
+ * pages and their use of the super client.
  */
 
 const PASSWORD = 'e2e-super-password-1';
@@ -47,16 +49,17 @@ async function mockSuperApi(page: Page) {
   lead.note = '';
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
   let currentUrl = OLD;
+  let secondModules = ['returns'];
   const stores = () => [
     {
-      id: 1, name: 'Demo Store', slug: 'demo', currency: 'UAH', created_at: '2026-01-01T00:00:00Z',
+      id: 1, name: 'Demo Store', slug: 'demo', currency: 'UAH', created_at: '2026-01-01T00:00:00Z', vertical: 'cafe',
       enabled_modules: ['returns', 'customers'],
       module_remotes: { 'tiktok-live': { url: currentUrl, title: 'Прямий ефір', routePath: '/live', nav: [{ label: 'Ефір', location: 'cashier-primary', order: 85 }] } },
       live_tiktok_username: 'demo.shop', fiscal: { enabled: true, provider: 'checkbox' }, staff_count: 3, last_sale_at: '2026-09-09T10:00:00Z',
     },
     {
-      id: 2, name: 'Second Store', slug: 'second', currency: 'UAH', created_at: '2026-02-01T00:00:00Z',
-      enabled_modules: ['returns'], module_remotes: {}, live_tiktok_username: null, fiscal: { enabled: false, provider: null }, staff_count: 1, last_sale_at: null,
+      id: 2, name: 'Second Store', slug: 'second', currency: 'UAH', created_at: '2026-02-01T00:00:00Z', vertical: 'clothing',
+      enabled_modules: secondModules, module_remotes: {}, live_tiktok_username: null, fiscal: { enabled: false, provider: null }, staff_count: 1, last_sale_at: null,
     },
   ];
 
@@ -132,6 +135,15 @@ async function mockSuperApi(page: Page) {
       await route.fulfill({ json: stores() });
       return;
     }
+    if (path === '/stores/2' && req.method() === 'PATCH') {
+      secondModules = (body as { enabled_modules: string[] }).enabled_modules;
+      await route.fulfill({ json: stores()[1] });
+      return;
+    }
+    if (path === '/remote-kitchen/links') {
+      await route.fulfill({ json: { links: [] } });
+      return;
+    }
     if (path === '/leads' && req.method() === 'GET') {
       await route.fulfill({ json: { items: [LEAD_ROW()], total: 1, counts: { new: lead.status === 'new' ? 1 : 0, contacted: 0, demo: lead.status === 'demo' ? 1 : 0, client: 0, lost: 0 } } });
       return;
@@ -168,16 +180,36 @@ test('the super admin logs in, sees every store and re-points a module release',
 
   await expect(page.getByText('Demo Store').first()).toBeVisible();
   await expect(page.getByText('Second Store').first()).toBeVisible();
-  await expect(page.getByText('tiktok-live 1.0.0')).toBeVisible();
-  await expect(page.getByText('увімк. · checkbox')).toBeVisible();
+  const demo = page.getByTestId('store-row-1');
+  await expect(demo).toContainText('tiktok-live 1.0.0');
+  await expect(demo).toContainText('Checkbox');
+  await expect(demo).toContainText('demo · #1');
 
-  await page.getByLabel('Новий URL').fill(NEW);
-  await expect(page.getByText('Версія з URL: 1.2.0')).toBeVisible();
-  await page.getByRole('button', { name: /Застосувати до 1/ }).click();
+  // The list is searched in place, and the search lives in the address.
+  await page.getByLabel('Пошук магазину').fill('second');
+  await expect(page.getByTestId('store-row-1')).toBeHidden();
+  await expect(page.getByTestId('store-row-2')).toBeVisible();
+  await expect(page).toHaveURL(/\/super\?q=second$/);
+  await page.getByLabel('Пошук магазину').fill('');
+
+  // Re-pointing a release has its own section, with the versions table under it.
+  await page.getByRole('link', { name: 'Модулі та релізи' }).click();
+  await expect(page).toHaveURL(/\/super\/modules$/);
+  await expect(page.getByTestId('matrix-row-1')).toContainText('1.0.0');
+  await page.getByLabel('Адреса нового релізу').fill(NEW);
+  await expect(page.getByText('Версія з адреси: 1.2.0')).toBeVisible();
+  await page.getByRole('button', { name: 'Оновити в 1 магазині' }).click();
+
+  // One click changes many stores, so it names them and asks first.
+  const sheet = page.getByRole('alertdialog');
+  await expect(sheet).toContainText('Оновити «tiktok-live» до 1.2.0 у 1 магазині?');
+  await expect(sheet).toContainText('Demo Store');
+  expect(calls.some((c) => c.path === '/module-remotes/repoint')).toBe(false);
+  await sheet.getByRole('button', { name: 'Оновити' }).click();
 
   await expect(page.getByRole('status')).toContainText('Оновлено: 1 (demo)');
   await expect(page.getByRole('status')).toContainText('Пропущено (модуля немає): second');
-  await expect(page.getByText('tiktok-live 1.2.0')).toBeVisible();
+  await expect(page.getByTestId('matrix-row-1')).toContainText('1.2.0');
 
   const repoint = calls.find((c) => c.path === '/module-remotes/repoint');
   expect(repoint?.token).toBe('9999999999999.e2e');
@@ -198,16 +230,16 @@ test('the super session lives in the tab: a reload keeps it, "Вийти" ends i
   await expect(page.getByLabel('Пароль')).toBeVisible();
 });
 
-test('the «Ліди» tab lists the site leads with where they came from, and keeps a status', async ({ page }) => {
+test('«Ліди» lists the site leads with where they came from, and keeps a status', async ({ page }) => {
   const calls = await mockSuperApi(page);
   await page.goto('/super');
   await page.getByLabel('Пароль').fill(PASSWORD);
   await page.getByRole('button', { name: 'Увійти' }).click();
   await expect(page.getByText('Demo Store').first()).toBeVisible();
-  // The stores tab does not ask for leads it does not show.
+  // The stores list does not ask for leads it does not show.
   expect(calls.some((c) => c.path.startsWith('/leads'))).toBe(false);
 
-  await page.getByRole('tab', { name: 'Ліди' }).click();
+  await page.getByRole('link', { name: 'Ліди' }).click();
   await expect(page).toHaveURL(/\/super\/leads$/);
   const row = page.getByTestId('lead-row-7');
   await expect(row).toContainText('Олена');
@@ -234,9 +266,14 @@ test('the «Ліди» tab lists the site leads with where they came from, and k
   await expect(chips.getByRole('button', { name: /^Нові/ })).toHaveText('Нові 0');
   await expect(chips.getByRole('button', { name: /^Демо/ })).toHaveText('Демо 1');
 
-  // A reload lands on the same tab.
+  // A chip narrows the list, and the address remembers it.
+  await chips.getByRole('button', { name: /^Демо/ }).click();
+  await expect(page).toHaveURL(/\/super\/leads\?status=demo$/);
+
+  // A reload lands on the same section, with the same chip.
   await page.reload();
-  await expect(page.getByRole('tab', { name: 'Ліди' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('link', { name: 'Ліди' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('group', { name: 'Статус', exact: true }).getByRole('button', { name: /^Демо/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('lead-row-7')).toContainText('Демо');
 });
 
@@ -246,7 +283,11 @@ test('«Імпорт меню з ChoiceQR» previews the plan, then walks the ch
   await page.goto('/super');
   await page.getByLabel('Пароль').fill(PASSWORD);
   await page.getByRole('button', { name: 'Увійти' }).click();
-  await page.getByRole('button', { name: 'Редагувати' }).first().click();
+  // A store has its own page; the import is a tab of a place that cooks.
+  await page.getByRole('link', { name: 'Demo Store', exact: true }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1$/);
+  await page.getByRole('button', { name: 'Імпорт меню' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1\?tab=import$/);
 
   const box = page.getByRole('region', { name: 'Імпорт меню з ChoiceQR' });
   await box.getByLabel('Посилання на меню ChoiceQR').fill('https://evil.example/menu');
@@ -313,4 +354,47 @@ test('«Новий магазин» opens a store from a template and never show
       owner_password: 'typed-by-the-super-admin',
     },
   });
+});
+
+test('a store’s own page saves its modules in one request and asks before unsaved changes are left', async ({ page }) => {
+  const calls = await mockSuperApi(page);
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  await page.getByRole('link', { name: 'Second Store', exact: true }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/2$/);
+  await expect(page.getByTestId('store-code')).toHaveText('second · #2');
+  // Nothing to save yet — no bar.
+  const bar = page.getByRole('region', { name: 'Незбережені зміни' });
+  await expect(bar).toBeHidden();
+
+  await page.getByRole('checkbox', { name: /Склад/ }).check();
+  await expect(bar).toContainText('Увімкнути: Склад');
+
+  // A link out of a dirty page asks first, and «Скасувати» stays.
+  await page.getByRole('link', { name: 'Ліди' }).click();
+  const leave = page.getByRole('alertdialog', { name: 'Вийти без збереження?' });
+  await expect(leave).toContainText('Увімкнути: Склад');
+  await leave.getByRole('button', { name: 'Скасувати' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/2$/);
+  // So does the sidebar search, which leaves without a link.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Пошук у супер-адміні' }).fill('demo');
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog', { name: 'Вийти без збереження?' }).getByRole('button', { name: 'Скасувати' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/2$/);
+
+  await bar.getByRole('button', { name: 'Зберегти' }).click();
+  await expect(page.getByTestId('super-toast')).toContainText('Збережено: Second Store.');
+  await expect(bar).toBeHidden();
+  const patch = calls.find((c) => c.path === '/stores/2' && c.body);
+  expect(patch?.body).toEqual({ vertical: 'clothing', enabled_modules: ['returns', 'stock'], module_remotes: {}, attribution: false });
+
+  // Clean again: the search goes straight to the other store.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Пошук у супер-адміні' }).fill('demo');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/super\/stores\/1$/);
+  await expect(page.getByRole('heading', { name: 'Demo Store' })).toBeVisible();
 });

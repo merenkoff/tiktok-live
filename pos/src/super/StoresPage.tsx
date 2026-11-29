@@ -2,169 +2,254 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { remoteSummary, remoteUrlOf } from '../lib/moduleRemoteForm';
-import { verticalTitle } from '../lib/vertical';
-import { superApi, superErrorText, type SuperStoreRow } from './superApi';
-import { StoreEditor } from './StoreEditor';
-import { RepointPanel } from './RepointPanel';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PageHeader } from '../components/ui/Page';
+import { VERTICAL_OPTIONS, verticalTitle } from '../lib/vertical';
+import { ChevronRight, Plus, RefreshCw, Search, Store } from '../platform/glyphs';
+import type { SuperStoreRow } from './superApi';
 import { NewStoreDialog } from './NewStoreDialog';
+import {
+  STORE_SORTS,
+  countByVertical,
+  fiscalInfo,
+  filterStores,
+  lastSaleInfo,
+  readStoreParams,
+  remoteVersions,
+  sortStores,
+  writeStoreParams,
+  type StoreListParams,
+} from './lib/storeList';
+import { useSuperStores } from './shell/useSuperStores';
+import { Button } from './ui/Button';
+import { CELL, FIELD, INPUT, ROW, chipClass } from './ui/classes';
+import { Pill } from './ui/Pill';
+import { NoteRow, TableFrame, Th } from './ui/Table';
 
-function formatDate(iso: string | null): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
-}
-
+/**
+ * «Магазини» — every store of this deployment, found in a second.
+ *
+ * One row per store, with what tells the operator whether to worry: what it
+ * sells, whether it fiscalises, which module versions it runs, how many people
+ * work in it and when it last sold. The search, the type and ПРРО chips and
+ * the order live in the address, so a reload or «← Магазини» from a store's
+ * page lands on the same list. Editing moved off this page: a row opens the
+ * store's own page (`/super/stores/:id`), and re-pointing a module release
+ * lives in «Модулі та релізи».
+ */
 export function StoresPage() {
-  const [stores, setStores] = useState<SuperStoreRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  const { stores, error, loading, load, upsert } = useSuperStores();
+  const [search, setSearch] = useSearchParams();
+  const params = useMemo(() => readStoreParams(search), [search]);
   const [creating, setCreating] = useState(false);
   // What to hand the new owner: never the password, which only the super admin typed.
   const [handover, setHandover] = useState<{ store: SuperStoreRow; login: string } | null>(null);
 
-  const reload = useCallback(async () => {
-    setError(null);
-    try {
-      setStores(await superApi.listStores());
-    } catch (err) {
-      setError(superErrorText(err));
-    }
-  }, []);
-
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void load();
+  }, [load]);
 
-  function replaceRow(row: SuperStoreRow) {
-    setStores((prev) => (prev ? prev.map((s) => (s.id === row.id ? row : s)) : prev));
+  function patch(next: Partial<StoreListParams>) {
+    setSearch(writeStoreParams({ ...params, ...next }).replace(/^\?/, ''), { replace: true });
   }
 
+  const shown = useMemo(() => (stores ? sortStores(filterStores(stores, params), params.sort) : []), [stores, params]);
+  const byVertical = useMemo(() => countByVertical(stores ?? []), [stores]);
+  const filtered = params.q.trim() !== '' || params.vertical !== '' || params.fiscal !== '';
+  const back = writeStoreParams(params);
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm text-sq-secondary">
-            {stores ? `${stores.length} магазин(ів)` : 'Завантаження…'} · зміни модулів підхоплюються
-            касами після наступного входу (баннер «Перезавантажити»).
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" className="rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary" onClick={() => void reload()}>
-            Оновити
-          </button>
-          <button type="button" className="sq-btn-primary px-3 py-1.5 text-sm" disabled={!stores} onClick={() => setCreating(true)}>
-            Новий магазин
-          </button>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Магазини"
+        glyph={Store}
+        subtitle={
+          stores
+            ? `${stores.length} у цій інсталяції. Зміни модулів каси підхоплюють після наступного входу — на вебі з’явиться «Перезавантажити».`
+            : 'Завантаження…'
+        }
+        actions={
+          <>
+            <Button onClick={() => void load(true)} disabled={loading}>
+              <RefreshCw size={20} />
+              Оновити
+            </Button>
+            <Button variant="primary" disabled={!stores} onClick={() => setCreating(true)}>
+              <Plus size={20} />
+              Новий магазин
+            </Button>
+          </>
+        }
+      />
 
       {handover && (
-        <div role="status" className="rounded-sq border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1">
-              <p className="font-medium">Магазин «{handover.store.name}» відкрито.</p>
-              <p>
-                Передайте власнику: адреса <span className="font-mono">{window.location.host}</span>, код магазину{' '}
-                <span className="font-mono">{handover.store.slug}</span>, логін <span className="font-mono">{handover.login}</span>.
-                Пароль — той, що ви ввели: тут він не показується.
-              </p>
-            </div>
-            <button type="button" className="text-emerald-800 underline" onClick={() => setHandover(null)}>
-              Закрити
-            </button>
+        <div role="status" className="flex items-start gap-3 rounded-card bg-sq-success/10 px-4 py-3.5 text-[15px] text-sq-text">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-semibold">Магазин «{handover.store.name}» відкрито.</p>
+            <p className="text-sq-secondary">
+              Передайте власнику: адреса <span className="font-mono text-sq-text">{window.location.host}</span>, код магазину{' '}
+              <span className="font-mono text-sq-text">{handover.store.slug}</span>, логін{' '}
+              <span className="font-mono text-sq-text">{handover.login}</span>. Пароль — той, що ви ввели: тут він не показується.
+            </p>
+            <Link to={`/super/stores/${handover.store.id}`} className="inline-block font-semibold text-sq-blue hover:underline">
+              Відкрити магазин
+            </Link>
           </div>
+          <Button variant="link" onClick={() => setHandover(null)}>
+            Закрити
+          </Button>
         </div>
       )}
 
-      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          {error}
+        </p>
+      )}
 
-      {stores && stores.length > 0 && <RepointPanel stores={stores} onDone={reload} />}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-72">
+          <Search size={16} className="pointer-events-none absolute left-3 top-[11px] text-sq-muted" />
+          <input
+            type="search"
+            aria-label="Пошук магазину"
+            placeholder="Назва, код або номер"
+            value={params.q}
+            onChange={(e) => patch({ q: e.target.value })}
+            className={`${INPUT} pl-9`}
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Тип бізнесу">
+          <button type="button" aria-pressed={params.vertical === ''} className={chipClass(params.vertical === '')} onClick={() => patch({ vertical: '' })}>
+            Усі <span className="tabular-nums opacity-70">{stores?.length ?? 0}</span>
+          </button>
+          {VERTICAL_OPTIONS.filter((v) => byVertical[v.id]).map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              aria-pressed={params.vertical === v.id}
+              className={chipClass(params.vertical === v.id)}
+              onClick={() => patch({ vertical: params.vertical === v.id ? '' : v.id })}
+            >
+              {v.title} <span className="tabular-nums opacity-70">{byVertical[v.id]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <select
+            aria-label="ПРРО"
+            value={params.fiscal}
+            onChange={(e) => patch({ fiscal: e.target.value as StoreListParams['fiscal'] })}
+            className={`${FIELD} w-auto`}
+          >
+            <option value="">ПРРО: усі</option>
+            <option value="on">З ПРРО</option>
+            <option value="off">Без ПРРО</option>
+          </select>
+          <select
+            aria-label="Порядок"
+            value={params.sort}
+            onChange={(e) => patch({ sort: e.target.value as StoreListParams['sort'] })}
+            className={`${FIELD} w-auto`}
+          >
+            {STORE_SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                Спочатку: {s.label.toLowerCase()}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
 
-      <div className="overflow-x-auto rounded-sq border border-sq-divider bg-sq-surface">
-        <table className="w-full min-w-[1000px] text-sm">
-          <thead className="text-left text-xs uppercase text-sq-secondary">
-            <tr>
-              <th className="px-3 py-2">Магазин</th>
-              <th className="px-3 py-2">Тип</th>
-              <th className="px-3 py-2">Модулі</th>
-              <th className="px-3 py-2">Remote-модулі</th>
-              <th className="px-3 py-2">ПРРО</th>
-              <th className="px-3 py-2">TikTok</th>
-              <th className="px-3 py-2 text-right">Продавці</th>
-              <th className="px-3 py-2">Останній продаж</th>
-              <th className="px-3 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-sq-divider">
-            {stores?.map((s) => (
-              <Fragment key={s.id}>
-                <tr className="align-top">
-                  <td className="px-3 py-2">
-                    <div className="font-medium text-sq-text">{s.name}</div>
-                    <div className="text-xs text-sq-secondary">
-                      {s.slug} · #{s.id}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 text-xs text-sq-text">{verticalTitle(s.vertical)}</td>
-                  <td className="px-3 py-2">
+      <TableFrame minWidth={860}>
+        <thead>
+          <tr>
+            <Th>Магазин</Th>
+            <Th>Тип</Th>
+            <Th>ПРРО</Th>
+            <Th>Онлайн-модулі</Th>
+            <Th right>Персонал</Th>
+            <Th>Останній продаж</Th>
+            <Th />
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((s) => {
+            const sale = lastSaleInfo(s.last_sale_at);
+            const fiscal = fiscalInfo(s.fiscal);
+            const remotes = remoteVersions(s);
+            return (
+              <tr key={s.id} className={ROW} data-testid={`store-row-${s.id}`}>
+                <td className={CELL}>
+                  <Link
+                    to={`/super/stores/${s.id}`}
+                    state={{ list: back }}
+                    className="font-semibold text-sq-text hover:text-sq-blue hover:underline"
+                  >
+                    {s.name}
+                  </Link>
+                  <div className="text-[13px] text-sq-muted">
+                    {s.slug} · #{s.id}
+                    {s.live_tiktok_username ? ` · @${s.live_tiktok_username}` : ''}
+                  </div>
+                </td>
+                <td className={`${CELL} whitespace-nowrap`}>{verticalTitle(s.vertical)}</td>
+                <td className={CELL}>{fiscal ? <Pill tone={fiscal.tone}>{fiscal.text}</Pill> : <span className="text-sq-muted">—</span>}</td>
+                <td className={CELL}>
+                  {remotes.length === 0 ? (
+                    <span className="text-sq-muted">—</span>
+                  ) : (
                     <div className="flex flex-wrap gap-1">
-                      {s.enabled_modules.map((m) => (
-                        <span key={m} className="rounded-sq bg-sq-bg px-1.5 py-0.5 text-xs text-sq-secondary">
-                          {m}
-                        </span>
+                      {remotes.map((r) => (
+                        <Pill key={r.id} title={r.own ? `${r.url} — власне джерело вбудованого модуля` : r.url}>
+                          {r.version ? `${r.id} ${r.version}` : r.id}
+                        </Pill>
                       ))}
                     </div>
-                  </td>
-                  <td className="px-3 py-2">
-                    {Object.keys(s.module_remotes).length === 0 ? (
-                      <span className="text-xs text-sq-secondary">—</span>
-                    ) : (
-                      <ul className="space-y-0.5 text-xs">
-                        {Object.entries(s.module_remotes).map(([id, value]) => (
-                          <li key={id} className="text-sq-text" title={remoteUrlOf(value)}>
-                            {remoteSummary(id, value)}
-                            {typeof value === 'string' && <span className="text-sq-secondary"> (override)</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-xs">
-                    {s.fiscal.enabled ? `увімк. · ${s.fiscal.provider ?? '?'}` : s.fiscal.provider ? `вимк. · ${s.fiscal.provider}` : '—'}
-                  </td>
-                  <td className="px-3 py-2 text-xs">{s.live_tiktok_username ? `@${s.live_tiktok_username}` : '—'}</td>
-                  <td className="px-3 py-2 text-right">{s.staff_count}</td>
-                  <td className="px-3 py-2 text-xs">{formatDate(s.last_sale_at)}</td>
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      className="rounded-sq border border-sq-divider px-2.5 py-1 text-xs text-sq-secondary hover:bg-sq-bg"
-                      onClick={() => setOpen(open === s.id ? null : s.id)}
-                    >
-                      {open === s.id ? 'Згорнути' : 'Редагувати'}
-                    </button>
-                  </td>
-                </tr>
-                {open === s.id && (
-                  <tr>
-                    <td colSpan={9} className="bg-sq-bg px-3 py-3">
-                      <StoreEditor store={s} onSaved={replaceRow} onClose={() => setOpen(null)} />
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                  )}
+                </td>
+                <td className={`${CELL} text-right tabular-nums`}>{s.staff_count}</td>
+                <td className={`${CELL} whitespace-nowrap`}>
+                  <Pill tone={sale.tone}>{sale.text}</Pill>
+                </td>
+                <td className={`${CELL} text-right`}>
+                  <Link
+                    to={`/super/stores/${s.id}`}
+                    state={{ list: back }}
+                    aria-label={`Відкрити ${s.name}`}
+                    className="inline-grid h-8 w-8 place-items-center rounded-full text-sq-muted hover:bg-sq-empty hover:text-sq-text"
+                  >
+                    <ChevronRight size={20} />
+                  </Link>
+                </td>
+              </tr>
+            );
+          })}
+          {!stores && !error && <NoteRow colSpan={7}>Завантаження…</NoteRow>}
+          {stores && shown.length === 0 && (
+            <NoteRow colSpan={7}>
+              {filtered ? (
+                <>
+                  За цими умовами магазинів немає.{' '}
+                  <button type="button" className="font-semibold text-sq-blue hover:underline" onClick={() => setSearch('', { replace: true })}>
+                    Скинути фільтри
+                  </button>
+                </>
+              ) : (
+                'Магазинів ще немає — відкрийте перший кнопкою «Новий магазин».'
+              )}
+            </NoteRow>
+          )}
+        </tbody>
+      </TableFrame>
 
       {creating && stores && (
         <NewStoreDialog
           stores={stores}
           onClose={() => setCreating(false)}
           onCreated={(store, login) => {
-            setStores((prev) => (prev ? [...prev, store] : [store]));
+            upsert(store);
             setCreating(false);
             setHandover({ store, login });
           }}

@@ -2,43 +2,103 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { SectionHead } from '../components/ui/Page';
 import { parseVersionFromUrl, remoteUrlOf } from '../lib/moduleRemoteForm';
 import { superApi, superErrorText, type RepointReport, type SuperStoreRow } from './superApi';
 import { ProbeNote } from './ProbeNote';
 import { useProbe } from './probe';
+import { compareVersions } from './lib/moduleMatrix';
+import { Button } from './ui/Button';
+import { INPUT } from './ui/classes';
+import { Field } from './ui/Field';
+import { Pill } from './ui/Pill';
+import { toast } from './ui/toast';
+import { useConfirm } from './ui/useConfirm';
 
 /**
- * "Re-point module X at URL Y in these stores" — the reason `/super` exists.
- * A release URL pins one version (TechDocs/prro/checkbox/POS_FISCAL_CHECKBOX_SETUP.md), so
- * every release used to mean editing every store by hand.
+ * «Оновити версію модуля» — put module X's new release address into these
+ * stores; the reason `/super` exists. A release address pins one version
+ * (TechDocs/prro/checkbox/POS_FISCAL_CHECKBOX_SETUP.md), so every release used
+ * to mean editing every store by hand.
+ *
+ * One click here changes many stores, so the click is confirmed with the list
+ * of them, and the choice starts small on purpose: «лише ті, що відстають» and
+ * a single store are one tap away, for trying a release on one till before
+ * every till gets it (the registry of releases, the canary step and the
+ * one-tap rollback are TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
  */
-export function RepointPanel({ stores, onDone }: { stores: SuperStoreRow[]; onDone: () => void }) {
-  const moduleIds = useMemo(
-    () => [...new Set(stores.flatMap((s) => Object.keys(s.module_remotes)))].sort(),
-    [stores]
-  );
-  const [moduleId, setModuleId] = useState(moduleIds[0] ?? '');
+export function RepointPanel({
+  stores,
+  moduleId,
+  onModule,
+  onDone,
+}: {
+  stores: SuperStoreRow[];
+  /** The module being updated — chosen here or by a tap on the versions table. */
+  moduleId: string;
+  onModule: (id: string) => void;
+  onDone: () => void;
+}) {
+  const moduleIds = useMemo(() => [...new Set(stores.flatMap((s) => Object.keys(s.module_remotes)))].sort(), [stores]);
   const [url, setUrl] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(() => withModule(stores, moduleIds[0] ?? ''));
+  const [selected, setSelected] = useState<Set<number>>(() => withModule(stores, moduleId));
   const [probe, runProbe] = useProbe();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<RepointReport | null>(null);
+  const [confirm, confirmSheet] = useConfirm();
 
-  function pickModule(id: string) {
-    setModuleId(id);
-    setSelected(withModule(stores, id));
+  // Another module is another set of stores; the last report is about the old one.
+  useEffect(() => {
+    setSelected(withModule(stores, moduleId));
     setReport(null);
+    setError(null);
+    // The stores change with every save; only a new module resets the choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moduleId]);
+
+  const version = parseVersionFromUrl(url);
+  const rows = useMemo(
+    () =>
+      stores.map((s) => {
+        const has = moduleId in s.module_remotes;
+        const current = has ? parseVersionFromUrl(remoteUrlOf(s.module_remotes[moduleId])) : null;
+        return { store: s, has, current };
+      }),
+    [stores, moduleId]
+  );
+  const withIt = rows.filter((r) => r.has);
+  // «Behind» is against the address typed, once it names a version.
+  const behind = version ? withIt.filter((r) => !r.current || compareVersions(r.current, version) < 0) : [];
+
+  function toggle(id: number, on: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }
 
   async function apply() {
+    const targets = withIt.filter((r) => selected.has(r.store.id));
+    const yes = await confirm({
+      title: `Оновити «${moduleId}»${version ? ` до ${version}` : ''} у ${targets.length} ${plural(targets.length)}?`,
+      message: `${targets.map((r) => r.store.name).join(', ')}. Веб-каси побачать «Перезавантажити» після наступного запиту, комп’ютерні підтягнуть нову версію у фоні.`,
+      confirmLabel: 'Оновити',
+    });
+    if (!yes) return;
     setBusy(true);
     setError(null);
     setReport(null);
     try {
       const res = await superApi.repoint({ module_id: moduleId, url: url.trim(), store_ids: [...selected] });
       setReport(res);
+      toast(
+        res.failed.length ? `Оновлено ${res.updated.length}, не вдалося ${res.failed.length}.` : `«${moduleId}» оновлено в ${res.updated.length} ${plural(res.updated.length)}.`,
+        res.failed.length ? { tone: 'error' } : {}
+      );
       onDone();
     } catch (err) {
       setError(superErrorText(err));
@@ -47,95 +107,126 @@ export function RepointPanel({ stores, onDone }: { stores: SuperStoreRow[]; onDo
     }
   }
 
-  if (moduleIds.length === 0) return null;
-  const version = parseVersionFromUrl(url);
+  if (moduleIds.length === 0) {
+    return (
+      <p className="text-[15px] text-sq-muted">
+        Жоден магазин ще не має онлайн-модулів. Підключіть модуль на сторінці магазину — тоді його версію можна буде міняти тут
+        для всіх одразу.
+      </p>
+    );
+  }
 
   return (
-    <section className="rounded-sq border border-sq-divider bg-sq-surface p-4 space-y-3 text-sm">
-      <div>
-        <p className="sq-section-label">Перенацілити модуль</p>
-        <p className="text-xs text-sq-secondary">
-          Новий URL підставляється у вибрані магазини, де цей модуль уже є; решта полів запису
-          (назва, маршрут, меню) лишаються. Магазини без модуля пропускаються.
-        </p>
+    <section className="space-y-4" aria-label="Оновити версію модуля">
+      <SectionHead title="Оновити версію модуля" />
+      <p className="max-w-3xl text-[14px] text-sq-muted">
+        Нова адреса релізу підставляється у вибрані магазини, де цей модуль уже є; назва, сторінка й місце в меню лишаються.
+        Магазини без модуля пропускаються.
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
+        <Field label="Модуль">
+          <select aria-label="Модуль" value={moduleId} onChange={(e) => onModule(e.target.value)} className={INPUT}>
+            {moduleIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Адреса нового релізу" hint="Посилання на remote-entry.js із тегу релізу або зі сховища модулів.">
+          <span className="flex gap-2">
+            <input
+              aria-label="Адреса нового релізу"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              spellCheck={false}
+              placeholder="https://cdn.jsdelivr.net/gh/…@module-<id>-v<версія>/<id>/remote-entry.js"
+              className={`${INPUT} min-w-0 flex-1 font-mono text-[13px]`}
+            />
+            <Button disabled={!url.trim()} onClick={() => void runProbe(url, moduleId)}>
+              Перевірити джерело
+            </Button>
+          </span>
+        </Field>
       </div>
-      <div className="grid gap-2 sm:grid-cols-[180px_1fr_auto]">
-        <select aria-label="Модуль" value={moduleId} onChange={(e) => pickModule(e.target.value)} className="rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5">
-          {moduleIds.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
-        </select>
-        <input
-          aria-label="Новий URL"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://cdn.jsdelivr.net/gh/…@module-<id>-v<версія>/<id>/remote-entry.js"
-          className="min-w-0 rounded-sq border border-sq-divider bg-sq-bg px-2 py-1.5"
-        />
-        <button type="button" className="rounded-sq border border-sq-divider px-3 py-1.5 text-xs" disabled={!url.trim()} onClick={() => void runProbe(url, moduleId)}>
-          Перевірити джерело
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs">
-        {version && <span className="text-sq-secondary">Версія з URL: {version}</span>}
+      <div className="flex min-h-[20px] flex-wrap items-center gap-3 text-[14px]">
+        {version && <span className="text-sq-secondary">Версія з адреси: {version}</span>}
         <ProbeNote probe={probe} />
       </div>
-      <div className="flex flex-wrap gap-3">
-        {stores.map((s) => {
-          const has = moduleId in s.module_remotes;
-          const current = has ? remoteUrlOf(s.module_remotes[moduleId]) : null;
-          const currentVersion = current ? parseVersionFromUrl(current) : null;
-          return (
-            <label key={s.id} className={`flex items-center gap-2 text-xs ${has ? '' : 'text-sq-secondary'}`}>
-              <input
-                type="checkbox"
-                checked={selected.has(s.id)}
-                disabled={!has}
-                onChange={(e) =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    if (e.target.checked) next.add(s.id);
-                    else next.delete(s.id);
-                    return next;
-                  })
-                }
-                className="h-4 w-4"
-              />
-              <span>
-                {s.name}
-                {has ? ` (зараз ${currentVersion ?? 'без версії'})` : ' — модуля немає'}
-              </span>
-            </label>
-          );
-        })}
-      </div>
-      <div className="flex items-center gap-3">
-        <button type="button" className="sq-btn-primary px-4 py-1.5 disabled:opacity-50" disabled={busy || !url.trim() || selected.size === 0} onClick={() => void apply()}>
-          {busy ? 'Застосовую…' : `Застосувати до ${selected.size}`}
-        </button>
-        {error && <span className="text-xs text-rose-600">{error}</span>}
-      </div>
-      {report && (
-        <div className="rounded-sq bg-sq-bg px-3 py-2 text-xs space-y-1" role="status">
-          <div className="text-emerald-700">Оновлено: {report.updated.length}{report.updated.length ? ` (${report.updated.map((s) => s.slug).join(', ')})` : ''}</div>
-          {report.skipped.length > 0 && <div className="text-sq-secondary">Пропущено (модуля немає): {report.skipped.map((s) => s.slug).join(', ')}</div>}
-          {report.failed.length > 0 && (
-            <div className="text-rose-600">
-              Не вдалося: {report.failed.map((f) => `${f.slug} — ${f.error}`).join('; ')}
-            </div>
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <p className="text-[13px] font-semibold text-sq-secondary">
+            Магазини з цим модулем: {withIt.length} · вибрано {selected.size}
+          </p>
+          <Button variant="link" size="sm" onClick={() => setSelected(new Set(withIt.map((r) => r.store.id)))}>
+            Усі
+          </Button>
+          {version && (
+            <Button variant="link" size="sm" onClick={() => setSelected(new Set(behind.map((r) => r.store.id)))}>
+              Лише ті, що відстають ({behind.length})
+            </Button>
           )}
-          <div className="text-sq-secondary">
-            Веб-каси побачать баннер «Перезавантажити» після наступного запиту, десктоп підтягне нову
-            версію фоновим синком.
-          </div>
+          <Button variant="link" size="sm" onClick={() => setSelected(new Set())}>
+            Жодного
+          </Button>
+        </div>
+        <ul className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+          {withIt.map(({ store, current }) => (
+            <li key={store.id}>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-sq bg-sq-empty/70 px-3 py-2 hover:bg-sq-empty">
+                <input
+                  type="checkbox"
+                  checked={selected.has(store.id)}
+                  onChange={(e) => toggle(store.id, e.target.checked)}
+                  className="h-4 w-4 shrink-0 accent-[rgb(var(--sq-blue-rgb))]"
+                />
+                <span className="min-w-0 flex-1 truncate text-[15px] text-sq-text">{store.name}</span>
+                <Pill tone={version && current && compareVersions(current, version) >= 0 ? 'ok' : 'neutral'}>
+                  {current ?? 'без версії'}
+                </Pill>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="primary" disabled={busy || !url.trim() || selected.size === 0} onClick={() => void apply()}>
+          {busy ? 'Оновлюю…' : `Оновити в ${selected.size} ${plural(selected.size)}`}
+        </Button>
+        {error && (
+          <span role="alert" className="text-[15px] text-sq-danger">
+            {error}
+          </span>
+        )}
+      </div>
+
+      {report && (
+        <div className="space-y-1 rounded-card bg-sq-empty/70 px-4 py-3 text-[15px]" role="status">
+          <p className="text-sq-success-ink">
+            Оновлено: {report.updated.length}
+            {report.updated.length ? ` (${report.updated.map((s) => s.slug).join(', ')})` : ''}
+          </p>
+          {report.skipped.length > 0 && (
+            <p className="text-sq-secondary">Пропущено (модуля немає): {report.skipped.map((s) => s.slug).join(', ')}</p>
+          )}
+          {report.failed.length > 0 && (
+            <p className="text-sq-danger">Не вдалося: {report.failed.map((f) => `${f.slug} — ${f.error}`).join('; ')}</p>
+          )}
         </div>
       )}
+      {confirmSheet}
     </section>
   );
 }
 
 function withModule(stores: SuperStoreRow[], moduleId: string): Set<number> {
   return new Set(stores.filter((s) => moduleId in s.module_remotes).map((s) => s.id));
+}
+
+/** «в 1 магазині», «у 3 магазинах». */
+function plural(n: number): string {
+  return n % 10 === 1 && n % 100 !== 11 ? 'магазині' : 'магазинах';
 }

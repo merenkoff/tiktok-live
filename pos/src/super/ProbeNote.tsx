@@ -10,14 +10,14 @@ export function ProbeNote({ probe }: { probe: ProbeState }) {
   if (probe.state === 'ok') {
     const needsNewer = probe.info.minHostPlatform > PLATFORM_VERSION;
     return (
-      <span className={`text-xs ${needsNewer ? 'text-amber-700' : 'text-emerald-700'}`}>
+      <span className={`text-[14px] ${needsNewer ? 'text-amber-800' : 'text-sq-success-ink'}`}>
         Підпис дійсний · {probe.info.moduleId} {probe.info.version}
         {needsNewer &&
           ` · потребує платформу ${probe.info.minHostPlatform}, тут ${PLATFORM_VERSION} — сайт і каси треба оновити`}
       </span>
     );
   }
-  if (probe.state === 'error') return <span className="text-xs text-rose-600">{probe.message}</span>;
-  if (probe.state === 'busy') return <span className="text-xs text-sq-secondary">Перевірка…</span>;
+  if (probe.state === 'error') return <span className="text-[14px] text-sq-danger">{probe.message}</span>;
+  if (probe.state === 'busy') return <span className="text-[14px] text-sq-muted">Перевірка…</span>;
   return null;
 }

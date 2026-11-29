@@ -8,6 +8,12 @@ import { formatWhen } from './leadLabels';
 import { LicenseCard } from './LicenseCard';
 import { LicenseNoticeSettings } from './LicenseNoticeSettings';
 import { DEV_HINT, devLabel, licenseTitle } from './licenseLabels';
+import { PageHeader } from '../components/ui/Page';
+import { KeyRound, RefreshCw } from '../platform/glyphs';
+import { Button } from './ui/Button';
+import { CELL, ROW } from './ui/classes';
+import { Pill } from './ui/Pill';
+import { NoteRow, TableFrame, Th } from './ui/Table';
 
 /**
  * «Ліцензії» — the copies that phoned home (TechDocs/POS_LICENSING.md, phase
@@ -38,90 +44,88 @@ export function LicensesPage() {
   }, [load]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-sq-secondary">
-          Копії надсилають сигнал сумісності (без даних користувачів). Тут видно, скільки їх і де — для
-          контролю ліцензійного договору, а не для вимкнення.
+    <div className="space-y-6">
+      <PageHeader
+        title="Ліцензії"
+        glyph={KeyRound}
+        subtitle="Копії надсилають сигнал сумісності (без даних користувачів). Тут видно, скільки їх і де — для контролю ліцензійного договору, а не для вимкнення."
+        actions={
+          <Button onClick={() => void load()} disabled={loading}>
+            <RefreshCw size={20} />
+            Оновити
+          </Button>
+        }
+      />
+
+      {error && (
+        <p role="alert" className="text-[15px] text-sq-danger">
+          {error}
         </p>
-        <button
-          type="button"
-          className="ml-auto rounded-sq border border-sq-divider px-3 py-1.5 text-sm text-sq-secondary"
-          onClick={() => void load()}
-        >
-          Оновити
-        </button>
-      </div>
+      )}
 
-      {error && <p className="text-sm text-rose-600">{error}</p>}
-
-      <LicenseNoticeSettings />
-
-      <div className="overflow-x-auto rounded-sq border border-sq-divider bg-sq-surface">
-        <table className="w-full min-w-[820px] text-sm">
-          <thead className="text-left text-xs uppercase text-sq-secondary">
-            <tr>
-              <th className="px-3 py-2">Востаннє</th>
-              <th className="px-3 py-2">Ліцензія</th>
-              <th className="px-3 py-2">План</th>
-              <th className="px-3 py-2">Копій</th>
-              <th className="px-3 py-2">Сигнали</th>
-              <th className="px-3 py-2">Пінгів</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows?.map((lic) => (
+      <TableFrame minWidth={820}>
+        <thead>
+          <tr>
+            <Th>Востаннє</Th>
+            <Th>Ліцензія</Th>
+            <Th>План</Th>
+            <Th>Копій</Th>
+            <Th>Сигнали</Th>
+            <Th right>Пінгів</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows?.map((lic) => {
+            const key = lic.fingerprint || 'none';
+            return (
               <tr
-                key={lic.fingerprint || 'none'}
-                className="cursor-pointer border-t border-sq-divider align-top hover:bg-sq-bg"
-                onClick={() => setOpen(lic.fingerprint || 'none')}
-                data-testid={`license-row-${lic.fingerprint || 'none'}`}
+                key={key}
+                className={`${ROW} cursor-pointer focus:outline-none focus-visible:bg-sq-blue/[0.06]`}
+                tabIndex={0}
+                onClick={() => setOpen(key)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setOpen(key);
+                  }
+                }}
+                data-testid={`license-row-${key}`}
               >
-                <td className="px-3 py-2 whitespace-nowrap text-sq-secondary">{formatWhen(lic.last_seen)}</td>
-                <td className="px-3 py-2">
-                  <div className="font-medium text-sq-text">{licenseTitle(lic)}</div>
-                  {lic.fingerprint && (
-                    <div className="text-xs text-sq-secondary tabular-nums">{lic.fingerprint.slice(0, 16)}…</div>
-                  )}
+                <td className={`${CELL} whitespace-nowrap text-sq-secondary`}>{formatWhen(lic.last_seen)}</td>
+                <td className={CELL}>
+                  <div className="font-semibold text-sq-text">{licenseTitle(lic)}</div>
+                  {lic.fingerprint && <div className="text-[13px] tabular-nums text-sq-muted">{lic.fingerprint.slice(0, 16)}…</div>}
                 </td>
-                <td className="px-3 py-2 text-sq-text">{lic.plan ?? '—'}</td>
-                <td className="px-3 py-2 tabular-nums">
-                  <span className={lic.over_limit ? 'font-semibold text-rose-600' : 'text-sq-text'}>
+                <td className={`${CELL} text-sq-text`}>{lic.plan ?? '—'}</td>
+                <td className={`${CELL} tabular-nums`}>
+                  <span className={lic.over_limit ? 'font-semibold text-sq-danger' : 'text-sq-text'}>
                     {lic.installs}
                     {lic.instance_limit != null && ` / ${lic.instance_limit}`}
                   </span>
                 </td>
-                <td className="px-3 py-2">
+                <td className={CELL}>
                   <div className="flex flex-wrap gap-1">
-                    {lic.over_limit && (
-                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">понад ліміт</span>
-                    )}
-                    {lic.cloned && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">клон?</span>
-                    )}
-                    {!lic.verified && (
-                      <span className="rounded-full bg-sq-empty px-2 py-0.5 text-xs text-sq-secondary">не підтверджено</span>
-                    )}
+                    {lic.over_limit && <Pill tone="danger">понад ліміт</Pill>}
+                    {lic.cloned && <Pill tone="warn">клон?</Pill>}
+                    {!lic.verified && <Pill>не підтверджено</Pill>}
                     {devLabel(lic) && (
-                      <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-800" title={DEV_HINT}>
+                      <Pill tone="info" title={DEV_HINT}>
                         {devLabel(lic)}
-                      </span>
+                      </Pill>
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-2 tabular-nums text-sq-secondary">{lic.total_pings}</td>
+                <td className={`${CELL} text-right tabular-nums text-sq-secondary`}>{lic.total_pings}</td>
               </tr>
-            ))}
-            {rows && rows.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-sq-secondary">
-                  {loading ? 'Завантаження…' : 'Жодна копія ще не надсилала сигнал.'}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            );
+          })}
+          {!rows && !error && <NoteRow colSpan={6}>Завантаження…</NoteRow>}
+          {rows && rows.length === 0 && <NoteRow colSpan={6}>Жодна копія ще не надсилала сигнал.</NoteRow>}
+        </tbody>
+      </TableFrame>
+
+      <LicenseNoticeSettings />
 
       {open != null && (
         <LicenseCard

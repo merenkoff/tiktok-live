@@ -15,6 +15,7 @@ import { posApiBase } from '../lib/urls';
 import type { ModuleRemoteEntry, VerticalId } from '../types';
 
 export const SUPER_TOKEN_KEY = 'pos_super_token';
+export const SUPER_EXPIRES_KEY = 'pos_super_expires';
 const SUPER_TOKEN_HEADER = 'X-POS-Super-Token';
 
 export interface SuperStoreRow {
@@ -259,9 +260,37 @@ export function getSuperToken(): string | null {
 export function setSuperToken(token: string | null): void {
   try {
     if (token) sessionStorage.setItem(SUPER_TOKEN_KEY, token);
-    else sessionStorage.removeItem(SUPER_TOKEN_KEY);
+    else {
+      sessionStorage.removeItem(SUPER_TOKEN_KEY);
+      sessionStorage.removeItem(SUPER_EXPIRES_KEY);
+    }
   } catch {
     /* storage blocked — the session simply does not persist */
+  }
+}
+
+/**
+ * When the session ends, as the server said at login — so the frame can say
+ * «сесія до 18:40» instead of the operator learning it from a 401 in the
+ * middle of an edit. Null for a token stored before this was kept.
+ */
+export function getSuperExpiry(): Date | null {
+  try {
+    const raw = sessionStorage.getItem(SUPER_EXPIRES_KEY);
+    if (!raw) return null;
+    const at = new Date(raw);
+    return Number.isNaN(at.getTime()) ? null : at;
+  } catch {
+    return null;
+  }
+}
+
+function setSuperExpiry(iso: string | undefined): void {
+  try {
+    if (iso) sessionStorage.setItem(SUPER_EXPIRES_KEY, iso);
+    else sessionStorage.removeItem(SUPER_EXPIRES_KEY);
+  } catch {
+    /* storage blocked */
   }
 }
 
@@ -312,6 +341,7 @@ export class SuperApi {
   async login(password: string): Promise<void> {
     const { data } = await this.client.post<{ token: string; expires_at: string }>('/login', { password });
     setSuperToken(data.token);
+    setSuperExpiry(data.expires_at);
   }
 
   logout(): void {
