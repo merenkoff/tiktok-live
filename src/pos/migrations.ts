@@ -242,6 +242,10 @@ export const POS_MIGRATIONS = [
   // The cafe's tracker: which side cancelled a paid kitchen order, and when the
   // cafe saw a kitchen's cancel (TechDocs/POS_REMOTE_KITCHEN.md §8, РК5).
   '118_pos_remote_kitchen_tracker.sql',
+  // The super admin's own card of a store — status (demo / onboarding / live /
+  // paused / left), contact, note — in a table of its own, so no store session
+  // can ever read it (TechDocs/POS_SUPER_ADMIN_V2.md, СА2).
+  '119_pos_super_store_cards.sql',
 ] as const;
 
 export function readMigration(file: string): string {

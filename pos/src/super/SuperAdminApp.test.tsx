@@ -13,7 +13,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SuperAdminApp } from './SuperAdminApp';
 import { useSuperStores } from './shell/useSuperStores';
-import { getSuperToken, setSuperToken, superApi } from './superApi';
+import { getSuperToken, setSuperToken, superApi, type SuperOverview, type SuperStoreCard } from './superApi';
 import { onlineModule, storeRow } from './testing/storeRow';
 import { clearToasts } from './ui/toast';
 
@@ -23,12 +23,22 @@ const STORES = [
   storeRow({ id: 9, name: 'Evelin', slug: 'evelin', vertical: 'clothing' }),
 ];
 
+const OVERVIEW: SuperOverview = {
+  counts: { stores: 3, by_status: { live: 2, demo: 1 }, measured: 2, sold_today: 1, receipts_today: 14, attention: 1 },
+  attention: [{ store_id: 9, name: 'Evelin', slug: 'evelin', kind: 'health', tone: 'danger', text: 'продавав щодня й мовчить 4 дн.' }],
+  onboarding: [],
+  inbox: { leads_new: 2, printer_reports: 0 },
+};
+
 let expire: () => void = () => undefined;
 
 beforeEach(() => {
   setSuperToken('t.ok');
   vi.spyOn(superApi, 'listStores').mockResolvedValue(STORES);
   vi.spyOn(superApi, 'remoteKitchenLinks').mockResolvedValue([]);
+  // A server older than СА2 by default: a store's page then opens on «Модулі».
+  vi.spyOn(superApi, 'storeCard').mockRejectedValue(new Error('404'));
+  vi.spyOn(superApi, 'overview').mockResolvedValue(OVERVIEW);
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -47,7 +57,7 @@ function Where() {
   return <output data-testid="where">{`${pathname}${search}`}</output>;
 }
 
-function open(at = '/super') {
+function open(at = '/super/stores') {
   render(
     <MemoryRouter initialEntries={[at]}>
       <Routes>
@@ -64,7 +74,7 @@ const rows = () => screen.getAllByTestId(/^store-row-/).map((r) => within(r).get
 describe('SuperAdminApp', () => {
   it('asks for the password when nobody is signed in, and nothing else', () => {
     setSuperToken(null);
-    open();
+    open('/super');
     expect(screen.getByLabelText('Пароль')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Розділи' })).not.toBeInTheDocument();
     expect(superApi.listStores).not.toHaveBeenCalled();
@@ -75,6 +85,7 @@ describe('SuperAdminApp', () => {
     open('/super/leads');
     const nav = screen.getByRole('navigation', { name: 'Розділи' });
     expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Огляд',
       'Магазини',
       'Ліди',
       'Модулі та релізи',
@@ -93,23 +104,23 @@ describe('SuperAdminApp', () => {
 
     await user.type(screen.getByLabelText('Пошук магазину'), 'sun');
     expect(rows()).toEqual(['Sun City']);
-    expect(where()).toBe('/super?q=sun');
+    expect(where()).toBe('/super/stores?q=sun');
 
     await user.clear(screen.getByLabelText('Пошук магазину'));
     await user.click(within(screen.getByRole('group', { name: 'Тип бізнесу' })).getByRole('button', { name: /^Одяг/ }));
     expect(rows()).toEqual(['Evelin']);
-    expect(where()).toBe('/super?type=clothing');
+    expect(where()).toBe('/super/stores?type=clothing');
   });
 
   it('opens a list already narrowed by its address', async () => {
-    open('/super?type=cafe&sort=name');
+    open('/super/stores?type=cafe&sort=name');
     await waitFor(() => expect(rows()).toEqual(['Шабля', 'Sun City']));
     expect(within(screen.getByRole('group', { name: 'Тип бізнесу' })).getByRole('button', { name: /^Кафе/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('gives a store its own page, and «Магазини» stays lit on it', async () => {
     const user = userEvent.setup();
-    open('/super?q=%D1%88%D0%B0%D0%B1');
+    open('/super/stores?q=%D1%88%D0%B0%D0%B1');
     await user.click(await screen.findByRole('link', { name: 'Шабля' }));
 
     expect(where()).toBe('/super/stores/3');
@@ -117,7 +128,7 @@ describe('SuperAdminApp', () => {
     expect(screen.getByTestId('store-code')).toHaveTextContent('shablya · #3');
     expect(within(screen.getByRole('navigation', { name: 'Розділи' })).getByRole('link', { name: 'Магазини' })).toHaveAttribute('aria-current', 'page');
     // «← Магазини» returns to the list as it was.
-    expect(screen.getByRole('link', { name: /^Магазини$/, current: false })).toHaveAttribute('href', '/super?q=%D1%88%D0%B0%D0%B1');
+    expect(screen.getByRole('link', { name: /^Магазини$/, current: false })).toHaveAttribute('href', '/super/stores?q=%D1%88%D0%B0%D0%B1');
   });
 
   it('opens a store’s page from its address alone, with the tabs of a place that cooks', async () => {
@@ -193,4 +204,75 @@ describe('SuperAdminApp', () => {
     expect(getSuperToken()).toBeNull();
     expect(useSuperStores.getState().stores).toBeNull();
   });
+
+  it('opens on «Огляд»: the day in four numbers, then who needs a look and why', async () => {
+    open('/super');
+    expect(await screen.findByRole('heading', { name: 'Огляд' })).toBeInTheDocument();
+    const tiles = within(await screen.findByTestId('overview-tiles'));
+    expect(tiles.getByText('Клієнтів').parentElement).toHaveTextContent('2');
+    expect(tiles.getByText('Продали сьогодні').parentElement).toHaveTextContent('1з 2');
+    expect(tiles.getByText('Чеків сьогодні').parentElement).toHaveTextContent('14');
+
+    const row = screen.getByTestId('attention-9-health');
+    expect(row).toHaveTextContent('Evelin');
+    expect(row).toHaveTextContent('продавав щодня й мовчить 4 дн.');
+    expect(row).toHaveAttribute('href', '/super/stores/9');
+    expect(screen.getByRole('link', { name: /Нових лідів: 2/ })).toHaveAttribute('href', '/super/leads?status=new');
+    // The list itself is not read for the overview.
+    expect(superApi.listStores).not.toHaveBeenCalled();
+  });
+
+  it('says so when nothing needs a look', async () => {
+    vi.mocked(superApi.overview).mockResolvedValue({ ...OVERVIEW, attention: [], counts: { ...OVERVIEW.counts, attention: 0 }, inbox: { leads_new: 0, printer_reports: 0 } });
+    open('/super');
+    expect(await screen.findByTestId('overview-calm')).toHaveTextContent('Усе спокійно');
+    expect(screen.queryByRole('region', { name: 'Інші черги' })).not.toBeInTheDocument();
+  });
+
+  it('opens a store on its 360 card, and saves the operator’s status the moment it is picked', async () => {
+    const user = userEvent.setup();
+    const store = { ...STORES[0], status: 'onboarding' as const, contact: null, note: null };
+    const card: SuperStoreCard = {
+      store,
+      timezone: 'Europe/Kyiv',
+      contacts: { phone: '+380 44 000 00 00', email: null, address: null },
+      staff: [{ id: 1, name: 'Тарас', role: 'owner', login: 'owner@shablya.test', is_active: true, last_login_at: null }],
+      days: Array.from({ length: 14 }, (_, i) => ({ day: `2026-11-${String(16 + i).padStart(2, '0')}`, receipts: i, turnover_cents: i * 10000 })),
+      fiscal: { enabled: true, provider: 'cashalot', offline_mode: false, registers: 2, shift: { status: 'open', opened_at: null }, stuck: [] },
+      guests: { menu_enabled: true, opens_7d: 760, feedback_30d: 12, score_30d: 4.6, low_unhandled: 1 },
+      printers: [],
+      pin_locked_until: null,
+      onboarding: [
+        { id: 'catalog', label: 'Каталог заповнено', done: true, detail: '166 товарів' },
+        { id: 'first_sale', label: 'Перший продаж', done: false, detail: null },
+      ],
+    };
+    vi.mocked(superApi.storeCard).mockResolvedValue(card);
+    const patch = vi.spyOn(superApi, 'patchStore').mockImplementation(async (_id, body) => ({ ...store, ...body }) as typeof store);
+    open('/super/stores/3');
+
+    const overview = within(await screen.findByTestId('store-overview'));
+    expect(overview.getByText('owner@shablya.test')).toBeInTheDocument();
+    expect(overview.getByTestId('step-catalog')).toHaveAttribute('data-done', 'true');
+    expect(overview.getByTestId('step-first_sale')).toHaveAttribute('data-done', 'false');
+    expect(overview.getByText('кас: 2')).toBeInTheDocument();
+    expect(overview.getByText('низьких оцінок без відповіді: 1')).toBeInTheDocument();
+
+    await user.selectOptions(overview.getByRole('combobox', { name: 'Статус магазину' }), 'live');
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(3, { status: 'live' }));
+    expect(await screen.findByText('Шабля: працює.')).toBeInTheDocument();
+    // The slip of a hand is one tap from undone.
+    await user.click(screen.getByRole('button', { name: 'Скасувати' }));
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith(3, { status: 'onboarding' }));
+
+    await user.type(overview.getByLabelText('Контакт'), 'Тарас, Telegram @taras');
+    await user.click(overview.getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith(3, { contact: 'Тарас, Telegram @taras', note: null }));
+
+    // «Модулі» is one tab away, with its own address.
+    await user.click(screen.getByRole('button', { name: 'Модулі' }));
+    expect(where()).toBe('/super/stores/3?tab=modules');
+    expect(screen.getByRole('combobox', { name: 'Тип бізнесу' })).toBeVisible();
+  });
 });
+

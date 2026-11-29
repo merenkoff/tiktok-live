@@ -27,6 +27,7 @@ import {
 import { menuScansSummary, menuWallSnapshot } from '../menu-opens.service.js';
 import * as printerProfiles from '../printer-profiles.service.js';
 import * as superService from '../super.service.js';
+import * as superCard from '../super-card.service.js';
 import * as menuImport from '../import/menu-import.service.js';
 import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
@@ -64,6 +65,26 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
     return superService.listStores();
   });
 
+  // «Огляд» (TechDocs/POS_SUPER_ADMIN_V2.md, СА2): what needs the operator
+  // today — counts and sentences, never a sale.
+  fastify.get('/super/overview', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return superCard.getOverview();
+  });
+
+  // One store's 360 card: the row of the list plus its staff, its last
+  // fortnight, its ПРРО, its guests and the steps of connecting it.
+  fastify.get('/super/stores/:id', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const storeId = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(storeId) || storeId <= 0) {
+      return reply.code(400).send({ error: 'bad store id' });
+    }
+    const card = await superCard.getStoreCard(storeId);
+    if (!card) return reply.code(404).send({ error: 'Store not found' });
+    return card;
+  });
+
   // A store for a new client (TechDocs/POS_ONBOARDING.md, O1). The body carries
   // the owner's password, so nothing of the body is logged but the store code.
   fastify.post('/super/stores', async (request, reply) => {
@@ -94,6 +115,9 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       module_remotes?: unknown;
       vertical?: unknown;
       attribution?: unknown;
+      status?: unknown;
+      contact?: unknown;
+      note?: unknown;
     };
     try {
       const updated = await superService.patchStoreModules(storeId, body);

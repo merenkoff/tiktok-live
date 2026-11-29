@@ -189,10 +189,12 @@ describe('the leads’ view in the address', () => {
 });
 
 describe('activeSection', () => {
-  it('keeps «Магазини» lit on a store’s own page and names every other section by its address', () => {
+  it('opens on «Огляд», keeps «Магазини» lit on a store’s own page and names every other section by its address', () => {
     expect(activeSection('/super')).toBe('/super');
     expect(activeSection('/super/')).toBe('/super');
-    expect(activeSection('/super/stores/12')).toBe('/super');
+    expect(activeSection('/super/nowhere')).toBe('/super');
+    expect(activeSection('/super/stores')).toBe('/super/stores');
+    expect(activeSection('/super/stores/12')).toBe('/super/stores');
     expect(activeSection('/super/modules')).toBe('/super/modules');
     expect(activeSection('/super/leads/')).toBe('/super/leads');
   });

@@ -11,16 +11,20 @@ import type { SuperStoreRow } from './superApi';
 import { NewStoreDialog } from './NewStoreDialog';
 import {
   STORE_SORTS,
+  STORE_VIEWS,
   countByVertical,
+  countByView,
   fiscalInfo,
   filterStores,
-  lastSaleInfo,
+  healthInfo,
+  inView,
   readStoreParams,
   remoteVersions,
   sortStores,
   writeStoreParams,
   type StoreListParams,
 } from './lib/storeList';
+import { SUPER_STORES } from './shell/nav';
 import { useSuperStores } from './shell/useSuperStores';
 import { Button } from './ui/Button';
 import { CELL, FIELD, INPUT, ROW, chipClass } from './ui/classes';
@@ -30,13 +34,13 @@ import { NoteRow, TableFrame, Th } from './ui/Table';
 /**
  * «Магазини» — every store of this deployment, found in a second.
  *
- * One row per store, with what tells the operator whether to worry: what it
- * sells, whether it fiscalises, which module versions it runs, how many people
- * work in it and when it last sold. The search, the type and ПРРО chips and
- * the order live in the address, so a reload or «← Магазини» from a store's
- * page lands on the same list. Editing moved off this page: a row opens the
- * store's own page (`/super/stores/:id`), and re-pointing a module release
- * lives in «Модулі та релізи».
+ * One row per store, with what tells the operator whether to worry: how it is
+ * doing — the server's word and the sentence behind it (СА2) — its receipts
+ * of the week, what it sells, whether it fiscalises, which module versions it
+ * runs. The views on top («Потребують уваги», «Клієнти», «Підключаються»,
+ * «Демо»…), the search, the type and ПРРО filters and the order live in the
+ * address, so a reload or «← Магазини» from a store's page lands on the same
+ * list. A row opens the store's own page (`/super/stores/:id`).
  */
 export function StoresPage() {
   const { stores, error, loading, load, upsert } = useSuperStores();
@@ -55,8 +59,10 @@ export function StoresPage() {
   }
 
   const shown = useMemo(() => (stores ? sortStores(filterStores(stores, params), params.sort) : []), [stores, params]);
-  const byVertical = useMemo(() => countByVertical(stores ?? []), [stores]);
-  const filtered = params.q.trim() !== '' || params.vertical !== '' || params.fiscal !== '';
+  const byView = useMemo(() => countByView(stores ?? []), [stores]);
+  // The type chips count the stores of the chosen view, so a chip never promises rows the view hides.
+  const byVertical = useMemo(() => countByVertical((stores ?? []).filter((s) => inView(s, params.view))), [stores, params.view]);
+  const filtered = params.q.trim() !== '' || params.vertical !== '' || params.fiscal !== '' || params.view !== '';
   const back = writeStoreParams(params);
 
   return (
@@ -92,7 +98,7 @@ export function StoresPage() {
               <span className="font-mono text-sq-text">{handover.store.slug}</span>, логін{' '}
               <span className="font-mono text-sq-text">{handover.login}</span>. Пароль — той, що ви ввели: тут він не показується.
             </p>
-            <Link to={`/super/stores/${handover.store.id}`} className="inline-block font-semibold text-sq-blue hover:underline">
+            <Link to={`${SUPER_STORES}/${handover.store.id}`} className="inline-block font-semibold text-sq-blue hover:underline">
               Відкрити магазин
             </Link>
           </div>
@@ -108,6 +114,20 @@ export function StoresPage() {
         </p>
       )}
 
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Вигляд">
+        {STORE_VIEWS.map((v) => (
+          <button
+            key={v.value || 'all'}
+            type="button"
+            aria-pressed={params.view === v.value}
+            className={chipClass(params.view === v.value)}
+            onClick={() => patch({ view: v.value })}
+          >
+            {v.label} <span className="tabular-nums opacity-70">{byView[v.value]}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-72">
           <Search size={16} className="pointer-events-none absolute left-3 top-[11px] text-sq-muted" />
@@ -122,7 +142,7 @@ export function StoresPage() {
         </div>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Тип бізнесу">
           <button type="button" aria-pressed={params.vertical === ''} className={chipClass(params.vertical === '')} onClick={() => patch({ vertical: '' })}>
-            Усі <span className="tabular-nums opacity-70">{stores?.length ?? 0}</span>
+            Усі типи
           </button>
           {VERTICAL_OPTIONS.filter((v) => byVertical[v.id]).map((v) => (
             <button
@@ -162,28 +182,29 @@ export function StoresPage() {
         </div>
       </div>
 
-      <TableFrame minWidth={860}>
+      <TableFrame minWidth={980}>
         <thead>
           <tr>
             <Th>Магазин</Th>
+            <Th>Стан</Th>
+            <Th right>Чеків за тиждень</Th>
             <Th>Тип</Th>
             <Th>ПРРО</Th>
             <Th>Онлайн-модулі</Th>
-            <Th right>Персонал</Th>
-            <Th>Останній продаж</Th>
             <Th />
           </tr>
         </thead>
         <tbody>
           {shown.map((s) => {
-            const sale = lastSaleInfo(s.last_sale_at);
+            const health = healthInfo(s);
             const fiscal = fiscalInfo(s.fiscal);
+            const stuck = s.fiscal_attention ? s.fiscal_attention.docs + s.fiscal_attention.sessions + s.fiscal_attention.shifts : 0;
             const remotes = remoteVersions(s);
             return (
               <tr key={s.id} className={ROW} data-testid={`store-row-${s.id}`}>
                 <td className={CELL}>
                   <Link
-                    to={`/super/stores/${s.id}`}
+                    to={`${SUPER_STORES}/${s.id}`}
                     state={{ list: back }}
                     className="font-semibold text-sq-text hover:text-sq-blue hover:underline"
                   >
@@ -194,8 +215,15 @@ export function StoresPage() {
                     {s.live_tiktok_username ? ` · @${s.live_tiktok_username}` : ''}
                   </div>
                 </td>
+                <td className={CELL}>
+                  <Pill tone={health.tone}>{health.text}</Pill>
+                  {health.reason && <div className="mt-1 max-w-[16rem] text-[13px] leading-snug text-sq-muted">{health.reason}</div>}
+                </td>
+                <td className={`${CELL} text-right tabular-nums`}>{s.activity ? s.activity.receipts_7d : '—'}</td>
                 <td className={`${CELL} whitespace-nowrap`}>{verticalTitle(s.vertical)}</td>
-                <td className={CELL}>{fiscal ? <Pill tone={fiscal.tone}>{fiscal.text}</Pill> : <span className="text-sq-muted">—</span>}</td>
+                <td className={CELL}>
+                  {fiscal ? <Pill tone={stuck > 0 ? 'danger' : fiscal.tone}>{fiscal.text}{stuck > 0 ? ` · зависло ${stuck}` : ''}</Pill> : <span className="text-sq-muted">—</span>}
+                </td>
                 <td className={CELL}>
                   {remotes.length === 0 ? (
                     <span className="text-sq-muted">—</span>
@@ -209,13 +237,9 @@ export function StoresPage() {
                     </div>
                   )}
                 </td>
-                <td className={`${CELL} text-right tabular-nums`}>{s.staff_count}</td>
-                <td className={`${CELL} whitespace-nowrap`}>
-                  <Pill tone={sale.tone}>{sale.text}</Pill>
-                </td>
                 <td className={`${CELL} text-right`}>
                   <Link
-                    to={`/super/stores/${s.id}`}
+                    to={`${SUPER_STORES}/${s.id}`}
                     state={{ list: back }}
                     aria-label={`Відкрити ${s.name}`}
                     className="inline-grid h-8 w-8 place-items-center rounded-full text-sq-muted hover:bg-sq-empty hover:text-sq-text"

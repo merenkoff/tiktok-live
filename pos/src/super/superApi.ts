@@ -38,6 +38,82 @@ export interface SuperStoreRow {
   fiscal: { enabled: boolean; provider: string | null };
   staff_count: number;
   last_sale_at: string | null;
+  /**
+   * The operator's own card of the store and what the store did lately
+   * (TechDocs/POS_SUPER_ADMIN_V2.md, СА2). All absent from a server older than
+   * migration 119 — the pages then show what they showed before.
+   */
+  status?: SuperStoreStatus;
+  contact?: string | null;
+  note?: string | null;
+  activity?: {
+    receipts_today: number;
+    receipts_7d: number;
+    receipts_prev_28d: number;
+    turnover_7d_cents: number;
+    first_sale_at: string | null;
+    /** Whole days since the last sale that was not voided; null — never sold. */
+    days_silent: number | null;
+    products: number;
+    last_login_at: string | null;
+  };
+  fiscal_attention?: { docs: number; sessions: number; shifts: number };
+  health?: SuperStoreHealth;
+}
+
+/** Where a store stands for the operator. */
+export type SuperStoreStatus = 'demo' | 'onboarding' | 'live' | 'paused' | 'left';
+
+/** How a store is doing — the server's word and the sentence that explains it (`src/pos/super-health.ts`). */
+export interface SuperStoreHealth {
+  band: 'ok' | 'cooling' | 'cliff' | 'cold' | 'dormant' | 'setup' | 'off';
+  tone: 'ok' | 'warn' | 'danger' | 'neutral';
+  reason: string;
+  attention: boolean;
+}
+
+/** «Огляд»: what needs the operator today (`GET /super/overview`). */
+export interface SuperOverview {
+  counts: {
+    stores: number;
+    by_status: Partial<Record<SuperStoreStatus, number>>;
+    measured: number;
+    sold_today: number;
+    receipts_today: number;
+    attention: number;
+  };
+  attention: Array<{ store_id: number; name: string; slug: string; kind: 'health' | 'fiscal' | 'pin'; tone: 'warn' | 'danger'; text: string }>;
+  onboarding: Array<{ store_id: number; name: string; slug: string; days: number; reason: string }>;
+  inbox: { leads_new: number; printer_reports: number };
+}
+
+export interface SuperOnboardingStep {
+  id: string;
+  label: string;
+  done: boolean;
+  detail: string | null;
+  optional?: boolean;
+}
+
+/** One store's 360 card (`GET /super/stores/:id`): counts and names, never a receipt. */
+export interface SuperStoreCard {
+  store: SuperStoreRow;
+  timezone: string;
+  contacts: { phone: string | null; email: string | null; address: string | null };
+  staff: Array<{ id: number; name: string; role: string; login: string | null; is_active: boolean; last_login_at: string | null }>;
+  days: Array<{ day: string; receipts: number; turnover_cents: number }>;
+  fiscal: {
+    enabled: boolean;
+    provider: string | null;
+    offline_mode: boolean;
+    registers: number;
+    shift: { status: string; opened_at: string | null } | null;
+    stuck: Array<{ doc_type: string; receipt_number: string | null; error: string | null; created_at: string; register_no: number }>;
+  };
+  guests: { menu_enabled: boolean; opens_7d: number; feedback_30d: number; score_30d: number | null; low_unhandled: number } | null;
+  printers: Array<{ driver: string; prints: number; last_reported_at: string }>;
+  pin_locked_until: string | null;
+  onboarding: SuperOnboardingStep[];
 }
 
 export interface RepointReport {
@@ -376,9 +452,25 @@ export class SuperApi {
       module_remotes?: Record<string, string | ModuleRemoteEntry>;
       vertical?: VerticalId;
       attribution?: boolean;
+      /** The operator's own card (СА2); `null` clears a text. */
+      status?: SuperStoreStatus;
+      contact?: string | null;
+      note?: string | null;
     }
   ): Promise<SuperStoreRow> {
     const { data } = await this.client.patch<SuperStoreRow>(`/stores/${id}`, body);
+    return data;
+  }
+
+  /** «Огляд»: what needs the operator today. */
+  async overview(): Promise<SuperOverview> {
+    const { data } = await this.client.get<SuperOverview>('/overview');
+    return data;
+  }
+
+  /** One store's 360 card; throws a 404 on a server older than СА2. */
+  async storeCard(id: number): Promise<SuperStoreCard> {
+    const { data } = await this.client.get<SuperStoreCard>(`/stores/${id}`);
     return data;
   }
 

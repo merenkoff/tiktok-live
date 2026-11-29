@@ -2,32 +2,37 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { PageHeader, Segmented } from '../components/ui/Page';
 import { verticalTitle } from '../lib/vertical';
 import { Store } from '../platform/glyphs';
 import { ChoiceQrImport } from './ChoiceQrImport';
 import { RemoteKitchenLinks } from './RemoteKitchenLinks';
-import { fiscalInfo, lastSaleInfo } from './lib/storeList';
+import { fiscalInfo, healthInfo } from './lib/storeList';
+import { SUPER_STORES } from './shell/nav';
 import { useSuperStores } from './shell/useSuperStores';
 import { ModulesForm } from './store/ModulesForm';
-import type { SuperStoreRow } from './superApi';
+import { StoreOverview } from './store/StoreOverview';
+import { superApi, type SuperStoreCard, type SuperStoreRow } from './superApi';
 import { Pill } from './ui/Pill';
 
-type Tab = 'modules' | 'kitchen' | 'import';
+type Tab = 'overview' | 'modules' | 'kitchen' | 'import';
 
 /**
- * One store's own page, `/super/stores/:id` (TechDocs/POS_SUPER_ADMIN_V2.md,
- * СА1) — in place of an editor unfolded inside a table row, where nine
- * sections and four separate save buttons shared one cell and a store could
- * not be linked to.
+ * One store's own page, `/super/stores/:id` (TechDocs/POS_SUPER_ADMIN_V2.md) —
+ * in place of an editor unfolded inside a table row, where nine sections and
+ * four separate save buttons shared one cell and a store could not be linked to.
  *
  * The header says what the list says about the store; the tabs — in the
- * address, `?tab=…` — are «Модулі», and for a place that cooks «Віддалена
- * кухня» and «Імпорт меню». Every tab stays mounted while another is shown,
- * so switching never throws away a half-typed draft or a menu preview.
- * СА2 adds the tabs that need new data: sales, ПРРО, staff, guests.
+ * address, `?tab=…` — are «Огляд» (the store's 360 card, СА2), «Модулі», and
+ * for a place that cooks «Віддалена кухня» and «Імпорт меню». Every tab stays
+ * mounted while another is shown, so switching never throws away a half-typed
+ * draft or a menu preview.
+ *
+ * The card is read beside the list's row and is the page's only extra request.
+ * A server older than СА2 answers it with a 404: the page then has no «Огляд»
+ * and opens on «Модулі», as it did before.
  */
 export function StorePage() {
   const { id } = useParams();
@@ -35,14 +40,43 @@ export function StorePage() {
   const { stores, error, load, upsert } = useSuperStores();
   const location = useLocation();
   const [search, setSearch] = useSearchParams();
+  // `undefined` — still reading; `null` — the server has no card to give.
+  const [card, setCard] = useState<SuperStoreCard | null | undefined>(undefined);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // «← Магазини» returns to the list as it was: its search, chips and order.
+  useEffect(() => {
+    if (!Number.isInteger(storeId) || storeId <= 0) return undefined;
+    let live = true;
+    setCard(undefined);
+    superApi
+      .storeCard(storeId)
+      .then((next) => {
+        if (!live) return;
+        setCard(next);
+        // The card's row is the freshest: the list, the search and the header follow it.
+        upsert(next.store);
+      })
+      .catch(() => live && setCard(null));
+    return () => {
+      live = false;
+    };
+  }, [storeId, upsert]);
+
+  // A save anywhere on the page gives a new row: the list and the card both take it.
+  const onSaved = useCallback(
+    (row: SuperStoreRow) => {
+      upsert(row);
+      setCard((prev) => (prev ? { ...prev, store: row } : prev));
+    },
+    [upsert]
+  );
+
+  // «← Магазини» returns to the list as it was: its view, search and order.
   const list = (location.state as { list?: string } | null)?.list ?? '';
-  const back = { to: `/super${list}`, label: 'Магазини' };
+  const back = { to: `${SUPER_STORES}${list}`, label: 'Магазини' };
 
   if (!stores) {
     return (
@@ -66,7 +100,7 @@ export function StorePage() {
         <PageHeader title="Магазин не знайдено" glyph={Store} back={back} />
         <p className="text-[15px] text-sq-secondary">
           Магазину з номером «{id}» у цій інсталяції немає.{' '}
-          <Link to="/super" className="font-semibold text-sq-blue hover:underline">
+          <Link to={SUPER_STORES} className="font-semibold text-sq-blue hover:underline">
             До списку магазинів
           </Link>
         </p>
@@ -75,7 +109,9 @@ export function StorePage() {
   }
 
   const cooks = store.vertical === 'cafe';
+  const hasOverview = card !== null;
   const tabs: Array<{ value: Tab; label: string }> = [
+    ...(hasOverview ? [{ value: 'overview' as const, label: 'Огляд' }] : []),
     { value: 'modules', label: 'Модулі' },
     ...(cooks
       ? [
@@ -84,8 +120,9 @@ export function StorePage() {
         ]
       : []),
   ];
+  const first = tabs[0].value;
   const asked = search.get('tab');
-  const tab: Tab = tabs.some((t) => t.value === asked) ? (asked as Tab) : 'modules';
+  const tab: Tab = tabs.some((t) => t.value === asked) ? (asked as Tab) : first;
 
   return (
     <div>
@@ -97,14 +134,24 @@ export function StorePage() {
             ariaLabel="Розділ магазину"
             value={tab}
             options={tabs}
-            onChange={(next) => setSearch(next === 'modules' ? '' : `tab=${next}`, { replace: true, state: location.state })}
+            onChange={(next) => setSearch(next === first ? '' : `tab=${next}`, { replace: true, state: location.state })}
           />
         </div>
       )}
 
+      {hasOverview && (
+        <Panel shown={tab === 'overview'}>
+          {card ? (
+            // `key`: the card's own fields (contact, note) start from this store's, never another's.
+            <StoreOverview key={store.id} card={card} onSaved={onSaved} />
+          ) : (
+            <p className="text-[15px] text-sq-muted">Завантаження…</p>
+          )}
+        </Panel>
+      )}
       {/* `key`: another store's page is another draft, never this one carried over. */}
       <Panel shown={tab === 'modules'}>
-        <ModulesForm key={store.id} store={store} onSaved={upsert} />
+        <ModulesForm key={store.id} store={store} onSaved={onSaved} />
       </Panel>
       {cooks && (
         <>
@@ -114,7 +161,7 @@ export function StorePage() {
               store={store}
               stores={stores}
               storeLink={(otherId, name) => (
-                <Link to={`/super/stores/${otherId}?tab=kitchen`} className="text-sq-blue hover:underline">
+                <Link to={`${SUPER_STORES}/${otherId}?tab=kitchen`} className="text-sq-blue hover:underline">
                   {name}
                 </Link>
               )}
@@ -135,7 +182,7 @@ function Panel({ shown, children }: { shown: boolean; children: ReactNode }) {
 
 /** The store in one line of facts — what the list's row says, plus when it was opened. */
 function StoreFacts({ store }: { store: SuperStoreRow }) {
-  const sale = lastSaleInfo(store.last_sale_at);
+  const health = healthInfo(store);
   const fiscal = fiscalInfo(store.fiscal);
   const created = new Date(store.created_at).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
   return (
@@ -143,9 +190,9 @@ function StoreFacts({ store }: { store: SuperStoreRow }) {
       <span className="font-mono text-[14px] text-sq-secondary" data-testid="store-code">
         {store.slug} · #{store.id}
       </span>
+      <Pill tone={health.tone}>{health.text}</Pill>
       <Pill tone="info">{verticalTitle(store.vertical)}</Pill>
       {fiscal ? <Pill tone={fiscal.tone}>ПРРО: {fiscal.text}</Pill> : <Pill>без ПРРО</Pill>}
-      <Pill tone={sale.tone}>продаж: {sale.text}</Pill>
       <Pill>персонал: {store.staff_count}</Pill>
       {store.live_tiktok_username && <Pill>TikTok: @{store.live_tiktok_username}</Pill>}
       <span className="text-[14px] text-sq-muted">відкрито {created}</span>

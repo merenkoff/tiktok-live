@@ -7,6 +7,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppIcon } from '../components/AppIcon';
 import { Dialog } from '../modules/products/components/Dialog';
 import { getSuperToken, superApi, superErrorText } from './superApi';
+import { OverviewPage } from './OverviewPage';
 import { StoresPage } from './StoresPage';
 import { StorePage } from './StorePage';
 import { ModulesPage } from './ModulesPage';
@@ -33,8 +34,9 @@ type Phase = 'out' | 'in' | 'expired';
  * not by an owner of any one store.
  *
  * Every section has its own address, so a link or a reload lands where it
- * was: «Магазини» (`/super`) and a store's own page (`/super/stores/:id`),
- * «Ліди», «Модулі та релізи», «Принтери», «Ліцензії», «QR-меню».
+ * was: «Огляд» (`/super`), «Магазини» (`/super/stores`) and a store's own page
+ * (`/super/stores/:id`), «Ліди», «Модулі та релізи», «Принтери», «Ліцензії»,
+ * «QR-меню».
  */
 export function SuperAdminApp() {
   const [phase, setPhase] = useState<Phase>(() => (getSuperToken() ? 'in' : 'out'));
@@ -54,7 +56,8 @@ export function SuperAdminApp() {
   return (
     <SuperLayout onLogout={logout}>
       <Routes>
-        <Route index element={<StoresPage />} />
+        <Route index element={<OverviewPage />} />
+        <Route path="stores" element={<StoresPage />} />
         <Route path="stores/:id" element={<StorePage />} />
         <Route path="modules" element={<ModulesPage />} />
         <Route path="leads" element={<LeadsPage />} />

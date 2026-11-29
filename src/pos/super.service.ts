@@ -30,6 +30,7 @@ import { invalidatePublicMenu } from './public-menu/menu.service.js';
 import { getVertical, hasVertical, verticalOrDefault } from './verticals/index.js';
 import { WEIGHABLE_UNITS, WEIGHED_PRICE_PER } from './weighed.js';
 import type { AttributeValues, VerticalDefinition, VerticalId } from './verticals/types.js';
+import { isStoreStatus, storeHealth, type StoreHealth, type StoreStatus } from './super-health.js';
 
 export interface SuperStoreRow {
   id: number;
@@ -51,6 +52,31 @@ export interface SuperStoreRow {
   fiscal: { enabled: boolean; provider: string | null };
   staff_count: number;
   last_sale_at: string | null;
+  /**
+   * Where the store stands for the operator — a demo, a client being
+   * connected, a client that works, one on pause, one that left
+   * (`pos_super_store_cards`, migration 119). No card → `live`.
+   */
+  status: StoreStatus;
+  /** The support's own contact for the store («Олена, +380…»), and their note. */
+  contact: string | null;
+  note: string | null;
+  /** What the store did lately — counts only, on its own calendar (СА2). */
+  activity: {
+    receipts_today: number;
+    receipts_7d: number;
+    receipts_prev_28d: number;
+    /** Goods' value less refunds, last 7 days. */
+    turnover_7d_cents: number;
+    first_sale_at: string | null;
+    /** Whole days since the last sale that was not voided; null — never sold. */
+    days_silent: number | null;
+    products: number;
+    last_login_at: string | null;
+  };
+  /** ПРРО work that will not resolve itself: what the owner's worklist counts. */
+  fiscal_attention: { docs: number; sessions: number; shifts: number };
+  health: StoreHealth;
 }
 
 /** A request the super admin made that the validation rules reject → 400. */
@@ -69,18 +95,69 @@ export class SuperConflictError extends Error {
   }
 }
 
+/**
+ * A store with what the operator needs to tell at a glance whether to worry.
+ *
+ * Counts only, never a receipt: how many sales, not what was sold. «Today» and
+ * «days silent» are on the STORE's calendar (`pos_stores.timezone`), as
+ * analytics are — a café in Kyiv has not gone quiet because UTC's day turned.
+ * The sales aggregate reads the last five weeks through the
+ * `(store_id, created_at)` index; voided sales count nowhere. The fiscal
+ * figures are the owner's own worklist (`listAttentionDocs`), counted.
+ */
 const STORE_SELECT = `
-  SELECT s.id, s.name, s.slug, s.currency, s.created_at, s.vertical,
+  SELECT s.id, s.name, s.slug, s.currency, s.created_at, s.vertical, s.timezone,
          s.enabled_modules, s.module_remotes, s.live_tiktok_username, s.attribution,
          fs.enabled AS fiscal_enabled, fs.provider AS fiscal_provider,
          (SELECT count(*)::int FROM pos_staff st WHERE st.store_id = s.id AND st.is_active) AS staff_count,
-         (SELECT max(sa.created_at) FROM pos_sales sa WHERE sa.store_id = s.id) AS last_sale_at
+         (SELECT max(sa.created_at) FROM pos_sales sa WHERE sa.store_id = s.id) AS last_sale_at,
+         COALESCE(card.status, 'live') AS card_status, card.contact AS card_contact, card.note AS card_note,
+         COALESCE(agg.receipts_today, 0) AS receipts_today,
+         COALESCE(agg.receipts_7d, 0) AS receipts_7d,
+         COALESCE(agg.receipts_prev_28d, 0) AS receipts_prev_28d,
+         COALESCE(agg.turnover_7d_cents, 0) AS turnover_7d_cents,
+         life.first_sale_at,
+         ((NOW() AT TIME ZONE s.timezone)::date - (life.last_live_sale_at AT TIME ZONE s.timezone)::date) AS days_silent,
+         ((NOW() AT TIME ZONE s.timezone)::date - (s.created_at AT TIME ZONE s.timezone)::date) AS days_since_created,
+         (SELECT count(*)::int FROM pos_products p WHERE p.store_id = s.id AND p.is_active) AS products,
+         (SELECT max(se.created_at) FROM pos_sessions se WHERE se.store_id = s.id) AS last_login_at,
+         (SELECT count(*)::int FROM pos_fiscal_receipts r
+           WHERE r.store_id = s.id
+             AND (r.status = 'abandoned' OR (r.status = 'failed' AND r.next_attempt_at IS NULL))) AS fiscal_docs,
+         (SELECT count(*)::int FROM pos_fiscal_offline_sessions o
+           WHERE o.store_id = s.id AND o.status = 'stuck') AS fiscal_sessions,
+         (SELECT count(*)::int FROM pos_fiscal_shifts sh
+           WHERE sh.store_id = s.id AND sh.status = 'error') AS fiscal_shifts
   FROM pos_stores s
-  LEFT JOIN pos_fiscal_settings fs ON fs.store_id = s.id`;
+  LEFT JOIN pos_fiscal_settings fs ON fs.store_id = s.id
+  LEFT JOIN pos_super_store_cards card ON card.store_id = s.id
+  LEFT JOIN LATERAL (
+    SELECT count(*) FILTER (
+             WHERE (sa.created_at AT TIME ZONE s.timezone)::date = (NOW() AT TIME ZONE s.timezone)::date
+           )::int AS receipts_today,
+           count(*) FILTER (WHERE sa.created_at >= NOW() - INTERVAL '7 days')::int AS receipts_7d,
+           count(*) FILTER (WHERE sa.created_at < NOW() - INTERVAL '7 days')::int AS receipts_prev_28d,
+           COALESCE(sum(sa.total_cents - sa.refunded_cents)
+             FILTER (WHERE sa.created_at >= NOW() - INTERVAL '7 days'), 0)::bigint AS turnover_7d_cents
+      FROM pos_sales sa
+     WHERE sa.store_id = s.id AND sa.status <> 'voided' AND sa.created_at >= NOW() - INTERVAL '35 days'
+  ) agg ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT min(sa.created_at) AS first_sale_at, max(sa.created_at) AS last_live_sale_at
+      FROM pos_sales sa
+     WHERE sa.store_id = s.id AND sa.status <> 'voided'
+  ) life ON TRUE`;
+
+const iso = (value: unknown): string | null =>
+  value == null ? null : value instanceof Date ? value.toISOString() : String(value);
 
 function mapRow(row: Record<string, unknown>): SuperStoreRow {
   const created = row.created_at as Date | string;
   const lastSale = row.last_sale_at as Date | string | null;
+  const status: StoreStatus = isStoreStatus(row.card_status) ? row.card_status : 'live';
+  const daysSilent = row.days_silent == null ? null : Math.max(0, Number(row.days_silent));
+  const receipts7d = Number(row.receipts_7d ?? 0);
+  const receiptsPrev28d = Number(row.receipts_prev_28d ?? 0);
   return {
     id: Number(row.id),
     name: String(row.name),
@@ -98,6 +175,31 @@ function mapRow(row: Record<string, unknown>): SuperStoreRow {
     },
     staff_count: Number(row.staff_count ?? 0),
     last_sale_at: lastSale == null ? null : lastSale instanceof Date ? lastSale.toISOString() : String(lastSale),
+    status,
+    contact: (row.card_contact as string | null) ?? null,
+    note: (row.card_note as string | null) ?? null,
+    activity: {
+      receipts_today: Number(row.receipts_today ?? 0),
+      receipts_7d: receipts7d,
+      receipts_prev_28d: receiptsPrev28d,
+      turnover_7d_cents: Number(row.turnover_7d_cents ?? 0),
+      first_sale_at: iso(row.first_sale_at),
+      days_silent: daysSilent,
+      products: Number(row.products ?? 0),
+      last_login_at: iso(row.last_login_at),
+    },
+    fiscal_attention: {
+      docs: Number(row.fiscal_docs ?? 0),
+      sessions: Number(row.fiscal_sessions ?? 0),
+      shifts: Number(row.fiscal_shifts ?? 0),
+    },
+    health: storeHealth({
+      status,
+      daysSinceCreated: Number(row.days_since_created ?? 0),
+      daysSilent,
+      receipts7d,
+      receiptsPrev28d,
+    }),
   };
 }
 
@@ -267,10 +369,19 @@ async function relabelStoreVariants(
 
 export async function patchStoreModules(
   storeId: number,
-  body: { enabled_modules?: unknown; module_remotes?: unknown; vertical?: unknown; attribution?: unknown }
+  body: {
+    enabled_modules?: unknown;
+    module_remotes?: unknown;
+    vertical?: unknown;
+    attribution?: unknown;
+    status?: unknown;
+    contact?: unknown;
+    note?: unknown;
+  }
 ): Promise<SuperStoreRow | null> {
   const current = await getStore(storeId);
   if (!current) return null;
+  const card = cardPatchOf(body);
   if (body.attribution !== undefined && typeof body.attribution !== 'boolean') {
     throw new SuperValidationError('attribution must be true or false');
   }
@@ -316,7 +427,62 @@ export async function patchStoreModules(
     // The guest menu is cached per process; its footer changes with this.
     invalidatePublicMenu(storeId);
   }
+  if (card) await writeStoreCard(storeId, card);
   return getStore(storeId);
+}
+
+const CONTACT_MAX = 300;
+const NOTE_MAX = 4000;
+
+interface StoreCardPatch {
+  status?: StoreStatus;
+  /** `null` clears the field. */
+  contact?: string | null;
+  note?: string | null;
+}
+
+/**
+ * The operator's own fields out of a patch body, or null when it carries none.
+ * Checked before anything is written, like the rest of the body: a bad status
+ * must not leave the modules half-saved.
+ */
+function cardPatchOf(body: { status?: unknown; contact?: unknown; note?: unknown }): StoreCardPatch | null {
+  const out: StoreCardPatch = {};
+  if (body.status !== undefined) {
+    if (!isStoreStatus(body.status)) throw new SuperValidationError('Статус: demo, onboarding, live, paused або left');
+    out.status = body.status;
+  }
+  const field = (value: unknown, max: number, name: string): string | null => {
+    if (value === null) return null;
+    if (typeof value !== 'string') throw new SuperValidationError(`${name}: текст`);
+    const clean = value.trim();
+    if (clean.length > max) throw new SuperValidationError(`${name}: до ${max} символів`);
+    return clean === '' ? null : clean;
+  };
+  if (body.contact !== undefined) out.contact = field(body.contact, CONTACT_MAX, 'Контакт');
+  if (body.note !== undefined) out.note = field(body.note, NOTE_MAX, 'Нотатка');
+  return Object.keys(out).length ? out : null;
+}
+
+/** Upsert the store's card: an absent field keeps what is stored. */
+async function writeStoreCard(storeId: number, patch: StoreCardPatch, db: Queryable = pool): Promise<void> {
+  await db.query(
+    `INSERT INTO pos_super_store_cards (store_id, status, contact, note)
+     VALUES ($1, COALESCE($2, 'live'), $4, $6)
+     ON CONFLICT (store_id) DO UPDATE
+        SET status  = COALESCE($2, pos_super_store_cards.status),
+            contact = CASE WHEN $3 THEN $4 ELSE pos_super_store_cards.contact END,
+            note    = CASE WHEN $5 THEN $6 ELSE pos_super_store_cards.note END,
+            updated_at = NOW()`,
+    [
+      storeId,
+      patch.status ?? null,
+      patch.contact !== undefined,
+      patch.contact ?? null,
+      patch.note !== undefined,
+      patch.note ?? null,
+    ]
+  );
 }
 
 /**
@@ -421,6 +587,9 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
         storeId,
       ]);
     }
+    // A store opened here is a client being connected, until the operator says
+    // it works: the overview counts its days to the first sale.
+    await writeStoreCard(storeId, { status: 'onboarding' }, client);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
