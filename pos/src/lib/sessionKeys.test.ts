@@ -34,10 +34,13 @@ describe('openSupportTab', () => {
       seen = Object.fromEntries(
         ['pos_support_tab', 'pos_token', 'pos_auth', 'pos_module_remotes', 'pos_super_token'].map((k) => [k, sessionStorage.getItem(k)])
       );
-      return {} as Window;
+      return opened;
     });
+    const opened = { opener: 'the super admin tab' } as unknown as Window;
 
     expect(openSupportTab(AUTH, '/admin', open as unknown as typeof window.open)).toBe(true);
+    // The cabinet cannot reach back into this tab — and its super token.
+    expect(opened.opener).toBeNull();
     // No `noopener`: it would stop the storage from being copied.
     expect(open).toHaveBeenCalledWith('/admin', '_blank');
     expect(seen).toEqual({
@@ -58,6 +61,28 @@ describe('openSupportTab', () => {
     expect(localStorage.getItem('pos_token')).toBe('the-operators-own-login');
     // Nothing of the session is in the address.
     expect(JSON.stringify(open.mock.calls)).not.toContain('support-token');
+  });
+
+  it('leaves a tab that is itself a support visit exactly as it was', () => {
+    // The operator opened the super admin inside a visit's tab and starts another visit.
+    sessionStorage.setItem('pos_support_tab', '1');
+    sessionStorage.setItem('pos_token', 'visit-a');
+    sessionStorage.setItem('pos_auth', '{"token":"visit-a"}');
+    sessionStorage.setItem('pos_module_remotes', '{"storeId":3}');
+    sessionStorage.setItem('pos_super_token', 'operator');
+    const other = { token: 'visit-b', store: { id: 9 } };
+    let seen: string | null = null;
+    openSupportTab(other, '/admin', (() => {
+      seen = sessionStorage.getItem('pos_module_remotes');
+      return {} as Window;
+    }) as unknown as typeof window.open);
+    // A visit with no module map hands over none — not the opener's.
+    expect(seen).toBeNull();
+    expect(isSupportTab()).toBe(true);
+    expect(sessionStorage.getItem('pos_token')).toBe('visit-a');
+    expect(sessionStorage.getItem('pos_auth')).toBe('{"token":"visit-a"}');
+    expect(sessionStorage.getItem('pos_module_remotes')).toBe('{"storeId":3}');
+    expect(sessionStorage.getItem('pos_super_token')).toBe('operator');
   });
 
   it('says so when the browser opened nothing, and still cleans up — also when opening throws', () => {

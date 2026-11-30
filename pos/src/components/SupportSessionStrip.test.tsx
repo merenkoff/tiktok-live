@@ -14,7 +14,7 @@ import { SupportEnded, SupportSessionStrip } from './SupportSessionStrip';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 
-function signIn(support: { expires_at: string } | undefined) {
+function signIn(support: { expires_at: string; seconds_left?: number } | undefined) {
   const auth = {
     token: 't',
     expires_at: '2026-11-30T12:30:00Z',
@@ -43,6 +43,15 @@ afterEach(() => {
 });
 
 describe('SupportSessionStrip', () => {
+  it('counts down on the server’s clock: a device five minutes slow sees the real half hour', () => {
+    render(<SupportSessionStrip />);
+    // The server's `expires_at` reads 12:35 on this slow clock; it said 1800 s were left.
+    signIn({ expires_at: '2026-11-30T12:35:00Z', seconds_left: 1800 });
+    expect(screen.getByTestId('support-left')).toHaveTextContent('Лишилось 30:00');
+    act(() => vi.advanceTimersByTime(1800_000));
+    expect(logout).toHaveBeenCalled();
+  });
+
   it('draws nothing for a session a store’s own people opened', () => {
     render(<SupportSessionStrip />);
     expect(screen.queryByTestId('support-strip')).not.toBeInTheDocument();

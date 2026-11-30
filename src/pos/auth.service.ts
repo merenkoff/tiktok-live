@@ -19,6 +19,7 @@ import { effectiveEnabledModules } from './core/modules.js';
 import { getVertical, publicConfigOf, verticalOffersRole } from './verticals/index.js';
 import { ROLE_UNAVAILABLE } from './core/roles.js';
 import { SUPPORT_SESSION_MINUTES } from './core/support.js';
+import { insertAudit } from './super-audit.js';
 import { normalizeBlockedSections, readBlockedSections, StaffSectionsError } from './core/staffSections.js';
 import { clearPinMisses, reservePinAttempt, type PinLock } from './pin-attempts.js';
 import { moduleRemotesForTill } from './license/moduleToken.js';
@@ -41,7 +42,7 @@ export interface AuthResponse {
    * (TechDocs/POS_SUPER_ADMIN_V2.md, СА9). The client draws its strip and its
    * countdown from it; every other session has no such key at all.
    */
-  support?: { expires_at: string };
+  support?: { expires_at: string; seconds_left: number };
   staff: {
     id: number;
     display_name: string;
@@ -189,31 +190,68 @@ async function createSession(storeId: number, staffId: number): Promise<AuthResp
   );
 }
 
+/** What the journal's `support.start` row says, written with the visit itself. */
+export interface SupportStartJournal {
+  reason: string;
+  login: string | null;
+  ip: string | null;
+  /** A fingerprint of the super token that asked (`sessionOf`). */
+  session: string | null;
+  /** The super token's own end: a visit never outlives the login that gave it. */
+  superExpiresAt: Date | null;
+  /** `superKeyId()` now — the visit stops answering once it is not the current one. */
+  superKeyId: string;
+}
+
 /**
- * A session of the store's owner for the super admin (СА9): thirty minutes,
- * never extended, marked by `support_session_id` so every request knows what it
- * is (`core/support.ts` says what it may write). The caller has already checked
- * that `staffId` is an active owner of `storeId`, and journals the reason.
+ * A session of the store's owner for the super admin (СА9): thirty minutes at
+ * most and never past the super login that asked for it, never extended,
+ * marked by `support_session_id` so every request knows what it is
+ * (`core/support.ts` says what it may write). The caller has already checked
+ * that `staffId` is an active owner of `storeId`. The journal's `support.start`
+ * row is written in the SAME transaction: a visit the journal could not take
+ * is never given.
  */
 export async function createSupportSession(
   storeId: number,
-  staffId: number
+  staffId: number,
+  journal: SupportStartJournal
 ): Promise<{ auth: AuthResponse; supportId: number }> {
   const token = generateSessionToken();
-  const expiresAt = new Date(Date.now() + SUPPORT_SESSION_MINUTES * 60_000);
+  const expiresAt = new Date(
+    Math.min(Date.now() + SUPPORT_SESSION_MINUTES * 60_000, journal.superExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY)
+  );
   const client = await pool.connect();
   let supportId: number;
   try {
     await client.query('BEGIN');
     const visit = await client.query(
-      `INSERT INTO pos_support_sessions (store_id, staff_id, expires_at) VALUES ($1, $2, $3) RETURNING id`,
-      [storeId, staffId, expiresAt]
+      `INSERT INTO pos_support_sessions (store_id, staff_id, expires_at, super_key_id)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [storeId, staffId, expiresAt, journal.superKeyId]
     );
     supportId = Number(visit.rows[0].id);
     await client.query(
       `INSERT INTO pos_sessions (store_id, staff_id, token, expires_at, support_session_id)
        VALUES ($1, $2, $3, $4, $5)`,
       [storeId, staffId, token, expiresAt, supportId]
+    );
+    await insertAudit(
+      {
+        action: 'support.start',
+        store_ids: [storeId],
+        details: {
+          params: { id: String(storeId), staffId: String(staffId) },
+          staff_id: staffId,
+          login: journal.login,
+          support_id: supportId,
+          expires_at: expiresAt.toISOString(),
+        },
+        reason: journal.reason.trim().slice(0, 500),
+        ip: journal.ip,
+        session: journal.session,
+      },
+      client
     );
     await client.query('COMMIT');
   } catch (error) {
@@ -253,7 +291,16 @@ function toAuthResponse(
   return {
     token: auth.token,
     expires_at: expiresAt.toISOString(),
-    ...(auth.support ? { support: { expires_at: auth.support.expiresAt.toISOString() } } : {}),
+    // The strip counts down from `seconds_left` — the server's clock, not the
+    // operator's, which may be minutes off.
+    ...(auth.support
+      ? {
+          support: {
+            expires_at: auth.support.expiresAt.toISOString(),
+            seconds_left: Math.max(0, Math.ceil((auth.support.expiresAt.getTime() - Date.now()) / 1000)),
+          },
+        }
+      : {}),
     staff: {
       id: auth.staffId,
       display_name: auth.displayName,
@@ -431,6 +478,21 @@ export async function me(auth: PosAuthContext): Promise<AuthResponse> {
     // The app restoring its session when it opens is a client launch too —
     // unless it is the operator's own visit.
     auth.support ? null : await noteClientLaunch()
+  );
+}
+
+/**
+ * Who gave a staff member their current PIN (СА9): a support visit marks it,
+ * so logins with it are journalled for a day (`journalSupportPinLogin`); a PIN
+ * the store's own people set clears the mark.
+ */
+export async function notePinAuthor(storeId: number, staffId: number, supportId: number | null): Promise<void> {
+  await pool.query(
+    `UPDATE pos_staff
+        SET pin_support_session_id = $3,
+            pin_support_set_at = CASE WHEN $3::bigint IS NULL THEN NULL ELSE NOW() END
+      WHERE id = $1 AND store_id = $2`,
+    [staffId, storeId, supportId]
   );
 }
 

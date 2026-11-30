@@ -52,22 +52,42 @@ export interface SupportHandoff {
  * Open `url` in a new tab that starts inside the support session `auth`.
  * Must be called from a click: a tab opened outside a gesture is a blocked
  * popup. False — the browser opened nothing.
+ *
+ * The new tab gets no `opener`: it is a shop's cabinet, running that shop's
+ * module bundles, and through `window.opener` any script there could read the
+ * super admin's own token out of this tab's storage. And this tab is left
+ * exactly as it was — every key put back to what it held, so an operator who
+ * opened the super admin inside a support tab keeps that tab's visit.
  */
 export function openSupportTab(auth: SupportHandoff, url: string, open: typeof window.open = window.open.bind(window)): boolean {
-  const kept = sessionStorage.getItem(SUPER_TOKEN_KEY);
+  const keys = [SUPPORT_TAB_KEY, TOKEN_KEY, AUTH_KEY, MODULE_REMOTES_KEY, SUPER_TOKEN_KEY];
+  const kept = new Map(keys.map((key) => [key, sessionStorage.getItem(key)]));
   try {
     sessionStorage.setItem(SUPPORT_TAB_KEY, '1');
     sessionStorage.setItem(TOKEN_KEY, auth.token);
     sessionStorage.setItem(AUTH_KEY, JSON.stringify(auth));
     if (auth.store.module_remotes !== undefined) {
       sessionStorage.setItem(MODULE_REMOTES_KEY, JSON.stringify({ storeId: auth.store.id, map: auth.store.module_remotes }));
+    } else {
+      sessionStorage.removeItem(MODULE_REMOTES_KEY);
     }
     // The new tab is the store's cabinet and nothing else: it does not inherit the operator's own key.
     sessionStorage.removeItem(SUPER_TOKEN_KEY);
-    // No `noopener`: that is exactly what would stop the storage from being copied.
-    return open(url, '_blank') !== null;
+    // No `noopener`: that is exactly what would stop the storage from being
+    // copied. The copy is made when the window is, so the link back can be cut
+    // right after.
+    const opened = open(url, '_blank');
+    if (!opened) return false;
+    try {
+      opened.opener = null;
+    } catch {
+      // A browser that will not let it be cut still opened the tab.
+    }
+    return true;
   } finally {
-    for (const key of [SUPPORT_TAB_KEY, TOKEN_KEY, AUTH_KEY, MODULE_REMOTES_KEY]) sessionStorage.removeItem(key);
-    if (kept !== null) sessionStorage.setItem(SUPER_TOKEN_KEY, kept);
+    for (const [key, value] of kept) {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    }
   }
 }

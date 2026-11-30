@@ -60,6 +60,10 @@ describe('actionText', () => {
     expect(actionText(row('support.start', { login: 'owner@shablya.test', support_id: 12 }))).toBe('Вхід у кабінет як власник: owner@shablya.test');
     expect(actionText(row('support.write', { support_id: 12, route: 'POST /staff' }))).toBe('Запис у сесії підтримки: співробітники · POST /staff');
     expect(actionText(row('support.end', { support_id: 12, route: 'POST /auth/logout' }))).toBe('Сесію підтримки завершено');
+    expect(actionText(row('support.pin_login', { support_id: 12, staff_id: 41 }))).toBe(
+      'Вхід на касу за PIN, виданим у сесії підтримки: співробітник №41'
+    );
+    expect(supportVisitText(row('support.pin_login', { support_id: 12, staff_id: 41 }))).toBe('сесія підтримки №12');
     expect(supportWriteText('PATCH /store/public-menu')).toBe('QR-меню · PATCH /store/public-menu');
     expect(supportWriteText('PATCH /store')).toBe('налаштування магазину · PATCH /store');
     expect(supportWriteText('PATCH /fiscal/settings')).toBe('ПРРО · PATCH /fiscal/settings');
@@ -81,6 +85,7 @@ describe('actionText', () => {
 
   it('marks what deserves a second look', () => {
     expect(actionTone('support.start')).toBe('warn');
+    expect(actionTone('support.pin_login')).toBe('warn');
     expect(actionTone('support.write')).toBe('neutral');
     expect(actionTone('login.failed')).toBe('danger');
     expect(actionTone('login.locked')).toBe('danger');

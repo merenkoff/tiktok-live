@@ -172,8 +172,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   },
 
   logout: async () => {
-    await api.logout();
-    set({ auth: null, isAuthenticated: false });
+    // `api.logout` drops the token whatever the server answers, so the app is
+    // signed out either way — a failed request (no network, a session already
+    // ended elsewhere) must not leave a cabinet on screen with no token behind
+    // it, nor a support visit's «Завершити» greyed out for the rest of its time.
+    try {
+      await api.logout();
+    } finally {
+      set({ auth: null, isAuthenticated: false });
+    }
   },
 
   bootstrap: async () => {

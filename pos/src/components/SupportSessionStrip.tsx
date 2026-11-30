@@ -2,9 +2,9 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@pos/platform';
-import { countdown, secondsLeft, SUPPORT_LIMITS } from '../lib/supportVisit';
+import { countdown, secondsLeft, SUPPORT_LIMITS, visitDeadline } from '../lib/supportVisit';
 import { useTopStrip } from '../lib/useTopStrip';
 
 /**
@@ -23,16 +23,18 @@ export function SupportSessionStrip() {
   const storeName = useAuthStore((s) => s.auth?.store.name ?? '');
   const logout = useAuthStore((s) => s.logout);
   const ref = useRef<HTMLDivElement>(null);
-  const [left, setLeft] = useState(() => (support ? secondsLeft(support.expires_at) : 0));
+  // On this device's clock, from the seconds the server said were left when it
+  // answered — a fresh answer (`/me`) is a fresh deadline.
+  const deadline = useMemo(() => (support ? visitDeadline(support) : null), [support]);
+  const [left, setLeft] = useState(() => (deadline === null ? 0 : secondsLeft(deadline)));
   const [ending, setEnding] = useState(false);
 
   useTopStrip(ref, support?.expires_at ?? null);
 
-  const expiresAt = support?.expires_at ?? null;
   useEffect(() => {
-    if (!expiresAt) return;
+    if (deadline === null) return;
     const tick = () => {
-      const next = secondsLeft(expiresAt);
+      const next = secondsLeft(deadline);
       setLeft(next);
       // Out of time: the server has stopped answering, so this side lets go too.
       if (next <= 0) void logout().catch(() => undefined);
@@ -40,7 +42,7 @@ export function SupportSessionStrip() {
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [expiresAt, logout]);
+  }, [deadline, logout]);
 
   if (!support) return null;
   return (

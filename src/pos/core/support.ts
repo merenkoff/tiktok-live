@@ -21,7 +21,18 @@
 // and the work of the floor that rides on it (bills, rounds, the kitchen, the
 // bar, guest requests, pre-orders). Two things are closed by FIELD rather than
 // by route, in the routes themselves: the QR-payment requisites inside
-// `PATCH /store` (where the customers' money goes), and nothing else.
+// `PATCH /store` (where the customers' money goes), and the switches inside
+// `PATCH /fiscal/settings` that decide WHETHER and HOW the store fiscalises —
+// on/off, the provider, offline mode, Cashalot's test mode
+// (`supportFiscalSwitch`). The ПРРО's keys, its tax table and the receipt's
+// look stay open: that is the setting-up the owner asked support to do.
+//
+// One gap that is accepted, not closed: a visit may give a seller a PIN (the
+// owner allowed it — a new cashier is the commonest call), and that PIN opens
+// an ordinary till session that sells. The PIN itself is a `support.write`
+// row, and every login with it in the next `SUPPORT_PIN_WATCH_HOURS` is a
+// `support.pin_login` row with its address — so using it is never silent. The
+// super admin can already set the owner's password, which is more.
 //
 // One list, no patterns: a pattern opens what nobody read.
 
@@ -35,6 +46,15 @@ export const SUPPORT_FORBIDDEN =
   'У сесії підтримки це недоступно: продажі, оплати, зміни й чеки ПРРО, робота залу й кухні — лише власник і його працівники.';
 
 export const SUPPORT_QR_FORBIDDEN = 'Реквізити QR-оплати змінює лише власник: у сесії підтримки їх можна тільки переглянути.';
+
+export const SUPPORT_FISCAL_FORBIDDEN =
+  'Увімкнути чи вимкнути ПРРО, змінити провайдера, офлайн-режим або тестовий режим може лише власник: у сесії підтримки — ключі, ставки й вигляд чека.';
+
+/** A write of a visit the journal could not take is not made. */
+export const SUPPORT_JOURNAL_DOWN = 'Журнал дій не записав цю зміну, тож її не збережено. Спробуйте ще раз за хвилину.';
+
+/** How long logins with a PIN a visit gave are journalled (`support.pin_login`). */
+export const SUPPORT_PIN_WATCH_HOURS = 24;
 
 /** `METHOD /path` as the plugin registers it, without the `/api/pos` prefix. */
 export const SUPPORT_WRITES: ReadonlySet<string> = new Set([
@@ -159,4 +179,26 @@ export function supportMay(method: string, routeUrl: string | undefined): boolea
   const key = supportRouteKey(verb, routeUrl);
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return key === null || !SUPPORT_CLOSED_READS.has(key);
   return key !== null && SUPPORT_WRITES.has(key);
+}
+
+type FiscalSwitches = { enabled?: unknown; provider?: unknown; offline_mode?: unknown; config?: unknown };
+
+const testingOf = (config: unknown): boolean =>
+  !!config && typeof config === 'object' && (config as { testing?: unknown }).testing === true;
+
+/**
+ * Which of a `PATCH /fiscal/settings` body's switches a visit would change —
+ * the field's name, or null when it changes none (СА9). Compared with what is
+ * stored, the way the QR requisites are: a screen that sends a value back
+ * unchanged is not a change. An absent row is ПРРО off with no provider.
+ * Cashalot's `testing` counts only when the body carries `config`, read as
+ * the adapter reads it — absent is false.
+ */
+export function supportFiscalSwitch(patch: FiscalSwitches, stored: FiscalSwitches | null): string | null {
+  const was = stored ?? {};
+  if (patch.enabled !== undefined && (patch.enabled === true) !== (was.enabled === true)) return 'enabled';
+  if (patch.provider !== undefined && (patch.provider ?? null) !== (was.provider ?? null)) return 'provider';
+  if (patch.offline_mode !== undefined && (patch.offline_mode === true) !== (was.offline_mode === true)) return 'offline_mode';
+  if (patch.config !== undefined && testingOf(patch.config) !== testingOf(was.config)) return 'testing';
+  return null;
 }

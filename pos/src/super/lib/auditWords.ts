@@ -63,6 +63,7 @@ const ACTION: Record<string, string> = {
   'support.start': 'Вхід у кабінет як власник',
   'support.write': 'Запис у сесії підтримки',
   'support.end': 'Сесію підтримки завершено',
+  'support.pin_login': 'Вхід на касу за PIN, виданим у сесії підтримки',
   'login.ok': 'Вхід до супер-адміна',
   'login.failed': 'Невірний пароль',
   'login.locked': 'Невірний пароль — вхід із цієї адреси закрито',
@@ -137,6 +138,7 @@ export function actionText(row: SuperAuditRow): string {
     return name ? `${base}: ${String(name)}` : base;
   }
   if (row.action === 'support.start' && typeof details.login === 'string') return `${base}: ${details.login}`;
+  if (row.action === 'support.pin_login' && typeof details.staff_id === 'number') return `${base}: співробітник №${details.staff_id}`;
   if (row.action === 'support.write') {
     const what = supportWriteText(details.route);
     return what ? `${base}: ${what}` : base;
@@ -152,8 +154,9 @@ export function actionText(row: SuperAuditRow): string {
 export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
   if (action === 'login.failed' || action === 'login.locked') return 'danger';
   if (action === 'store.owner_password' || action === 'module.revert' || action === 'license.delete') return 'warn';
-  // Somebody else's cabinet was opened: the one row of a visit that should stand out.
-  if (action === 'support.start') return 'warn';
+  // Somebody else's cabinet was opened — or a PIN a visit gave was used at the
+  // till (from the operator's address, it was the operator): rows that stand out.
+  if (action === 'support.start' || action === 'support.pin_login') return 'warn';
   return 'neutral';
 }
 

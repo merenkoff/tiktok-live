@@ -5,10 +5,25 @@
 // The words and the arithmetic of a support visit's strip
 // (TechDocs/POS_SUPER_ADMIN_V2.md, СА9).
 
-/** Whole seconds until `expiresAt`, never below zero; 0 for a date that cannot be read. */
-export function secondsLeft(expiresAt: string, now = Date.now()): number {
-  const end = new Date(expiresAt).getTime();
+/**
+ * Whole seconds until `deadline` — a date the server wrote, or a moment on this
+ * device's clock (`visitDeadline`) — never below zero; 0 for one that cannot be read.
+ */
+export function secondsLeft(deadline: string | number, now = Date.now()): number {
+  const end = typeof deadline === 'number' ? deadline : new Date(deadline).getTime();
   return Number.isFinite(end) ? Math.max(0, Math.ceil((end - now) / 1000)) : 0;
+}
+
+/**
+ * When the visit ends on THIS device's clock: the server says how many seconds
+ * were left when it answered (`seconds_left`), so a clock minutes off neither
+ * shows time the server no longer gives nor ends the visit early. A server
+ * that sent none falls back to its `expires_at`.
+ */
+export function visitDeadline(support: { expires_at: string; seconds_left?: number }, receivedAt = Date.now()): number {
+  return typeof support.seconds_left === 'number' && Number.isFinite(support.seconds_left)
+    ? receivedAt + support.seconds_left * 1000
+    : new Date(support.expires_at).getTime();
 }
 
 /** «27:04» — minutes and seconds, as a clock that only runs down. */

@@ -5,6 +5,7 @@
 // src/pos/stock-reports.service.ts
 
 import { pool } from '../db.js';
+import { SUPPORT_DISPLAY_NAME } from './core/support.js';
 import type { StockReason } from './types.js';
 import { sortVariantRuns } from './verticals/variantOrder.js';
 
@@ -151,9 +152,14 @@ export async function listMovements(
   }
   const limit = Math.min(filters.limit ?? 200, 1000);
   params.push(limit);
+  // A movement made in a support visit (СА9) is the owner's session's, so its
+  // staff is the owner — the store's history names who really made it.
+  params.push(SUPPORT_DISPLAY_NAME);
+  const supportName = `$${i + 1}`;
 
   const result = await pool.query(
-    `SELECT m.*, p.name AS product_name, v.label, v.unit, v.price_per, st.display_name AS staff_name
+    `SELECT m.*, p.name AS product_name, v.label, v.unit, v.price_per,
+            CASE WHEN m.support_session_id IS NOT NULL THEN ${supportName}::text ELSE st.display_name END AS staff_name
      FROM pos_stock_movements m
      JOIN pos_variants v ON v.id = m.variant_id
      JOIN pos_products p ON p.id = v.product_id

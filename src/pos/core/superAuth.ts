@@ -79,6 +79,30 @@ export function verifySuperToken(token: string, now = Date.now()): boolean {
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
+/** When a super token runs out — null for one that does not read as a token. Verify it first. */
+export function superTokenExpiry(token: string): Date | null {
+  const dot = typeof token === 'string' ? token.indexOf('.') : -1;
+  const expMs = dot > 0 ? token.slice(0, dot) : '';
+  return /^\d{1,16}$/.test(expMs) ? new Date(Number(expMs)) : null;
+}
+
+// ---- the key a support visit is tied to ---------------------------------------
+
+const SUPPORT_SALT = 'support-visit-v1';
+
+/**
+ * Which super key gave a support visit (СА9, `pos_support_sessions.super_key_id`):
+ * an HMAC of a fixed salt under the same signing key the tokens use, so it says
+ * nothing about the password. Rotating `POS_SUPER_PASSWORD` (or `AUTH_SECRET`)
+ * changes it, and every visit the old key gave stops answering at once — the
+ * operator who lost their laptop does not keep a client's cabinet for the rest
+ * of the half hour. Null while the super admin is not configured.
+ */
+export function superKeyId(): string | null {
+  const key = signingKey();
+  return key ? createHmac('sha256', key).update(SUPPORT_SALT).digest('hex').slice(0, 32) : null;
+}
+
 // ---- the television's read-only key -------------------------------------------
 
 const MENU_WALL_SALT = 'menu-wall-v1';

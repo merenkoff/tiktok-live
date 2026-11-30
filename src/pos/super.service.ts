@@ -13,6 +13,8 @@ import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { updateStore, type StorePatch } from './analytics.service.js';
 import { createSupportSession, type AuthResponse } from './auth.service.js';
+import { superKeyId, superTokenExpiry } from './core/superAuth.js';
+import { sessionOf } from './super-audit.js';
 import {
   assertSingleFiscalRemote,
   assertRequiredRemotes,
@@ -755,21 +757,46 @@ export interface SupportSessionStart {
   auth: AuthResponse;
 }
 
+/** Who asks for a visit, and why — the journal's half of `startSupportSession`. */
+export interface SupportSessionAsk {
+  reason: string;
+  ip: string | null;
+  /** The super token the request carried — never stored, only its fingerprint and its end. */
+  superToken: string;
+}
+
 /**
  * «Увійти як власник» (TechDocs/POS_SUPER_ADMIN_V2.md, СА9): a thirty-minute
  * session of an ACTIVE OWNER of this store, for the operator. What it may do is
- * `core/support.ts`; the reason is the route's to require and the journal's to
- * keep. Null — no such store, or no such active owner in it.
+ * `core/support.ts`; the reason is the route's to require, and the journal's
+ * `support.start` row is written in the same transaction as the visit. It
+ * never outlives the super login that asked for it, and it stops answering
+ * once the super password changes. Null — no such store, or no such active
+ * owner in it.
  */
-export async function startSupportSession(storeId: number, staffId: number): Promise<SupportSessionStart | null> {
+export async function startSupportSession(
+  storeId: number,
+  staffId: number,
+  ask: SupportSessionAsk
+): Promise<SupportSessionStart | null> {
   const found = await pool.query(
     `SELECT id, login FROM pos_staff WHERE id = $1 AND store_id = $2 AND role = 'owner' AND is_active`,
     [staffId, storeId]
   );
   if (found.rows.length === 0) return null;
-  const { auth, supportId } = await createSupportSession(storeId, staffId);
+  const keyId = superKeyId();
+  if (!keyId) throw new Error('super admin is not configured');
+  const login = (found.rows[0].login as string | null) ?? null;
+  const { auth, supportId } = await createSupportSession(storeId, staffId, {
+    reason: ask.reason,
+    login,
+    ip: ask.ip,
+    session: sessionOf(ask.superToken),
+    superExpiresAt: superTokenExpiry(ask.superToken),
+    superKeyId: keyId,
+  });
   logger.info('pos super: support session started', { storeId, staffId, supportId });
-  return { support_id: supportId, staff_id: staffId, login: (found.rows[0].login as string | null) ?? null, auth };
+  return { support_id: supportId, staff_id: staffId, login, auth };
 }
 
 /** Why a pinned store is not moved — one sentence for the bulk form and a rollout alike. */

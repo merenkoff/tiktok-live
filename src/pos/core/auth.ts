@@ -18,7 +18,10 @@ import { verticalOrDefault } from '../verticals/index.js';
 import { feedbackMenuKey, feedbackUrl } from '../public-menu/urls.js';
 import { MARKETER_FORBIDDEN, marketerMay, roleUnavailable, type StaffCapability } from './roles.js';
 import { readBlockedSections, SECTION_CLOSED_MESSAGE, sectionClosed, sectionOfRoute } from './staffSections.js';
-import { SUPPORT_DISPLAY_NAME, SUPPORT_FORBIDDEN, supportMay } from './support.js';
+import { SUPPORT_DISPLAY_NAME, SUPPORT_FORBIDDEN, SUPPORT_JOURNAL_DOWN, supportMay } from './support.js';
+import { superKeyId } from './superAuth.js';
+// The journal of a support visit's writes (СА9) — written before each write.
+import { beginSupportWrite } from '../super-audit.js';
 
 /** The feedback QR's address for the session's store, or null (see `urls.ts`). */
 function feedbackUrlOf(row: Record<string, unknown>): string | null {
@@ -52,6 +55,7 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
        s.token,
        s.support_session_id,
        s.expires_at AS session_expires_at,
+       sup.super_key_id,
        s.store_id,
        s.staff_id,
        st.role,
@@ -94,6 +98,7 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
           FROM pos_fiscal_registers r
           WHERE r.store_id = store.id AND r.enabled) AS fiscal_registers
      FROM pos_sessions s
+     LEFT JOIN pos_support_sessions sup ON sup.id = s.support_session_id
      JOIN pos_staff st ON st.id = s.staff_id
      JOIN pos_stores store ON store.id = s.store_id
      LEFT JOIN pos_fiscal_settings fs ON fs.store_id = store.id
@@ -104,6 +109,12 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
   if (result.rows.length === 0) return null;
   const row = result.rows[0];
   if (!row.staff_active) return null;
+  // A support visit (СА9) lives only while the super admin key that gave it
+  // does: a rotated password ends every visit at once.
+  if (row.support_session_id) {
+    const key = superKeyId();
+    if (!key || row.super_key_id !== key) return null;
+  }
 
   return {
     sessionId: Number(row.session_id),
@@ -218,6 +229,12 @@ export async function ensurePosAuth(
   // it reads what the owner reads and writes only what `core/support.ts` names.
   if (auth.support && !supportMay(request.method, request.routeOptions?.url)) {
     await reply.code(403).send({ error: SUPPORT_FORBIDDEN, code: 'support_forbidden' });
+    return null;
+  }
+  // …and every write it makes is a row of the journal BEFORE it is made: a
+  // write the journal cannot take is not made (`beginSupportWrite`).
+  if (auth.support && !(await beginSupportWrite(request, auth))) {
+    await reply.code(503).send({ error: SUPPORT_JOURNAL_DOWN, code: 'support_journal' });
     return null;
   }
 

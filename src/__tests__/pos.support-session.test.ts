@@ -21,14 +21,18 @@ import { pool } from '../db.js';
 import {
   SUPPORT_CLOSED_READS,
   SUPPORT_DISPLAY_NAME,
+  SUPPORT_FISCAL_FORBIDDEN,
   SUPPORT_FORBIDDEN,
+  SUPPORT_JOURNAL_DOWN,
   SUPPORT_QR_FORBIDDEN,
   SUPPORT_SESSION_MINUTES,
   SUPPORT_UNJOURNALLED,
   SUPPORT_WRITES,
+  supportFiscalSwitch,
   supportMay,
 } from '../pos/core/support.js';
-import type { AuditRow } from '../pos/super-audit.js';
+import { issueSuperToken, SUPER_TOKEN_TTL_MS } from '../pos/core/superAuth.js';
+import { breakJournalForTests, type AuditRow } from '../pos/super-audit.js';
 import {
   applyPosMigrations,
   auth,
@@ -83,6 +87,21 @@ describe('what a support session may write', () => {
     ]) {
       expect(SUPPORT_WRITES.has(key), key).toBe(false);
     }
+  });
+
+  it('tells a ПРРО switch from its keys: on/off, provider, offline mode and test mode are the owner’s', () => {
+    const stored = { enabled: true, provider: 'cashalot', offline_mode: false, config: { testing: true, taxes: [] } };
+    expect(supportFiscalSwitch({ enabled: false }, stored)).toBe('enabled');
+    expect(supportFiscalSwitch({ provider: 'checkbox' }, stored)).toBe('provider');
+    expect(supportFiscalSwitch({ offline_mode: true }, stored)).toBe('offline_mode');
+    // A config that leaves `testing` out turns it off — the adapter reads it so.
+    expect(supportFiscalSwitch({ config: { taxes: [] } }, stored)).toBe('testing');
+    // Sent back as they are, and the keys, the tax table, the receipt: not switches.
+    expect(supportFiscalSwitch({ enabled: true, provider: 'cashalot', offline_mode: false, config: { testing: true, taxes: [1] } }, stored)).toBeNull();
+    expect(supportFiscalSwitch({ secrets: { key_pin: 'x' }, default_tax_code: 'А', receipt_width: 48 } as never, stored)).toBeNull();
+    // No row yet is ПРРО off.
+    expect(supportFiscalSwitch({ enabled: false, provider: null }, null)).toBeNull();
+    expect(supportFiscalSwitch({ enabled: true }, null)).toBe('enabled');
   });
 });
 
@@ -158,21 +177,71 @@ describe.skipIf(!hasDb)('«Увійти як власник»', () => {
     const expires = new Date(body.auth.expires_at).getTime();
     expect(expires - before).toBeGreaterThan((SUPPORT_SESSION_MINUTES - 1) * 60_000);
     expect(expires - before).toBeLessThan((SUPPORT_SESSION_MINUTES + 1) * 60_000);
-    expect(body.auth.support).toEqual({ expires_at: body.auth.expires_at });
+    expect(body.auth.support).toMatchObject({ expires_at: body.auth.expires_at });
+    // The strip counts down from the server's own clock.
+    expect(body.auth.support.seconds_left).toBeGreaterThan((SUPPORT_SESSION_MINUTES - 1) * 60);
+    expect(body.auth.support.seconds_left).toBeLessThanOrEqual(SUPPORT_SESSION_MINUTES * 60);
 
     // The journal keeps the reason and who was entered — never the token.
     const [row] = await rows('support.start');
     expect(row.store_ids.map(Number)).toEqual([store.storeId]);
     expect(row.reason).toBe('Олена просила подивитись, чому не друкує');
     expect(row.details).toMatchObject({ staff_id: store.ownerId, login: store.ownerLogin, support_id: body.support_id, expires_at: body.auth.expires_at });
+    // Which super login asked: a fingerprint, never the token.
+    expect(row.session).toMatch(/^[0-9a-f]{12}$/);
     expect(JSON.stringify(row)).not.toContain(body.auth.token);
+    expect(JSON.stringify(row)).not.toContain(superToken);
+  });
+
+  it('is not given when the journal cannot take it — and no write of a visit is made unrecorded', async () => {
+    const visits = async () =>
+      Number((await pool.query(`SELECT count(*) FROM pos_support_sessions WHERE store_id = $1`, [store.storeId])).rows[0].count);
+    const { token } = await visit();
+    const before = await visits();
+    const name = (await call('GET', '/store', store.ownerToken)).json().name;
+    breakJournalForTests(true);
+    try {
+      expect((await start(store.storeId, store.ownerId)).statusCode).toBe(500);
+      expect(await visits()).toBe(before);
+      const refused = await call('PATCH', '/store', token, { name: 'Без журналу' });
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json()).toEqual({ error: SUPPORT_JOURNAL_DOWN, code: 'support_journal' });
+      // Reading needs no row.
+      expect((await call('GET', '/store', token)).statusCode).toBe(200);
+    } finally {
+      breakJournalForTests(false);
+    }
+    expect((await call('GET', '/store', store.ownerToken)).json().name).toBe(name);
+  });
+
+  it('never outlives the super login that gave it, and ends with the super password', async () => {
+    // A super token with ten minutes left gives a visit of ten minutes, not thirty.
+    const short = issueSuperToken(Date.now() - SUPER_TOKEN_TTL_MS + 10 * 60_000)!.token;
+    const res = await start(store.storeId, store.ownerId, undefined, { 'x-pos-super-token': short, 'x-real-ip': IP });
+    expect(res.statusCode).toBe(201);
+    const left = new Date(res.json().auth.expires_at).getTime() - Date.now();
+    expect(left).toBeLessThanOrEqual(10 * 60_000);
+    expect(left).toBeGreaterThan(9 * 60_000);
+
+    const { token } = await visit();
+    expect((await call('GET', '/me', token)).statusCode).toBe(200);
+    process.env.POS_SUPER_PASSWORD = `${PASSWORD}-rotated`;
+    try {
+      // The lost laptop's visit is over the moment the password changes.
+      expect((await call('GET', '/me', token)).statusCode).toBe(401);
+      // The owner's own session does not care.
+      expect((await call('GET', '/me', store.ownerToken)).statusCode).toBe(200);
+    } finally {
+      process.env.POS_SUPER_PASSWORD = PASSWORD;
+    }
+    expect((await call('GET', '/me', token)).statusCode).toBe(200);
   });
 
   it('is the owner’s to read, says what it is at /me, and is never extended', async () => {
     const { token } = await visit();
     const me = await call('GET', '/me', token);
     expect(me.statusCode).toBe(200);
-    expect(me.json().support).toEqual({ expires_at: me.json().expires_at });
+    expect(me.json().support).toMatchObject({ expires_at: me.json().expires_at });
     expect(me.json().staff.display_name).toBe(SUPPORT_DISPLAY_NAME);
     // The owner's reads: the staff list is owner-only.
     expect((await call('GET', '/staff', token)).statusCode).toBe(200);
@@ -264,6 +333,10 @@ describe.skipIf(!hasDb)('«Увійти як власник»', () => {
       expect(refused.statusCode, JSON.stringify(change)).toBe(403);
       expect(refused.json()).toEqual({ error: SUPPORT_QR_FORBIDDEN, code: 'support_forbidden' });
     }
+    // A refused save wrote nothing — and neither did the journal: its row went with it.
+    expect(
+      (await rows('support.write')).filter((r) => JSON.stringify(r.details).includes('Не збережеться'))
+    ).toEqual([]);
     const after = (await call('GET', '/store', store.ownerToken)).json();
     expect(after).toMatchObject({ qr_iban: 'UA213223130000026007233566001', qr_recipient: 'ФОП Власниця', qr_payment_enabled: seen.qr_payment_enabled });
     expect(after.name).not.toBe('Не збережеться');
@@ -290,6 +363,63 @@ describe.skipIf(!hasDb)('«Увійти як власник»', () => {
     expect(patched.statusCode).toBe(200);
     const journal = (await call('GET', `/menu-changes?entity=product&entity_id=${productId}`, store.ownerToken)).json();
     expect(journal.changes[0]).toMatchObject({ staff_name: SUPPORT_DISPLAY_NAME, staff_role: 'owner' });
+  });
+
+  it('sets up the ПРРО’s keys but never switches it on or off', async () => {
+    const { token } = await visit();
+    for (const change of [{ enabled: true }, { provider: 'checkbox' }, { offline_mode: true }]) {
+      const refused = await call('PATCH', '/fiscal/settings', token, change);
+      expect(refused.statusCode, JSON.stringify(change)).toBe(403);
+      expect(refused.json()).toEqual({ error: SUPPORT_FISCAL_FORBIDDEN, code: 'support_forbidden' });
+    }
+    const fiscal = (await call('GET', '/fiscal/settings', store.ownerToken)).json();
+    expect(fiscal.enabled ?? false).toBe(false);
+    // A switch sent back as it is passes the guard (whatever the route then says).
+    const same = await call('PATCH', '/fiscal/settings', token, { enabled: fiscal.enabled ?? false });
+    expect(same.json().code).not.toBe('support_forbidden');
+  });
+
+  it('journals the logins with a PIN it gave, for a day — and not once the owner sets their own', async () => {
+    const { token, id } = await visit();
+    const hired = await call('POST', '/staff', token, { display_name: 'Касирка з підтримки', pin: '5917' });
+    expect(hired.statusCode).toBe(201);
+    const staffId = hired.json().id as number;
+    const pinLogin = (pin: string) =>
+      app.inject({ method: 'POST', url: '/api/pos/auth/staff/pin', headers: { 'x-real-ip': IP }, payload: { store_slug: store.slug, pin } });
+    const logins = async () =>
+      (await rows('support.pin_login')).filter((r) => (r.details as { staff_id?: number }).staff_id === staffId);
+
+    expect((await pinLogin('5917')).statusCode).toBe(200);
+    const [row] = await logins();
+    expect(row).toMatchObject({ ip: IP, details: { support_id: id, staff_id: staffId } });
+    expect(row.store_ids.map(Number)).toEqual([store.storeId]);
+    expect(JSON.stringify(row)).not.toContain('5917');
+
+    // A login the journal cannot take is not given.
+    breakJournalForTests(true);
+    try {
+      expect((await pinLogin('5917')).statusCode).toBe(503);
+    } finally {
+      breakJournalForTests(false);
+    }
+
+    // The owner's own new PIN ends the watch.
+    expect((await call('POST', `/staff/${staffId}/pin`, store.ownerToken, { pin: '6038' })).statusCode).toBe(200);
+    expect((await pinLogin('6038')).statusCode).toBe(200);
+    expect(await logins()).toHaveLength(1);
+  });
+
+  it('names «Підтримка The Live Shop» on the stock it moved, in the store’s own history', async () => {
+    const { token } = await visit();
+    const { variantId } = await seedProduct(store.storeId, { name: 'Молоко для журналу', quantity: 10 });
+    expect((await call('POST', '/stock/adjust', token, { variant_id: variantId, delta: 5, note: 'підтримка' })).statusCode).toBeLessThan(300);
+    expect((await call('POST', '/stock/adjust', store.ownerToken, { variant_id: variantId, delta: 2, note: 'власник' })).statusCode).toBeLessThan(300);
+    const history = (await call('GET', `/stock/reports/movements?variant_id=${variantId}`, store.ownerToken)).json() as Array<{
+      delta: number;
+      staff_name: string | null;
+    }>;
+    expect(history.find((m) => m.delta === 5)?.staff_name).toBe(SUPPORT_DISPLAY_NAME);
+    expect(history.find((m) => m.delta === 2)?.staff_name).not.toBe(SUPPORT_DISPLAY_NAME);
   });
 
   it('ends by «Завершити»: the journal says so and the token is dead', async () => {

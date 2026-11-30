@@ -277,7 +277,11 @@ export interface AuthResponse {
    * cannot be closed and its countdown; the server refuses what the visit may
    * not write.
    */
-  support?: { expires_at: string };
+  support?: {
+    expires_at: string;
+    /** Seconds left when the server answered — the strip counts from its clock, not the device's. */
+    seconds_left?: number;
+  };
   staff: {
     id: number;
     display_name: string;

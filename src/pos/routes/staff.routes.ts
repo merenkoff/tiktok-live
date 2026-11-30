@@ -36,6 +36,7 @@ export function registerStaffRoutes(fastify: FastifyInstance): void {
         pin: body.pin,
         role: body.role,
       });
+      if (auth.support) await authService.notePinAuthor(auth.storeId, created.id, auth.support.id);
       return reply.code(201).send(created);
     } catch (error) {
       return sendStaffError(reply, error);
@@ -50,6 +51,8 @@ export function registerStaffRoutes(fastify: FastifyInstance): void {
     try {
       if (!body.pin) return reply.code(400).send({ error: 'pin required' });
       await authService.setStaffPin(auth.storeId, Number(id), body.pin);
+      // A PIN a support visit gave is watched for a day (СА9); the owner's own clears it.
+      await authService.notePinAuthor(auth.storeId, Number(id), auth.support?.id ?? null);
       return { ok: true };
     } catch (error) {
       return sendStaffError(reply, error);
@@ -91,7 +94,12 @@ export function registerStaffRoutes(fastify: FastifyInstance): void {
         if (body.role === undefined && typeof body.is_active !== 'boolean') return { ok: true, blocked_sections: blocked };
       }
       // A seller ↔ marketer switch (track МР, М9), a new PIN with it when needed.
-      if (body.role !== undefined) await authService.setStaffRole(auth.storeId, Number(id), { role: body.role, pin: body.pin });
+      if (body.role !== undefined) {
+        await authService.setStaffRole(auth.storeId, Number(id), { role: body.role, pin: body.pin });
+        if (typeof body.pin === 'string' && body.pin.trim() !== '') {
+          await authService.notePinAuthor(auth.storeId, Number(id), auth.support?.id ?? null);
+        }
+      }
       if (typeof body.is_active === 'boolean') await authService.setStaffActive(auth.storeId, Number(id), body.is_active);
       return { ok: true };
     } catch (error) {
