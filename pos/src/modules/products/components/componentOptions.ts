@@ -7,6 +7,8 @@ import type { Product } from '@pos/platform';
 /** One thing that can go into a composite, flattened out of the catalogue. */
 export interface ComponentOption {
   variant_id: number;
+  /** The card this variant lives on — where a recipe line or an answer's write-off links to. */
+  product_id: number;
   caption: string;
   unit: string;
   quantity: number;
@@ -35,6 +37,7 @@ export function componentOptions(
       if (!variant.is_active) continue;
       options.push({
         variant_id: variant.id,
+        product_id: product.id,
         caption: variant.label ? `${product.name} · ${variant.label}` : product.name,
         unit: variant.unit,
         quantity: variant.quantity,

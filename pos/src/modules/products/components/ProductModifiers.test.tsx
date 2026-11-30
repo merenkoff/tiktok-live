@@ -8,7 +8,8 @@
 // set, and a new question made without leaving the card.
 
 import { useState } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderWithProviders } from '../../../test/utils';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModifierGroup, Product } from '../../../types';
@@ -103,7 +104,7 @@ afterEach(() => {
 
 describe('ProductModifiers', () => {
   it('reads each attached question as a row: order, rule, answers with prices, who else asks it', () => {
-    render(<Harness initial={[1, 2]} />);
+    renderWithProviders(<Harness initial={[1, 2]} />);
     const first = within(screen.getByTestId('product-modifier-1'));
     expect(first.getByText('Молоко')).toBeInTheDocument();
     expect(first.getByText('обовʼязково · одна відповідь')).toBeInTheDocument();
@@ -114,7 +115,7 @@ describe('ProductModifiers', () => {
 
   it('changes the till’s order with the arrows and takes a question away', async () => {
     const user = userEvent.setup();
-    render(<Harness initial={[1, 2]} />);
+    renderWithProviders(<Harness initial={[1, 2]} />);
     expect(screen.getByTestId('product-modifier-up-1')).toBeDisabled();
     await user.click(screen.getByTestId('product-modifier-down-1'));
     expect(screen.getByTestId('value')).toHaveTextContent('2,1');
@@ -124,7 +125,7 @@ describe('ProductModifiers', () => {
 
   it('offers what the neighbours under the same tags ask — one tap each, most asked first', async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithProviders(<Harness />);
     const strip = within(screen.getByTestId('product-modifier-suggestions'));
     expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual(['Молоко', 'Сироп']);
     await user.click(screen.getByTestId('product-modifier-suggest-1'));
@@ -135,13 +136,13 @@ describe('ProductModifiers', () => {
   });
 
   it('has no suggestions for a product with no tags', () => {
-    render(<Harness tagIds={[]} />);
+    renderWithProviders(<Harness tagIds={[]} />);
     expect(screen.queryByTestId('product-modifier-suggestions')).not.toBeInTheDocument();
   });
 
   it('finds a question in the picker by one of its ANSWERS and adds the ticked ones in order', async () => {
     const user = userEvent.setup();
-    render(<Harness initial={[3]} />);
+    renderWithProviders(<Harness initial={[3]} />);
     await user.click(screen.getByTestId('product-modifier-add'));
     const picker = within(await screen.findByTestId('modifier-picker'));
     // Attached already: not offered.
@@ -163,7 +164,7 @@ describe('ProductModifiers', () => {
 
   it('copies another dish’s whole set, in its order, skipping what is already there', async () => {
     const user = userEvent.setup();
-    render(<Harness initial={[2]} />);
+    renderWithProviders(<Harness initial={[2]} />);
     await user.click(screen.getByTestId('product-modifier-add'));
     const picker = within(await screen.findByTestId('modifier-picker'));
     await user.click(picker.getByTestId('modifier-picker-mode-copy'));
@@ -176,7 +177,7 @@ describe('ProductModifiers', () => {
     const user = userEvent.setup();
     const created = group(50, 'Лід', [['з льодом', 0]]);
     posRequest.mockResolvedValueOnce(created);
-    render(<Harness />);
+    renderWithProviders(<Harness />);
     await user.click(screen.getByTestId('product-modifier-add'));
     const picker = within(await screen.findByTestId('modifier-picker'));
     await user.type(picker.getByTestId('modifier-picker-search'), 'Лід');
@@ -199,7 +200,7 @@ describe('ProductModifiers', () => {
     posRequest.mockImplementation((_m: string, _p: string, body: { name: string; modifiers: ModifierGroup['modifiers'] }) =>
       Promise.resolve({ ...milk, id: 60, name: body.name, product_ids: [] })
     );
-    render(<Harness initial={[2, 1]} />);
+    renderWithProviders(<Harness initial={[2, 1]} />);
     await user.click(screen.getByTestId('product-modifier-edit-1'));
     const dialog = within(await screen.findByTestId('modifier-group-dialog'));
     expect(dialog.getByTestId('modifier-group-shared')).toHaveTextContent('ще у 2 стравах: Латте, Раф');
@@ -238,7 +239,7 @@ describe('ProductModifiers', () => {
         />
       );
     }
-    render(<Empty />);
+    renderWithProviders(<Empty />);
     expect(screen.getByTestId('product-modifier-add')).toHaveTextContent('Новий модифікатор');
     await user.click(screen.getByTestId('product-modifier-add'));
     const dialog = within(await screen.findByTestId('modifier-group-dialog'));

@@ -338,8 +338,7 @@ export function RecipeEditor({
    * Where a line's own card lives: its name becomes a link there — the bottle
    * a portion is poured from, the prep a dish is built on. A caller inside a
    * router that can ask before an unsaved recipe is left passes it; without
-   * it (or without `money`, which is what knows a line's product) the name
-   * is plain text.
+   * it the name is plain text.
    */
   cardHref?: (productId: number) => string;
 }) {
@@ -440,7 +439,7 @@ export function RecipeEditor({
           const unit = option?.unit ?? node?.unit ?? '';
           const emptyPrep = !!node && node.derived && node.components.length === 0;
           // Only a line the recipe may still hold: an archived card has no page.
-          const href = cardHref && option && node ? cardHref(node.productId) : null;
+          const href = cardHref && option ? cardHref(option.product_id) : null;
           return (
             <li
               key={row.component_variant_id}
