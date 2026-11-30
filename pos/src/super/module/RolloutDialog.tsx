@@ -4,6 +4,7 @@
 
 import { useMemo, useState } from 'react';
 import { Dialog } from '../../modules/products/components/Dialog';
+import { cardChanges } from '../lib/moduleCard';
 import {
   inStores,
   isOlderThanCurrent,
@@ -67,6 +68,8 @@ export function RolloutDialog({
   const choices = useMemo(() => trialChoices(stores, module.id, release), [stores, module.id, release]);
   const current = module.current;
   const plan = useMemo(() => planForAll(stores, module.id, release, current), [stores, module.id, release, current]);
+  // Going out to everyone makes the release current — and the card then takes what the build declares (СА3-В).
+  const card = useMemo(() => cardChanges(module, release), [module, release]);
   const onTrial = module.trial?.release_id === release.id ? module.trial : null;
   // A release already on trial comes back here for its second step.
   const [mode, setMode] = useState<Mode>(onTrial ? 'all' : 'trial');
@@ -257,6 +260,11 @@ export function RolloutDialog({
               {release.version} стане поточним релізом: відтепер галочка підключатиме саме його. Кожному магазину запишеться, на чому він
               був, — «Відкотити» поверне це однією кнопкою.
             </p>
+            {card.length > 0 && (
+              <p className="text-[14px] text-sq-muted" data-testid="rollout-card-changes">
+                Картка модуля візьме зі збірки: {card.join('; ')}.
+              </p>
+            )}
             <Field label={`Введіть назву модуля, щоб підтвердити: ${module.title}`}>
               <input
                 aria-label="Назва модуля для підтвердження"

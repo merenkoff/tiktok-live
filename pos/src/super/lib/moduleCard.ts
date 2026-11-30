@@ -9,7 +9,8 @@
 
 import type { NavLocation } from '../../modules/types';
 import { MODULE_ID_RE } from '../../lib/moduleRemoteForm';
-import type { SuperCatalogModule, SuperCatalogModuleInput } from '../superApi';
+import { verticalTitle } from '../../lib/vertical';
+import type { SuperCatalogModule, SuperCatalogModuleInput, SuperModuleRelease } from '../superApi';
 
 export interface CardDraft {
   id: string;
@@ -123,3 +124,55 @@ export function cardInputOf(draft: CardDraft, module?: SuperCatalogModule): Card
     },
   };
 }
+
+// ── The card and the releases (СА3-В) ──────────────────────────────────────
+//
+// A release may bring the module's card with it. The card takes it when the
+// operator makes that release current — so before the tap the page says what
+// the card will become, and under the card it says where the card is from.
+
+const navKey = (nav: SuperCatalogModule['nav']): string =>
+  JSON.stringify(nav.map((n) => [n.label, n.location, n.order, n.icon ?? null, n.match ?? null]));
+
+const businessText = (verticals: readonly string[]): string =>
+  verticals.length ? verticals.map(verticalTitle).join(', ') : 'будь-який';
+
+/**
+ * What «Зробити поточним» will change in the card, in words; empty — nothing
+ * (or the release brings no card, and the card stays as it is). The module's
+ * dependencies are left out: the server shows the rule it enforces, whatever a
+ * build declares.
+ */
+export function cardChanges(module: SuperCatalogModule, release: SuperModuleRelease): string[] {
+  const next = release.presentation;
+  if (!next) return [];
+  const out: string[] = [];
+  if (next.title !== module.title) out.push(`назва: «${module.title}» → «${next.title}»`);
+  if (next.routePath !== module.route_path) out.push(`сторінка: ${module.route_path} → ${next.routePath}`);
+  if (navKey(next.nav) !== navKey(module.nav)) {
+    const was = module.nav[0]?.label;
+    const becomes = next.nav[0]?.label;
+    out.push(was && becomes && was !== becomes ? `пункт меню: «${was}» → «${becomes}»` : 'пункт меню (порядок чи іконка)');
+  }
+  if ((next.icon ?? null) !== (module.icon ?? null)) out.push(`іконка: ${module.icon ?? 'немає'} → ${next.icon ?? 'немає'}`);
+  if ([...next.verticals].sort().join() !== [...module.verticals].sort().join()) {
+    out.push(`для бізнесу: ${businessText(module.verticals)} → ${businessText(next.verticals)}`);
+  }
+  if (!module.description && next.description) out.push('опис (зі збірки, бо свого немає)');
+  return out;
+}
+
+/**
+ * Where the card is from, in a sentence; null — the server does not say (older
+ * than СА3-В), and the page keeps what it said before.
+ */
+export function cardSourceText(module: SuperCatalogModule): string | null {
+  if (module.card_release_id === undefined) return null;
+  if (module.card_release_id === null) return 'Картку введено або змінено вручну.';
+  const release = module.releases.find((r) => r.id === module.card_release_id);
+  return release ? `Картка з релізу ${release.version}.` : 'Картка з релізу, якого вже немає в реєстрі.';
+}
+
+/** A module the catalog listed by itself and nobody has given a current release yet. */
+export const awaitsFirstRelease = (module: SuperCatalogModule): boolean =>
+  !module.current && module.card_release_id != null && module.releases.length > 0;

@@ -10,7 +10,16 @@ import { verticalTitle } from '../lib/vertical';
 import { Puzzle } from '../platform/glyphs';
 import { ProbeNote } from './ProbeNote';
 import { RepointPanel } from './RepointPanel';
-import { cardDraftOf, cardInputOf, KIND_LABEL, SOURCE_LABEL, type CardDraft } from './lib/moduleCard';
+import {
+  awaitsFirstRelease,
+  cardChanges,
+  cardDraftOf,
+  cardInputOf,
+  cardSourceText,
+  KIND_LABEL,
+  SOURCE_LABEL,
+  type CardDraft,
+} from './lib/moduleCard';
 import { compareVersions } from './lib/moduleMatrix';
 import { pinText, releaseState, stateText } from './lib/rollout';
 import { ModuleCardFields } from './module/ModuleCardFields';
@@ -145,6 +154,13 @@ export function ModulePage() {
         }
       />
 
+      {awaitsFirstRelease(module) && (
+        <p role="status" className="max-w-3xl rounded-card bg-sq-blue/[0.06] px-4 py-3 text-[15px] text-sq-text" data-testid="card-from-release">
+          Цей модуль потрапив у каталог сам — його картку приніс реліз. Поточного релізу в нього ще немає, тож галочкою його не
+          підключити: оберіть реліз нижче й натисніть «Зробити поточним».
+        </p>
+      )}
+
       <dl className="flex flex-wrap gap-x-8 gap-y-2 text-[15px]">
         <Fact label="Поточний реліз">{module.current ? module.current.version : 'немає'}</Fact>
         <Fact label="Магазинів">{module.stores}</Fact>
@@ -189,7 +205,8 @@ export function ModulePage() {
         />
       )}
 
-      <CardForm key={module.id} module={module} onSaved={saved} />
+      {/* Remounted when the card is replaced from a release: a form still holding the old card would save it back. */}
+      <CardForm key={`${module.id}:${module.card_release_id ?? 'hand'}`} module={module} onSaved={saved} />
     </div>
   );
 }
@@ -250,6 +267,9 @@ function Releases({
         ...(res.info.minHostPlatform > 0 ? { min_host_platform: res.info.minHostPlatform } : {}),
         key_id: res.info.keyId,
         built_at: res.info.builtAt,
+        // The card the signed manifest declares — kept with the release, and
+        // brought to the catalog's card when you make the release current.
+        ...(res.info.presentation ? { presentation: res.info.presentation } : {}),
       });
       onSaved(done.module);
       toast(done.status === 'already' ? `Реліз ${done.release.version} уже був у реєстрі.` : `Реліз ${done.release.version} зареєстровано. Поточним його робите ви.`);
@@ -264,16 +284,20 @@ function Releases({
 
   async function makeCurrent(release: SuperModuleRelease) {
     const older = module.current && compareVersions(release.version, module.current.version) < 0;
+    const card = cardChanges(module, release);
     const yes = await confirm({
       title: `Зробити ${release.version} поточним релізом «${module.title}»?`,
-      message: `Відтепер галочка підключатиме ${release.version}.${older ? ' Це старіша версія, ніж поточна.' : ''} Магазини, де модуль уже є (${module.stores}), лишаються на своїх версіях — їх рухає «Розкотити…».`,
+      message: `Відтепер галочка підключатиме ${release.version}.${older ? ' Це старіша версія, ніж поточна.' : ''} Магазини, де модуль уже є (${module.stores}), лишаються на своїх версіях — їх рухає «Розкотити…».${
+        card.length ? ` Картка модуля візьме зі збірки: ${card.join('; ')}.` : ''
+      }`,
       confirmLabel: 'Зробити поточним',
       ...(older ? { tone: 'danger' as const } : {}),
     });
     if (!yes) return;
     try {
-      onSaved(await superApi.setCurrentRelease(module.id, release.id));
-      toast(`Поточний реліз «${module.title}» — ${release.version}.`);
+      const next = await superApi.setCurrentRelease(module.id, release.id);
+      onSaved(next);
+      toast(`Поточний реліз «${next.title}» — ${release.version}.${card.length ? ' Картку оновлено з релізу.' : ''}`);
     } catch (err) {
       toast(superErrorText(err), { tone: 'error' });
     }
@@ -302,11 +326,15 @@ function Releases({
             const isCurrent = module.current?.id === r.id;
             const state = releaseState(module, r, rollouts ?? []);
             const stateWords = stateText(state);
+            const card = isCurrent ? [] : cardChanges(module, r);
             return (
               <tr key={r.id} className={ROW} data-testid={`release-${r.version}`}>
                 <td className={`${CELL} font-semibold`}>
                   {r.version}{' '}
                   {stateWords && <Pill tone={state.kind === 'current' ? 'ok' : state.kind === 'trial' ? 'info' : 'neutral'}>{stateWords}</Pill>}
+                  {card.length > 0 && (
+                    <div className="mt-0.5 max-w-xs text-[12px] font-normal text-sq-muted">Поточним — змінить картку: {card.join('; ')}</div>
+                  )}
                 </td>
                 <td className={CELL}>{SOURCE_LABEL[r.source]}</td>
                 <td className={CELL}>{r.min_host_platform ? `платформа ${r.min_host_platform}` : '—'}</td>
@@ -422,6 +450,7 @@ function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(cardDraftOf(module));
+  const source = cardSourceText(module);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -448,6 +477,12 @@ function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
         З картки складається запис магазину при підключенні. Зміни стосуються нових підключень — магазини, де модуль уже є,
         тримають свій запис, а завантажений модуль малює себе сам.
       </p>
+      {source && (
+        <p className="max-w-3xl text-[14px] text-sq-muted" data-testid="card-source">
+          {source} Коли поточним стає реліз зі своєю карткою, назва, сторінка, пункт меню, іконка й типи бізнесу беруться з нього;
+          опис, порядок у каталозі й «пропонувати» лишаються вашими.
+        </p>
+      )}
       <form onSubmit={(e) => void submit(e)} className="max-w-3xl space-y-4">
         <ModuleCardFields draft={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} isNew={false} />
         <div className="flex flex-wrap items-center gap-3">

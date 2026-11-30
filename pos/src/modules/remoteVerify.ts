@@ -51,6 +51,11 @@ interface RemoteManifest {
   entry: string;
   keyId: string;
   builtAt: string;
+  /**
+   * The module's catalog card as the build declares it (СА3-В). No till reads
+   * it: the super admin passes it on when it registers a release by hand.
+   */
+  presentation?: unknown;
   files: Record<string, string>;
 }
 
@@ -163,6 +168,8 @@ export interface RemoteManifestInfo {
   minHostPlatform: number;
   keyId: string;
   builtAt: string;
+  /** The catalog card the build declares, as written; absent on a build that has none. */
+  presentation?: unknown;
 }
 
 /**
@@ -185,6 +192,7 @@ export async function inspectRemoteManifest(url: string): Promise<RemoteManifest
     minHostPlatform: manifest.minHostPlatform ?? 0,
     keyId: manifest.keyId,
     builtAt: manifest.builtAt,
+    ...(manifest.presentation ? { presentation: manifest.presentation } : {}),
   };
 }
 

@@ -20,6 +20,13 @@
 // A new release only REGISTERS. Nothing moves a store, or the module's current
 // release, until the operator says so (the owner's decision of 2026-11-29).
 //
+// Since СА3-В a release may bring the module's CARD with it — `presentation`
+// in the signed manifest (`module-presentation.ts`). A module the catalog did
+// not list gets its card from its first such release, with NO current release
+// (a tick still cannot connect it until the operator picks one); a card that
+// exists takes a release's presentation when the operator makes that release
+// current, so «what a tick connects» is always a release and its own card.
+//
 // Must not import `super.service.ts` — that one calls into here.
 
 import type { PoolClient } from 'pg';
@@ -34,6 +41,7 @@ import {
   type ModuleRemoteNavEntry,
 } from './core/modules.js';
 import { isFiscalProviderId } from './fiscal/types.js';
+import { cardFactsOf, sameCard, sanitizePresentation, type ModulePresentation } from './module-presentation.js';
 import { getVertical, hasVertical } from './verticals/index.js';
 import type { VerticalId } from './verticals/types.js';
 
@@ -51,6 +59,8 @@ export interface ModuleRelease {
   built_at: string | null;
   source: ReleaseSource;
   created_at: string;
+  /** The module's card as this build declares it (СА3-В); null — the release brought none. */
+  presentation: ModulePresentation | null;
 }
 
 export interface CatalogModule {
@@ -66,6 +76,11 @@ export interface CatalogModule {
   description: string | null;
   sort_order: number;
   is_active: boolean;
+  /**
+   * The release the card was last taken from (СА3-В); null — typed or edited
+   * by hand, or from the first seed.
+   */
+  card_release_id: number | null;
   /** The release a tick connects. */
   current: ModuleRelease | null;
   /** Every registered release, newest first. */
@@ -158,6 +173,8 @@ function mapRelease(row: Record<string, unknown>): ModuleRelease {
     built_at: iso(row.built_at),
     source: row.source as ReleaseSource,
     created_at: iso(row.created_at) ?? '',
+    // Checked again on the way out: the rules may have tightened since it was stored.
+    presentation: sanitizePresentation(String(row.module_id), row.presentation),
   };
 }
 
@@ -270,6 +287,7 @@ function mapModule(
     description: (row.description as string | null) ?? null,
     sort_order: Number(row.sort_order),
     is_active: row.is_active === true,
+    card_release_id: row.card_release_id == null ? null : Number(row.card_release_id),
     current,
     releases,
     stores: urls.length,
@@ -456,10 +474,19 @@ export async function updateCatalogModule(id: string, input: CatalogModuleInput)
     is_active: activeOf(input.is_active, current.is_active),
   };
   const entry = checkedPresentation(fields);
+  // The card's own facts changed by hand: it is no longer «from release X».
+  // Its description, its place in the catalog and its switch are the
+  // operator's anyway and say nothing about where the card came from.
+  const sameFacts = sameCard(
+    { title: current.title, route_path: current.route_path, nav: current.nav, icon: current.icon, verticals: current.verticals, requires: current.requires },
+    { title: entry.title, route_path: entry.routePath, nav: entry.nav, icon: entry.icon ?? null, verticals: fields.verticals, requires: current.requires }
+  );
   await pool.query(
     `UPDATE pos_module_catalog
         SET title = $2, route_path = $3, nav = $4::jsonb, icon = $5, verticals = $6,
-            description = $7, sort_order = $8, is_active = $9, updated_at = NOW()
+            description = $7, sort_order = $8, is_active = $9,
+            card_release_id = CASE WHEN $10 THEN card_release_id ELSE NULL END,
+            updated_at = NOW()
       WHERE id = $1`,
     [
       id,
@@ -471,6 +498,7 @@ export async function updateCatalogModule(id: string, input: CatalogModuleInput)
       fields.description,
       fields.sort_order,
       fields.is_active,
+      sameFacts,
     ]
   );
   const updated = await getCatalogModule(id);
@@ -489,12 +517,54 @@ export interface RegisterReleaseInput {
   keyId?: string | null;
   builtAt?: string | null;
   source: ReleaseSource;
+  /** `presentation` of the build's manifest, as it came — checked here. */
+  presentation?: unknown;
 }
 
 export interface RegisteredRelease {
   release: ModuleRelease;
   /** `already` — this version was registered before, at the same address. */
   status: 'registered' | 'already';
+  /** The catalog did not list the module, and this release brought its card (СА3-В). */
+  card_created: boolean;
+}
+
+/**
+ * A module the catalog does not list gets its card from the release that has
+ * just been registered — the build said what the module is. The card has NO
+ * current release: registering never decides what a tick connects (Д12), so
+ * the module is listed and waits for the operator's «Зробити поточним».
+ *
+ * Only for a release the Module Release workflow published (`upload`): an
+ * address typed by hand is registered for a card that already exists.
+ */
+async function cardFromRelease(release: ModuleRelease): Promise<boolean> {
+  const presentation = release.presentation;
+  if (!presentation || !isOnlineOnlyModuleId(release.module_id)) return false;
+  const facts = cardFactsOf(release.module_id, presentation);
+  const kind = kindOfModule(release.module_id);
+  const inserted = await pool.query(
+    `INSERT INTO pos_module_catalog
+       (id, title, route_path, nav, icon, kind, verticals, requires, description, sort_order, is_active, current_release_id, card_release_id)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6::varchar, $7, $8, $9,
+             COALESCE((SELECT MAX(sort_order) + 1 FROM pos_module_catalog WHERE kind = $6::varchar), 100),
+             TRUE, NULL, $10)
+     ON CONFLICT (id) DO NOTHING
+     RETURNING id`,
+    [
+      release.module_id,
+      facts.title,
+      facts.route_path,
+      JSON.stringify(facts.nav),
+      facts.icon,
+      kind,
+      facts.verticals,
+      facts.requires,
+      presentation.description,
+      release.id,
+    ]
+  );
+  return inserted.rows.length > 0;
 }
 
 const MODULE_ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
@@ -534,6 +604,10 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
   const keyId = typeof input.keyId === 'string' && /^[0-9a-f]{8,64}$/i.test(input.keyId) ? input.keyId : null;
   const builtAtMs = typeof input.builtAt === 'string' ? Date.parse(input.builtAt) : NaN;
   const builtAt = Number.isFinite(builtAtMs) ? new Date(builtAtMs).toISOString() : null;
+  // A presentation that does not pass is left out, and the release registers
+  // without it: the bundle is published either way.
+  const presentation = sanitizePresentation(moduleId, input.presentation);
+  const presentationJson = presentation ? JSON.stringify(presentation) : null;
 
   const existing = await pool.query(`SELECT * FROM pos_module_releases WHERE module_id = $1 AND version = $2`, [
     moduleId,
@@ -550,27 +624,33 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
               min_host_platform = COALESCE($3, min_host_platform),
               key_id = COALESCE($4, key_id),
               built_at = COALESCE($5, built_at),
-              source = CASE WHEN $6 = 'upload' THEN 'upload' ELSE source END
+              source = CASE WHEN $6 = 'upload' THEN 'upload' ELSE source END,
+              presentation = COALESCE($7::jsonb, presentation)
         WHERE id = $1
         RETURNING *`,
-      [row.id, url, minHost, keyId, builtAt, input.source]
+      [row.id, url, minHost, keyId, builtAt, input.source, presentationJson]
     );
-    return { release: mapRelease(updated.rows[0]), status: 'already' };
+    const release = mapRelease(updated.rows[0]);
+    // A re-run of the workflow after the first one published and then failed here.
+    const card_created = input.source === 'upload' ? await cardFromRelease(release) : false;
+    return { release, status: 'already', card_created };
   }
   const inserted = await pool.query(
-    `INSERT INTO pos_module_releases (module_id, version, url, min_host_platform, key_id, built_at, source)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO pos_module_releases (module_id, version, url, min_host_platform, key_id, built_at, source, presentation)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
      ON CONFLICT (module_id, version) DO UPDATE SET url = pos_module_releases.url
      RETURNING *`,
-    [moduleId, version, url, minHost, keyId, builtAt, input.source]
+    [moduleId, version, url, minHost, keyId, builtAt, input.source, presentationJson]
   );
-  return { release: mapRelease(inserted.rows[0]), status: 'registered' };
+  const release = mapRelease(inserted.rows[0]);
+  const card_created = input.source === 'upload' ? await cardFromRelease(release) : false;
+  return { release, status: 'registered', card_created };
 }
 
 /** Register a release for a module of the catalog — the operator's «Зареєструвати реліз». */
 export async function registerCatalogRelease(
   moduleId: string,
-  body: { url?: unknown; version?: unknown; min_host_platform?: unknown; key_id?: unknown; built_at?: unknown }
+  body: { url?: unknown; version?: unknown; min_host_platform?: unknown; key_id?: unknown; built_at?: unknown; presentation?: unknown }
 ): Promise<{ module: CatalogModule; release: ModuleRelease; status: RegisteredRelease['status'] }> {
   if (!(await getCatalogModule(moduleId))) throw new ModuleCatalogError('Модуля немає в каталозі', 404);
   if (typeof body.url !== 'string' || !body.url.trim()) throw new ModuleCatalogError('Вставте адресу релізу');
@@ -582,6 +662,9 @@ export async function registerCatalogRelease(
     keyId: typeof body.key_id === 'string' ? body.key_id : null,
     builtAt: typeof body.built_at === 'string' ? body.built_at : null,
     source: 'manual',
+    // What the page read off the release's signed manifest — kept with the
+    // release and applied to the card when the operator makes it current.
+    presentation: body.presentation,
   });
   const module = await getCatalogModule(moduleId);
   if (!module) throw new ModuleCatalogError('Модуля немає в каталозі', 404);
@@ -593,6 +676,14 @@ export async function registerCatalogRelease(
  * records it in the same transaction as its own journal row. `null` leaves the
  * module with no current release (a rollback of the release that was the
  * module's first). Throws when the release is not one of this module's.
+ *
+ * The card follows the release (СА3-В): a release that declares the module's
+ * presentation brings it to the card as it becomes current — the name, the
+ * page, the menu row, the icon, the types of business and the dependencies —
+ * so a tick always connects a release with its own card. The operator's
+ * description stays (the build's only fills an empty one), and so do the
+ * card's place in the catalog and its switch. A release with no presentation
+ * (an older one, a rollback target) leaves the card as it is.
  */
 export async function writeCurrentRelease(
   db: Pick<PoolClient, 'query'>,
@@ -608,10 +699,20 @@ export async function writeCurrentRelease(
         SET current_release_id = r.id, updated_at = NOW()
        FROM pos_module_releases r
       WHERE c.id = $1 AND r.id = $2 AND r.module_id = c.id
-      RETURNING c.id`,
+      RETURNING r.presentation`,
     [moduleId, releaseId]
   );
   if (!updated.rows.length) throw new ModuleCatalogError('Такого релізу в цього модуля немає', 404);
+  const presentation = sanitizePresentation(moduleId, updated.rows[0].presentation);
+  if (!presentation) return;
+  const facts = cardFactsOf(moduleId, presentation);
+  await db.query(
+    `UPDATE pos_module_catalog
+        SET title = $2, route_path = $3, nav = $4::jsonb, icon = $5, verticals = $6, requires = $7,
+            description = COALESCE(description, $8), card_release_id = $9, updated_at = NOW()
+      WHERE id = $1`,
+    [moduleId, facts.title, facts.route_path, JSON.stringify(facts.nav), facts.icon, facts.verticals, facts.requires, presentation.description, releaseId]
+  );
 }
 
 /** Make a registered release the one a tick connects. Moves no store. */

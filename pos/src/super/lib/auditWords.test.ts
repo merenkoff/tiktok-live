@@ -43,6 +43,7 @@ const row = (action: string, details: SuperAuditRow['details'] = null): SuperAud
 describe('actionText', () => {
   it('says what the act was, with what only its details know', () => {
     expect(actionText(row('store.update'))).toBe('Змінено магазин');
+    expect(actionText(row('module.card_created', { version: '0.3.0', by: 'release' }))).toBe('Модуль потрапив у каталог сам: картку приніс реліз 0.3.0');
     expect(actionText(row('module.rollout', { body: { scope: 'all' } }))).toBe('Розкочено реліз: на всіх');
     expect(actionText(row('module.rollout', { body: { scope: 'stores' } }))).toBe('Розкочено реліз: на пробу');
     expect(actionText(row('store.owner_password', { login: 'owner@shablya.test' }))).toBe('Новий пароль власника: owner@shablya.test');

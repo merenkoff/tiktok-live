@@ -8,8 +8,18 @@
 //   node scripts/sign-remote.mjs <moduleId>
 //
 // Emits, in dist-remotes/<id>/:
-//   manifest.json      — { schema, moduleId, version, minHostPlatform, entry, keyId, builtAt, files{name: sha384} }
+//   manifest.json      — { schema, moduleId, version, minHostPlatform, entry, keyId, builtAt, presentation?, files{name: sha384} }
 //   manifest.json.sig  — base64 Ed25519 detached signature over the exact manifest.json bytes
+//
+// `presentation` is the module's catalog card as this build declares it — the
+// name, the page and the menu row the desktop draws while the bundle
+// downloads, the types of business it is for — copied from
+// `module-presentation.json` (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-В). The
+// server reads it when the release is registered: a module the catalog did not
+// list is listed from it, and a card that exists takes it when the operator
+// makes the release current. Being inside the signed bytes, it is as trusted as
+// the bundle. A module with no entry there (a bundled module built as an
+// override) is signed without one. No till reads the field.
 //
 // `minHostPlatform` is this checkout's `PLATFORM_VERSION` (src/platform/
 // version.ts): the module is built against that `@pos/platform` surface, so a
@@ -54,6 +64,35 @@ const DEV_SEED = createHash('sha256')
 function die(msg) {
   console.error(`[sign-remote] ${msg}`);
   process.exit(1);
+}
+
+/**
+ * The module's card from `module-presentation.json`, or null when the file has
+ * none for it. Shape-checked here only as far as a typo goes — the server
+ * checks it for real (`src/pos/module-presentation.ts`), and
+ * `src/modules/modulePresentation.test.ts` compares the file with every
+ * module's own manifest.
+ */
+export function presentationOf(moduleId, file = path.join(pos, 'module-presentation.json')) {
+  if (!existsSync(file)) return null;
+  const all = JSON.parse(readFileSync(file, 'utf-8'));
+  if (!Object.prototype.hasOwnProperty.call(all, moduleId) || moduleId.startsWith('$')) return null;
+  const card = all[moduleId];
+  const bad = (what) => die(`module-presentation.json: «${moduleId}» ${what}`);
+  if (!card || typeof card !== 'object' || Array.isArray(card)) bad('is not an object');
+  if (typeof card.title !== 'string' || !card.title.trim()) bad('has no title');
+  if (typeof card.routePath !== 'string' || !card.routePath.startsWith('/')) bad('has no routePath like /tables');
+  if (!Array.isArray(card.nav) || card.nav.length === 0) bad('has no nav row');
+  // Fixed key order: the manifest is signed byte for byte, so the same card is the same bytes.
+  return {
+    title: card.title,
+    routePath: card.routePath,
+    nav: card.nav,
+    ...(card.icon ? { icon: card.icon } : {}),
+    verticals: Array.isArray(card.verticals) ? card.verticals : [],
+    requires: Array.isArray(card.requires) ? card.requires : [],
+    ...(card.description ? { description: card.description } : {}),
+  };
 }
 
 /** KeyObject from a raw 32-byte Ed25519 seed. */
@@ -135,6 +174,7 @@ function signModule(moduleId) {
   if (!files['remote-entry.js']) die('no remote-entry.js hash — nothing to sign');
 
   // Deterministic: fixed top-level key order, `files` inserted name-sorted.
+  const presentation = presentationOf(moduleId);
   const manifest = {
     schema: 1,
     moduleId,
@@ -143,6 +183,7 @@ function signModule(moduleId) {
     entry: 'remote-entry.js',
     keyId,
     builtAt: new Date().toISOString(),
+    ...(presentation ? { presentation } : {}),
     files,
   };
   const manifestJson = JSON.stringify(manifest, null, 2);
@@ -151,7 +192,7 @@ function signModule(moduleId) {
   writeFileSync(path.join(outDir, 'manifest.json'), manifestJson);
   writeFileSync(path.join(outDir, 'manifest.json.sig'), `${signature}\n`);
   console.log(
-    `[sign-remote] ${moduleId} v${manifest.version} (host platform ≥ ${manifest.minHostPlatform}) — ${Object.keys(files).length} files, keyId ${keyId}`
+    `[sign-remote] ${moduleId} v${manifest.version} (host platform ≥ ${manifest.minHostPlatform}) — ${Object.keys(files).length} files, keyId ${keyId}${presentation ? ', with its catalog card' : ''}`
   );
 }
 

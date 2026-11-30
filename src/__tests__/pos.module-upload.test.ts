@@ -247,9 +247,10 @@ describe('module upload routes', () => {
 
       const first = await register('3.1.0', { url: address('3.1.0'), min_host_platform: 25, key_id: key.keyId, built_at: '2026-11-30T08:00:00.000Z' });
       expect(first.statusCode).toBe(200);
-      expect(first.json()).toEqual({ status: 'registered', module_id: id, version: '3.1.0', url: address('3.1.0') });
+      expect(first.json()).toEqual({ status: 'registered', module_id: id, version: '3.1.0', url: address('3.1.0'), card_created: false });
       expect(await rows()).toEqual([{ version: '3.1.0', url: address('3.1.0'), min_host_platform: 25, key_id: key.keyId, source: 'upload' }]);
-      // No card appears and nothing becomes current: a release only registers.
+      // No card appears and nothing becomes current: a release only registers. (A release that
+      // brings its card with it lists a new module — `pos.module-presentation.test.ts`, СА3-В.)
       expect((await pool.query(`SELECT 1 FROM pos_module_catalog WHERE id = $1`, [id])).rows).toHaveLength(0);
 
       // A workflow re-run is a no-op.

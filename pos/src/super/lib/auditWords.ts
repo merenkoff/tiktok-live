@@ -44,6 +44,7 @@ const ACTION: Record<string, string> = {
   'store.pin': 'Закріплено версію модуля',
   'store.unpin': 'Знято закріплення версії модуля',
   'module.create': 'Нова картка модуля',
+  'module.card_created': 'Модуль потрапив у каталог сам',
   'module.update': 'Змінено картку модуля',
   'module.release': 'Зареєстровано реліз',
   'module.current': 'Змінено поточний реліз',
@@ -134,6 +135,7 @@ export function actionText(row: SuperAuditRow): string {
   const body = obj(details.body);
   const params = obj(details.params);
   if (row.action === 'module.rollout') return `${base}: ${body.scope === 'all' ? 'на всіх' : 'на пробу'}`;
+  if (row.action === 'module.card_created' && typeof details.version === 'string') return `${base}: картку приніс реліз ${details.version}`;
   if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
   if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
   if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;

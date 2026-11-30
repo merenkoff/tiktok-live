@@ -67,6 +67,17 @@ export interface SuperStoreRow {
 }
 
 /** A release of a module the server has heard of (СА3-А, migration 120). */
+/** A module's catalog card as one of its builds declares it (СА3-В). */
+export interface SuperModulePresentation {
+  title: string;
+  routePath: string;
+  nav: ModuleRemoteEntry['nav'];
+  icon: string | null;
+  verticals: string[];
+  requires: string[];
+  description: string | null;
+}
+
 export interface SuperModuleRelease {
   id: number;
   module_id: string;
@@ -79,6 +90,8 @@ export interface SuperModuleRelease {
   /** `upload` — the Module Release workflow; `manual` — registered here; `stores` — found in the stores once. */
   source: 'upload' | 'manual' | 'stores';
   created_at: string;
+  /** The card this build declares; null — it brought none. Absent from a server older than СА3-В. */
+  presentation?: SuperModulePresentation | null;
 }
 
 /** A module of the catalog: what it is, and the release a tick connects. */
@@ -95,6 +108,11 @@ export interface SuperCatalogModule {
   description: string | null;
   sort_order: number;
   is_active: boolean;
+  /**
+   * The release the card was last taken from; null — typed or edited by hand.
+   * Absent from a server older than СА3-В.
+   */
+  card_release_id?: number | null;
   current: SuperModuleRelease | null;
   /** Newest first. */
   releases: SuperModuleRelease[];
@@ -714,7 +732,7 @@ export class SuperApi {
   /** Put a release into the registry. It moves no store and is not made current. */
   async registerRelease(
     id: string,
-    body: { url: string; version?: string; min_host_platform?: number; key_id?: string; built_at?: string }
+    body: { url: string; version?: string; min_host_platform?: number; key_id?: string; built_at?: string; presentation?: unknown }
   ): Promise<{ module: SuperCatalogModule; release: SuperModuleRelease; status: 'registered' | 'already' }> {
     const { data } = await this.client.post(`/modules/${id}/releases`, body);
     return data;

@@ -111,6 +111,8 @@ interface Manifest {
   /** Optional, written by `sign-remote.mjs`; a build older than them has neither. */
   minHostPlatform?: unknown;
   builtAt?: unknown;
+  /** The module's catalog card as the build declares it (СА3-В) — checked by whoever registers the release. */
+  presentation?: unknown;
   files: Record<string, string>;
 }
 
@@ -139,6 +141,8 @@ export interface CommitResult {
   minHostPlatform: number | null;
   keyId: string;
   builtAt: string | null;
+  /** `presentation` of the signed manifest, as written; null — the build has none. */
+  presentation: unknown;
 }
 
 export async function commitStaged(
@@ -201,6 +205,7 @@ export async function commitStaged(
       typeof manifest.minHostPlatform === 'number' && Number.isInteger(manifest.minHostPlatform) ? manifest.minHostPlatform : null,
     keyId: manifest.keyId,
     builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : null,
+    presentation: manifest.presentation ?? null,
   };
   const target = finalDir(id, version, root);
   if (existsSync(target)) {
