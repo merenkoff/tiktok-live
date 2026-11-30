@@ -7,7 +7,17 @@
 import { describe, expect, it } from 'vitest';
 import type { SuperAuditChange, SuperAuditRow } from '../superApi';
 import { releaseUrl } from '../testing/storeRow';
-import { actionText, actionTone, changeWords, failedLoginsText, moreChanges, type AuditNames } from './auditWords';
+import {
+  actionText,
+  actionTone,
+  changeWords,
+  failedLoginsText,
+  moreChanges,
+  supportFieldsText,
+  supportVisitText,
+  supportWriteText,
+  type AuditNames,
+} from './auditWords';
 
 const names: AuditNames = {
   store: (id) => ({ 3: 'Шабля', 4: 'Sun City' })[id] ?? null,
@@ -46,7 +56,37 @@ describe('actionText', () => {
     expect(actionText(row('billing.payment'))).toBe('billing.payment');
   });
 
+  it('reads a support visit: whose cabinet was entered, what was written where, and which visit it was', () => {
+    expect(actionText(row('support.start', { login: 'owner@shablya.test', support_id: 12 }))).toBe('Вхід у кабінет як власник: owner@shablya.test');
+    expect(actionText(row('support.write', { support_id: 12, route: 'POST /staff' }))).toBe('Запис у сесії підтримки: співробітники · POST /staff');
+    expect(actionText(row('support.end', { support_id: 12, route: 'POST /auth/logout' }))).toBe('Сесію підтримки завершено');
+    expect(actionText(row('support.pin_login', { support_id: 12, staff_id: 41 }))).toBe(
+      'Вхід на касу за PIN, виданим у сесії підтримки: співробітник №41'
+    );
+    expect(supportVisitText(row('support.pin_login', { support_id: 12, staff_id: 41 }))).toBe('сесія підтримки №12');
+    expect(supportWriteText('PATCH /store/public-menu')).toBe('QR-меню · PATCH /store/public-menu');
+    expect(supportWriteText('PATCH /store')).toBe('налаштування магазину · PATCH /store');
+    expect(supportWriteText('PATCH /fiscal/settings')).toBe('ПРРО · PATCH /fiscal/settings');
+    expect(supportWriteText('PATCH /tables/positions')).toBe('зали і столи · PATCH /tables/positions');
+    // A route this build does not place is shown as it is.
+    expect(supportWriteText('POST /something/new')).toBe('POST /something/new');
+    expect(supportWriteText(undefined)).toBe('');
+
+    expect(supportVisitText(row('support.write', { support_id: 12 }))).toBe('сесія підтримки №12');
+    expect(supportVisitText(row('store.update', { support_id: 12 }))).toBeNull();
+    // The names of the fields a write sent — never their values.
+    expect(supportFieldsText(row('support.write', { body: { display_name: 'Нова касирка', pin: '•••' } }))).toBe('display_name, pin');
+    expect(supportFieldsText(row('support.write', { body: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`f${i}`, i])) }))).toBe(
+      'f0, f1, f2, f3, f4, f5, f6, f7 і ще 2'
+    );
+    expect(supportFieldsText(row('support.write', { route: 'POST /uploads' }))).toBeNull();
+    expect(supportFieldsText(row('support.start', { body: { reason: 'x' } }))).toBeNull();
+  });
+
   it('marks what deserves a second look', () => {
+    expect(actionTone('support.start')).toBe('warn');
+    expect(actionTone('support.pin_login')).toBe('warn');
+    expect(actionTone('support.write')).toBe('neutral');
     expect(actionTone('login.failed')).toBe('danger');
     expect(actionTone('login.locked')).toBe('danger');
     expect(actionTone('store.owner_password')).toBe('warn');

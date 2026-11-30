@@ -19,6 +19,7 @@ import {
   isSuperConfigured,
   issueSuperToken,
   menuWallKey,
+  SUPER_TOKEN_HEADER,
   verifySuperPassword,
 } from '../core/superAuth.js';
 import { listAudit, recordLogin, registerSuperAudit } from '../super-audit.js';
@@ -187,6 +188,36 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       }
       throw error;
     }
+  });
+
+  // «Увійти як власник» (TechDocs/POS_SUPER_ADMIN_V2.md, СА9): a thirty-minute
+  // session of this store's owner for the operator — the one place a super
+  // route hands out a store's token. A reason is required and journalled;
+  // what the session may write is `core/support.ts`, and every write it makes
+  // is journalled too.
+  fastify.post('/super/stores/:id/staff/:staffId/support-session', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const params = request.params as { id: string; staffId: string };
+    const storeId = Number(params.id);
+    const staffId = Number(params.staffId);
+    if (!Number.isInteger(storeId) || storeId <= 0 || !Number.isInteger(staffId) || staffId <= 0) {
+      return reply.code(400).send({ error: 'bad store or staff id' });
+    }
+    const body = (request.body ?? {}) as { reason?: unknown };
+    if (typeof body.reason !== 'string' || body.reason.trim().length < 3) {
+      return reply.code(400).send({ error: 'Вкажіть причину: хто попросив зайти в кабінет і навіщо' });
+    }
+    const header = request.headers[SUPER_TOKEN_HEADER];
+    const superToken = (Array.isArray(header) ? header[0] : header)?.trim() ?? '';
+    // The journal's row is written with the visit, in one transaction: when it
+    // cannot be, there is no visit (500, nothing given).
+    const started = await superService.startSupportSession(storeId, staffId, {
+      reason: body.reason,
+      ip: remoteIpOf(request),
+      superToken,
+    });
+    if (!started) return reply.code(404).send({ error: 'Власника в цьому магазині не знайдено' });
+    return reply.code(201).send(started);
   });
 
   // «Імпорт з ChoiceQR» (TechDocs/POS_ONBOARDING.md, O2): without `apply` the

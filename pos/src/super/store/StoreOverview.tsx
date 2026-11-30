@@ -12,6 +12,7 @@ import { Field } from '../ui/Field';
 import { Pill, type PillTone } from '../ui/Pill';
 import { toast } from '../ui/toast';
 import { OwnerPasswordDialog } from './OwnerPasswordDialog';
+import { SupportSessionDialog } from './SupportSessionDialog';
 import { StoreHistory } from './StoreHistory';
 
 const STATUS_ORDER: readonly SuperStoreStatus[] = ['onboarding', 'live', 'paused', 'left', 'demo'];
@@ -40,6 +41,8 @@ const uah = (cents: number): string => `${Math.round(cents / 100).toLocaleString
  * status is saved the moment it is picked; the contact and the note have a
  * button of their own, because a half-typed note must not be written.
  *
+ * Since СА9 an owner's row has «Увійти як власник» — a thirty-minute visit to
+ * the cabinet with a reason, in a tab of its own (`SupportSessionDialog`).
  * Since СА5 an owner's row has «Новий пароль» (for the owner who lost theirs —
  * a reason is asked and the act is journalled), and the card ends with the
  * store's own history: what the super admin did to it, newest first.
@@ -52,6 +55,7 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
   const required = card.onboarding.filter((s) => !s.optional);
   const doneAll = required.every((s) => s.done);
   const [passwordFor, setPasswordFor] = useState<SuperStoreCard['staff'][number] | null>(null);
+  const [supportFor, setSupportFor] = useState<SuperStoreCard['staff'][number] | null>(null);
   // Bumped by an act made on this page, so the history below shows it at once.
   const [historyVersion, setHistoryVersion] = useState(0);
   const saved = (row: SuperStoreRow) => {
@@ -159,21 +163,28 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
       <Card title="Люди" aside={<span className="text-[13px] text-sq-muted">останній вхід</span>}>
         <ul className="divide-y divide-sq-divider/70">
           {card.staff.map((person) => (
-            <li key={person.id} className={`flex items-center gap-3 py-2 ${person.is_active ? '' : 'opacity-50'}`}>
-              <span className="min-w-0 flex-1">
+            <li
+              key={person.id}
+              className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-2 ${person.is_active ? '' : 'opacity-50'}`}
+            >
+              <span className="min-w-0 flex-1 basis-40">
                 <span className="block truncate text-[15px] text-sq-text">
                   {person.name} <span className="text-sq-muted">· {ROLE[person.role] ?? person.role}{person.is_active ? '' : ' · вимкнено'}</span>
                 </span>
                 {person.login && <span className="block truncate font-mono text-[13px] text-sq-secondary">{person.login}</span>}
               </span>
-              <span className="shrink-0 text-right text-[13px] tabular-nums text-sq-muted">
-                {when(person.last_login_at)}
-                {person.role === 'owner' && person.is_active && (
-                  <Button variant="link" size="sm" className="ml-3" onClick={() => setPasswordFor(person)}>
+              <span className="shrink-0 text-right text-[13px] tabular-nums text-sq-muted">{when(person.last_login_at)}</span>
+              {person.role === 'owner' && person.is_active && (
+                // A row of their own on a phone: two buttons beside the date left no room for the name.
+                <span className="flex w-full justify-end gap-4 sm:w-auto">
+                  <Button variant="link" size="sm" onClick={() => setSupportFor(person)}>
+                    Увійти як власник
+                  </Button>
+                  <Button variant="link" size="sm" onClick={() => setPasswordFor(person)}>
                     Новий пароль
                   </Button>
-                )}
-              </span>
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -223,6 +234,15 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
 
       <StoreHistory storeId={store.id} version={historyVersion} />
 
+      {supportFor && (
+        <SupportSessionDialog
+          storeId={store.id}
+          storeName={store.name}
+          person={supportFor}
+          onStarted={() => setHistoryVersion((v) => v + 1)}
+          onClose={() => setSupportFor(null)}
+        />
+      )}
       {passwordFor && (
         <OwnerPasswordDialog
           storeId={store.id}

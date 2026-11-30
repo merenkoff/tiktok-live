@@ -22,19 +22,21 @@
 // `check:platform-boundary` would refuse for a file the host imports directly.
 // `modules/moduleRemotesSource.ts` reads the same key the same way.
 
+import { sessionKeyStore } from './sessionKeys';
+
 /** The two lines the form prescribes, in this order. */
 export const ATTRIBUTION_LINES = ['Каса: The Live Shop', 'the-live.shop'] as const;
 
 /** The price tag's line (п. 2). */
 export const ATTRIBUTION_SITE = 'the-live.shop';
 
-/** Owned by `services/api.ts`; named here by value so this file imports nothing. */
+/** Owned by `services/api.ts`; named here by value so this file imports only the storage leaf. */
 const AUTH_KEY = 'pos_auth';
 
 /** Whether this device's current session says the store prints the attribution. */
 export function storeAttribution(): boolean {
   try {
-    const raw = globalThis.localStorage?.getItem(AUTH_KEY);
+    const raw = sessionKeyStore().getItem(AUTH_KEY);
     if (!raw) return false;
     const auth = JSON.parse(raw) as { store?: { attribution?: unknown } } | null;
     return auth?.store?.attribution === true;

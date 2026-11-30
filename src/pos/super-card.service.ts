@@ -263,7 +263,8 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
     ),
     pool.query(
       `SELECT st.id, st.display_name, st.role, st.login, st.is_active,
-              (SELECT max(se.created_at) FROM pos_sessions se WHERE se.staff_id = st.id) AS last_login_at
+              (SELECT max(se.created_at) FROM pos_sessions se
+                WHERE se.staff_id = st.id AND se.support_session_id IS NULL) AS last_login_at
          FROM pos_staff st
         WHERE st.store_id = $1
         ORDER BY (st.role = 'owner') DESC, st.is_active DESC, st.id`,

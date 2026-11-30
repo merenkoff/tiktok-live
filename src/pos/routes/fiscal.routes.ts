@@ -17,6 +17,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
 import { isSecretsKeyConfigured } from '../core/secrets.js';
+import { SUPPORT_FISCAL_FORBIDDEN, supportFiscalSwitch } from '../core/support.js';
 import { asFiscalError, cashierMessage, FiscalError, isOfflineGate, supportCode } from '../fiscal/errors.js';
 import { leaseCodes } from '../fiscal/offline/lease.js';
 import { offlineMonthUsage } from '../fiscal/offline/limits.js';
@@ -151,6 +152,16 @@ export function registerFiscalRoutes(fastify: FastifyInstance): void {
     const registerNo = readRegister(request, reply);
     if (registerNo === null) return;
     const { register: _register, ...body } = raw;
+
+    // A support visit (СА9) sets up the keys, the tax table and the receipt —
+    // never whether or how the store fiscalises (`core/support.ts`). Compared
+    // with what is stored, so a screen that sends a switch back unchanged saves.
+    if (auth.support) {
+      const stored = await fiscalSettings.getFiscalSettings(auth.storeId, registerNo);
+      if (supportFiscalSwitch(body, stored)) {
+        return reply.code(403).send({ error: SUPPORT_FISCAL_FORBIDDEN, code: 'support_forbidden' });
+      }
+    }
 
     // Refuse before touching the row: storing a provider licence key in
     // plaintext is not an acceptable degraded mode.

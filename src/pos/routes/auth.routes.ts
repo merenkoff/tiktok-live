@@ -6,6 +6,8 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ensurePosAuth } from '../core/auth.js';
 import * as authService from '../auth.service.js';
 import { pinLockMessage, type PinLock } from '../pin-attempts.js';
+import { SUPPORT_JOURNAL_DOWN } from '../core/support.js';
+import { journalSupportPinLogin } from '../super-audit.js';
 
 /**
  * A closed PIN login, in the cashier's words (`pin-attempts.ts`): 429 while it
@@ -44,7 +46,16 @@ export function registerAuthRoutes(fastify: FastifyInstance): void {
       return reply.code(400).send({ error: 'store_slug and pin required' });
     }
     const outcome = await authService.attemptPinLogin(body.store_slug, body.pin);
-    if (outcome.kind === 'ok') return outcome.auth;
+    if (outcome.kind === 'ok') {
+      // A PIN a support visit gave (СА9) is journalled when it is used; a login
+      // the journal cannot take is not given.
+      const login = { storeId: outcome.auth.store.id, staffId: outcome.auth.staff.id };
+      if (!(await journalSupportPinLogin(request, login))) {
+        await authService.logout(outcome.auth.token);
+        return reply.code(503).send({ error: SUPPORT_JOURNAL_DOWN });
+      }
+      return outcome.auth;
+    }
     if (outcome.kind === 'locked') return sendPinLock(reply, outcome.lock, false);
     // The right PIN of a role this store cannot have any more (track МР, М3).
     if (outcome.kind === 'refused') return reply.code(403).send({ error: outcome.error, code: 'role_unavailable' });

@@ -8,6 +8,8 @@ import { useBlockedSections } from './modules/staffSections';
 import { renderModuleRoutes } from './modules/renderRoutes';
 import { ModuleRemotesReloadBanner } from './components/ModuleRemotesReloadBanner';
 import { LicenseNoticeStrip } from './components/LicenseNoticeStrip';
+import { SupportEnded, SupportSessionStrip } from './components/SupportSessionStrip';
+import { isSupportTab } from './lib/sessionKeys';
 
 export function App() {
   const bootstrap = useAuthStore((s) => s.bootstrap);
@@ -32,9 +34,14 @@ export function App() {
     );
   }
 
+  // A support visit's tab (СА9) is one shop's cabinet for thirty minutes and
+  // nothing after: it never falls back to the login form.
+  if (isSupportTab() && !isAuthenticated) return <SupportEnded />;
+
   return (
     <>
       <LicenseNoticeStrip />
+      <SupportSessionStrip />
       {renderModuleRoutes({ shell, role, enabled, blocked, isAuthenticated })}
       {moduleRemotesStale && (
         <ModuleRemotesReloadBanner

@@ -8,6 +8,7 @@ import * as analyticsService from '../analytics.service.js';
 import { logger } from '../../logger.js';
 import { sanitizeEnabledModules } from '../core/modules.js';
 import { sanitizeNavOverrides } from '../core/nav.js';
+import { SUPPORT_QR_FORBIDDEN } from '../core/support.js';
 import { invalidatePublicMenu } from '../public-menu/menu.service.js';
 import { errorMessage } from './_shared.js';
 
@@ -19,6 +20,17 @@ function stableJson(value: unknown): string {
       : v
   );
 }
+
+/** The QR-payment requisites and switches inside `PATCH /store` — closed to a support session. */
+const QR_PAYMENT_KEYS = [
+  'qr_payment_enabled',
+  'qr_payment_mode',
+  'qr_static_image_url',
+  'qr_purpose_template',
+  'qr_iban',
+  'qr_edrpou',
+  'qr_recipient',
+] as const;
 
 export function registerStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/store', async (request, reply) => {
@@ -108,6 +120,23 @@ export function registerStoreRoutes(fastify: FastifyInstance): void {
       if (body.qr_iban !== undefined) patch.qr_iban = body.qr_iban;
       if (body.qr_edrpou !== undefined) patch.qr_edrpou = body.qr_edrpou;
       if (body.qr_recipient !== undefined) patch.qr_recipient = body.qr_recipient;
+
+      // Where the customers' money goes is not for a support session to change
+      // (СА9): it sees the requisites and may save the page around them — the
+      // form sends them back with every save — but a value that DIFFERS from
+      // the stored one refuses the whole save, in words.
+      if (auth.support) {
+        const stored = ((await analyticsService.getStore(auth.storeId)) ?? {}) as Record<string, unknown>;
+        for (const key of QR_PAYMENT_KEYS) {
+          if (patch[key] === undefined) continue;
+          // An empty field and a field never filled are the same thing to the form.
+          const blank = (v: unknown) => (v === '' || v === undefined ? null : v);
+          if (stableJson(blank(patch[key])) !== stableJson(blank(stored[key]))) {
+            return reply.code(403).send({ error: SUPPORT_QR_FORBIDDEN, code: 'support_forbidden' });
+          }
+          delete patch[key];
+        }
+      }
 
       if (body.live_tiktok_username !== undefined) {
         // Owner-only (this whole route is): connecting the store to a TikTok

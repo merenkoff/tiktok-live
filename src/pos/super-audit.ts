@@ -34,7 +34,9 @@ import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { effectiveEnabledModules } from './core/modules.js';
 import { SUPER_TOKEN_HEADER, verifySuperToken } from './core/superAuth.js';
+import { SUPPORT_PIN_WATCH_HOURS, SUPPORT_UNJOURNALLED, supportRouteKey } from './core/support.js';
 import { remoteIpOf } from './license/activations.service.js';
+import type { PosAuthContext } from './types.js';
 
 export interface AuditChange {
   field: string;
@@ -292,9 +294,16 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
 
 /**
  * `/super` routes that are not a GET and still leave no row through the hooks:
- * the login journals itself (there is no token yet), and the probe only reads.
+ * the login journals itself (there is no token yet), the probe only reads, and
+ * a support visit journals itself before it is given.
  */
-export const NOT_JOURNALLED: ReadonlySet<string> = new Set(['POST /super/login', 'POST /super/module-remotes/probe-url']);
+export const NOT_JOURNALLED: ReadonlySet<string> = new Set([
+  'POST /super/login',
+  'POST /super/module-remotes/probe-url',
+  // «Увійти як власник» (СА9) journals itself, in the same transaction that
+  // opens the visit: a visit the journal could not take is never given.
+  'POST /super/stores/:id/staff/:staffId/support-session',
+]);
 
 // ── Redaction, the difference, the write ────────────────────────────────────
 
@@ -328,7 +337,8 @@ export function diffStates(before: State, after: State): AuditChange[] {
   return changes.slice(0, CHANGES_MAX);
 }
 
-const sessionOf = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 12);
+/** A fingerprint of a super token: which login an act belongs to. */
+export const sessionOf = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 12);
 
 function tokenOf(request: FastifyRequest): string | null {
   const header = request.headers[SUPER_TOKEN_HEADER];
@@ -361,23 +371,46 @@ export interface AuditEntry {
   session?: string | null;
 }
 
+type Queryable = { query: typeof pool.query };
+
+// Tests: make the strict journal fail, to see that what depends on it is refused.
+let journalBrokenForTests = false;
+
+/** Tests: `true` makes every `insertAudit` throw until it is set back. */
+export function breakJournalForTests(broken: boolean): void {
+  journalBrokenForTests = broken;
+}
+
+/**
+ * Write one row and say which — or THROW. For the acts whose row is the point
+ * (a support visit and what it writes, СА9): their callers refuse the act when
+ * the journal cannot take it, and pass a transaction's client so the row and
+ * the act commit together.
+ */
+export async function insertAudit(entry: AuditEntry, db: Queryable = pool): Promise<{ id: number; createdAt: Date }> {
+  if (journalBrokenForTests) throw new Error('journal unavailable (test)');
+  const result = await db.query(
+    `INSERT INTO pos_super_audit (action, store_ids, module_id, changes, details, reason, ip, session)
+     VALUES ($1, $2::int[], $3, $4::jsonb, $5::jsonb, $6, $7, $8)
+     RETURNING id, created_at`,
+    [
+      entry.action,
+      entry.store_ids ?? [],
+      entry.module_id ?? null,
+      JSON.stringify(entry.changes ?? []),
+      entry.details ? JSON.stringify(entry.details) : null,
+      entry.reason ?? null,
+      entry.ip || null,
+      entry.session ?? null,
+    ]
+  );
+  return { id: Number(result.rows[0].id), createdAt: new Date(result.rows[0].created_at) };
+}
+
 /** Write one row. Never throws — the journal must not be able to fail an act. */
 export async function recordAudit(entry: AuditEntry): Promise<void> {
   try {
-    await pool.query(
-      `INSERT INTO pos_super_audit (action, store_ids, module_id, changes, details, reason, ip, session)
-       VALUES ($1, $2::int[], $3, $4::jsonb, $5::jsonb, $6, $7, $8)`,
-      [
-        entry.action,
-        entry.store_ids ?? [],
-        entry.module_id ?? null,
-        JSON.stringify(entry.changes ?? []),
-        entry.details ? JSON.stringify(entry.details) : null,
-        entry.reason ?? null,
-        entry.ip || null,
-        entry.session ?? null,
-      ]
-    );
+    await insertAudit(entry);
   } catch (error) {
     logger.warn('Super audit: row not written', { action: entry.action, error: error instanceof Error ? error.message : String(error) });
   }
@@ -452,6 +485,7 @@ const objectOf = (value: unknown): Record<string, unknown> =>
  * is not a super write one map lookup.
  */
 export function registerSuperAudit(fastify: FastifyInstance): void {
+  registerSupportJournal(fastify);
   fastify.addHook('preHandler', async (request) => {
     const spec = specOf(request);
     if (!spec) return;
@@ -512,10 +546,159 @@ export function registerSuperAudit(fastify: FastifyInstance): void {
   });
 }
 
+// ── What a support session wrote ────────────────────────────────────────────
+
+/** A customer's or a buyer's own data: the journal says THAT it was written, not what it was. */
+const PERSONAL_KEY_RE = /phone|email|buyer|document|address|birthday/i;
+
+function withoutPersonal(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value !== 'object' || depth > 6) return value;
+  if (Array.isArray(value)) return value.map((v) => withoutPersonal(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value)) {
+    out[key] = PERSONAL_KEY_RE.test(key) ? REDACTED : withoutPersonal(inner, depth + 1);
+  }
+  return out;
+}
+
+/** A support write's row: written BEFORE the write, kept only if the write went through. */
+interface PendingSupportWrite {
+  id: number;
+  /** When the row was written — every stock movement of the write is later. */
+  since: Date;
+  key: string;
+  storeId: number;
+  staffId: number;
+  supportId: number;
+}
+
+const supportPending = new WeakMap<FastifyRequest, PendingSupportWrite>();
+
+/** The routes of a visit that can move stock — their movements are marked as the visit's. */
+const STOCK_MOVING_RE = /^(POST|PATCH|PUT|DELETE) \/(stock|products|variants|remote-kitchen\/link\/import)(\/|$)/;
+
+/**
+ * Every write a support session makes in a store (СА9) — the other half of
+ * «Увійти як власник»: the operator is in somebody's cabinet, so what it
+ * changes there is on record, under the visit it belongs to (`support_id`).
+ *
+ * The row is written BEFORE the write, by `ensurePosAuth` once the route is
+ * known to be open to the visit, and a write the journal could not take is
+ * refused (false → 503): no write of a visit can happen unrecorded. The answer
+ * decides what stays — a refusal (any 4xx/5xx) wrote nothing, so its row goes
+ * too (`registerSupportJournal`). Reads and the two dry runs
+ * (`SUPPORT_UNJOURNALLED`) write no row. The body is kept with secrets and
+ * personal data blotted out, and dropped whole when it is too long to be
+ * worth reading.
+ */
+export async function beginSupportWrite(request: FastifyRequest, auth: PosAuthContext): Promise<boolean> {
+  const support = auth.support;
+  if (!support || supportPending.has(request)) return true;
+  const key = supportRouteKey(request.method, request.routeOptions?.url);
+  if (!key || /^(GET|HEAD|OPTIONS) /.test(key) || SUPPORT_UNJOURNALLED.has(key)) return true;
+  const ended = key === 'POST /auth/logout';
+  const details: Record<string, unknown> = { support_id: support.id, route: key };
+  if (!ended) {
+    const params = objectOf(request.params);
+    const body = objectOf(request.body);
+    if (Object.keys(params).length > 0) details.params = params;
+    if (Object.keys(body).length > 0) {
+      const kept = withoutPersonal(redact(body));
+      if (JSON.stringify(kept).length <= DETAILS_MAX_BYTES) details.body = kept;
+      else details.truncated = true;
+    }
+  }
+  try {
+    const row = await insertAudit({
+      action: ended ? 'support.end' : 'support.write',
+      store_ids: [auth.storeId],
+      details,
+      ip: remoteIpOf(request),
+    });
+    supportPending.set(request, {
+      id: row.id,
+      since: row.createdAt,
+      key,
+      storeId: auth.storeId,
+      staffId: auth.staffId,
+      supportId: support.id,
+    });
+    return true;
+  } catch (error) {
+    logger.error('Super audit: support write refused — the journal did not take it', {
+      route: key,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+/**
+ * What the answer decides about a support write's row: a refusal's goes, and a
+ * write that moved stock marks its movements as the visit's — the movement's
+ * staff is the owner (it is the owner's session), and the store's own history
+ * must not show the owner a receipt they never made.
+ */
+function registerSupportJournal(fastify: FastifyInstance): void {
+  fastify.addHook('onSend', async (request, reply, payload) => {
+    const pending = supportPending.get(request);
+    if (!pending) return payload;
+    supportPending.delete(request);
+    try {
+      if (reply.statusCode >= 400) {
+        await pool.query(`DELETE FROM pos_super_audit WHERE id = $1`, [pending.id]);
+      } else if (STOCK_MOVING_RE.test(pending.key)) {
+        await pool.query(
+          `UPDATE pos_stock_movements SET support_session_id = $1
+            WHERE store_id = $2 AND staff_id = $3 AND support_session_id IS NULL AND created_at >= $4`,
+          [pending.supportId, pending.storeId, pending.staffId, pending.since]
+        );
+      }
+    } catch (error) {
+      logger.warn('Super audit: support write not settled', { route: pending.key, error: String(error) });
+    }
+    return payload;
+  });
+}
+
+/**
+ * A PIN login with a PIN a visit gave, within a day of it (СА9): a row of its
+ * own (`support.pin_login`), with the address it came from — so a PIN set in
+ * a visit cannot become an unrecorded way to the till, which the visit itself
+ * may not use. False when the journal could not take it: the caller then
+ * refuses the login.
+ */
+export async function journalSupportPinLogin(
+  request: FastifyRequest,
+  login: { storeId: number; staffId: number }
+): Promise<boolean> {
+  try {
+    const marked = await pool.query(
+      `SELECT pin_support_session_id FROM pos_staff
+        WHERE id = $1 AND store_id = $2 AND pin_support_session_id IS NOT NULL
+          AND pin_support_set_at > NOW() - make_interval(hours => $3)`,
+      [login.staffId, login.storeId, SUPPORT_PIN_WATCH_HOURS]
+    );
+    if (marked.rows.length === 0) return true;
+    await insertAudit({
+      action: 'support.pin_login',
+      store_ids: [login.storeId],
+      details: { support_id: Number(marked.rows[0].pin_support_session_id), staff_id: login.staffId },
+      ip: remoteIpOf(request),
+    });
+    return true;
+  } catch (error) {
+    logger.error('Super audit: PIN login refused — the journal did not take it', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 // ── Reading the journal ─────────────────────────────────────────────────────
 
 /** The sections of the journal's filter — a prefix of the action each. */
-export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'login'] as const;
+export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'support', 'login'] as const;
 
 export interface AuditQuery {
   store_id?: unknown;

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { ALL_MODULES, CLOTHING_VERTICAL, mockPosApi } from './helpers';
 
 /**
  * `/super` — the cross-store admin (TechDocs/POS_SUPER_ADMIN.md, redesigned in
@@ -54,6 +55,21 @@ const TABLES_ENTRY = (url: string) => ({
   url, title: 'Столи', routePath: '/tables', icon: 'Table',
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
+
+/** The store session a support visit runs on: the owner's, marked, thirty minutes long. */
+const SUPPORT_AUTH = () => {
+  const expires = new Date(Date.now() + 30 * 60_000).toISOString();
+  return {
+    token: 'support-e2e',
+    expires_at: expires,
+    support: { expires_at: expires },
+    staff: { id: 11, display_name: 'Підтримка The Live Shop', role: 'owner', blocked_sections: [] },
+    store: {
+      id: 1, name: 'Demo Store', slug: 'demo', currency: 'UAH', auto_print_receipt: false, vertical: CLOTHING_VERTICAL,
+      enabled_modules: ALL_MODULES, module_remotes: {}, fiscal: { enabled: false, provider: null }, license_notice: null,
+    },
+  };
+};
 
 async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean } = {}) {
   lead.status = 'new';
@@ -332,6 +348,15 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
         (row) => (!store || (row.store_ids as number[]).includes(Number(store))) && (!group || String(row.action).startsWith(`${group}.`))
       );
       await route.fulfill({ json: { items, total: items.length, failed_logins: { count: 1, addresses: 1 } } });
+      return;
+    }
+    if (options.audit && path === '/stores/1/staff/11/support-session') {
+      const { reason } = body as { reason: string };
+      journal.unshift({
+        id: 43, created_at: '2026-11-30T09:10:00Z', action: 'support.start', store_ids: [1], module_id: null,
+        changes: [], details: { staff_id: 11, login: 'owner@demo.shop', support_id: 5 }, reason, ip: '203.0.113.7', session: 'abc123def456',
+      });
+      await route.fulfill({ status: 201, json: { support_id: 5, staff_id: 11, login: 'owner@demo.shop', auth: SUPPORT_AUTH() } });
       return;
     }
     if (options.audit && path === '/stores/1/staff/11/password') {
@@ -828,4 +853,81 @@ test('an owner gets a new password with a reason, and the journal says who did w
   await expect(page).toHaveURL(/group=login/);
   await expect(page.getByTestId('audit-40')).toBeVisible();
   await expect(page.getByTestId('audit-42')).toHaveCount(0);
+});
+
+test('«Увійти як власник» opens the cabinet in a tab of its own, with a strip that cannot be closed, and leaves no login on the device', async ({ page, context }) => {
+  const calls = await mockSuperApi(page, { audit: true });
+  // The store's API, for the tab the visit opens. The session it answers `/me` with is the visit's.
+  await mockPosApi(context);
+  let ended = false;
+  const storeCalls: string[] = [];
+  await context.route('**/api/pos/me', async (route) => {
+    storeCalls.push(route.request().headers()['authorization'] ?? '');
+    if (ended) await route.fulfill({ status: 401, json: { error: 'Invalid or expired session' } });
+    else await route.fulfill({ json: SUPPORT_AUTH() });
+  });
+  await context.route('**/api/pos/auth/logout', async (route) => {
+    ended = true;
+    await route.fulfill({ json: { ok: true } });
+  });
+
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
+  await page.getByRole('link', { name: /Demo Store/ }).first().click();
+
+  // Only an owner can be entered as, and not without saying why.
+  const people = page.getByRole('region', { name: 'Люди' });
+  await expect(people.getByRole('button', { name: 'Увійти як власник' })).toHaveCount(1);
+  await people.getByRole('button', { name: 'Увійти як власник' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Увійти як власник: Олена' });
+  await expect(dialog.getByTestId('support-rules')).toContainText('продажі, повернення, оплата рахунків і боргів');
+  const begin = dialog.getByRole('button', { name: 'Почати сесію' });
+  await expect(begin).toBeDisabled();
+  await dialog.getByLabel('Причина').fill('Олена просила налаштувати меню');
+  await begin.click();
+  await expect(page.getByTestId('store-history').getByTestId('audit-43')).toContainText('Вхід у кабінет як власник: owner@demo.shop');
+  expect(calls.find((c) => c.path === '/stores/1/staff/11/support-session')?.body).toEqual({ reason: 'Олена просила налаштувати меню' });
+
+  // The click opens the cabinet in a new tab, already inside the session.
+  const [cabinet] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button', { name: 'Відкрити кабінет у новій вкладці' }).click(),
+  ]);
+  await cabinet.waitForLoadState();
+  const strip = cabinet.getByRole('status', { name: 'Сесія підтримки' });
+  await expect(strip).toContainText('ви в кабінеті «Demo Store» замість власника');
+  await expect(strip).toContainText(/Лишилось (29:\d\d|30:00)/);
+  await expect(cabinet).toHaveURL(/\/admin/);
+  // Nothing of the session travelled in the address.
+  expect(cabinet.url()).not.toContain('support-e2e');
+  expect(storeCalls).toContain('Bearer support-e2e');
+
+  // The visit lives in that tab alone: the device keeps no login from it, the new tab is no super admin,
+  // and the operator's tab is still the super admin's and nothing else.
+  expect(await cabinet.evaluate(() => [sessionStorage.getItem('pos_token'), sessionStorage.getItem('pos_super_token'), localStorage.getItem('pos_token')])).toEqual([
+    'support-e2e',
+    null,
+    null,
+  ]);
+  expect(await page.evaluate(() => [sessionStorage.getItem('pos_token'), sessionStorage.getItem('pos_support_tab'), localStorage.getItem('pos_token')])).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  expect(await page.evaluate(() => sessionStorage.getItem('pos_super_token'))).not.toBeNull();
+  await expect(page.getByRole('status', { name: 'Сесія підтримки' })).toContainText('Кабінет відкрито');
+
+  // A reload keeps the visit — it is the tab's.
+  await cabinet.reload();
+  await expect(cabinet.getByRole('status', { name: 'Сесія підтримки' })).toBeVisible();
+
+  // «Завершити» ends it on the server and in the tab, which never falls back to the login form.
+  await cabinet.getByRole('button', { name: 'Завершити' }).click();
+  await expect(cabinet.getByTestId('support-ended')).toContainText('Сесію підтримки завершено');
+  expect(ended).toBe(true);
+  await cabinet.reload();
+  await expect(cabinet.getByTestId('support-ended')).toBeVisible();
+  await expect(cabinet.getByLabel('Пароль')).toHaveCount(0);
 });

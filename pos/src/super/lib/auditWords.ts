@@ -32,6 +32,7 @@ export const AUDIT_GROUPS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'license', label: 'Ліцензії' },
   { value: 'lead', label: 'Ліди' },
   { value: 'printer', label: 'Принтери' },
+  { value: 'support', label: 'Підтримка' },
   { value: 'login', label: 'Вхід' },
 ];
 
@@ -59,6 +60,10 @@ const ACTION: Record<string, string> = {
   'printer.report_delete': 'Відхилено звіт про принтер',
   'printer.update': 'Змінено профіль принтера',
   'printer.delete': 'Видалено профіль принтера',
+  'support.start': 'Вхід у кабінет як власник',
+  'support.write': 'Запис у сесії підтримки',
+  'support.end': 'Сесію підтримки завершено',
+  'support.pin_login': 'Вхід на касу за PIN, виданим у сесії підтримки',
   'login.ok': 'Вхід до супер-адміна',
   'login.failed': 'Невірний пароль',
   'login.locked': 'Невірний пароль — вхід із цієї адреси закрито',
@@ -71,6 +76,52 @@ const hhmm = (iso: unknown): string => {
   const date = typeof iso === 'string' ? new Date(iso) : null;
   return date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '';
 };
+
+/** Which part of a store's cabinet a route of a support visit belongs to — longest prefix first. */
+const SUPPORT_AREAS: ReadonlyArray<[prefix: string, area: string]> = [
+  ['/store/public-menu', 'QR-меню'],
+  ['/store/profile', 'профіль закладу'],
+  ['/store/logo', 'профіль закладу'],
+  ['/store', 'налаштування магазину'],
+  ['/products', 'товари й меню'],
+  ['/variants', 'товари й меню'],
+  ['/tags', 'товари й меню'],
+  ['/modifier', 'модифікатори'],
+  ['/markdowns', 'уцінки'],
+  ['/uploads', 'фото'],
+  ['/gtin', 'товари й меню'],
+  ['/stock', 'склад'],
+  ['/suppliers', 'склад'],
+  ['/halls', 'зали і столи'],
+  ['/tables', 'зали і столи'],
+  ['/staff', 'співробітники'],
+  ['/fiscal', 'ПРРО'],
+  ['/live', 'прямий ефір'],
+  ['/remote-kitchen', 'віддалена кухня'],
+];
+
+/** «співробітники · POST /staff» — the area in words, the route as the server knows it. */
+export function supportWriteText(route: unknown): string {
+  if (typeof route !== 'string' || !route) return '';
+  const path = route.slice(route.indexOf(' ') + 1);
+  const area = SUPPORT_AREAS.find(([prefix]) => path.startsWith(prefix))?.[1];
+  return area ? `${area} · ${route}` : route;
+}
+
+/** «сесія підтримки №12» for a row of a support visit — what ties its rows together. */
+export function supportVisitText(row: SuperAuditRow): string | null {
+  if (!row.action.startsWith('support.')) return null;
+  const id = obj(row.details).support_id;
+  return typeof id === 'number' ? `сесія підтримки №${id}` : null;
+}
+
+/** The fields a support write sent — their names, never their values. */
+export function supportFieldsText(row: SuperAuditRow): string | null {
+  if (row.action !== 'support.write') return null;
+  const keys = Object.keys(obj(obj(row.details).body));
+  if (keys.length === 0) return null;
+  return keys.length > 8 ? `${keys.slice(0, 8).join(', ')} і ще ${keys.length - 8}` : keys.join(', ');
+}
 
 /** What the act was, in one line — with what only its details say. */
 export function actionText(row: SuperAuditRow): string {
@@ -86,6 +137,12 @@ export function actionText(row: SuperAuditRow): string {
     const name = [details.title, body.title, details.driver].find((v) => typeof v === 'string' && v);
     return name ? `${base}: ${String(name)}` : base;
   }
+  if (row.action === 'support.start' && typeof details.login === 'string') return `${base}: ${details.login}`;
+  if (row.action === 'support.pin_login' && typeof details.staff_id === 'number') return `${base}: співробітник №${details.staff_id}`;
+  if (row.action === 'support.write') {
+    const what = supportWriteText(details.route);
+    return what ? `${base}: ${what}` : base;
+  }
   if (row.action === 'login.locked') {
     const until = hhmm(details.locked_until);
     return until ? `${base} до ${until}` : base;
@@ -97,6 +154,9 @@ export function actionText(row: SuperAuditRow): string {
 export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
   if (action === 'login.failed' || action === 'login.locked') return 'danger';
   if (action === 'store.owner_password' || action === 'module.revert' || action === 'license.delete') return 'warn';
+  // Somebody else's cabinet was opened — or a PIN a visit gave was used at the
+  // till (from the operator's address, it was the operator): rows that stand out.
+  if (action === 'support.start' || action === 'support.pin_login') return 'warn';
   return 'neutral';
 }
 
