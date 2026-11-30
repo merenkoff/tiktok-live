@@ -133,17 +133,22 @@ export function summarizeFunnel(days: number, leads: FunnelLead[], stores: Funne
   let withStore = 0;
   let selling = 0;
   for (const lead of leads) {
-    // The person's first shop is the one that says how long it took to win them.
-    const first = [...lead.stores].sort((a, b) => a.opened_at.getTime() - b.opened_at.getTime())[0];
-    if (!first) continue;
+    if (lead.stores.length === 0) continue;
     withStore += 1;
-    const opened = daysBetween(lead.created_at, first.opened_at);
-    if (opened !== null) toStore.push(opened);
-    if (first.first_sale_at) {
-      selling += 1;
-      const afterOpening = daysBetween(first.opened_at, first.first_sale_at);
+    if (lead.stores.some((s) => s.first_sale_at !== null)) selling += 1;
+    // The days are measured on the shop opened FOR this lead — the first one
+    // opened after the form. A shop that predates the form («Прив’язати
+    // наявний» for an old client) says nothing of how long winning them took,
+    // nor of how fast a NEW shop sells: it would drag every median with it.
+    const won = [...lead.stores]
+      .sort((a, b) => a.opened_at.getTime() - b.opened_at.getTime())
+      .find((s) => daysBetween(lead.created_at, s.opened_at) !== null);
+    if (!won) continue;
+    toStore.push(daysBetween(lead.created_at, won.opened_at) as number);
+    if (won.first_sale_at) {
+      const afterOpening = daysBetween(won.opened_at, won.first_sale_at);
       if (afterOpening !== null) storeToSale.push(afterOpening);
-      const afterLead = daysBetween(lead.created_at, first.first_sale_at);
+      const afterLead = daysBetween(lead.created_at, won.first_sale_at);
       if (afterLead !== null) toSale.push(afterLead);
     }
   }

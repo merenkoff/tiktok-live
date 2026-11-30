@@ -21,26 +21,49 @@ const WINDOW_LABEL: Record<number, string> = { 30: '30 днів', 90: '90 дні
  * shops behind «Докладніше», so the list under it stays where the work is.
  *
  * It draws nothing while it has nothing — and nothing at all on a server that
- * has no funnel (a 404): the page is then the list it was.
+ * has no funnel (a 404): the page is then the list it was. Any other failure
+ * (a deploy, no network) is ONE line with «Спробувати ще раз», and the next
+ * read — that button, another window, a lead that changed — draws it again:
+ * a blip must not take the funnel away until the page is reloaded.
  */
 export function FunnelPanel({ days, onDays, version }: { days: number; onDays: (days: number) => void; version: number }) {
   const [funnel, setFunnel] = useState<SuperLeadFunnel | null>(null);
   const [gone, setGone] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState(false);
 
   useEffect(() => {
     let alive = true;
     superApi
       .leadFunnel(days)
-      .then((f) => alive && setFunnel(f))
-      // An older server, or one that cannot answer now: the list below does not wait for it.
-      .catch(() => alive && setGone(true));
+      .then((f) => {
+        if (!alive) return;
+        setFunnel(f);
+        setFailed(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        // An older server has no funnel; anything else may answer next time. The list below waits for neither.
+        if ((err as { response?: { status?: number } })?.response?.status === 404) setGone(true);
+        else setFailed(true);
+      });
     return () => {
       alive = false;
     };
-  }, [days, version]);
+  }, [days, version, attempt]);
 
-  if (gone || !funnel) return null;
+  const retry = failed ? (
+    <p role="alert" className="text-[14px] text-sq-secondary" data-testid="lead-funnel-failed">
+      {funnel ? 'Воронку не оновлено — числа нижче можуть бути старі.' : 'Воронку не завантажено.'}{' '}
+      <button type="button" onClick={() => setAttempt((n) => n + 1)} className="font-semibold text-sq-blue hover:underline">
+        Спробувати ще раз
+      </button>
+    </p>
+  ) : null;
+
+  if (gone) return null;
+  if (!funnel) return retry;
   const steps = funnelSteps(funnel);
   const medians = medianLines(funnel);
   const shops = onboardingLine(funnel);
@@ -59,6 +82,7 @@ export function FunnelPanel({ days, onDays, version }: { days: number; onDays: (
           ))}
         </div>
       </div>
+      {retry}
 
       <ol className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {steps.map((step) => (

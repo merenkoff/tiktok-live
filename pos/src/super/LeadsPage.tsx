@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/ui/Page';
 import { DownloadLine, Megaphone, RefreshCw, Search } from '../platform/glyphs';
 import { superApi, superErrorText, type SuperLeadList, type SuperLeadRow } from './superApi';
@@ -46,11 +46,23 @@ export function LeadsPage() {
   // Bumped when a lead changed in a way the funnel counts, so it is read again.
   const [funnelVersion, setFunnelVersion] = useState(0);
   const open = params.lead;
+  const location = useLocation();
+  const navigate = useNavigate();
 
+  // The view changes in place (`replace`); a card opened from the list is an
+  // entry of its own, so «назад» — the phone's back gesture above all, where a
+  // Telegram link lands — closes the card instead of leaving «Ліди».
   const patch = useCallback(
-    (next: Partial<LeadListParams>) => setSearch(writeLeadParams({ ...readLeadParams(search), ...next }), { replace: true }),
-    [search, setSearch]
+    (next: Partial<LeadListParams>, how: 'replace' | 'push' = 'replace') =>
+      setSearch(
+        writeLeadParams({ ...readLeadParams(search), ...next }),
+        how === 'push' ? { state: { leadCard: true } } : { replace: true, state: location.state }
+      ),
+    [search, setSearch, location.state]
   );
+  const openLead = (id: number) => patch({ lead: id }, 'push');
+  // A card this page pushed goes back the way it came; one the address opened (a link) is just closed.
+  const closeLead = () => ((location.state as { leadCard?: boolean } | null)?.leadCard ? navigate(-1) : patch({ lead: null }));
 
   useEffect(() => {
     if (query.trim() === q) return undefined;
@@ -195,12 +207,12 @@ export function LeadsPage() {
               key={lead.id}
               className={`${ROW} cursor-pointer focus:outline-none focus-visible:bg-sq-blue/[0.06]`}
               tabIndex={0}
-              onClick={() => patch({ lead: lead.id })}
+              onClick={() => openLead(lead.id)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  patch({ lead: lead.id });
+                  openLead(lead.id);
                 }
               }}
               data-testid={`lead-row-${lead.id}`}
@@ -246,7 +258,7 @@ export function LeadsPage() {
         </Button>
       )}
 
-      {open != null && <LeadCard id={open} onClose={() => patch({ lead: null })} onSaved={replaceRow} />}
+      {open != null && <LeadCard id={open} onClose={closeLead} onSaved={replaceRow} />}
     </div>
   );
 }

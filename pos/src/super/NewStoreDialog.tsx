@@ -34,7 +34,8 @@ export function NewStoreDialog({
   stores: SuperStoreRow[];
   lead?: { id: number; name: string | null; interest: string | null };
   onClose: () => void;
-  onCreated: (store: SuperStoreRow, ownerLogin: string) => void;
+  /** `leadLinked` — only for a store opened for a lead: false when the server made the store but not the link. */
+  onCreated: (store: SuperStoreRow, ownerLogin: string, leadLinked?: boolean) => void;
 }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -60,7 +61,7 @@ export function NewStoreDialog({
     setBusy(true);
     setError(null);
     try {
-      const created = await superApi.createStore({
+      const { lead_linked: leadLinked, ...created } = await superApi.createStore({
         name: name.trim(),
         slug: effectiveCode,
         template_store_id: templateId ? Number(templateId) : null,
@@ -69,7 +70,7 @@ export function NewStoreDialog({
         owner_name: ownerName.trim() || undefined,
         ...(lead ? { lead_id: lead.id } : {}),
       });
-      onCreated(created, login.trim());
+      onCreated(created, login.trim(), leadLinked);
     } catch (err) {
       setError(superErrorText(err));
     } finally {

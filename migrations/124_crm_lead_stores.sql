@@ -12,10 +12,16 @@
 --     where one `SELECT s.*` would hand it to that store's own session — the
 --     rule of 119.
 --
+--     A link also keeps what it changed — the lead's status and client stamp
+--     just before it (`status_before`, `client_at_before`) — so a store linked
+--     to the wrong lead is undone whole: taking the last link away puts the
+--     person back where they were (`unlinkLeadStore`).
+--
 --   crm_leads.*_at — WHEN a lead first reached each status. The funnel counts
 --     «reached at least this stage», and a status alone forgets the stages a
 --     lead passed on the way: a client was contacted once, a lost lead may
---     have seen a demo. Stamped once, the first time (`updateLead`).
+--     have seen a demo. Stamped once, the first time (`updateLead`); only a
+--     step BACK to an earlier stage — a correction — takes a later stamp away.
 --
 -- Re-applied on every boot: the columns and the table are IF NOT EXISTS, and
 -- the one-time backfill sits inside the block that adds the first column.
@@ -23,8 +29,15 @@
 CREATE TABLE IF NOT EXISTS crm_lead_stores (
   store_id  BIGINT PRIMARY KEY REFERENCES pos_stores(id) ON DELETE CASCADE,
   lead_id   BIGINT NOT NULL REFERENCES crm_leads(id) ON DELETE CASCADE,
-  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- The lead as it was just before this link made it a client (see the header).
+  status_before    VARCHAR(16),
+  client_at_before TIMESTAMPTZ
 );
+
+-- A database that ran this file before the two columns were added.
+ALTER TABLE crm_lead_stores ADD COLUMN IF NOT EXISTS status_before VARCHAR(16);
+ALTER TABLE crm_lead_stores ADD COLUMN IF NOT EXISTS client_at_before TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_crm_lead_stores_lead ON crm_lead_stores (lead_id);
 

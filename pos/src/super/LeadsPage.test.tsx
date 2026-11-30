@@ -9,7 +9,7 @@
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperLeadCard, SuperLeadFunnel, SuperLeadList, SuperLeadRow } from './superApi';
 import { clearToasts, useToasts } from './ui/toast';
@@ -61,15 +61,30 @@ const { LeadsPage } = await import('./LeadsPage');
 const gone = () => Promise.reject(Object.assign(new Error('HTTP 404'), { response: { status: 404 } }));
 
 function Where() {
-  const { search } = useLocation();
-  return <output data-testid="where">{search}</output>;
+  const { pathname, search } = useLocation();
+  return (
+    <output data-testid="where" data-path={pathname}>
+      {search}
+    </output>
+  );
 }
 
-const show = (address = '/super/leads') =>
+/** The browser's «назад» — the phone's back gesture. */
+function BrowserBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" data-testid="browser-back" onClick={() => navigate(-1)}>
+      back
+    </button>
+  );
+}
+
+const show = (address = '/super/leads', before: string[] = []) =>
   render(
-    <MemoryRouter initialEntries={[address]}>
+    <MemoryRouter initialEntries={[...before, address]}>
       <LeadsPage />
       <Where />
+      <BrowserBack />
     </MemoryRouter>
   );
 
@@ -169,6 +184,34 @@ describe('LeadsPage', () => {
     await user.click(screen.getByTestId('lead-row-7'));
     await screen.findByRole('dialog', { name: 'Лід' });
     expect(screen.getByTestId('where')).toHaveTextContent('?lead=7');
+  });
+
+  it('closes a card opened from the list on «назад», instead of leaving «Ліди»', async () => {
+    const user = userEvent.setup();
+    listLeads.mockResolvedValue(list([row()]));
+    leadFunnel.mockImplementation(gone);
+    leadNotify.mockImplementation(gone);
+    getLead.mockImplementation(async (id) => ({ ...row({ id }), history: [] }) as unknown as SuperLeadCard);
+    // The operator came to «Ліди» from the overview.
+    show('/super/leads?status=new', ['/super']);
+
+    await user.click(await screen.findByTestId('lead-row-7'));
+    await screen.findByRole('dialog', { name: 'Лід' });
+    expect(screen.getByTestId('where')).toHaveTextContent('?status=new&lead=7');
+
+    await user.click(screen.getByTestId('browser-back'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Лід' })).toBeNull());
+    expect(screen.getByTestId('where')).toHaveAttribute('data-path', '/super/leads');
+    expect(screen.getByTestId('where')).toHaveTextContent('?status=new');
+
+    // The cross goes back the same way: the next «назад» leaves for the overview, not into the card.
+    await user.click(screen.getByTestId('lead-row-7'));
+    const card = await screen.findByRole('dialog', { name: 'Лід' });
+    await user.click(within(card).getByRole('button', { name: /Закрити/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Лід' })).toBeNull());
+    expect(screen.getByTestId('where')).toHaveTextContent('?status=new');
+    await user.click(screen.getByTestId('browser-back'));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveAttribute('data-path', '/super'));
   });
 
   it('keeps the funnel’s window in the address and reads the funnel again for it', async () => {

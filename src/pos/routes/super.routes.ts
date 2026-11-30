@@ -22,7 +22,7 @@ import {
   SUPER_TOKEN_HEADER,
   verifySuperPassword,
 } from '../core/superAuth.js';
-import { listAudit, recordAudit, recordLogin, registerSuperAudit, sessionOfToken } from '../super-audit.js';
+import { insertAudit, listAudit, recordLogin, registerSuperAudit, sessionOfToken } from '../super-audit.js';
 import { attemptSuperLogin } from '../super-login.js';
 import { remoteIpOf } from '../license/activations.service.js';
 import { menuScansSummary, menuWallSnapshot } from '../menu-opens.service.js';
@@ -36,7 +36,7 @@ import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
 import { exportLeads } from '../../crm/export.js';
 import { FunnelError, leadFunnel } from '../../crm/funnel.js';
-import { leadPhoneInMessages, opsTelegramConfigured, sendOps, superUrl } from '../../crm/notify.js';
+import { leadPhoneInMessages, notifyDoorClosed, opsTelegramConfigured, sendOps, superUrl } from '../../crm/notify.js';
 import * as licenses from '../license/activations.service.js';
 import * as licenseNotice from '../license/notice.js';
 import { moduleUrlForTill } from '../license/moduleToken.js';
@@ -68,10 +68,9 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
         return reply.code(429).send({ error: 'Too many attempts, try again later', retry_after_seconds: seconds });
       }
       logger.warn('pos super: failed login', { ip });
-      // The fifth miss closed the door for that address: worth the operator's phone.
-      if (outcome.lockedUntil) {
-        void sendOps(`Супер-адмін: вхід з адреси ${ip} закрито після невірних паролів.\n${superUrl('/audit?group=login')}`);
-      }
+      // A miss that closed the door for that address is worth the operator's
+      // phone — held to a few messages an hour, since anyone can cause it.
+      if (outcome.lockedUntil) notifyDoorClosed(ip);
       await recordLogin(
         request,
         outcome.lockedUntil ? 'login.locked' : 'login.failed',
@@ -132,13 +131,19 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       }
       const created = await superService.createStore(input);
       logger.info('pos super: new store', { ip: request.ip, storeId: created.id, slug: created.slug });
-      if (leadId !== null) {
-        // The store exists whatever happens here: a link that failed is made by hand on the card.
-        await leads.linkLeadStore(leadId, created.id).catch((error) => {
+      if (leadId === null) return reply.code(201).send(created);
+      // The store exists whatever happens here, so the answer is 201 either way
+      // — and says whether the link was made: one that failed is made by hand
+      // on the lead's card, and the card has to say so (`lead_linked: false`).
+      const linked = await leads.linkLeadStore(leadId, created.id).then(
+        (card) => card !== null,
+        (error) => {
           logger.warn('pos super: new store not linked to its lead', { storeId: created.id, leadId, error: String(error) });
-        });
-      }
-      return reply.code(201).send(created);
+          return false;
+        }
+      );
+      if (!linked) logger.warn('pos super: new store left without its lead', { storeId: created.id, leadId });
+      return reply.code(201).send({ ...created, lead_linked: linked });
     } catch (error) {
       if (error instanceof superService.SuperValidationError) {
         return reply.code(400).send({ error: errorMessage(error) });
@@ -612,23 +617,32 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
   });
 
   // The list under the page's filters as a spreadsheet. It hands out every
-  // phone at once, so — alone among the reads — it leaves a row in the journal.
+  // phone at once, so — alone among the reads — it leaves a row in the journal,
+  // and a file whose row could not be written does not leave at all (the strict
+  // `insertAudit`, the rule of СА9's support journal).
   fastify.get('/super/leads/export.csv', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     const query = (request.query ?? {}) as leads.LeadFilter;
     try {
       const file = await exportLeads(query);
       const token = request.headers['x-pos-super-token'];
-      await recordAudit({
-        action: 'lead.export',
-        details: {
-          rows: file.rows,
-          truncated: file.truncated,
-          filter: { status: query.status ?? null, interest: query.interest ?? null, q: query.q ?? null },
-        },
-        ip: remoteIpOf(request),
-        session: sessionOfToken(Array.isArray(token) ? token[0] : token),
-      });
+      try {
+        await insertAudit({
+          action: 'lead.export',
+          details: {
+            rows: file.rows,
+            truncated: file.truncated,
+            filter: { status: query.status ?? null, interest: query.interest ?? null, q: query.q ?? null },
+          },
+          ip: remoteIpOf(request),
+          session: sessionOfToken(Array.isArray(token) ? token[0] : token),
+        });
+      } catch (error) {
+        logger.error('pos super: leads export refused, the journal is unavailable', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return reply.code(503).send({ error: 'Журнал дій недоступний — ліди не вивантажено. Спробуйте ще раз за хвилину.' });
+      }
       logger.info('pos super: leads exported', { rows: file.rows });
       return reply
         .header('content-type', 'text/csv; charset=utf-8')

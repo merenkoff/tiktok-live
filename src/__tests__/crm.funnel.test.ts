@@ -17,11 +17,19 @@ import 'dotenv/config';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
 import { createServer } from '../api.js';
-import { csvCell, EXPORT_COLUMNS, leadCsvRow } from '../crm/export.js';
+import { csvCell, EXPORT_COLUMNS, leadCsvRow, phoneCell } from '../crm/export.js';
 import { daysBetween, type FunnelLead, type FunnelStore, median, summarizeFunnel } from '../crm/funnel.js';
 import * as leads from '../crm/leads.service.js';
 import { resetLeadLimits } from '../crm/limits.js';
-import { leadMessage, setOpsSenderForTests, silentStoresMessage } from '../crm/notify.js';
+import {
+  DOOR_ALERT_EVERY_MS,
+  leadMessage,
+  notifyDoorClosed,
+  resetDoorAlertsForTests,
+  setOpsSenderForTests,
+  silentStoresMessage,
+} from '../crm/notify.js';
+import { breakJournalForTests } from '../pos/super-audit.js';
 import { sendSilentStoresDigest } from '../pos/super-digest.js';
 import {
   applyPosMigrations,
@@ -102,13 +110,23 @@ describe('the funnel’s arithmetic', () => {
           ],
         }),
         lead({ stores: [{ opened_at: day(10), first_sale_at: null }] }),
-        // Linked to a shop older than the form: it sells, and says nothing of days.
+        // Linked to a shop older than the form: it is a client that sells, and says
+        // nothing of days — not even how fast that old shop sold.
         lead({ created_at: day(30), stores: [{ opened_at: day(1), first_sale_at: day(2) }] }),
+        // An old shop and one opened for the form: the days are the new one's.
+        lead({
+          created_at: day(10),
+          stores: [
+            { opened_at: day(0), first_sale_at: day(0) },
+            { opened_at: day(14), first_sale_at: day(16) },
+          ],
+        }),
       ],
       []
     );
-    expect(funnel).toMatchObject({ with_store: 4, selling: 3 });
-    expect(funnel.median_days).toEqual({ lead_to_store: 6, store_to_first_sale: 2, lead_to_first_sale: 7 });
+    expect(funnel).toMatchObject({ with_store: 5, selling: 4 });
+    // To a store [6, 2, 10, 4]; store → sale [2, 4, 2]; form → sale [8, 6, 6].
+    expect(funnel.median_days).toEqual({ lead_to_store: 5, store_to_first_sale: 2, lead_to_first_sale: 6 });
     expect(summarizeFunnel(30, [], []).median_days).toEqual({ lead_to_store: null, store_to_first_sale: null, lead_to_first_sale: null });
   });
 
@@ -148,6 +166,14 @@ describe('the spreadsheet', () => {
     expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
   });
 
+  it('writes a Ukrainian phone as it is dialled: no formula, no apostrophe Excel would show', () => {
+    expect(phoneCell('+380671234567')).toBe('067 123 45 67');
+    expect(csvCell(phoneCell('+380671234567'))).toBe('067 123 45 67');
+    // A foreign number keeps its plus, and its plus is not a formula.
+    expect(phoneCell('+48123456789')).toBe('+48123456789');
+    expect(csvCell(phoneCell('+48123456789'))).toBe("'+48123456789");
+  });
+
   it('writes a lead as the page shows it, in words', () => {
     const row = leadCsvRow({
       id: 1,
@@ -180,7 +206,7 @@ describe('the spreadsheet', () => {
     expect(Object.fromEntries(EXPORT_COLUMNS.map((name, i) => [name, row[i]]))).toMatchObject({
       'Остання заявка': '30.11.2026 14:05',
       'Ім’я': 'Олена',
-      Телефон: '+380671234567',
+      Телефон: '067 123 45 67',
       Статус: 'Демо',
       'Що хоче': 'Кафе',
       Намір: 'Демо',
@@ -251,6 +277,32 @@ describe('the operator’s messages', () => {
     const many = silentStoresMessage(Array.from({ length: 23 }, (_, i) => ({ name: `М${i}`, text: 'мовчить' })), 'u');
     expect(many).toContain('…і ще 3');
   });
+
+  it('says a closed door at most once in fifteen minutes, and counts the rest into the next message', async () => {
+    const said: string[] = [];
+    setOpsSenderForTests(async (text) => {
+      said.push(text);
+      return { ok: true };
+    });
+    resetDoorAlertsForTests();
+    try {
+      const t0 = Date.UTC(2026, 10, 30, 9);
+      expect(notifyDoorClosed('10.0.0.1', t0)).toBe(true);
+      // A flood from many addresses: no message each.
+      for (let i = 2; i <= 40; i += 1) expect(notifyDoorClosed(`10.0.0.${i}`, t0 + i * 1000)).toBe(false);
+      expect(notifyDoorClosed('10.0.0.41', t0 + DOOR_ALERT_EVERY_MS + 1)).toBe(true);
+      await vi.waitFor(() => expect(said).toHaveLength(2));
+      expect(said[0].split('\n')[0]).toBe('Супер-адмін: вхід з адреси 10.0.0.1 закрито після невірних паролів.');
+      expect(said[1]).toContain('10.0.0.41');
+      expect(said[1]).toContain('(від попереднього): 39');
+      // Nothing set up — nothing counted, nothing sent.
+      setOpsSenderForTests(null);
+      expect(notifyDoorClosed('10.0.0.42', t0 + 3 * DOOR_ALERT_EVERY_MS)).toBe(false);
+    } finally {
+      setOpsSenderForTests(null);
+      resetDoorAlertsForTests();
+    }
+  });
 });
 
 // ── through the real routes ───────────────────────────────────────────────
@@ -258,8 +310,9 @@ describe('the operator’s messages', () => {
 const PASSWORD = 'correct-horse-battery-staple';
 const octet = () => 1 + Math.floor(Math.random() * 250);
 const IP = `10.83.${octet()}.${octet()}`;
-const RUN = String(Date.now()).slice(-6);
-const phone = (n: number) => `+38098${RUN}${String(n)}`.slice(0, 13);
+const RUN = String(Date.now()).slice(-5);
+/** A phone of this run: two digits of `n`, so 1 and 10 are two people. */
+const phone = (n: number) => `+38098${RUN}${String(n).padStart(2, '0')}`;
 
 describe.skipIf(!hasDb)('a lead becomes a store', () => {
   let site: FastifyInstance;
@@ -312,6 +365,7 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
 
   beforeEach(() => {
     resetLeadLimits();
+    resetDoorAlertsForTests();
     sent.length = 0;
     setOpsSenderForTests(null);
   });
@@ -364,7 +418,7 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     expect((await call('GET', `/leads/${id}`)).json().stores[0].first_sale_at).toEqual(expect.any(String));
   });
 
-  it('gives a store to one lead only, and takes the link away without touching the status', async () => {
+  it('gives a store to one lead only, and takes the link away — the last one undoing what it did', async () => {
     const owner = await newLead(2);
     const stranger = await newLead(3);
     expect((await call('PUT', `/leads/${owner}/stores/${other.storeId}`)).statusCode).toBe(200);
@@ -379,6 +433,7 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     created.push(second.storeId);
     expect((await call('PUT', `/leads/${owner}/stores/${second.storeId}`)).json().stores).toHaveLength(2);
 
+    // With another store left the person stays a client.
     const unlinked = await call('DELETE', `/leads/${owner}/stores/${other.storeId}`);
     expect(unlinked.statusCode).toBe(200);
     expect(unlinked.json()).toMatchObject({ status: 'client' });
@@ -387,9 +442,49 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     // Free again: the other lead may take it now.
     expect((await call('PUT', `/leads/${stranger}/stores/${other.storeId}`)).statusCode).toBe(200);
     expect((await call('DELETE', `/leads/999999999/stores/${other.storeId}`)).statusCode).toBe(404);
+
+    // The last store goes: the person is back where the FIRST link found them —
+    // what that link remembered passed to the second when the first went.
+    const last = await call('DELETE', `/leads/${owner}/stores/${second.storeId}`);
+    expect(last.json()).toMatchObject({ status: 'new', stores: [] });
+    expect((await pool.query(`SELECT client_at FROM crm_leads WHERE id = $1`, [owner])).rows[0].client_at).toBeNull();
   });
 
-  it('stamps the day a lead first reached each stage, once', async () => {
+  it('undoes a wrong link whole, but leaves a status the operator set since', async () => {
+    const spare = await createTestStore('lead_spare');
+    created.push(spare.storeId);
+    const stamps = async (id: number) =>
+      (await pool.query(`SELECT status, demo_at, client_at FROM crm_leads WHERE id = $1`, [id])).rows[0];
+
+    // Shown a demo, linked to the wrong shop, unlinked: a lead at «Демо» again, never a client.
+    const shown = await newLead(10);
+    await call('PATCH', `/leads/${shown}`, { status: 'demo' });
+    expect((await call('PUT', `/leads/${shown}/stores/${spare.storeId}`)).json()).toMatchObject({ status: 'client' });
+    expect((await call('DELETE', `/leads/${shown}/stores/${spare.storeId}`)).json()).toMatchObject({ status: 'demo', stores: [] });
+    expect(await stamps(shown)).toMatchObject({ status: 'demo', demo_at: expect.any(Date), client_at: null });
+
+    // Linked, then marked «Відмова» by the operator, then unlinked: the operator's status stays;
+    // the client stamp the link gave goes with it.
+    const refused = await newLead(11);
+    await call('PUT', `/leads/${refused}/stores/${spare.storeId}`);
+    await call('PATCH', `/leads/${refused}`, { status: 'lost' });
+    await call('DELETE', `/leads/${refused}/stores/${spare.storeId}`);
+    expect(await stamps(refused)).toMatchObject({ status: 'lost', client_at: null });
+
+    // Two links racing for one store: one wins, the other is refused and changes nothing.
+    const [a, b] = [await newLead(12), await newLead(13)];
+    const answers = await Promise.all([
+      call('PUT', `/leads/${a}/stores/${spare.storeId}`),
+      call('PUT', `/leads/${b}/stores/${spare.storeId}`),
+    ]);
+    expect(answers.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const loser = answers[0].statusCode === 409 ? a : b;
+    expect(await stamps(loser)).toMatchObject({ status: 'new', client_at: null });
+    const owners = (await pool.query(`SELECT lead_id FROM crm_lead_stores WHERE store_id = $1`, [spare.storeId])).rows;
+    expect(owners.map((r) => Number(r.lead_id))).toEqual([loser === a ? b : a]);
+  });
+
+  it('stamps the day a lead first reached each stage, once — and a step back takes the later stamps away', async () => {
     const id = await newLead(4);
     const stamps = async () => (await pool.query(`SELECT contacted_at, demo_at, client_at, lost_at FROM crm_leads WHERE id = $1`, [id])).rows[0];
     expect(await stamps()).toEqual({ contacted_at: null, demo_at: null, client_at: null, lost_at: null });
@@ -397,16 +492,25 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     const first = (await stamps()).contacted_at;
     expect(first).not.toBeNull();
     await call('PATCH', `/leads/${id}`, { status: 'demo' });
-    await call('PATCH', `/leads/${id}`, { status: 'contacted' });
     await call('PATCH', `/leads/${id}`, { status: 'lost' });
+    // «Відмова» is not a step back: the lead lost after a demo did see it.
     const after = await stamps();
     expect(after.contacted_at).toEqual(first);
     expect(after.demo_at).not.toBeNull();
     expect(after.lost_at).not.toBeNull();
     expect(after.client_at).toBeNull();
-    // A note alone stamps nothing.
+    // Nor is coming back from it.
+    await call('PATCH', `/leads/${id}`, { status: 'contacted' });
+    expect(await stamps()).toMatchObject({ contacted_at: first, demo_at: after.demo_at });
+
+    // «Клієнт» by mistake, then back to «Демо»: the correction takes the client stamp away.
+    await call('PATCH', `/leads/${id}`, { status: 'client' });
+    expect((await stamps()).client_at).not.toBeNull();
+    await call('PATCH', `/leads/${id}`, { status: 'demo' });
+    expect(await stamps()).toMatchObject({ client_at: null, demo_at: after.demo_at });
+    // Back to «Новий»: every later stamp goes; «Відмова»'s day is not a stage and stays.
     await call('PATCH', `/leads/${id}`, { status: 'new' });
-    expect((await stamps()).contacted_at).toEqual(first);
+    expect(await stamps()).toMatchObject({ contacted_at: null, demo_at: null, client_at: null, lost_at: after.lost_at });
   });
 
   it('opens a store for a lead in one request — and opens none for a lead that does not exist', async () => {
@@ -422,6 +526,8 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     const opened = await call('POST', '/stores', { ...body, lead_id: id });
     expect(opened.statusCode).toBe(201);
     created.push(opened.json().id);
+    // The answer says the link was made — the page says so when it was not.
+    expect(opened.json().lead_linked).toBe(true);
     const card = (await call('GET', `/leads/${id}`)).json();
     expect(card).toMatchObject({ status: 'client' });
     expect(card.stores).toMatchObject([{ id: opened.json().id, slug, first_sale_at: null }]);
@@ -468,8 +574,9 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     expect(lines[0]).toBe(EXPORT_COLUMNS.join(';'));
     expect(lines.length - 1).toBe(Number(res.headers['x-leads-rows']));
     expect(lines.length - 1).toBeGreaterThanOrEqual(6);
-    // A phone is text with its plus; a name that is a formula is text too.
-    expect(text).toContain(`'${phone(1)}`);
+    // A phone is text as it is dialled, with no apostrophe for Excel to show; a name that is a formula is text.
+    expect(text).toContain(`;${phoneCell(phone(1))};`);
+    expect(text).not.toContain("'+380");
     expect(text).toContain(`"'=HYPERLINK(""http://evil"";""${RUN}"")"`);
     expect(text).not.toMatch(/(^|;)=HYPERLINK/m);
 
@@ -484,6 +591,19 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     expect(row.session).toMatch(/^[0-9a-f]{12}$/);
     // The journal says how many rows left, not what was in them.
     expect(JSON.stringify(row)).not.toContain(phone(1).slice(4));
+
+    // No journal, no file: every phone at once does not leave unrecorded.
+    const rowsBefore = (await journal('lead.export')).length;
+    breakJournalForTests(true);
+    try {
+      const refused = await call('GET', `/leads/export.csv?q=${encodeURIComponent(RUN)}`);
+      expect(refused.statusCode).toBe(503);
+      expect(refused.json().error).toContain('Журнал дій недоступний');
+      expect(refused.body).not.toContain(phoneCell(phone(1)));
+    } finally {
+      breakJournalForTests(false);
+    }
+    expect(await journal('lead.export')).toHaveLength(rowsBefore);
   });
 
   it('tells the operator’s Telegram about a form — without the phone, and never at the form’s expense', async () => {
@@ -551,6 +671,15 @@ describe.skipIf(!hasDb)('a lead becomes a store', () => {
     expect(sent[0]).toContain('https://pos.example/super/audit?group=login');
     // Knocking on the closed door is not news.
     await attempt();
+    expect(sent).toHaveLength(1);
+
+    // Another address closing its door within the quarter hour is counted, not sent.
+    const second = `10.83.${octet()}.${octet()}`;
+    for (let i = 0; i < 5; i += 1) {
+      await app.inject({ method: 'POST', url: '/api/pos/super/login', headers: { 'x-real-ip': second }, payload: { password: 'nope' } });
+    }
+    // (Its door did close — the journal says so.)
+    expect((await pool.query(`SELECT 1 FROM pos_super_audit WHERE ip = $1 AND action = 'login.locked'`, [second])).rows).toHaveLength(1);
     expect(sent).toHaveLength(1);
   });
 });

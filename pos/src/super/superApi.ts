@@ -666,8 +666,9 @@ export class SuperApi {
     owner_name?: string;
     /** «Відкрити магазин» on a lead's card: the store is linked to that lead as it is made. */
     lead_id?: number;
-  }): Promise<SuperStoreRow> {
-    const { data } = await this.client.post<SuperStoreRow>('/stores', body);
+  }): Promise<SuperStoreRow & { lead_linked?: boolean }> {
+    // `lead_linked` comes only with `lead_id`: false — the store was opened, the link was not made.
+    const { data } = await this.client.post<SuperStoreRow & { lead_linked?: boolean }>('/stores', body);
     return data;
   }
 

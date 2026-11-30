@@ -18,6 +18,14 @@ import { daysToLead, signalsOf, sourceOf } from './sources.js';
 export const LEAD_STATUSES = ['new', 'contacted', 'demo', 'client', 'lost'] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
+/** The funnel's stages in order. «Відмова» is not one: a lead is lost from any of them. */
+const STAGES = ['new', 'contacted', 'demo', 'client'] as const;
+/** The stages that carry a stamp (migration 124). */
+const STAMPED_STAGES = ['contacted', 'demo', 'client'] as const;
+
+/** A pool or one transaction's client — what a read needs to run inside a snapshot. */
+type Queryable = { query: typeof pool.query };
+
 export const LEAD_INTENTS = ['demo', 'waitlist', 'question', 'callback', 'live-trial'] as const;
 /** What a page sells: the POS as a whole, a vertical's landing, or the TikTok LIVE module. */
 export const LEAD_PRODUCTS = ['pos', 'odyah', 'kvity', 'kafe', 'restoran', 'produkty', 'live'] as const;
@@ -266,8 +274,12 @@ function pageNumber(raw: unknown, fallback: number, max: number): number {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fallback;
 }
 
-/** The CRM list: newest activity first, with the latest touch read out. */
-export async function listLeads(filter: LeadFilter = {}): Promise<LeadList> {
+/**
+ * The CRM list: newest activity first, with the latest touch read out. `db` —
+ * a transaction's client, for a reader that walks several pages inside one
+ * snapshot (the CSV export).
+ */
+export async function listLeads(filter: LeadFilter = {}, db: Queryable = pool): Promise<LeadList> {
   const status = filter.status === undefined || filter.status === '' ? null : oneOf(filter.status, LEAD_STATUSES);
   if (filter.status !== undefined && filter.status !== '' && !status) {
     throw new LeadValidationError('Невідомий статус');
@@ -301,7 +313,7 @@ export async function listLeads(filter: LeadFilter = {}): Promise<LeadList> {
   }
   const base = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-  const counts = await pool.query(
+  const counts = await db.query(
     `SELECT l.status, COUNT(*)::int AS n FROM crm_leads l ${base} GROUP BY l.status`,
     params
   );
@@ -315,7 +327,7 @@ export async function listLeads(filter: LeadFilter = {}): Promise<LeadList> {
     listWhere = `${base ? `${base} AND` : 'WHERE'} l.status = $${listParams.length}`;
   }
   listParams.push(limit, offset);
-  const rows = await pool.query(
+  const rows = await db.query(
     `SELECT l.id, l.phone, l.name, l.status, l.note, l.created_at, l.last_touch_at,
             (SELECT COUNT(*)::int FROM crm_lead_touches t WHERE t.lead_id = l.id) AS touches,
             li.interest,
@@ -411,7 +423,23 @@ export async function updateLead(
     params.push(status);
     sets.push(`status = $${params.length}`);
     // When the lead FIRST reached this stage — the funnel's stamp, written once.
-    if (status !== 'new') sets.push(`${status}_at = COALESCE(${status}_at, NOW())`);
+    if (status === 'lost') sets.push(`lost_at = COALESCE(lost_at, NOW())`);
+    const rank = (STAGES as readonly string[]).indexOf(status);
+    for (const stage of STAMPED_STAGES) {
+      if (stage === status) {
+        sets.push(`${stage}_at = COALESCE(${stage}_at, NOW())`);
+      } else if (rank >= 0 && STAGES.indexOf(stage) > rank) {
+        // A step BACK from a later stage is a correction — «Клієнт» tapped by
+        // mistake, a demo that never happened — and takes that stage's stamp
+        // away, or the funnel would count it for ever. «Відмова» is not a step
+        // back (a lead lost after a demo did see it), and neither is coming
+        // back from it. In SET, `status` is still the row's old value.
+        sets.push(
+          `${stage}_at = CASE WHEN COALESCE(array_position(ARRAY['new','contacted','demo','client']::text[], status::text), 0) > ${rank + 1}
+                              THEN NULL ELSE ${stage}_at END`
+        );
+      }
+    }
   }
   if (patch.note !== undefined) {
     if (typeof patch.note !== 'string') throw new LeadValidationError('Нотатка має бути текстом');
@@ -447,34 +475,43 @@ export async function leadExists(id: number): Promise<boolean> {
  * This store is what that lead turned into. A store has one lead: linking a
  * store that another person already owns is refused, by name. The person is a
  * client from now on — whatever the status said — and the day is stamped once.
+ * The link keeps the status and the stamp the lead had just before it, so
+ * taking the link away can put them back (`unlinkLeadStore`).
  * Null — no such lead or no such store.
  */
 export async function linkLeadStore(leadId: number, storeId: number): Promise<LeadCard | null> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const lead = await client.query(`SELECT id FROM crm_leads WHERE id = $1 FOR UPDATE`, [leadId]);
+    const lead = await client.query(`SELECT id, status, client_at FROM crm_leads WHERE id = $1 FOR UPDATE`, [leadId]);
     const store = await client.query(`SELECT id FROM pos_stores WHERE id = $1`, [storeId]);
     if (lead.rows.length === 0 || store.rows.length === 0) {
       await client.query('ROLLBACK');
       return null;
     }
-    const taken = await client.query(
-      `SELECT l.id, l.name, l.phone FROM crm_lead_stores ls JOIN crm_leads l ON l.id = ls.lead_id
-        WHERE ls.store_id = $1 AND ls.lead_id <> $2`,
-      [storeId, leadId]
+    // One statement decides whose the store is, so two links racing for it
+    // cannot both «succeed»: a store that is already another lead's gives no
+    // row back (its row is locked, never changed), and the same lead's second
+    // tap keeps the first link and what that link remembered.
+    const linked = await client.query(
+      `INSERT INTO crm_lead_stores (store_id, lead_id, status_before, client_at_before)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (store_id) DO UPDATE SET lead_id = crm_lead_stores.lead_id
+        WHERE crm_lead_stores.lead_id = EXCLUDED.lead_id
+       RETURNING lead_id`,
+      [storeId, leadId, lead.rows[0].status, lead.rows[0].client_at]
     );
-    if (taken.rows.length > 0) {
+    if (linked.rows.length === 0) {
+      const taken = await client.query(
+        `SELECT l.name, l.phone FROM crm_lead_stores ls JOIN crm_leads l ON l.id = ls.lead_id WHERE ls.store_id = $1`,
+        [storeId]
+      );
       await client.query('ROLLBACK');
-      const other = taken.rows[0];
+      const other = taken.rows[0] ?? {};
       throw new LeadConflictError(
-        `Цей магазин уже прив’язано до іншого ліда — ${other.name ?? other.phone}. Спершу відв’яжіть його там.`
+        `Цей магазин уже прив’язано до іншого ліда — ${other.name ?? other.phone ?? 'не цього'}. Спершу відв’яжіть його там.`
       );
     }
-    await client.query(
-      `INSERT INTO crm_lead_stores (store_id, lead_id) VALUES ($1, $2) ON CONFLICT (store_id) DO NOTHING`,
-      [storeId, leadId]
-    );
     await client.query(
       `UPDATE crm_leads SET status = 'client', client_at = COALESCE(client_at, NOW()), updated_at = NOW() WHERE id = $1`,
       [leadId]
@@ -489,10 +526,62 @@ export async function linkLeadStore(leadId: number, storeId: number): Promise<Le
   return getLead(leadId);
 }
 
-/** Take the link away — the status is the salesperson's to change back. Null — no such lead. */
+/**
+ * Take the link away. A link is undone whole: when it was the lead's last
+ * store and it is what made the person a client, they go back to the status
+ * and the client stamp they had before it — a store linked to the wrong lead
+ * must not leave that lead in «Стали клієнтами» for ever. A status the
+ * operator set since (anything but «Клієнт») is theirs and stays. With other
+ * stores left the person is still a client; if the first link goes, what it
+ * remembered passes to the next one. Null — no such lead.
+ */
 export async function unlinkLeadStore(leadId: number, storeId: number): Promise<LeadCard | null> {
-  if (!(await leadExists(leadId))) return null;
-  await pool.query(`DELETE FROM crm_lead_stores WHERE lead_id = $1 AND store_id = $2`, [leadId, storeId]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const lead = await client.query(`SELECT id FROM crm_leads WHERE id = $1 FOR UPDATE`, [leadId]);
+    if (lead.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const gone = await client.query(
+      `DELETE FROM crm_lead_stores WHERE lead_id = $1 AND store_id = $2
+       RETURNING status_before, client_at_before, linked_at`,
+      [leadId, storeId]
+    );
+    const removed = gone.rows[0];
+    if (removed) {
+      const next = await client.query(
+        `SELECT store_id, linked_at FROM crm_lead_stores WHERE lead_id = $1 ORDER BY linked_at, store_id LIMIT 1`,
+        [leadId]
+      );
+      const first = next.rows[0];
+      if (first) {
+        if (new Date(removed.linked_at).getTime() <= new Date(first.linked_at).getTime()) {
+          await client.query(`UPDATE crm_lead_stores SET status_before = $2, client_at_before = $3 WHERE store_id = $1`, [
+            first.store_id,
+            removed.status_before,
+            removed.client_at_before,
+          ]);
+        }
+      } else if (removed.status_before && removed.status_before !== 'client') {
+        await client.query(
+          `UPDATE crm_leads
+              SET client_at = $2,
+                  status = CASE WHEN status = 'client' THEN $3 ELSE status END,
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [leadId, removed.client_at_before, removed.status_before]
+        );
+      }
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
   return getLead(leadId);
 }
 

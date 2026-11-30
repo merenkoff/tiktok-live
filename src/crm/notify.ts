@@ -153,6 +153,40 @@ export async function notifyNewLead(load: () => Promise<LeadCard | null>): Promi
   }
 }
 
+/** At most one «the door closed» message this often; the doors closed in between ride on the next one. */
+export const DOOR_ALERT_EVERY_MS = 15 * 60 * 1000;
+let doorAlert = { lastAt: Number.NEGATIVE_INFINITY, held: 0 };
+
+/** Tests: forget when the last «door closed» message went out. */
+export function resetDoorAlertsForTests(): void {
+  doorAlert = { lastAt: Number.NEGATIVE_INFINITY, held: 0 };
+}
+
+/**
+ * Tell the operator that wrong passwords closed the super admin's door for an
+ * address (`super-login.ts`). Anyone without a token can cause this, from as
+ * many addresses as they have, so — like the journal's ceiling for the same
+ * misses — it is held to one message per `DOOR_ALERT_EVERY_MS`, the doors
+ * closed in between counted into the next: a flood costs a few messages an
+ * hour and cannot crowd the leads out of the chat or spend the bot's rate
+ * limit on Telegram's side. In memory, which is right for the one replica the
+ * API runs (TechDocs/POS_SINGLE_INSTANCE.md). Returns whether a message went.
+ */
+export function notifyDoorClosed(ip: string, now = Date.now()): boolean {
+  if (!opsTelegramConfigured()) return false;
+  if (now - doorAlert.lastAt < DOOR_ALERT_EVERY_MS) {
+    doorAlert.held += 1;
+    return false;
+  }
+  const held = doorAlert.held;
+  doorAlert = { lastAt: now, held: 0 };
+  const lines = [`Супер-адмін: вхід з адреси ${ip || 'невідомої'} закрито після невірних паролів.`];
+  if (held > 0) lines.push(`Ще закрито без окремого повідомлення (від попереднього): ${held}. Усе — в журналі.`);
+  lines.push(superUrl('/audit?group=login'));
+  void sendOps(lines.join('\n'));
+  return true;
+}
+
 /** The morning list of shops that sold nearly every day and have gone quiet. Pure. */
 export function silentStoresMessage(stores: Array<{ name: string; text: string }>, url: string): string | null {
   if (stores.length === 0) return null;

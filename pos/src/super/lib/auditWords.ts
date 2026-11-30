@@ -136,9 +136,11 @@ export function actionText(row: SuperAuditRow): string {
   if (row.action === 'module.rollout') return `${base}: ${body.scope === 'all' ? 'на всіх' : 'на пробу'}`;
   if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
   if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
-  if ((row.action === 'lead.update' || row.action === 'lead.link' || row.action === 'lead.unlink') && params.id) {
-    return `${base} №${String(params.id)}`;
-  }
+  if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;
+  // The number is the LEAD's; the store is the row's own store chip. Put after
+  // «магазином» it read as the store's number — and named another shop.
+  if (row.action === 'lead.link' && params.id) return `Лід №${String(params.id)} став магазином`;
+  if (row.action === 'lead.unlink' && params.id) return `Лід №${String(params.id)} відв’язано від магазину`;
   if (row.action === 'lead.export' && typeof details.rows === 'number') return `${base}: рядків — ${details.rows}`;
   if (row.action === 'printer.approve' || row.action === 'printer.update') {
     const name = [details.title, body.title, details.driver].find((v) => typeof v === 'string' && v);

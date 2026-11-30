@@ -42,10 +42,14 @@ export function LeadStores({ lead, onChanged }: { lead: SuperLeadCard; onChanged
   }, [load]);
 
   const linked = useMemo(() => lead.stores ?? [], [lead.stores]);
+  // A demo is opened to be looked at, not by a client: linked to a lead it would
+  // make the person a client whose «перший чек» is a visitor's. The funnel
+  // leaves demos out for the same reason. (A store of another lead's is the
+  // server's to refuse, by name.)
   const free = useMemo(
     () =>
       (stores ?? [])
-        .filter((s) => !linked.some((l) => l.id === s.id))
+        .filter((s) => s.status !== 'demo' && !linked.some((l) => l.id === s.id))
         .sort((a, b) => a.name.localeCompare(b.name, 'uk')),
     [stores, linked]
   );
@@ -73,9 +77,14 @@ export function LeadStores({ lead, onChanged }: { lead: SuperLeadCard; onChanged
   }
 
   async function unlink(store: { id: number; name: string }) {
+    // What the server does (`unlinkLeadStore`): the last link undone puts the
+    // person back where they were before it; with other stores they stay a client.
+    const last = linked.length === 1;
     const yes = await confirm({
       title: `Відв’язати «${store.name}» від цього ліда?`,
-      message: 'Магазин лишається як є; статус ліда не зміниться. З воронки зникне, що цей лід став магазином.',
+      message: last
+        ? 'Магазин лишається як є. Якщо клієнтом лід зробила саме ця прив’язка, він повернеться до статусу, який мав до неї, і воронка перестане рахувати його клієнтом.'
+        : 'Магазин лишається як є. Інші магазини ліда — теж, тож він лишається клієнтом.',
       confirmLabel: 'Відв’язати',
       tone: 'danger',
     });
@@ -162,14 +171,19 @@ export function LeadStores({ lead, onChanged }: { lead: SuperLeadCard; onChanged
           stores={stores}
           lead={{ id: lead.id, name: lead.name, interest: lead.interest }}
           onClose={() => setCreating(false)}
-          onCreated={(store, login) => {
+          onCreated={(store, login, leadLinked) => {
             upsert(store);
             // A new place that cooks is one the linking wizard may offer.
             useKitchenNetwork.getState().stale();
             setCreating(false);
             setHandover({ store, login });
             // The server linked the store as it made it: read the lead as it stands now.
-            void run(() => superApi.getLead(lead.id));
+            void run(() => superApi.getLead(lead.id)).then(() => {
+              // …or it made the store and not the link: the store is real, so say what is left to do.
+              if (leadLinked === false) {
+                setError(`Магазин «${store.name}» відкрито, але прив’язати його до цього ліда не вдалося. Натисніть «Прив’язати наявний» і оберіть його.`);
+              }
+            });
           }}
         />
       )}

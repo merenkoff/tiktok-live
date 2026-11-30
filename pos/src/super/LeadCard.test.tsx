@@ -134,7 +134,7 @@ describe('LeadCard — «Магазин»', () => {
     expect(within(section).getByRole('button', { name: 'Відкрити ще один' })).toBeInTheDocument();
   });
 
-  it('ties a shop that already exists to the lead, offering only shops it does not have', async () => {
+  it('ties a shop that already exists to the lead, offering only real shops it does not have', async () => {
     const user = userEvent.setup();
     getLead.mockResolvedValue(card({ stores: [] }));
     listStores.mockResolvedValue(stores);
@@ -145,12 +145,8 @@ describe('LeadCard — «Магазин»', () => {
     expect(section).toHaveTextContent('Ще не клієнт');
     await user.click(await within(section).findByRole('button', { name: 'Прив’язати наявний' }));
     const pick = within(section).getByLabelText('Наявний магазин');
-    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Оберіть магазин…',
-      'Бутик · butyk',
-      'Демо кафе · demo-cafe',
-      'Шабля · shablya',
-    ]);
+    // No demo: linked to a lead it would make a client whose «перший чек» is a visitor's.
+    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual(['Оберіть магазин…', 'Бутик · butyk', 'Шабля · shablya']);
     expect(within(section).getByRole('button', { name: 'Прив’язати' })).toBeDisabled();
     await user.selectOptions(pick, '9');
     await user.click(within(section).getByRole('button', { name: 'Прив’язати' }));
@@ -177,21 +173,45 @@ describe('LeadCard — «Магазин»', () => {
     expect(within(section).getByLabelText('Наявний магазин')).toHaveValue('9');
   });
 
-  it('unties a shop only after a question', async () => {
+  it('unties a shop only after a question that says what happens to the status', async () => {
     const user = userEvent.setup();
     getLead.mockResolvedValue(card({ status: 'client', stores: [linked()] }));
     listStores.mockResolvedValue(stores);
-    unlinkLeadStore.mockResolvedValue(card({ status: 'client', stores: [] }));
+    // The last link undone: the server put the person back where the link found them.
+    unlinkLeadStore.mockResolvedValue(card({ status: 'demo', stores: [] }));
     const onSaved = show();
     const section = await screen.findByTestId('lead-stores');
     await user.click(within(section).getByRole('button', { name: 'Відв’язати' }));
     expect(unlinkLeadStore).not.toHaveBeenCalled();
     expect(screen.getByText('Відв’язати «Шабля» від цього ліда?')).toBeInTheDocument();
     const sheet = screen.getByText('Відв’язати «Шабля» від цього ліда?').closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+    expect(sheet).toHaveTextContent('повернеться до статусу, який мав до неї');
     await user.click(within(sheet).getByRole('button', { name: 'Відв’язати' }));
     await waitFor(() => expect(unlinkLeadStore).toHaveBeenCalledWith(7, 9));
-    // The status stays what the operator made it.
-    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 7, status: 'client', note: '', stores: [] }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 7, status: 'demo', note: '', stores: [] }));
+    expect(screen.getByRole('button', { name: 'Демо' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('says that the store was opened but not linked, and what to do, when the server could not link it', async () => {
+    const user = userEvent.setup();
+    getLead.mockResolvedValue(card({ stores: [] }));
+    listStores.mockResolvedValue(stores);
+    createStore.mockResolvedValue({ ...storeRow({ id: 31, name: 'Кава в Олени', slug: 'kava-v-oleny', vertical: 'cafe', status: 'onboarding' }), lead_linked: false } as SuperStoreRow);
+    show();
+    const section = await screen.findByTestId('lead-stores');
+    await user.click(await within(section).findByRole('button', { name: 'Відкрити магазин' }));
+    const dialog = await screen.findByTestId('new-store-dialog');
+    await user.type(within(dialog).getByLabelText('Назва'), 'Кава в Олени');
+    await user.type(within(dialog).getByLabelText('Логін власника'), 'olena@kava.test');
+    await user.type(within(dialog).getByLabelText('Пароль власника'), 'long-enough-pass');
+    await user.click(within(dialog).getByRole('button', { name: 'Створити магазин' }));
+
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      'Магазин «Кава в Олени» відкрито, але прив’язати його до цього ліда не вдалося. Натисніть «Прив’язати наявний»'
+    );
+    expect(within(section).getByRole('status')).toHaveTextContent('Магазин «Кава в Олени» відкрито.');
+    // The flag is the answer's, not the store's: the cache of stores does not carry it.
+    expect(useSuperStores.getState().stores?.find((s) => s.id === 31)).not.toHaveProperty('lead_linked');
   });
 
   it('opens a store for the lead: the form knows the name and the type of business, and the store is linked as it is made', async () => {

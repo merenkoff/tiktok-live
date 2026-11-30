@@ -113,4 +113,31 @@ describe('FunnelPanel', () => {
     await waitFor(() => expect(leadFunnel).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('comes back after a read that failed for a moment, instead of staying gone until a reload', async () => {
+    const user = userEvent.setup();
+    leadFunnel.mockRejectedValueOnce(Object.assign(new Error('HTTP 502'), { response: { status: 502 } }));
+    leadFunnel.mockResolvedValue(funnel());
+    show();
+    const failed = await screen.findByTestId('lead-funnel-failed');
+    expect(failed).toHaveTextContent('Воронку не завантажено.');
+    await user.click(within(failed).getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await screen.findByTestId('lead-funnel')).toHaveTextContent('40');
+    expect(screen.queryByTestId('lead-funnel-failed')).toBeNull();
+    expect(leadFunnel).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the numbers it has when a later read fails, and says they may be old', async () => {
+    leadFunnel.mockResolvedValueOnce(funnel());
+    const view = show();
+    expect(await screen.findByTestId('lead-funnel')).toHaveTextContent('40');
+    leadFunnel.mockRejectedValueOnce(new Error('Network Error'));
+    view.rerender(
+      <MemoryRouter>
+        <FunnelPanel days={90} onDays={vi.fn()} version={1} />
+      </MemoryRouter>
+    );
+    expect(await within(screen.getByTestId('lead-funnel')).findByText(/Воронку не оновлено/)).toBeInTheDocument();
+    expect(screen.getByTestId('funnel-leads')).toHaveTextContent('40');
+  });
 });
