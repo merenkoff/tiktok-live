@@ -251,6 +251,10 @@ export const POS_MIGRATIONS = [
   // instead of typing its address. Seeded once, from the modules that exist and
   // the releases the stores already run (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-А).
   '120_pos_module_catalog.sql',
+  // Rolling a release out: a trial on a few stores, then everyone who is not
+  // pinned, with the address each store had before — which is what makes the
+  // rollback one button (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-Б).
+  '121_pos_module_rollouts.sql',
 ] as const;
 
 export function readMigration(file: string): string {

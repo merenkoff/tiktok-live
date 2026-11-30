@@ -15,8 +15,8 @@ import { ModulePage } from './ModulePage';
 import { ModulesPage } from './ModulesPage';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
-import { superApi, type SuperModuleCatalog } from './superApi';
-import { catalogModule, release } from './testing/catalog';
+import { superApi, type SuperModuleCatalog, type SuperRolloutReport, type SuperStoreRow } from './superApi';
+import { catalogModule, moved, release, rollout } from './testing/catalog';
 import { onlineModule, releaseUrl, storeRow } from './testing/storeRow';
 import { ToastHost } from './ui/ToastHost';
 import { clearToasts } from './ui/toast';
@@ -57,6 +57,7 @@ beforeEach(() => {
   vi.spyOn(superApi, 'modules').mockResolvedValue(CATALOG);
   vi.spyOn(superApi, 'listStores').mockResolvedValue(STORES);
   vi.spyOn(superApi, 'moduleProbeUrl').mockImplementation(async (url) => url);
+  vi.spyOn(superApi, 'rollouts').mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -167,9 +168,20 @@ describe('a module’s page', () => {
     const storesOf = within(screen.getByRole('region', { name: 'Магазини з модулем' }));
     expect(storesOf.getByRole('link', { name: /Sun City/ })).toHaveTextContent('2.8.0 · відстає');
     expect(storesOf.getByRole('link', { name: /Шабля/ })).toHaveAttribute('href', '/super/stores/3?tab=modules');
+    // The stores are moved by a rollout now — the address form is for a server without rollouts.
+    expect(storesOf.queryByLabelText('Адреса нового релізу')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Розкочування' })).getByText(/Ще жодного/)).toBeInTheDocument();
+  });
+
+  it('on a server without rollouts is what it was: the address form, and no «Розкотити…»', async () => {
+    vi.mocked(superApi.rollouts).mockRejectedValue(Object.assign(new Error('Not Found'), { response: { status: 404 } }));
+    open('/super/modules/tables');
+    const storesOf = within(await screen.findByRole('region', { name: 'Магазини з модулем' }));
     // «Оновити магазини» starts from the current release's address, for this module only.
-    expect(storesOf.getByLabelText('Адреса нового релізу')).toHaveValue(releaseUrl('tables', '2.9.3'));
+    expect(await storesOf.findByLabelText('Адреса нового релізу')).toHaveValue(releaseUrl('tables', '2.9.3'));
     expect(storesOf.queryByRole('combobox', { name: 'Модуль' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Розкотити…' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Розкочування' })).not.toBeInTheDocument();
   });
 
   it('makes a release current only after saying that no store moves', async () => {
@@ -288,5 +300,258 @@ describe('a module’s page', () => {
     vi.mocked(superApi.modules).mockRejectedValue({ response: { status: 404 } });
     open('/super/modules/tables');
     expect(await screen.findByText(/Сервер ще не має каталогу модулів/)).toBeInTheDocument();
+  });
+});
+
+describe('rolling a release out (СА3-Б)', () => {
+  const [r2100, r293, r280] = tables.releases;
+  const report = (over: Partial<SuperRolloutReport> = {}): SuperRolloutReport => ({ updated: [], skipped: [], failed: [], ...over });
+  const FLEET: SuperStoreRow[] = [
+    storeRow({ id: 3, name: 'Шабля', module_remotes: { tables: onlineModule('tables', '2.9.3') } }),
+    storeRow({ id: 4, name: 'Sun City', slug: 'demo-suncity', status: 'demo', module_remotes: { tables: onlineModule('tables', '2.9.3') } }),
+    storeRow({
+      id: 5,
+      name: 'Пульчинелла',
+      slug: 'pulcinella',
+      module_remotes: { tables: onlineModule('tables', '2.8.0') },
+      module_pins: { tables: { reason: 'каса на 2.6', pinned_at: '2026-11-20T10:00:00.000Z' } },
+    }),
+    storeRow({ id: 6, name: 'Розробка', slug: 'dev', module_remotes: { tables: { ...onlineModule('tables', '0.0.0'), url: 'http://localhost:5009/remote-entry.js' } } }),
+    storeRow({ id: 9, name: 'Evelin', slug: 'evelin', vertical: 'clothing' }),
+  ];
+
+  beforeEach(() => {
+    vi.mocked(superApi.listStores).mockResolvedValue(FLEET);
+  });
+
+  it('says where each release stands, and marks a pinned store as kept — not behind', async () => {
+    vi.mocked(superApi.modules).mockResolvedValue({
+      ...CATALOG,
+      modules: [{ ...tables, trial: { release_id: r2100.id, version: '2.10.0', stores: 1, since: '2026-11-28T09:00:00.000Z' } }, ...CATALOG.modules.slice(1)],
+    });
+    vi.mocked(superApi.rollouts).mockResolvedValue([
+      rollout({ release_id: r280.id, version: '2.8.0', kind: 'rollback' }),
+      rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(4, 'Sun City', '2.9.3', '2.10.0')] }),
+    ]);
+    open('/super/modules/tables');
+    const releases = within(await screen.findByRole('region', { name: 'Релізи' }));
+    await waitFor(() => expect(releases.getByTestId('release-2.8.0')).toHaveTextContent('відкочено'));
+    expect(releases.getByTestId('release-2.10.0')).toHaveTextContent(/на пробі в 1 магазині з 28 лист/);
+    expect(releases.getByTestId('release-2.9.3')).toHaveTextContent('поточний');
+    // The current release can be rolled out too — to the stores that lag.
+    expect(within(releases.getByTestId('release-2.9.3')).getByRole('button', { name: 'Розкотити…' })).toBeInTheDocument();
+
+    const storesOf = within(screen.getByRole('region', { name: 'Магазини з модулем' }));
+    expect(storesOf.getByRole('link', { name: /Пульчинелла/ })).toHaveTextContent('2.8.0 · закріплено');
+    expect(storesOf.getByRole('link', { name: /Пульчинелла/ })).not.toHaveTextContent('відстає');
+  });
+
+  it('puts a release on trial: the demo is ticked, the pinned store greyed, and the current release stays', async () => {
+    const user = userEvent.setup();
+    const roll = vi.spyOn(superApi, 'rollOut').mockResolvedValue({
+      rollout: rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(4, 'Sun City', '2.9.3', '2.10.0')] }),
+      report: report({ updated: [{ id: 4, slug: 'demo-suncity', name: 'Sun City', from_version: '2.9.3', to_version: '2.10.0' }] }),
+      module: { ...tables, trial: { release_id: r2100.id, version: '2.10.0', stores: 1, since: '2026-11-30T09:00:00.000Z' } },
+    });
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.10.0' }));
+    expect(dialog.getByRole('tab', { name: 'Спершу на пробу' })).toHaveAttribute('aria-selected', 'true');
+    expect(dialog.getByRole('checkbox', { name: 'Sun City' })).toBeChecked();
+    expect(dialog.getByRole('checkbox', { name: 'Шабля' })).not.toBeChecked();
+    expect(dialog.getByRole('checkbox', { name: 'Пульчинелла' })).toBeDisabled();
+    expect(dialog.getByText('закріплено: каса на 2.6')).toBeInTheDocument();
+    // A store without the module is not offered at all.
+    expect(dialog.queryByRole('checkbox', { name: 'Evelin' })).not.toBeInTheDocument();
+
+    await user.click(dialog.getByRole('checkbox', { name: 'Шабля' }));
+    await user.click(dialog.getByRole('button', { name: 'Поставити на пробу у 2 магазинах' }));
+    await waitFor(() => expect(roll).toHaveBeenCalledTimes(1));
+    expect(roll).toHaveBeenCalledWith('tables', { release_id: r2100.id, scope: 'stores', store_ids: [4, 3] });
+
+    const done = within(await screen.findByRole('status', { name: 'Звіт розкочування' }));
+    expect(done.getByText('Оновлено 1 магазин: Sun City')).toBeInTheDocument();
+    expect(done.getByText(/Поточний реліз не змінився/)).toBeInTheDocument();
+    // The stores and the journal are read again; the row now says «на пробі».
+    await waitFor(() => expect(superApi.listStores).toHaveBeenCalledTimes(2));
+    expect(superApi.rollouts).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Готово' }));
+    expect(screen.getByTestId('release-2.10.0')).toHaveTextContent('на пробі в 1 магазині');
+  });
+
+  it('rolls out to everyone only with the module’s name typed, after saying who moves and who stays', async () => {
+    const user = userEvent.setup();
+    const roll = vi.spyOn(superApi, 'rollOut').mockResolvedValue({
+      rollout: rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: '2.9.3' }),
+      report: report({
+        updated: [
+          { id: 3, slug: 'shablya', name: 'Шабля', from_version: '2.9.3', to_version: '2.10.0' },
+          { id: 4, slug: 'demo-suncity', name: 'Sun City', from_version: '2.9.3', to_version: '2.10.0' },
+        ],
+        skipped: [{ id: 5, slug: 'pulcinella', name: 'Пульчинелла', reason: 'pinned', text: 'версію закріплено — зніміть закріплення на сторінці магазину' }],
+      }),
+      module: { ...tables, current: r2100 },
+    });
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.10.0' }));
+    await user.click(dialog.getByRole('tab', { name: 'На всіх' }));
+
+    const plan = within(dialog.getByTestId('rollout-plan'));
+    expect(plan.getByText('Оновляться: 2 магазини').closest('li')).toHaveTextContent('Шабля, Sun City');
+    expect(plan.getByText('Закріплені — лишаються: 1').closest('li')).toHaveTextContent('Пульчинелла (каса на 2.6)');
+    expect(plan.getByText('Своя адреса — оновлюються вручну: 1').closest('li')).toHaveTextContent('Розробка');
+
+    const go = dialog.getByRole('button', { name: 'Розкотити у 2 магазинах' });
+    expect(go).toBeDisabled();
+    await user.type(dialog.getByLabelText('Назва модуля для підтвердження'), 'tables');
+    expect(go).toBeDisabled();
+    await user.clear(dialog.getByLabelText('Назва модуля для підтвердження'));
+    await user.type(dialog.getByLabelText('Назва модуля для підтвердження'), 'столи');
+    expect(go).toBeEnabled();
+    await user.click(go);
+    await waitFor(() => expect(roll).toHaveBeenCalledWith('tables', { release_id: r2100.id, scope: 'all', confirm: 'столи' }));
+
+    const done = within(await screen.findByRole('status', { name: 'Звіт розкочування' }));
+    expect(done.getByText('Оновлено 2 магазини: Шабля, Sun City')).toBeInTheDocument();
+    expect(done.getByText(/Пропущено \(версію закріплено.*\): Пульчинелла/)).toBeInTheDocument();
+    expect(done.getByText(/Поточний реліз «Столи» тепер 2\.10\.0/)).toBeInTheDocument();
+  });
+
+  it('warns when the release needs a newer till than the stores run now, and that an older one moves them back', async () => {
+    const user = userEvent.setup();
+    const newer = { ...r2100, min_host_platform: 26 };
+    vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, releases: [newer, r293, r280] }, ...CATALOG.modules.slice(1)] });
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByRole('note')).toHaveTextContent('потрібна каса платформи 26 або новіша');
+    expect(dialog.getByRole('note')).toHaveTextContent('працюють із платформи 24');
+    await user.click(dialog.getByRole('button', { name: 'Скасувати' }));
+
+    await user.click(within(screen.getByTestId('release-2.8.0')).getByRole('button', { name: 'Розкотити…' }));
+    expect(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.8.0' })).toHaveTextContent('Це старіша версія, ніж поточна (2.9.3)');
+  });
+
+  it('keeps the server’s refusal in the dialog', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(superApi, 'rollOut').mockRejectedValue(new Error('Щоб розкотити на всіх, введіть назву модуля: «Столи»'));
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: /Поставити на пробу/ }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('введіть назву модуля');
+  });
+
+  it('leaves a store on a newer trial where it is when the current release goes out to everyone', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.listStores).mockResolvedValue([
+      ...FLEET.filter((s) => s.id !== 4),
+      storeRow({ id: 4, name: 'Sun City', slug: 'demo-suncity', status: 'demo', module_remotes: { tables: onlineModule('tables', '2.10.0') } }),
+      storeRow({ id: 10, name: 'Кава', slug: 'kava', module_remotes: { tables: onlineModule('tables', '2.8.0') } }),
+    ]);
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.9.3')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.9.3' }));
+    await user.click(dialog.getByRole('tab', { name: 'На всіх' }));
+    const plan = within(dialog.getByTestId('rollout-plan'));
+    expect(plan.getByText('Оновляться: 1 магазин').closest('li')).toHaveTextContent('Кава');
+    expect(plan.getByText('На новішій версії — лишаються: 1').closest('li')).toHaveTextContent('Sun City (2.10.0)');
+    expect(dialog.getByText(/щоб повернути пробу, натисніть «Відкотити» в журналі/)).toBeInTheDocument();
+  });
+
+  it('says so when the journal does not load — never an empty journal with no way back', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.rollouts)
+      .mockRejectedValueOnce(Object.assign(new Error('Сервер не відповів'), { response: { status: 500 } }))
+      .mockResolvedValueOnce([rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(4, 'Sun City', '2.9.3', '2.10.0')] })]);
+    open('/super/modules/tables');
+    const journal = within(await screen.findByRole('region', { name: 'Розкочування' }));
+    expect(await journal.findByRole('alert')).toHaveTextContent('Журнал розкочувань не завантажився');
+    expect(journal.queryByText(/Ще жодного/)).not.toBeInTheDocument();
+    expect(journal.queryByTestId('revert-actions')).not.toBeInTheDocument();
+
+    await user.click(journal.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await journal.findByRole('button', { name: 'Відкотити 2.10.0' })).toBeInTheDocument();
+    expect(journal.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says that nothing is current after rolling back the module’s first current release', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, current: r2100 }, ...CATALOG.modules.slice(1)] });
+    vi.mocked(superApi.rollouts).mockResolvedValue([
+      rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: null, stores: [moved(3, 'Шабля', '2.9.3', '2.10.0')] }),
+    ]);
+    vi.spyOn(superApi, 'revertRelease').mockResolvedValue({
+      rollout: rollout({ release_id: r2100.id, version: '2.10.0', kind: 'rollback' }),
+      report: report({ updated: [{ id: 3, slug: 's3', name: 'Шабля', from_version: '2.10.0', to_version: '2.9.3' }] }),
+      current_restored: null,
+      current_cleared: true,
+      module: { ...tables, current: null },
+    });
+    open('/super/modules/tables');
+    const journal = within(await screen.findByRole('region', { name: 'Розкочування' }));
+    await user.click(await journal.findByRole('button', { name: 'Відкотити 2.10.0' }));
+    const sheet = await screen.findByRole('alertdialog', { name: 'Відкотити 2.10.0 модуля «Столи»?' });
+    expect(sheet).toHaveTextContent('Поточного релізу до розкочування не було');
+    await user.click(within(sheet).getByRole('button', { name: 'Відкотити 2.10.0' }));
+    const done = within(await journal.findByRole('status', { name: 'Звіт відкату' }));
+    expect(done.getByText(/Поточного релізу тепер немає/)).toBeInTheDocument();
+  });
+
+  it('rolls a release back by one button, after saying what goes back where', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, current: r2100 }, ...CATALOG.modules.slice(1)] });
+    const acts = [
+      rollout({
+        release_id: r2100.id,
+        version: '2.10.0',
+        kind: 'all',
+        made_current: true,
+        previous_version: '2.9.3',
+        created_at: '2026-11-29T12:00:00.000Z',
+        stores: [moved(3, 'Шабля', '2.9.3', '2.10.0'), moved(7, 'Кава', '2.8.0', '2.10.0'), moved(8, 'Бар', '2.9.3', '2.10.0', { outcome: 'failed', error: 'entry rejected' })],
+      }),
+      rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(4, 'Sun City', '2.9.3', '2.10.0')] }),
+      rollout({ release_id: r293.id, version: '2.9.3', kind: 'all', reverted_at: '2026-11-20T10:00:00.000Z', stores: [moved(3, 'Шабля', '2.8.0', '2.9.3')] }),
+    ];
+    vi.mocked(superApi.rollouts).mockResolvedValue(acts);
+    const revert = vi.spyOn(superApi, 'revertRelease').mockResolvedValue({
+      rollout: rollout({ release_id: r2100.id, version: '2.10.0', kind: 'rollback' }),
+      report: report({
+        updated: [{ id: 3, slug: 's3', name: 'Шабля', from_version: '2.10.0', to_version: '2.9.3' }],
+        skipped: [{ id: 7, slug: 's7', name: 'Кава', reason: 'changed', text: 'адресу змінено після розкочування — лишається як є' }],
+      }),
+      current_restored: '2.9.3',
+      module: tables,
+    });
+    open('/super/modules/tables');
+
+    const journal = within(await screen.findByRole('region', { name: 'Розкочування' }));
+    const first = await journal.findByTestId(`rollout-${acts[0].id}`);
+    expect(first).toHaveTextContent('На всіх');
+    expect(first).toHaveTextContent('оновлено 2 · не вдалося 1');
+    expect(first).toHaveTextContent('став поточним замість 2.9.3');
+    await user.click(within(first).getByRole('button', { name: 'Магазини' }));
+    expect(first).toHaveTextContent('Кава: 2.8.0 → 2.10.0');
+    expect(first).toHaveTextContent('Бар: 2.9.3 → 2.10.0 — не вдалося: entry rejected');
+    expect(journal.getByTestId(`rollout-${acts[2].id}`)).toHaveTextContent('відкочено');
+
+    // Only a release with something to undo has the button.
+    const actions = within(journal.getByTestId('revert-actions'));
+    expect(actions.getAllByRole('button')).toHaveLength(1);
+    await user.click(actions.getByRole('button', { name: 'Відкотити 2.10.0' }));
+    const sheet = await screen.findByRole('alertdialog', { name: 'Відкотити 2.10.0 модуля «Столи»?' });
+    expect(sheet).toHaveTextContent('3 магазини повернуться на те, що було до розкочування (2 → 2.9.3, 1 → 2.8.0).');
+    expect(sheet).toHaveTextContent('Поточним релізом знову стане 2.9.3.');
+    await user.click(within(sheet).getByRole('button', { name: 'Відкотити 2.10.0' }));
+
+    await waitFor(() => expect(revert).toHaveBeenCalledWith('tables', r2100.id));
+    const done = within(await journal.findByRole('status', { name: 'Звіт відкату' }));
+    expect(done.getByText('Оновлено 1 магазин: Шабля')).toBeInTheDocument();
+    expect(done.getByText(/Пропущено \(адресу змінено після розкочування.*\): Кава/)).toBeInTheDocument();
+    expect(done.getByText('Поточний реліз знову 2.9.3.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('release-2.9.3')).toHaveTextContent('поточний'));
   });
 });

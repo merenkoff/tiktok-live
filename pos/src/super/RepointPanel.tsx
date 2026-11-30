@@ -9,6 +9,7 @@ import { superApi, superErrorText, type RepointReport, type SuperStoreRow } from
 import { ProbeNote } from './ProbeNote';
 import { useProbe } from './probe';
 import { compareVersions } from './lib/moduleMatrix';
+import { pinText } from './lib/rollout';
 import { Button } from './ui/Button';
 import { INPUT } from './ui/classes';
 import { Field } from './ui/Field';
@@ -24,9 +25,12 @@ import { useConfirm } from './ui/useConfirm';
  *
  * One click here changes many stores, so the click is confirmed with the list
  * of them, and the choice starts small on purpose: «лише ті, що відстають» and
- * a single store are one tap away, for trying a release on one till before
- * every till gets it (the registry of releases, the canary step and the
- * one-tap rollback are TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
+ * a single store are one tap away.
+ *
+ * Since СА3-Б this is the form for an address OUTSIDE the registry — a release
+ * of the registry is rolled out from the module's own page, as a trial and
+ * then for everyone, with a journal and a rollback. A store whose module is
+ * pinned is not offered here either: the server would refuse it.
  */
 export function RepointPanel({
   stores,
@@ -72,13 +76,16 @@ export function RepointPanel({
       stores.map((s) => {
         const has = moduleId in s.module_remotes;
         const current = has ? parseVersionFromUrl(remoteUrlOf(s.module_remotes[moduleId])) : null;
-        return { store: s, has, current };
+        return { store: s, has, current, pin: s.module_pins?.[moduleId] ?? null };
       }),
     [stores, moduleId]
   );
   const withIt = rows.filter((r) => r.has);
   // «Behind» is against the address typed, once it names a version.
-  const behind = version ? withIt.filter((r) => !r.current || compareVersions(r.current, version) < 0) : [];
+  const free = withIt.filter((r) => !r.pin);
+  const behind = version ? free.filter((r) => !r.current || compareVersions(r.current, version) < 0) : [];
+
+  const chosen = free.filter((r) => selected.has(r.store.id)).length;
 
   function toggle(id: number, on: boolean) {
     setSelected((prev) => {
@@ -90,7 +97,7 @@ export function RepointPanel({
   }
 
   async function apply() {
-    const targets = withIt.filter((r) => selected.has(r.store.id));
+    const targets = free.filter((r) => selected.has(r.store.id));
     const yes = await confirm({
       title: `Оновити «${moduleId}»${version ? ` до ${version}` : ''} у ${targets.length} ${plural(targets.length)}?`,
       message: `${targets.map((r) => r.store.name).join(', ')}. Веб-каси побачать «Перезавантажити» після наступного запиту, комп’ютерні підтягнуть нову версію у фоні.`,
@@ -101,7 +108,7 @@ export function RepointPanel({
     setError(null);
     setReport(null);
     try {
-      const res = await superApi.repoint({ module_id: moduleId, url: url.trim(), store_ids: [...selected] });
+      const res = await superApi.repoint({ module_id: moduleId, url: url.trim(), store_ids: targets.map((r) => r.store.id) });
       setReport(res);
       toast(
         res.failed.length ? `Оновлено ${res.updated.length}, не вдалося ${res.failed.length}.` : `«${moduleId}» оновлено в ${res.updated.length} ${plural(res.updated.length)}.`,
@@ -132,7 +139,8 @@ export function RepointPanel({
       <SectionHead title="Оновити версію модуля" />
       <p className="max-w-3xl text-[14px] text-sq-muted">
         Нова адреса релізу підставляється у вибрані магазини, де цей модуль уже є; назва, сторінка й місце в меню лишаються.
-        Магазини без модуля пропускаються.
+        Магазини без модуля й ті, де версію закріплено, пропускаються. Реліз із реєстру зручніше розкотити на сторінці модуля —
+        там є проба на кількох магазинах і відкат.
       </p>
 
       <div className={`grid gap-4 ${onModule ? 'lg:grid-cols-[220px_1fr]' : ''}`}>
@@ -171,9 +179,9 @@ export function RepointPanel({
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <p className="text-[13px] font-semibold text-sq-secondary">
-            Магазини з цим модулем: {withIt.length} · вибрано {selected.size}
+            Магазини з цим модулем: {withIt.length} · вибрано {chosen}
           </p>
-          <Button variant="link" size="sm" onClick={() => setSelected(new Set(withIt.map((r) => r.store.id)))}>
+          <Button variant="link" size="sm" onClick={() => setSelected(new Set(free.map((r) => r.store.id)))}>
             Усі
           </Button>
           {version && (
@@ -186,18 +194,23 @@ export function RepointPanel({
           </Button>
         </div>
         <ul className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          {withIt.map(({ store, current }) => (
+          {withIt.map(({ store, current, pin }) => (
             <li key={store.id}>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-sq bg-sq-empty/70 px-3 py-2 hover:bg-sq-empty">
+              <label
+                title={pin ? pinText(pin.reason) : undefined}
+                className={`flex items-center gap-2.5 rounded-sq bg-sq-empty/70 px-3 py-2 ${pin ? 'opacity-60' : 'cursor-pointer hover:bg-sq-empty'}`}
+              >
                 <input
                   type="checkbox"
-                  checked={selected.has(store.id)}
+                  disabled={Boolean(pin)}
+                  checked={!pin && selected.has(store.id)}
                   onChange={(e) => toggle(store.id, e.target.checked)}
                   className="h-4 w-4 shrink-0 accent-[rgb(var(--sq-blue-rgb))]"
                 />
                 <span className="min-w-0 flex-1 truncate text-[15px] text-sq-text">{store.name}</span>
-                <Pill tone={version && current && compareVersions(current, version) >= 0 ? 'ok' : 'neutral'}>
+                <Pill tone={!pin && version && current && compareVersions(current, version) >= 0 ? 'ok' : 'neutral'}>
                   {current ?? 'без версії'}
+                  {pin ? ' · закріплено' : ''}
                 </Pill>
               </label>
             </li>
@@ -206,8 +219,8 @@ export function RepointPanel({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" disabled={busy || !url.trim() || selected.size === 0} onClick={() => void apply()}>
-          {busy ? 'Оновлюю…' : `Оновити в ${selected.size} ${plural(selected.size)}`}
+        <Button variant="primary" disabled={busy || !url.trim() || chosen === 0} onClick={() => void apply()}>
+          {busy ? 'Оновлюю…' : `Оновити в ${chosen} ${plural(chosen)}`}
         </Button>
         {error && (
           <span role="alert" className="text-[15px] text-sq-danger">

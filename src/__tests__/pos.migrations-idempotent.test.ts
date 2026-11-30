@@ -357,6 +357,10 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
 
   it('fills the module catalog once (120) from the releases the stores run, and the operator’s edits survive the next boot', async () => {
     // The boot before 120: no catalog yet, and stores that already run modules.
+    // 121's journal of rollouts refers to the releases, so it goes first; it is
+    // created again by the same pass that re-creates the catalog.
+    await probe.query(`DROP TABLE pos_module_rollout_stores`);
+    await probe.query(`DROP TABLE pos_module_rollouts`);
     await probe.query(`DROP TABLE pos_module_catalog`);
     await probe.query(`DROP TABLE pos_module_releases`);
     const entry = (url: string) => ({ url, title: 'X', routePath: '/x', nav: [{ label: 'X', location: 'cashier-primary', order: 1 }] });

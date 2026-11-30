@@ -40,6 +40,9 @@ export interface MatrixCell {
   own: boolean;
   /** Older than the newest version some other store already runs. */
   behind: boolean;
+  /** The operator keeps the store on this version (СА3-Б) — kept back on purpose, so never `behind`. */
+  pinned: boolean;
+  pinReason: string | null;
 }
 
 export interface MatrixModule {
@@ -51,6 +54,8 @@ export interface MatrixModule {
   fromCatalog: boolean;
   stores: number;
   behind: number;
+  /** Stores pinned to their version — on an older release they are not counted in `behind`. */
+  pinned: number;
 }
 
 export interface ModuleMatrix {
@@ -67,7 +72,8 @@ export function buildModuleMatrix(
   const rows = stores.map((store) => {
     const cells: Record<string, MatrixCell | undefined> = {};
     for (const r of remoteVersions(store)) {
-      cells[r.id] = { version: r.version, url: r.url, own: r.own, behind: false };
+      const pin = store.module_pins?.[r.id];
+      cells[r.id] = { version: r.version, url: r.url, own: r.own, behind: false, pinned: Boolean(pin), pinReason: pin?.reason ?? null };
       const known = catalog.get(r.id);
       const mod =
         byModule.get(r.id) ??
@@ -78,8 +84,10 @@ export function buildModuleMatrix(
           fromCatalog: Boolean(known?.current),
           stores: 0,
           behind: 0,
+          pinned: 0,
         } satisfies MatrixModule);
       mod.stores += 1;
+      if (pin) mod.pinned += 1;
       if (!mod.title && r.title) mod.title = r.title;
       if (!mod.fromCatalog && r.version && (mod.latest === null || compareVersions(r.version, mod.latest) > 0)) mod.latest = r.version;
       byModule.set(r.id, mod);
@@ -90,7 +98,7 @@ export function buildModuleMatrix(
   for (const row of rows) {
     for (const [id, cell] of Object.entries(row.cells)) {
       const mod = byModule.get(id);
-      if (!cell || !mod?.latest || !cell.version) continue;
+      if (!cell || !mod?.latest || !cell.version || cell.pinned) continue;
       if (compareVersions(cell.version, mod.latest) < 0) {
         cell.behind = true;
         mod.behind += 1;

@@ -9,6 +9,7 @@ import { Plus, Puzzle, RefreshCw } from '../platform/glyphs';
 import { RepointPanel } from './RepointPanel';
 import { KIND_LABEL } from './lib/moduleCard';
 import { buildModuleMatrix } from './lib/moduleMatrix';
+import { inStores, pinText } from './lib/rollout';
 import { NewModuleDialog } from './module/NewModuleDialog';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
@@ -84,7 +85,7 @@ export function ModulesPage() {
           />
           <p className="max-w-3xl text-[14px] text-sq-muted">
             Модуль підключають магазину галочкою на його сторінці — він отримує поточний реліз. Новий реліз лише реєструється;
-            поточним його робите ви на сторінці модуля.
+            до кас він доходить, коли ви розкочуєте його на сторінці модуля — спершу на пробу, потім на всіх.
           </p>
           <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {catalog.modules.map((m) => (
@@ -131,7 +132,8 @@ export function ModulesPage() {
           <SectionHead title="Версії за магазинами" count={matrix.rows.length} />
           <p className="max-w-3xl text-[14px] text-sq-muted">
             «Відстає» — версія старіша за поточний реліз модуля в каталозі (а де каталог його не знає — за найновішу, що вже
-            працює хоч в одному магазині). Натисніть назву модуля, щоб оновити саме його.
+            працює хоч в одному магазині); закріплений магазин не відстає — його тримають на версії навмисно. Натисніть назву
+            модуля, щоб оновити саме його.
           </p>
           <TableFrame minWidth={Math.max(640, 240 + matrix.modules.length * 150)}>
             <thead>
@@ -154,6 +156,7 @@ export function ModulesPage() {
                     <span className="block font-normal">
                       {m.latest ? `${m.fromCatalog ? 'поточна' : 'остання'} ${m.latest}` : 'без версії'}
                       {m.behind > 0 ? ` · відстає ${m.behind}` : ''}
+                      {m.pinned > 0 ? ` · закріплено ${m.pinned}` : ''}
                     </span>
                   </Th>
                 ))}
@@ -176,11 +179,13 @@ export function ModulesPage() {
                           <span className="text-sq-muted">—</span>
                         ) : (
                           <Pill
-                            tone={cell.behind ? 'warn' : cell.version ? 'ok' : 'neutral'}
-                            title={`${cell.url}${cell.own ? ' — власне джерело вбудованого модуля' : ''}`}
+                            tone={cell.pinned ? 'neutral' : cell.behind ? 'warn' : cell.version ? 'ok' : 'neutral'}
+                            title={`${cell.url}${cell.own ? ' — власне джерело вбудованого модуля' : ''}${
+                              cell.pinned ? ` — ${pinText(cell.pinReason)}` : ''
+                            }`}
                           >
                             {cell.version ?? (cell.own ? 'власне джерело' : 'без версії')}
-                            {cell.behind ? ' · відстає' : ''}
+                            {cell.pinned ? ' · закріплено' : cell.behind ? ' · відстає' : ''}
                           </Pill>
                         )}
                       </td>
@@ -230,7 +235,13 @@ function CatalogCard({ module }: { module: SuperCatalogModule }) {
       <span className="mt-1.5 block text-[13px] text-sq-muted">
         {module.stores === 0 ? 'ще не підключено' : `магазинів: ${module.stores}`}
         {module.behind > 0 ? ` · відстає ${module.behind}` : ''}
+        {module.pinned ? ` · закріплено ${module.pinned}` : ''}
       </span>
+      {module.trial && (
+        <span className="mt-1 block text-[13px] text-sq-text">
+          На пробі: {module.trial.version} {inStores(module.trial.stores)}
+        </span>
+      )}
     </Link>
   );
 }
