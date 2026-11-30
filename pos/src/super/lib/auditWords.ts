@@ -1,0 +1,222 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// The super admin's journal, in words (TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
+//
+// The server keeps codes — `store.update`, `remote:tables`, a release address —
+// because the names behind them change and a store may be gone. This file turns
+// a row into what an operator reads a month later: «Змінено магазин · Столи:
+// 2.9.1 → 2.9.3 · Статус: Працює → На паузі».
+//
+// A field the page does not know is shown as it is, never dropped: a row of
+// the journal must not look emptier than it was.
+
+import { parseVersionFromUrl } from '../../lib/moduleRemoteForm';
+import { verticalTitle } from '../../lib/vertical';
+import { STATUS_LABEL as LEAD_STATUS_LABEL } from '../leadLabels';
+import type { SuperAuditChange, SuperAuditRow, SuperStoreStatus } from '../superApi';
+import { STATUS_LABEL } from './storeList';
+
+export interface AuditNames {
+  /** A store's name, or null when the page does not know the store (it was removed). */
+  store: (id: number) => string | null;
+  module: (id: string) => string | null;
+}
+
+export const AUDIT_GROUPS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '', label: 'Усе' },
+  { value: 'store', label: 'Магазини' },
+  { value: 'module', label: 'Модулі' },
+  { value: 'kitchen', label: 'Кухні' },
+  { value: 'license', label: 'Ліцензії' },
+  { value: 'lead', label: 'Ліди' },
+  { value: 'printer', label: 'Принтери' },
+  { value: 'login', label: 'Вхід' },
+];
+
+const ACTION: Record<string, string> = {
+  'store.create': 'Відкрито магазин',
+  'store.update': 'Змінено магазин',
+  'store.import': 'Імпорт меню з ChoiceQR',
+  'store.owner_password': 'Новий пароль власника',
+  'store.pin': 'Закріплено версію модуля',
+  'store.unpin': 'Знято закріплення версії модуля',
+  'module.create': 'Нова картка модуля',
+  'module.update': 'Змінено картку модуля',
+  'module.release': 'Зареєстровано реліз',
+  'module.current': 'Змінено поточний реліз',
+  'module.rollout': 'Розкочено реліз',
+  'module.revert': 'Відкочено реліз',
+  'module.repoint': 'Оновлено адресу модуля в магазинах',
+  'kitchen.link': 'Зв’язано кухню й точку',
+  'kitchen.link_update': 'Змінено зв’язку кухні й точки',
+  'license.delete': 'Прибрано копію зі списку ліцензій',
+  'license.notice': 'Змінено попередження для копій без ключа',
+  'license.copy_notice': 'Змінено попередження однієї копії',
+  'lead.update': 'Змінено лід',
+  'printer.approve': 'Затверджено профіль принтера',
+  'printer.report_delete': 'Відхилено звіт про принтер',
+  'printer.update': 'Змінено профіль принтера',
+  'printer.delete': 'Видалено профіль принтера',
+  'login.ok': 'Вхід до супер-адміна',
+  'login.failed': 'Невірний пароль',
+  'login.locked': 'Невірний пароль — вхід із цієї адреси закрито',
+};
+
+const obj = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+const hhmm = (iso: unknown): string => {
+  const date = typeof iso === 'string' ? new Date(iso) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '';
+};
+
+/** What the act was, in one line — with what only its details say. */
+export function actionText(row: SuperAuditRow): string {
+  const base = ACTION[row.action] ?? row.action;
+  const details = obj(row.details);
+  const body = obj(details.body);
+  const params = obj(details.params);
+  if (row.action === 'module.rollout') return `${base}: ${body.scope === 'all' ? 'на всіх' : 'на пробу'}`;
+  if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
+  if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
+  if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;
+  if (row.action === 'printer.approve' || row.action === 'printer.update') {
+    const name = [details.title, body.title, details.driver].find((v) => typeof v === 'string' && v);
+    return name ? `${base}: ${String(name)}` : base;
+  }
+  if (row.action === 'login.locked') {
+    const until = hhmm(details.locked_until);
+    return until ? `${base} до ${until}` : base;
+  }
+  return base;
+}
+
+/** Red for what the operator should look at twice. */
+export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
+  if (action === 'login.failed' || action === 'login.locked') return 'danger';
+  if (action === 'store.owner_password' || action === 'module.revert' || action === 'license.delete') return 'warn';
+  return 'neutral';
+}
+
+const FIELD: Record<string, string> = {
+  name: 'Назва',
+  slug: 'Код магазину',
+  vertical: 'Тип бізнесу',
+  attribution: 'Атрибуція The Live Shop',
+  status: 'Статус',
+  contact: 'Контакт',
+  note: 'Нотатка',
+  title: 'Назва',
+  route_path: 'Сторінка',
+  nav: 'Пункт меню каси',
+  icon: 'Іконка',
+  verticals: 'Для бізнесу',
+  description: 'Опис',
+  sort_order: 'Порядок у каталозі',
+  is_active: 'Пропонується магазинам',
+  current: 'Поточний реліз',
+  kitchen_title: 'Назва кухні для касира',
+  kitchen_phone: 'Телефон кухні',
+  transit_minutes: 'Дорога, хв',
+  answer_seconds: 'Чекати відповіді кухні, с',
+  quote_ttl_seconds: 'Час тримається, с',
+  auto_confirm_max_min: 'Автопідтвердження до, хв',
+  cafe_store_id: 'Точка',
+  kitchen_store_id: 'Кухня',
+};
+
+type Value = SuperAuditChange['from'];
+
+const NONE = '—';
+const plain = (value: Value): string => (value === null || value === '' ? NONE : value === true ? 'так' : value === false ? 'ні' : String(value));
+const versionOf = (value: Value): string =>
+  typeof value === 'string' && value ? (parseVersionFromUrl(value) ?? 'своя адреса') : NONE;
+
+export interface ChangeWords {
+  /** What changed: «Модуль «Столи»», «Статус». */
+  label: string;
+  /** How: «2.9.1 → 2.9.3», «підключено · 2.9.3», «вимкнено». */
+  text: string;
+}
+
+/** A kitchen link's state, as «Кухні» says it. */
+const LINK_STATUS: Record<string, string> = { active: 'Працює', paused: 'На паузі', revoked: 'Розірвано' };
+
+/** `status` is a store's, a lead's or a kitchen link's — the act says whose. */
+function statusWord(value: Value, action: string): string {
+  if (typeof value !== 'string' || !value) return NONE;
+  if (action.startsWith('lead.')) return LEAD_STATUS_LABEL[value as keyof typeof LEAD_STATUS_LABEL] ?? value;
+  if (action.startsWith('kitchen.')) return LINK_STATUS[value] ?? value;
+  return STATUS_LABEL[value as SuperStoreStatus] ?? value;
+}
+
+/**
+ * One changed field as the operator reads it. `action` is the row's — the
+ * same field name means different things in different acts.
+ */
+export function changeWords(change: SuperAuditChange, names: AuditNames, action = ''): ChangeWords {
+  const { from, to } = change;
+  // `store:<id>/…` — a field of one of several stores the act touched.
+  const scoped = /^store:(\d+)\/(.+)$/.exec(change.field);
+  const prefix = scoped ? `${names.store(Number(scoped[1])) ?? `магазин #${scoped[1]}`} · ` : '';
+  const field = scoped ? scoped[2] : change.field;
+  const colon = field.indexOf(':');
+  const kind = colon > 0 ? field.slice(0, colon) : '';
+  const key = colon > 0 ? field.slice(colon + 1) : field;
+  const moduleName = (id: string) => `«${names.module(id) ?? id}»`;
+
+  if (kind === 'remote') {
+    const label = `${prefix}Модуль ${moduleName(key)}`;
+    if (from === null) return { label, text: `підключено · ${versionOf(to)}` };
+    if (to === null) return { label, text: `відключено (був ${versionOf(from)})` };
+    return { label, text: `${versionOf(from)} → ${versionOf(to)}` };
+  }
+  if (kind === 'enabled') {
+    return { label: `${prefix}Вбудований модуль ${moduleName(key)}`, text: to ? 'увімкнено' : 'вимкнено' };
+  }
+  if (kind === 'pin') {
+    const label = `${prefix}Версія ${moduleName(key)}`;
+    if (to === null) return { label, text: 'закріплення знято' };
+    return { label, text: to === 'закріплено' ? 'закріплено' : `закріплено: ${String(to)}` };
+  }
+  if (kind === 'store') {
+    const id = Number(key);
+    return { label: names.store(id) ?? `магазин #${key}`, text: `${versionOf(from)} → ${versionOf(to)}` };
+  }
+  if (kind === 'release') {
+    const label = `Реліз ${key}`;
+    return { label, text: from === null ? 'зареєстровано' : to === null ? 'прибрано з реєстру' : 'адресу змінено' };
+  }
+
+  const label = `${prefix}${FIELD[field] ?? field}`;
+  if (field === 'vertical') return { label, text: `${from ? verticalTitle(String(from)) : NONE} → ${to ? verticalTitle(String(to)) : NONE}` };
+  if (field === 'status') {
+    return { label, text: from === null ? statusWord(to, action) : `${statusWord(from, action)} → ${statusWord(to, action)}` };
+  }
+  if (field === 'cafe_store_id' || field === 'kitchen_store_id') {
+    const word = (v: Value) => (typeof v === 'number' ? (names.store(v) ?? `магазин #${v}`) : NONE);
+    return { label, text: from === null ? word(to) : `${word(from)} → ${word(to)}` };
+  }
+  // Too long to read side by side, and its two versions differ in a comma.
+  if (field === 'nav') return { label, text: 'змінено' };
+  if (from === null) return { label, text: plain(to) };
+  return { label, text: `${plain(from)} → ${plain(to)}` };
+}
+
+const plural = (n: number, one: string, few: string, many: string): string => {
+  const d = n % 10;
+  const h = n % 100;
+  return d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
+};
+
+/** «ще 5 змін» for a row that has more changes than it shows. */
+export function moreChanges(n: number): string {
+  return `ще ${n} ${plural(n, 'зміна', 'зміни', 'змін')}`;
+}
+
+/** «За добу невірний пароль вводили 6 разів з 2 адрес.» */
+export function failedLoginsText(count: number, addresses: number): string {
+  return `За добу невірний пароль вводили ${count} ${plural(count, 'раз', 'рази', 'разів')} з ${addresses} ${plural(addresses, 'адреси', 'адрес', 'адрес')}.`;
+}

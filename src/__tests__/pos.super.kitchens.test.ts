@@ -11,11 +11,10 @@
 // own stores out of the answer, and of the catalog it owns exactly two cards —
 // `vertical-cafe` and `remote-kitchen` — through releases 91.x.x of its own.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
-import { resetSuperRateLimiter } from '../pos/core/superAuth.js';
 import { registerRelease, setCurrentRelease } from '../pos/module-catalog.service.js';
 import * as rk from '../pos/remote-kitchen.service.js';
 import type { KitchenNetwork } from '../pos/super-kitchens.service.js';
@@ -90,7 +89,6 @@ describe.skipIf(!hasDb)('the kitchen network (super admin)', () => {
     await pool.end();
   });
 
-  beforeEach(() => resetSuperRateLimiter());
 
   it('is the super admin’s alone', async () => {
     for (const h of [{}, auth(kitchen.ownerToken), auth(kitchen.sellerToken)]) {

@@ -13,7 +13,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
-import { resetSuperRateLimiter } from '../pos/core/superAuth.js';
 import { registerRelease, setCurrentRelease, type CatalogModule } from '../pos/module-catalog.service.js';
 import type { Rollout, RolloutReport } from '../pos/module-rollout.service.js';
 import { CHANGED_MEANWHILE, setStoreModuleUrl } from '../pos/super.service.js';
@@ -110,7 +109,6 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
   });
 
   beforeEach(async () => {
-    resetSuperRateLimiter();
     await reset();
   });
 
@@ -456,9 +454,10 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
       }
       const login = await app.inject({
         method: 'POST',
-        url: '/api/pos/auth/login',
+        url: '/api/pos/auth/owner/login',
         payload: { login: a.ownerLogin, password: a.ownerPassword },
       });
+      expect(login.statusCode).toBe(200);
       expect(login.body).not.toContain('СЕКРЕТНА-ПРИЧИНА-ЗАКРІПЛЕННЯ');
     });
   });

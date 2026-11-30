@@ -55,7 +55,7 @@ const TABLES_ENTRY = (url: string) => ({
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
 
-async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean } = {}) {
+async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean } = {}) {
   lead.status = 'new';
   lead.note = '';
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
@@ -64,6 +64,17 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
   // «Столи» in the first store, once a tick connected it; and which of its releases is current.
   let tablesUrl: string | null = options.rollouts ? TABLES_RELEASES[1].url : null;
   let tablesCurrent = 11;
+  // The journal of acts (СА5), newest first — what the server would have written.
+  const journal: Array<Record<string, unknown>> = [
+    {
+      id: 41, created_at: '2026-11-29T10:00:00Z', action: 'store.update', store_ids: [1], module_id: null,
+      changes: [{ field: 'status', from: 'onboarding', to: 'live' }], details: null, reason: null, ip: '203.0.113.7', session: 'abc123def456',
+    },
+    {
+      id: 40, created_at: '2026-11-29T09:00:00Z', action: 'login.failed', store_ids: [], module_id: null,
+      changes: [], details: null, reason: null, ip: '198.51.100.9', session: null,
+    },
+  ];
   // The journal of rollouts (СА3-Б), newest first.
   type Act = {
     id: number; module_id: string; release_id: number; version: string; kind: 'trial' | 'all' | 'rollback';
@@ -289,6 +300,47 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
     if (path === '/stores/2' && req.method() === 'PATCH') {
       secondModules = (body as { enabled_modules: string[] }).enabled_modules;
       await route.fulfill({ json: stores()[1] });
+      return;
+    }
+    // The store's 360 card, the journal and the owner's new password (СА5).
+    // Without the option `/stores/1` and `/audit` are the 404 below: an older server.
+    if (options.audit && path === '/stores/1' && req.method() === 'GET') {
+      await route.fulfill({
+        json: {
+          store: stores()[0],
+          timezone: 'Europe/Kyiv',
+          contacts: { phone: null, email: null, address: null },
+          staff: [
+            { id: 11, name: 'Олена', role: 'owner', login: 'owner@demo.shop', is_active: true, last_login_at: '2026-11-28T08:00:00Z' },
+            { id: 12, name: 'Ірина', role: 'seller', login: null, is_active: true, last_login_at: null },
+          ],
+          days: [],
+          fiscal: { enabled: true, provider: 'checkbox', offline_mode: false, registers: 1, shift: null, stuck: [] },
+          guests: null,
+          printers: [],
+          pin_locked_until: null,
+          onboarding: [],
+        },
+      });
+      return;
+    }
+    if (options.audit && path === '/audit') {
+      const query = new URL(req.url()).searchParams;
+      const store = query.get('store_id');
+      const group = query.get('group');
+      const items = journal.filter(
+        (row) => (!store || (row.store_ids as number[]).includes(Number(store))) && (!group || String(row.action).startsWith(`${group}.`))
+      );
+      await route.fulfill({ json: { items, total: items.length, failed_logins: { count: 1, addresses: 1 } } });
+      return;
+    }
+    if (options.audit && path === '/stores/1/staff/11/password') {
+      const { reason } = body as { password: string; reason: string };
+      journal.unshift({
+        id: 42, created_at: '2026-11-30T09:00:00Z', action: 'store.owner_password', store_ids: [1], module_id: null,
+        changes: [], details: { login: 'owner@demo.shop', sessions_ended: 2 }, reason, ip: '203.0.113.7', session: 'abc123def456',
+      });
+      await route.fulfill({ json: { staff_id: 11, login: 'owner@demo.shop', sessions_ended: 2 } });
       return;
     }
     // «Кухні» (СА4). Without it — the default here — `/remote-kitchen/network`
@@ -731,4 +783,49 @@ test('a release is tried on one store, rolled out to everyone and rolled back by
   await expect(page.getByTestId('release-2.10.0')).toContainText('відкочено');
   await expect(page.getByRole('region', { name: 'Магазини з модулем' }).getByRole('link', { name: /Demo Store/ })).toContainText('2.9.3');
   await expect(journal.getByRole('button', { name: /Відкотити/ })).toHaveCount(0);
+});
+
+test('an owner gets a new password with a reason, and the journal says who did what from where', async ({ page }) => {
+  const calls = await mockSuperApi(page, { audit: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await page.getByRole('link', { name: 'Магазини', exact: true }).click();
+  await page.getByRole('link', { name: /Demo Store/ }).first().click();
+
+  // The store's card ends with what the super admin did to it.
+  const history = page.getByTestId('store-history');
+  await expect(history.getByTestId('audit-41')).toContainText('Статус: Підключається → Працює');
+
+  // A new password for the owner: generated here, a reason required, shown once.
+  await page.getByRole('region', { name: 'Люди' }).getByRole('button', { name: 'Новий пароль' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Новий пароль: Олена' });
+  const set = dialog.getByRole('button', { name: 'Змінити пароль' });
+  await expect(set).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Згенерувати' }).click();
+  const typed = await dialog.getByLabel('Новий пароль').inputValue();
+  expect(typed).toMatch(/^[a-zA-Z2-9]{14}$/);
+  await expect(set).toBeDisabled();
+  await dialog.getByLabel('Причина').fill('Олена подзвонила з номера в картці');
+  await set.click();
+  const done = page.getByRole('status', { name: 'Новий пароль власника' });
+  await expect(done.getByTestId('new-password')).toHaveText(typed);
+  await expect(done).toContainText('owner@demo.shop');
+  expect(calls.find((c) => c.path === '/stores/1/staff/11/password')?.body).toEqual({ password: typed, reason: 'Олена подзвонила з номера в картці' });
+  await page.getByRole('button', { name: 'Готово' }).click();
+  await expect(history.getByTestId('audit-42')).toContainText('Причина: Олена подзвонила з номера в картці');
+  // The password itself is nowhere on the page once the dialog is closed.
+  await expect(page.getByText(typed)).toHaveCount(0);
+
+  // «Журнал дій»: every act, the wrong passwords too, a section at a time.
+  await page.getByRole('link', { name: 'Журнал дій' }).click();
+  await expect(page).toHaveURL(/\/super\/audit$/);
+  await expect(page.getByTestId('audit-42')).toContainText('Новий пароль власника: owner@demo.shop');
+  await expect(page.getByTestId('audit-42').getByRole('link', { name: 'Demo Store' })).toHaveAttribute('href', '/super/stores/1');
+  await expect(page.getByTestId('audit-40')).toContainText('Невірний пароль');
+  await expect(page.getByTestId('audit-40')).toContainText('198.51.100.9');
+  await page.getByRole('button', { name: 'Вхід', exact: true }).click();
+  await expect(page).toHaveURL(/group=login/);
+  await expect(page.getByTestId('audit-40')).toBeVisible();
+  await expect(page.getByTestId('audit-42')).toHaveCount(0);
 });

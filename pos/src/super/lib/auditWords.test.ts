@@ -1,0 +1,112 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// The journal's codes as an operator reads them (TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
+
+import { describe, expect, it } from 'vitest';
+import type { SuperAuditChange, SuperAuditRow } from '../superApi';
+import { releaseUrl } from '../testing/storeRow';
+import { actionText, actionTone, changeWords, failedLoginsText, moreChanges, type AuditNames } from './auditWords';
+
+const names: AuditNames = {
+  store: (id) => ({ 3: 'Шабля', 4: 'Sun City' })[id] ?? null,
+  module: (id) => ({ tables: 'Столи', stock: 'Склад' })[id] ?? null,
+};
+const words = (field: string, from: SuperAuditChange['from'], to: SuperAuditChange['to'], action = 'store.update') => {
+  const w = changeWords({ field, from, to }, names, action);
+  return `${w.label}: ${w.text}`;
+};
+const row = (action: string, details: SuperAuditRow['details'] = null): SuperAuditRow => ({
+  id: 1,
+  created_at: '2026-11-30T09:00:00.000Z',
+  action,
+  store_ids: [],
+  module_id: null,
+  changes: [],
+  details,
+  reason: null,
+  ip: null,
+  session: null,
+});
+
+describe('actionText', () => {
+  it('says what the act was, with what only its details know', () => {
+    expect(actionText(row('store.update'))).toBe('Змінено магазин');
+    expect(actionText(row('module.rollout', { body: { scope: 'all' } }))).toBe('Розкочено реліз: на всіх');
+    expect(actionText(row('module.rollout', { body: { scope: 'stores' } }))).toBe('Розкочено реліз: на пробу');
+    expect(actionText(row('store.owner_password', { login: 'owner@shablya.test' }))).toBe('Новий пароль власника: owner@shablya.test');
+    expect(actionText(row('store.import', { created: 12 }))).toBe('Імпорт меню з ChoiceQR: створено карток — 12');
+    expect(actionText(row('lead.update', { params: { id: '7' } }))).toBe('Змінено лід №7');
+    expect(actionText(row('printer.approve', { driver: 'XP-58IIH', title: 'Xprinter XP-58IIH' }))).toBe('Затверджено профіль принтера: Xprinter XP-58IIH');
+    expect(actionText(row('printer.update', { body: { title: 'Xprinter 58' } }))).toBe('Змінено профіль принтера: Xprinter 58');
+    expect(actionText(row('printer.delete', { params: { id: '4' } }))).toBe('Видалено профіль принтера');
+    expect(actionText(row('login.locked', { locked_until: '2026-11-30T09:05:00.000Z' }))).toMatch(/^Невірний пароль — вхід із цієї адреси закрито до \d\d:\d\d$/);
+    // An act this build does not know is shown by its code, never hidden.
+    expect(actionText(row('billing.payment'))).toBe('billing.payment');
+  });
+
+  it('marks what deserves a second look', () => {
+    expect(actionTone('login.failed')).toBe('danger');
+    expect(actionTone('login.locked')).toBe('danger');
+    expect(actionTone('store.owner_password')).toBe('warn');
+    expect(actionTone('module.revert')).toBe('warn');
+    expect(actionTone('store.update')).toBe('neutral');
+    expect(actionTone('login.ok')).toBe('neutral');
+  });
+});
+
+describe('changeWords', () => {
+  it('reads a module of a store: connected, moved to another version, disconnected', () => {
+    expect(words('remote:tables', null, releaseUrl('tables', '2.9.3'))).toBe('Модуль «Столи»: підключено · 2.9.3');
+    expect(words('remote:tables', releaseUrl('tables', '2.9.1'), releaseUrl('tables', '2.9.3'))).toBe('Модуль «Столи»: 2.9.1 → 2.9.3');
+    expect(words('remote:tables', releaseUrl('tables', '2.9.3'), null)).toBe('Модуль «Столи»: відключено (був 2.9.3)');
+    expect(words('remote:booking', null, 'http://localhost:5099/remote-entry.js')).toBe('Модуль «booking»: підключено · своя адреса');
+  });
+
+  it('reads a bundled module, a pin and a release of the registry', () => {
+    expect(words('enabled:stock', null, true)).toBe('Вбудований модуль «Склад»: увімкнено');
+    expect(words('enabled:stock', true, null)).toBe('Вбудований модуль «Склад»: вимкнено');
+    expect(words('pin:tables', null, 'каса на 2.6')).toBe('Версія «Столи»: закріплено: каса на 2.6');
+    expect(words('pin:tables', null, 'закріплено')).toBe('Версія «Столи»: закріплено');
+    expect(words('pin:tables', 'каса на 2.6', null)).toBe('Версія «Столи»: закріплення знято');
+    expect(words('release:2.10.0', null, releaseUrl('tables', '2.10.0'))).toBe('Реліз 2.10.0: зареєстровано');
+    expect(words('release:2.10.0', 'a', 'b')).toBe('Реліз 2.10.0: адресу змінено');
+  });
+
+  it('names the stores a rollout moved — a removed one by its number', () => {
+    expect(words('store:3', releaseUrl('tables', '2.9.3'), releaseUrl('tables', '2.10.0'))).toBe('Шабля: 2.9.3 → 2.10.0');
+    expect(words('store:99', releaseUrl('tables', '2.9.3'), releaseUrl('tables', '2.10.0'))).toBe('магазин #99: 2.9.3 → 2.10.0');
+    expect(words('store:4/remote:tables', null, releaseUrl('tables', '2.10.0'))).toBe('Sun City · Модуль «Столи»: підключено · 2.10.0');
+  });
+
+  it('reads the plain fields in the words of the screens that write them', () => {
+    expect(words('status', 'onboarding', 'live')).toBe('Статус: Підключається → Працює');
+    // The same field is a lead's or a kitchen link's in their own acts.
+    expect(words('status', 'new', 'demo', 'lead.update')).toBe('Статус: Нові → Демо');
+    expect(words('status', 'active', 'paused', 'kitchen.link_update')).toBe('Статус: Працює → На паузі');
+    expect(words('status', null, 'active', 'kitchen.link')).toBe('Статус: Працює');
+    expect(words('status', 'active', 'archived', 'kitchen.link_update')).toBe('Статус: Працює → archived');
+    expect(words('vertical', 'clothing', 'cafe')).toMatch(/^Тип бізнесу: .+ → .+$/);
+    expect(words('note', null, 'Ремонт до грудня')).toBe('Нотатка: Ремонт до грудня');
+    expect(words('note', 'Ремонт до грудня', null)).toBe('Нотатка: Ремонт до грудня → —');
+    expect(words('attribution', false, true)).toBe('Атрибуція The Live Shop: ні → так');
+    expect(words('current', '2.9.3', '2.10.0')).toBe('Поточний реліз: 2.9.3 → 2.10.0');
+    expect(words('kitchen_store_id', null, 3)).toBe('Кухня: Шабля');
+    expect(words('transit_minutes', 10, 15)).toBe('Дорога, хв: 10 → 15');
+    expect(words('nav', '[1]', '[2]')).toBe('Пункт меню каси: змінено');
+    // A field this build does not know keeps its code and its values.
+    expect(words('billing_plan', 'a', 'b')).toBe('billing_plan: a → b');
+  });
+
+  it('counts the wrong passwords of a day in plain words', () => {
+    expect(failedLoginsText(1, 1)).toBe('За добу невірний пароль вводили 1 раз з 1 адреси.');
+    expect(failedLoginsText(3, 2)).toBe('За добу невірний пароль вводили 3 рази з 2 адрес.');
+    expect(failedLoginsText(12, 5)).toBe('За добу невірний пароль вводили 12 разів з 5 адрес.');
+    expect(failedLoginsText(21, 21)).toBe('За добу невірний пароль вводили 21 раз з 21 адреси.');
+  });
+
+  it('counts the changes a row folds away', () => {
+    expect([1, 2, 5, 11, 21, 22].map(moreChanges)).toEqual(['ще 1 зміна', 'ще 2 зміни', 'ще 5 змін', 'ще 11 змін', 'ще 21 зміна', 'ще 22 зміни']);
+  });
+});
