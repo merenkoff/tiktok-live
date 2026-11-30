@@ -255,6 +255,10 @@ export const POS_MIGRATIONS = [
   // pinned, with the address each store had before — which is what makes the
   // rollback one button (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-Б).
   '121_pos_module_rollouts.sql',
+  // The super admin's journal — one row per act with what it changed — and the
+  // wrong-password counter moved from process memory into the database, keyed
+  // by the address a request really came from (TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
+  '122_pos_super_audit.sql',
 ] as const;
 
 export function readMigration(file: string): string {

@@ -170,9 +170,11 @@ describe.skipIf(!hasDb)('super admin: overview and the store card', () => {
     }
     const login = await app.inject({
       method: 'POST',
-      url: '/api/pos/auth/login',
+      url: '/api/pos/auth/owner/login',
       payload: { login: busy.ownerLogin, password: busy.ownerPassword },
     });
+    // A real login — the address was wrong until 2026-11-30, and a 404 leaks nothing.
+    expect(login.statusCode).toBe(200);
     expect(login.body).not.toContain('СЕКРЕТНА-НОТАТКА-ОПЕРАТОРА');
   });
 

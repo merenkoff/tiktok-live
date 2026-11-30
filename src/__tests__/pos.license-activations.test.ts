@@ -19,7 +19,7 @@ import { pool } from '../db.js';
 import { createServer } from '../api.js';
 import { registerPosPlugin } from '../pos/pos.plugin.js';
 import { applyPosMigrations, hasDb } from './helpers/pos-fixtures.js';
-import { issueSuperToken, resetSuperRateLimiter } from '../pos/core/superAuth.js';
+import { issueSuperToken } from '../pos/core/superAuth.js';
 import { signLicenseToken } from '../pos/license/token.js';
 import { recordActivation, remoteIpOf, resetActivationLimits } from '../pos/license/activations.service.js';
 
@@ -69,7 +69,6 @@ describe.skipIf(!hasDb)('licence activations (095)', () => {
 
   beforeEach(() => {
     resetActivationLimits();
-    resetSuperRateLimiter();
   });
 
   const ping = (payload: Record<string, unknown>) =>

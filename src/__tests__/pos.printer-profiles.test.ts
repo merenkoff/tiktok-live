@@ -21,7 +21,6 @@ import {
   type TestStore,
 } from './helpers/pos-fixtures.js';
 import { normalizeDriver, parseProfile } from '../pos/printer-profiles.service.js';
-import { resetSuperRateLimiter } from '../pos/core/superAuth.js';
 
 const PASSWORD = 'printer-profiles-super-password-1';
 
@@ -67,7 +66,6 @@ describe.skipIf(!hasDb)('printer profiles — report, approve, share', () => {
     app = await buildPosTestApp();
     shop = await createTestStore('prof');
     other = await createTestStore('prof2');
-    resetSuperRateLimiter();
     const login = await app.inject({ method: 'POST', url: '/api/pos/super/login', payload: { password: PASSWORD } });
     superToken = login.json().token;
   }, 60000);

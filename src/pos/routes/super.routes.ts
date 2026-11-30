@@ -18,12 +18,12 @@ import {
   isMenuWallKey,
   isSuperConfigured,
   issueSuperToken,
-  loginAttemptAllowed,
   menuWallKey,
-  recordLoginFailure,
-  recordLoginSuccess,
   verifySuperPassword,
 } from '../core/superAuth.js';
+import { listAudit, recordLogin, registerSuperAudit } from '../super-audit.js';
+import { attemptSuperLogin } from '../super-login.js';
+import { remoteIpOf } from '../license/activations.service.js';
 import { menuScansSummary, menuWallSnapshot } from '../menu-opens.service.js';
 import * as printerProfiles from '../printer-profiles.service.js';
 import * as superService from '../super.service.js';
@@ -39,27 +39,50 @@ import { moduleUrlForTill } from '../license/moduleToken.js';
 import { errorMessage } from './_shared.js';
 
 export function registerSuperRoutes(fastify: FastifyInstance): void {
+  // The journal (СА5): every super route that writes — the kitchen links of
+  // another route file included — leaves a row through these hooks; no handler
+  // below names it.
+  registerSuperAudit(fastify);
+
+  // Wrong passwords are counted per ADDRESS in the database (`super-login.ts`):
+  // a deploy hands out no fresh attempts, and one caller's misses do not close
+  // the door for everyone behind the same proxy. Every login — let in, turned
+  // away, or the miss that closed the door — is a row of the journal; an
+  // attempt at a door already closed is not, so a flood writes nothing.
   fastify.post('/super/login', async (request, reply) => {
     if (!isSuperConfigured()) {
       // Distinct from 401: the operator has to set the variable, not retype.
       return reply.code(503).send({ error: 'super_not_configured' });
     }
-    const gate = loginAttemptAllowed(request.ip);
-    if (!gate.allowed) {
-      reply.header('Retry-After', String(Math.ceil(gate.retryAfterMs / 1000)));
-      return reply.code(429).send({ error: 'Too many attempts, try again later' });
-    }
+    const ip = remoteIpOf(request);
     const { password } = (request.body ?? {}) as { password?: unknown };
-    if (typeof password !== 'string' || !verifySuperPassword(password)) {
-      recordLoginFailure(request.ip);
-      logger.warn('pos super: failed login', { ip: request.ip });
+    const outcome = await attemptSuperLogin(ip, () => typeof password === 'string' && verifySuperPassword(password));
+    if (!outcome.ok) {
+      if (outcome.reason === 'locked') {
+        const seconds = Math.max(1, Math.ceil((outcome.lockedUntil.getTime() - Date.now()) / 1000));
+        reply.header('Retry-After', String(seconds));
+        return reply.code(429).send({ error: 'Too many attempts, try again later', retry_after_seconds: seconds });
+      }
+      logger.warn('pos super: failed login', { ip });
+      await recordLogin(
+        request,
+        outcome.lockedUntil ? 'login.locked' : 'login.failed',
+        outcome.lockedUntil ? { locked_until: outcome.lockedUntil.toISOString() } : {}
+      );
       return reply.code(401).send({ error: 'Invalid password' });
     }
-    recordLoginSuccess(request.ip);
     const issued = issueSuperToken();
     if (!issued) return reply.code(503).send({ error: 'super_not_configured' });
-    logger.info('pos super: login', { ip: request.ip });
+    logger.info('pos super: login', { ip });
+    await recordLogin(request, 'login.ok', { token: issued.token });
     return { token: issued.token, expires_at: issued.expiresAt.toISOString() };
+  });
+
+  // «Журнал»: what the super admin did, newest first — for one store, one
+  // module, one section, or everything.
+  fastify.get('/super/audit', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return listAudit((request.query ?? {}) as Record<string, unknown>);
   });
 
   fastify.get('/super/stores', async (request, reply) => {
@@ -131,6 +154,33 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
         fields: Object.keys(body),
       });
       return updated;
+    } catch (error) {
+      if (error instanceof superService.SuperValidationError) {
+        return reply.code(400).send({ error: errorMessage(error) });
+      }
+      throw error;
+    }
+  });
+
+  // A new password for a store's owner who lost theirs (СА5). The password is
+  // in the body and nowhere else: not in a log line, not in the journal, not in
+  // the answer. A reason is required — this opens somebody's cabinet.
+  fastify.post('/super/stores/:id/staff/:staffId/password', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const params = request.params as { id: string; staffId: string };
+    const storeId = Number(params.id);
+    const staffId = Number(params.staffId);
+    if (!Number.isInteger(storeId) || storeId <= 0 || !Number.isInteger(staffId) || staffId <= 0) {
+      return reply.code(400).send({ error: 'bad store or staff id' });
+    }
+    const body = (request.body ?? {}) as { password?: unknown; reason?: unknown };
+    if (typeof body.reason !== 'string' || body.reason.trim().length < 3) {
+      return reply.code(400).send({ error: 'Вкажіть причину: хто попросив змінити пароль і чому' });
+    }
+    try {
+      const done = await superService.resetOwnerPassword(storeId, staffId, body.password);
+      if (!done) return reply.code(404).send({ error: 'Власника в цьому магазині не знайдено' });
+      return done;
     } catch (error) {
       if (error instanceof superService.SuperValidationError) {
         return reply.code(400).send({ error: errorMessage(error) });

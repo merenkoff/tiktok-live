@@ -20,7 +20,7 @@ import { pool } from '../db.js';
 import { createServer } from '../api.js';
 import { registerPosPlugin } from '../pos/pos.plugin.js';
 import { applyPosMigrations, createTestStore, dropTestStore, hasDb, type TestStore } from './helpers/pos-fixtures.js';
-import { issueSuperToken, resetSuperRateLimiter } from '../pos/core/superAuth.js';
+import { issueSuperToken } from '../pos/core/superAuth.js';
 import { signLicenseToken } from '../pos/license/token.js';
 import { recordActivation, resetActivationLimits } from '../pos/license/activations.service.js';
 import { runLicenseHeartbeat } from '../pos/license/service.js';
@@ -168,7 +168,6 @@ describe.skipIf(!hasDb)('the notice, end to end', () => {
 
   beforeEach(() => {
     resetActivationLimits();
-    resetSuperRateLimiter();
   });
 
   afterEach(() => {

@@ -7,7 +7,7 @@
 // their guests. A new section is one line here — the sidebar, the search and
 // the page title all read this list.
 
-import { ChefHat, Home, KeyRound, Megaphone, PrinterColor, Puzzle, QrCode, Store, type Glyph } from '../../platform/glyphs';
+import { ChefHat, Home, KeyRound, Megaphone, PrinterColor, Puzzle, QrCode, ShieldCheck, Store, type Glyph } from '../../platform/glyphs';
 
 export interface SuperNavItem {
   to: string;
@@ -46,6 +46,10 @@ export const SUPER_NAV: readonly SuperNavGroup[] = [
   {
     label: 'Гості',
     items: [{ to: '/super/menu-scans', label: 'QR-меню', glyph: QrCode }],
+  },
+  {
+    label: 'Безпека',
+    items: [{ to: '/super/audit', label: 'Журнал дій', glyph: ShieldCheck }],
   },
 ];
 

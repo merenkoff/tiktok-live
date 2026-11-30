@@ -95,8 +95,12 @@ function addressOr(raw: unknown): string {
  * address, and a development copy on Google Cloud as 152.233.40.1 (CDN77
  * Chicago) — an address that pointed at nobody. `X-Forwarded-For` is kept as
  * the second choice for a proxy that sets no `X-Real-IP`, then `request.ip`
- * off any proxy (local dev, tests). Display only, never a limiter key — so a
- * header a client could forge elsewhere costs nothing here.
+ * off any proxy (local dev, tests).
+ *
+ * It is what a row is DISPLAYED with — and, since СА5, the key the super
+ * admin's login counts wrong passwords by (`super-login.ts`, which says what a
+ * forged header can and cannot do there). Nothing else may be keyed by it: on a
+ * deployment whose proxy passes `X-Real-IP` through, the caller chooses it.
  */
 export function remoteIpOf(request: { ip: string; headers: Record<string, unknown> }): string {
   return (

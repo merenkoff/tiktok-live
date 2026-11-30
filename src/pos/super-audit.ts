@@ -1,0 +1,581 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/super-audit.ts — the super admin's journal
+// (TechDocs/POS_SUPER_ADMIN_V2.md, СА5; migration 122).
+//
+// Every act of the super admin that went through leaves one row: what it was,
+// which stores and which module it was about, what it CHANGED (field, was,
+// became), the reason where one was given, and where it came from.
+//
+// No route knows about it. Two hooks on the POS plugin look the matched route
+// up in `SUPER_AUDIT` below: before the handler they read the state the act may
+// change, after it — the same state again, and the difference is the journal's
+// `changes`. So the journal says what really changed in the database, not what
+// the request asked for, and a route added tomorrow is journalled by naming it
+// here — `pos.super.audit.test.ts` walks every `/super` route that writes and
+// fails on one this table does not know.
+//
+// Rules:
+//  - a row is written only for an act that SUCCEEDED (status below 400) and
+//    only for a request that carried a valid super token;
+//  - writing the journal never fails the act: an error here is a warning;
+//  - no password, key or token ever reaches a row (`redact`); a guest's or a
+//    lead's phone is never read into a state;
+//  - the journal has no foreign keys — it outlives the store it speaks of.
+//
+// There is one password and no operator accounts yet (decision Д5), so «who»
+// is the address and a fingerprint of the token: which login the act belongs to.
+
+import { createHash } from 'crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { pool } from '../db.js';
+import { logger } from '../logger.js';
+import { effectiveEnabledModules } from './core/modules.js';
+import { SUPER_TOKEN_HEADER, verifySuperToken } from './core/superAuth.js';
+import { remoteIpOf } from './license/activations.service.js';
+
+export interface AuditChange {
+  field: string;
+  from: string | number | boolean | null;
+  to: string | number | boolean | null;
+}
+
+export interface AuditRow {
+  id: number;
+  created_at: string;
+  action: string;
+  store_ids: number[];
+  module_id: string | null;
+  changes: AuditChange[];
+  details: Record<string, unknown> | null;
+  reason: string | null;
+  ip: string | null;
+  session: string | null;
+}
+
+/** A flat picture of what an act may change: field → value. */
+type State = Record<string, string | number | boolean | null>;
+
+interface Ctx {
+  params: Record<string, string>;
+  body: Record<string, unknown>;
+  /** The handler's answer — present only after the act. */
+  result?: Record<string, unknown>;
+}
+
+interface AuditSpec {
+  action: string;
+  /** Stores the act is about, as far as the request says. Stores named by a changed `store:<id>` field are added. */
+  stores?: (ctx: Ctx) => unknown[];
+  module?: (ctx: Ctx) => unknown;
+  /** Read before and after the act; the difference becomes `changes`. */
+  state?: (ctx: Ctx) => Promise<State>;
+  /** A request that writes nothing (a preview) leaves no row. */
+  skip?: (ctx: Ctx) => boolean;
+  /** Facts worth keeping that are in neither the request nor a state. */
+  extra?: (ctx: Ctx) => Record<string, unknown>;
+}
+
+const VALUE_MAX = 300;
+const DETAILS_MAX_BYTES = 4096;
+const CHANGES_MAX = 200;
+
+// ── What a state is made of ─────────────────────────────────────────────────
+
+const idOf = (value: unknown): number | null => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d{1,12}$/.test(value) ? Number(value) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+const urlOfEntry = (entry: unknown): string =>
+  typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? String((entry as { url?: unknown }).url ?? '') : '';
+
+function remotesOf(value: unknown): Array<[string, string]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  return Object.keys(value).map((id) => [id, urlOfEntry((value as Record<string, unknown>)[id])]);
+}
+
+/** A store as the super admin can change it. Never its catalogue, sales or people. */
+async function storeState(storeId: number | null, prefix = ''): Promise<State> {
+  if (storeId === null) return {};
+  const found = await pool.query(
+    `SELECT s.name, s.slug, s.vertical, s.enabled_modules, s.module_remotes, s.attribution,
+            COALESCE(c.status, 'live') AS status, c.contact, c.note
+       FROM pos_stores s
+       LEFT JOIN pos_super_store_cards c ON c.store_id = s.id
+      WHERE s.id = $1`,
+    [storeId]
+  );
+  if (found.rows.length === 0) return {};
+  const row = found.rows[0];
+  const state: State = {
+    [`${prefix}name`]: row.name,
+    [`${prefix}slug`]: row.slug,
+    [`${prefix}vertical`]: row.vertical,
+    [`${prefix}attribution`]: row.attribution === true,
+    [`${prefix}status`]: row.status,
+    [`${prefix}contact`]: row.contact ?? null,
+    [`${prefix}note`]: row.note ?? null,
+  };
+  for (const id of effectiveEnabledModules(row.enabled_modules as string[] | null)) state[`${prefix}enabled:${id}`] = true;
+  for (const [id, url] of remotesOf(row.module_remotes)) state[`${prefix}remote:${id}`] = url;
+  const pins = await pool.query(`SELECT module_id, reason FROM pos_module_pins WHERE store_id = $1`, [storeId]);
+  for (const pin of pins.rows) state[`${prefix}pin:${pin.module_id}`] = pin.reason || 'закріплено';
+  return state;
+}
+
+/** A module's catalog card and its registry of releases. */
+async function moduleCard(moduleId: string | null): Promise<State> {
+  if (!moduleId) return {};
+  const state: State = {};
+  const card = await pool.query(
+    `SELECT c.title, c.route_path, c.nav, c.icon, c.verticals, c.description, c.sort_order, c.is_active, r.version AS current
+       FROM pos_module_catalog c
+       LEFT JOIN pos_module_releases r ON r.id = c.current_release_id
+      WHERE c.id = $1`,
+    [moduleId]
+  );
+  if (card.rows.length > 0) {
+    const row = card.rows[0];
+    Object.assign(state, {
+      title: row.title,
+      route_path: row.route_path,
+      nav: JSON.stringify(row.nav ?? []),
+      icon: row.icon ?? null,
+      verticals: ((row.verticals as string[] | null) ?? []).join(', '),
+      description: row.description ?? null,
+      sort_order: Number(row.sort_order),
+      is_active: row.is_active === true,
+      current: row.current ?? null,
+    });
+  }
+  const releases = await pool.query(`SELECT version, url FROM pos_module_releases WHERE module_id = $1`, [moduleId]);
+  for (const r of releases.rows) state[`release:${r.version}`] = r.url;
+  return state;
+}
+
+/** Where every store's copy of a module points, and which release is current — what a rollout moves. */
+async function moduleStores(moduleId: string | null): Promise<State> {
+  if (!moduleId) return {};
+  const state: State = {};
+  const current = await pool.query(
+    `SELECT r.version FROM pos_module_catalog c JOIN pos_module_releases r ON r.id = c.current_release_id WHERE c.id = $1`,
+    [moduleId]
+  );
+  state.current = current.rows[0]?.version ?? null;
+  const stores = await pool.query(
+    `SELECT id, module_remotes -> $1 AS entry FROM pos_stores WHERE module_remotes ? $1`,
+    [moduleId]
+  );
+  for (const row of stores.rows) state[`store:${row.id}`] = urlOfEntry(row.entry);
+  return state;
+}
+
+const LINK_FIELDS = ['status', 'kitchen_title', 'kitchen_phone', 'transit_minutes', 'answer_seconds', 'quote_ttl_seconds', 'auto_confirm_max_min'];
+
+function linkState(row: Record<string, unknown> | undefined): State {
+  if (!row) return {};
+  const state: State = { cafe_store_id: Number(row.cafe_store_id), kitchen_store_id: Number(row.kitchen_store_id) };
+  for (const f of LINK_FIELDS) state[f] = (row[f] as string | number | null) ?? null;
+  return state;
+}
+
+async function linkById(id: number | null): Promise<Record<string, unknown> | undefined> {
+  if (id === null) return undefined;
+  return (await pool.query(`SELECT * FROM pos_kitchen_links WHERE id = $1`, [id])).rows[0];
+}
+
+/** A pair being linked: the link, and the modules of both ends — the wizard connects those too. */
+async function pairState(cafeId: number | null, kitchenId: number | null): Promise<State> {
+  if (cafeId === null || kitchenId === null) return {};
+  const link = (
+    await pool.query(`SELECT * FROM pos_kitchen_links WHERE cafe_store_id = $1 AND kitchen_store_id = $2`, [cafeId, kitchenId])
+  ).rows[0];
+  const state = linkState(link);
+  for (const storeId of [cafeId, kitchenId]) {
+    const row = (await pool.query(`SELECT module_remotes FROM pos_stores WHERE id = $1`, [storeId])).rows[0];
+    for (const [id, url] of remotesOf(row?.module_remotes)) state[`store:${storeId}/remote:${id}`] = url;
+  }
+  return state;
+}
+
+/** A lead as the salesperson keeps it: its status and note. Never the phone or the name. */
+async function leadState(id: number | null): Promise<State> {
+  if (id === null) return {};
+  const row = (await pool.query(`SELECT status, note FROM crm_leads WHERE id = $1`, [id])).rows[0];
+  return row ? { status: row.status, note: row.note ?? null } : {};
+}
+
+// ── The table: every super route that writes ────────────────────────────────
+
+const storeParam = (ctx: Ctx) => idOf(ctx.params.id);
+const moduleParam = (ctx: Ctx) => ctx.params.id ?? null;
+
+/** Which printer a profile is for — its driver and the name the operator gave it. */
+const printerName = (ctx: Ctx): Record<string, unknown> => ({ driver: ctx.result?.driver, title: ctx.result?.title });
+
+/**
+ * `METHOD /super/…` (as registered, without `/api/pos`) → how its act is
+ * journalled. A `/super` route that writes and is not here must be in
+ * `NOT_JOURNALLED` — the sweep test holds the two lists to the routes that exist.
+ */
+export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
+  'POST /super/stores': {
+    action: 'store.create',
+    stores: (ctx) => [ctx.result?.id],
+    state: (ctx) => storeState(idOf(ctx.result?.id)),
+  },
+  'PATCH /super/stores/:id': {
+    action: 'store.update',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'POST /super/stores/:id/import/choiceqr': {
+    action: 'store.import',
+    stores: (ctx) => [storeParam(ctx)],
+    skip: (ctx) => ctx.body.apply !== true,
+    extra: (ctx) => ({ created: Array.isArray(ctx.result?.created) ? ctx.result?.created.length : 0, done: ctx.result?.done === true }),
+  },
+  'POST /super/stores/:id/staff/:staffId/password': {
+    action: 'store.owner_password',
+    stores: (ctx) => [storeParam(ctx)],
+    extra: (ctx) => ({ staff_id: ctx.result?.staff_id, login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
+  },
+  'PUT /super/stores/:id/pins/:moduleId': {
+    action: 'store.pin',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/pins/:moduleId': {
+    action: 'store.unpin',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'POST /super/modules': {
+    action: 'module.create',
+    module: (ctx) => ctx.body.id,
+    state: (ctx) => moduleCard(typeof ctx.body.id === 'string' ? ctx.body.id.trim() : null),
+  },
+  'PATCH /super/modules/:id': { action: 'module.update', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
+  'POST /super/modules/:id/releases': { action: 'module.release', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
+  'POST /super/modules/:id/current': { action: 'module.current', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
+  'POST /super/modules/:id/rollouts': { action: 'module.rollout', module: moduleParam, state: (ctx) => moduleStores(moduleParam(ctx)) },
+  'POST /super/modules/:id/rollouts/revert': { action: 'module.revert', module: moduleParam, state: (ctx) => moduleStores(moduleParam(ctx)) },
+  'POST /super/module-remotes/repoint': {
+    action: 'module.repoint',
+    module: (ctx) => ctx.body.module_id,
+    state: (ctx) => moduleStores(typeof ctx.body.module_id === 'string' ? ctx.body.module_id.trim() : null),
+  },
+  'POST /super/remote-kitchen/links': {
+    action: 'kitchen.link',
+    stores: (ctx) => [ctx.body.cafe_store_id, ctx.body.kitchen_store_id],
+    state: (ctx) => pairState(idOf(ctx.body.cafe_store_id), idOf(ctx.body.kitchen_store_id)),
+  },
+  'PATCH /super/remote-kitchen/links/:id': {
+    action: 'kitchen.link_update',
+    stores: (ctx) => [ctx.result?.cafe_store_id, ctx.result?.kitchen_store_id],
+    state: async (ctx) => linkState(await linkById(idOf(ctx.params.id))),
+  },
+  'DELETE /super/licenses/:fingerprint': { action: 'license.delete' },
+  'PUT /super/license-notice': { action: 'license.notice' },
+  'PUT /super/license-copies/:instanceId/notice': { action: 'license.copy_notice' },
+  'PATCH /super/leads/:id': { action: 'lead.update', state: (ctx) => leadState(idOf(ctx.params.id)) },
+  'POST /super/printer-profiles/reports/:id/approve': { action: 'printer.approve', extra: printerName },
+  'DELETE /super/printer-profiles/reports/:id': { action: 'printer.report_delete' },
+  'PATCH /super/printer-profiles/:id': { action: 'printer.update', extra: printerName },
+  'DELETE /super/printer-profiles/:id': { action: 'printer.delete' },
+};
+
+/**
+ * `/super` routes that are not a GET and still leave no row through the hooks:
+ * the login journals itself (there is no token yet), and the probe only reads.
+ */
+export const NOT_JOURNALLED: ReadonlySet<string> = new Set(['POST /super/login', 'POST /super/module-remotes/probe-url']);
+
+// ── Redaction, the difference, the write ────────────────────────────────────
+
+// By the KEY's name, never the value: a module called `pass` is a key of `module_remotes` and must stay readable.
+const SECRET_KEY_RE = /password|passwd|secret|token|(^|_)pin($|_)|(^|_)key($|_)/i;
+const REDACTED = '•••';
+
+/** The request as it was sent, with every value under a secret-looking key blotted out. */
+export function redact(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value !== 'object') return typeof value === 'string' ? value.slice(0, 2000) : value;
+  if (depth > 6) return REDACTED;
+  if (Array.isArray(value)) return value.slice(0, 200).map((v) => redact(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    out[key] = SECRET_KEY_RE.test(key) ? REDACTED : redact((value as Record<string, unknown>)[key], depth + 1);
+  }
+  return out;
+}
+
+const clip = (value: string | number | boolean | null): string | number | boolean | null =>
+  typeof value === 'string' && value.length > VALUE_MAX ? `${value.slice(0, VALUE_MAX)}…` : value;
+
+/** What differs between two states, field by field; a field absent on one side reads as null there. */
+export function diffStates(before: State, after: State): AuditChange[] {
+  const changes: AuditChange[] = [];
+  for (const field of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+    const from = before[field] ?? null;
+    const to = after[field] ?? null;
+    if (from !== to) changes.push({ field, from: clip(from), to: clip(to) });
+  }
+  return changes.slice(0, CHANGES_MAX);
+}
+
+const sessionOf = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 12);
+
+function tokenOf(request: FastifyRequest): string | null {
+  const header = request.headers[SUPER_TOKEN_HEADER];
+  const token = (Array.isArray(header) ? header[0] : header)?.trim();
+  return token && verifySuperToken(token) ? token : null;
+}
+
+function reasonOf(body: Record<string, unknown>): string | null {
+  const text = typeof body.reason === 'string' ? body.reason.trim() : '';
+  return text ? text.slice(0, 500) : null;
+}
+
+function detailsOf(ctx: Ctx, extra: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  const details: Record<string, unknown> = {};
+  if (Object.keys(ctx.params).length > 0) details.params = ctx.params;
+  if (Object.keys(ctx.body).length > 0) details.body = redact(ctx.body);
+  if (extra) Object.assign(details, redact(extra) as Record<string, unknown>);
+  if (Object.keys(details).length === 0) return null;
+  return JSON.stringify(details).length > DETAILS_MAX_BYTES ? { params: ctx.params, truncated: true } : details;
+}
+
+export interface AuditEntry {
+  action: string;
+  store_ids?: number[];
+  module_id?: string | null;
+  changes?: AuditChange[];
+  details?: Record<string, unknown> | null;
+  reason?: string | null;
+  ip?: string | null;
+  session?: string | null;
+}
+
+/** Write one row. Never throws — the journal must not be able to fail an act. */
+export async function recordAudit(entry: AuditEntry): Promise<void> {
+  try {
+    await pool.query(
+      `INSERT INTO pos_super_audit (action, store_ids, module_id, changes, details, reason, ip, session)
+       VALUES ($1, $2::int[], $3, $4::jsonb, $5::jsonb, $6, $7, $8)`,
+      [
+        entry.action,
+        entry.store_ids ?? [],
+        entry.module_id ?? null,
+        JSON.stringify(entry.changes ?? []),
+        entry.details ? JSON.stringify(entry.details) : null,
+        entry.reason ?? null,
+        entry.ip || null,
+        entry.session ?? null,
+      ]
+    );
+  } catch (error) {
+    logger.warn('Super audit: row not written', { action: entry.action, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/**
+ * Wrong passwords journalled per hour, at most. They are the one kind of row a
+ * caller with no token can cause, so they are the one kind with a ceiling: past
+ * it the journal already says «somebody is trying», and the server's log keeps
+ * counting.
+ */
+export const FAILED_LOGIN_ROWS_PER_HOUR = 120;
+
+// Tests share one database and every file's wrong passwords land in the same
+// hour, so under vitest there is no ceiling unless a test sets one.
+let failedLoginCeiling = process.env.VITEST ? Number.POSITIVE_INFINITY : FAILED_LOGIN_ROWS_PER_HOUR;
+
+/** Tests: set the hourly ceiling, or `null` for the default. */
+export function setFailedLoginCeilingForTests(ceiling: number | null): void {
+  failedLoginCeiling = ceiling ?? (process.env.VITEST ? Number.POSITIVE_INFINITY : FAILED_LOGIN_ROWS_PER_HOUR);
+}
+
+/** A login, journalled by its own route: there is no token for the hooks to trust yet. */
+export async function recordLogin(
+  request: FastifyRequest,
+  outcome: 'login.ok' | 'login.failed' | 'login.locked',
+  extra: { token?: string; locked_until?: string } = {}
+): Promise<void> {
+  if (outcome !== 'login.ok' && Number.isFinite(failedLoginCeiling)) {
+    try {
+      const recent = await pool.query(
+        `SELECT count(*)::int AS n FROM pos_super_audit
+          WHERE action IN ('login.failed', 'login.locked') AND created_at > NOW() - INTERVAL '1 hour'`
+      );
+      if (Number(recent.rows[0]?.n ?? 0) >= failedLoginCeiling) return;
+    } catch {
+      // The count is a ceiling, not a gate: when it cannot be read, the row is written.
+    }
+  }
+  await recordAudit({
+    action: outcome,
+    ip: remoteIpOf(request),
+    session: extra.token ? sessionOf(extra.token) : null,
+    details: extra.locked_until ? { locked_until: extra.locked_until } : null,
+  });
+}
+
+// ── The hooks ───────────────────────────────────────────────────────────────
+
+interface Pending {
+  spec: AuditSpec;
+  ctx: Ctx;
+  before: State | null;
+  token: string;
+}
+
+const pending = new WeakMap<FastifyRequest, Pending>();
+
+function specOf(request: FastifyRequest): AuditSpec | undefined {
+  const url = request.routeOptions?.url;
+  if (!url || request.method === 'GET') return undefined;
+  const path = url.startsWith('/api/pos/') ? url.slice('/api/pos'.length) : url;
+  if (!path.startsWith('/super/')) return undefined;
+  return SUPER_AUDIT[`${request.method} ${path}`];
+}
+
+const objectOf = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/**
+ * Journal every super-admin act on this instance's routes. Costs a route that
+ * is not a super write one map lookup.
+ */
+export function registerSuperAudit(fastify: FastifyInstance): void {
+  fastify.addHook('preHandler', async (request) => {
+    const spec = specOf(request);
+    if (!spec) return;
+    // Nothing is read for a caller the handler is about to turn away.
+    const token = tokenOf(request);
+    if (!token) return;
+    const ctx: Ctx = { params: objectOf(request.params) as Record<string, string>, body: objectOf(request.body) };
+    if (spec.skip?.(ctx)) return;
+    let before: State | null = null;
+    if (spec.state) {
+      try {
+        before = await spec.state(ctx);
+      } catch (error) {
+        logger.warn('Super audit: state not read before the act', { action: spec.action, error: String(error) });
+      }
+    }
+    pending.set(request, { spec, ctx, before, token });
+  });
+
+  fastify.addHook('onSend', async (request, reply, payload) => {
+    const entry = pending.get(request);
+    if (!entry) return payload;
+    pending.delete(request);
+    if (reply.statusCode >= 400) return payload;
+    const { spec, ctx, before, token } = entry;
+    try {
+      if (typeof payload === 'string' && payload.startsWith('{')) ctx.result = objectOf(JSON.parse(payload));
+    } catch {
+      // An answer that is not JSON has nothing the journal needs.
+    }
+    try {
+      const changes = spec.state && before ? diffStates(before, await spec.state(ctx)) : [];
+      const stores = new Set<number>();
+      for (const raw of spec.stores?.(ctx) ?? []) {
+        const id = idOf(raw);
+        if (id !== null) stores.add(id);
+      }
+      // A rollout names its stores by what moved.
+      for (const change of changes) {
+        const named = /^store:(\d+)/.exec(change.field);
+        if (named) stores.add(Number(named[1]));
+      }
+      const moduleId = spec.module?.(ctx);
+      await recordAudit({
+        action: spec.action,
+        store_ids: [...stores].sort((a, b) => a - b),
+        module_id: typeof moduleId === 'string' && moduleId.trim() ? moduleId.trim().slice(0, 41) : null,
+        changes,
+        details: detailsOf(ctx, spec.extra?.(ctx)),
+        reason: reasonOf(ctx.body),
+        ip: remoteIpOf(request),
+        session: sessionOf(token),
+      });
+    } catch (error) {
+      logger.warn('Super audit: act not journalled', { action: spec.action, error: String(error) });
+    }
+    return payload;
+  });
+}
+
+// ── Reading the journal ─────────────────────────────────────────────────────
+
+/** The sections of the journal's filter — a prefix of the action each. */
+export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'login'] as const;
+
+export interface AuditQuery {
+  store_id?: unknown;
+  module_id?: unknown;
+  group?: unknown;
+  limit?: unknown;
+  offset?: unknown;
+}
+
+export interface AuditPage {
+  items: AuditRow[];
+  total: number;
+  /** Wrong passwords at the super admin's door in the last 24 hours, and from how many addresses. */
+  failed_logins: { count: number; addresses: number };
+}
+
+const iso = (value: unknown): string => new Date(value as string | Date).toISOString();
+
+export async function listAudit(query: AuditQuery): Promise<AuditPage> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const storeId = idOf(query.store_id);
+  if (storeId !== null) {
+    params.push(storeId);
+    where.push(`$${params.length} = ANY(store_ids)`);
+  }
+  if (typeof query.module_id === 'string' && /^[a-z][a-z0-9-]{1,40}$/.test(query.module_id)) {
+    params.push(query.module_id);
+    where.push(`module_id = $${params.length}`);
+  }
+  if (typeof query.group === 'string' && (AUDIT_GROUPS as readonly string[]).includes(query.group)) {
+    params.push(`${query.group}.%`);
+    where.push(`action LIKE $${params.length}`);
+  }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const limit = Math.min(Math.max(Number(query.limit) || 50, 1), 200);
+  const offset = Math.max(Number(query.offset) || 0, 0);
+  const [rows, total, failed] = await Promise.all([
+    pool.query(`SELECT * FROM pos_super_audit ${clause} ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`, params),
+    pool.query(`SELECT count(*)::int AS n FROM pos_super_audit ${clause}`, params),
+    pool.query(
+      `SELECT count(*)::int AS n, count(DISTINCT ip)::int AS addresses
+         FROM pos_super_audit
+        WHERE action IN ('login.failed', 'login.locked') AND created_at >= NOW() - INTERVAL '24 hours'`
+    ),
+  ]);
+  return {
+    items: rows.rows.map((row) => ({
+      id: Number(row.id),
+      created_at: iso(row.created_at),
+      action: String(row.action),
+      store_ids: ((row.store_ids as number[] | null) ?? []).map(Number),
+      module_id: (row.module_id as string | null) ?? null,
+      changes: (row.changes as AuditChange[] | null) ?? [],
+      details: (row.details as Record<string, unknown> | null) ?? null,
+      reason: (row.reason as string | null) ?? null,
+      ip: (row.ip as string | null) ?? null,
+      session: (row.session as string | null) ?? null,
+    })),
+    total: Number(total.rows[0]?.n ?? 0),
+    failed_logins: { count: Number(failed.rows[0]?.n ?? 0), addresses: Number(failed.rows[0]?.addresses ?? 0) },
+  };
+}

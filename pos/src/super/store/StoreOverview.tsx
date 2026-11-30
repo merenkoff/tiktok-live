@@ -11,6 +11,8 @@ import { FIELD, INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
 import { Pill, type PillTone } from '../ui/Pill';
 import { toast } from '../ui/toast';
+import { OwnerPasswordDialog } from './OwnerPasswordDialog';
+import { StoreHistory } from './StoreHistory';
 
 const STATUS_ORDER: readonly SuperStoreStatus[] = ['onboarding', 'live', 'paused', 'left', 'demo'];
 
@@ -37,6 +39,10 @@ const uah = (cents: number): string => `${Math.round(cents / 100).toLocaleString
  * Counts and names only — no receipt, no guest's phone, no credential. The
  * status is saved the moment it is picked; the contact and the note have a
  * button of their own, because a half-typed note must not be written.
+ *
+ * Since СА5 an owner's row has «Новий пароль» (for the owner who lost theirs —
+ * a reason is asked and the act is journalled), and the card ends with the
+ * store's own history: what the super admin did to it, newest first.
  */
 export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved: (row: SuperStoreRow) => void }) {
   const { store } = card;
@@ -45,6 +51,13 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
   const peak = Math.max(1, ...card.days.map((d) => d.receipts));
   const required = card.onboarding.filter((s) => !s.optional);
   const doneAll = required.every((s) => s.done);
+  const [passwordFor, setPasswordFor] = useState<SuperStoreCard['staff'][number] | null>(null);
+  // Bumped by an act made on this page, so the history below shows it at once.
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const saved = (row: SuperStoreRow) => {
+    onSaved(row);
+    setHistoryVersion((v) => v + 1);
+  };
 
   return (
     <div className="grid gap-4 lg:grid-cols-2" data-testid="store-overview">
@@ -53,7 +66,7 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
           <Pill tone={health.tone}>{health.text}</Pill>
           <span className="text-[15px] text-sq-secondary">{health.reason}</span>
         </div>
-        <StatusPicker store={store} onSaved={onSaved} />
+        <StatusPicker store={store} onSaved={saved} />
         {card.pin_locked_until && new Date(card.pin_locked_until).getTime() > Date.now() && (
           <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900">
             Вхід за PIN заблоковано до {when(card.pin_locked_until)} — власник знімає це у «Співробітниках».
@@ -153,7 +166,14 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
                 </span>
                 {person.login && <span className="block truncate font-mono text-[13px] text-sq-secondary">{person.login}</span>}
               </span>
-              <span className="shrink-0 text-[13px] tabular-nums text-sq-muted">{when(person.last_login_at)}</span>
+              <span className="shrink-0 text-right text-[13px] tabular-nums text-sq-muted">
+                {when(person.last_login_at)}
+                {person.role === 'owner' && person.is_active && (
+                  <Button variant="link" size="sm" className="ml-3" onClick={() => setPasswordFor(person)}>
+                    Новий пароль
+                  </Button>
+                )}
+              </span>
             </li>
           ))}
         </ul>
@@ -199,7 +219,19 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
         </p>
       </Card>
 
-      <SupportCard store={store} onSaved={onSaved} />
+      <SupportCard store={store} onSaved={saved} />
+
+      <StoreHistory storeId={store.id} version={historyVersion} />
+
+      {passwordFor && (
+        <OwnerPasswordDialog
+          storeId={store.id}
+          storeName={store.name}
+          person={passwordFor}
+          onDone={() => setHistoryVersion((v) => v + 1)}
+          onClose={() => setPasswordFor(null)}
+        />
+      )}
     </div>
   );
 }

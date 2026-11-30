@@ -701,6 +701,50 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
   return row;
 }
 
+export interface OwnerPasswordReset {
+  staff_id: number;
+  login: string | null;
+  /** Sessions of that owner that were ended — every device signs in again. */
+  sessions_ended: number;
+}
+
+/**
+ * Give a store's owner a new password (СА5) — for the owner who lost theirs,
+ * since there is no e-mail to send a link to. The super admin types it and
+ * hands it over; like `createStore`, only its hash leaves this function: it is
+ * not logged, not journalled and not returned. Every session of that owner
+ * ends, so a password that leaked stops working on the devices it opened.
+ *
+ * Only an OWNER's password: a seller signs in by PIN, which is the owner's to
+ * change. Null — no such store, or no such active owner in it.
+ */
+export async function resetOwnerPassword(storeId: number, staffId: number, password: unknown): Promise<OwnerPasswordReset | null> {
+  const value = typeof password === 'string' ? password : '';
+  if (value.length < MIN_OWNER_PASSWORD || value.length > 200) {
+    throw new SuperValidationError(`Пароль власника — щонайменше ${MIN_OWNER_PASSWORD} символів`);
+  }
+  const found = await pool.query(
+    `SELECT id, login FROM pos_staff WHERE id = $1 AND store_id = $2 AND role = 'owner' AND is_active`,
+    [staffId, storeId]
+  );
+  if (found.rows.length === 0) return null;
+  const hash = await hashPassword(value);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`UPDATE pos_staff SET password_hash = $2 WHERE id = $1`, [staffId, hash]);
+    const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
+    await client.query('COMMIT');
+    logger.info('pos super: owner password reset', { storeId, staffId });
+    return { staff_id: staffId, login: (found.rows[0].login as string | null) ?? null, sessions_ended: ended.rowCount ?? 0 };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 /** Why a pinned store is not moved — one sentence for the bulk form and a rollout alike. */
 export const PINNED_REFUSAL = 'версію закріплено — зніміть закріплення на сторінці магазину';
 

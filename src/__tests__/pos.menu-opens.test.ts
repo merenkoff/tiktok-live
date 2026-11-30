@@ -24,7 +24,7 @@ import { createHall, createTable } from '../pos/tables.service.js';
 import { getTableKeys } from '../pos/public-menu/table-keys.js';
 import { resetPublicMenuCache } from '../pos/public-menu/menu.service.js';
 import { localDateString } from '../pos/core/localDate.js';
-import { isMenuWallKey, menuWallKey, resetSuperRateLimiter } from '../pos/core/superAuth.js';
+import { isMenuWallKey, menuWallKey } from '../pos/core/superAuth.js';
 import {
   cleanTag,
   isPreviewAgent,
@@ -169,7 +169,6 @@ describe.skipIf(!hasDb)('menu opens — counting and the television snapshot', (
     const elsewhere = await createHall(bistro.storeId, { name: 'Чужий зал' });
     foreignTable = (await createTable(bistro.storeId, { hall_id: elsewhere.id, name: 'Ч1' })).id;
 
-    resetSuperRateLimiter();
     const login = await app.inject({ method: 'POST', url: '/api/pos/super/login', payload: { password: PASSWORD } });
     superToken = login.json().token;
   }, 60000);

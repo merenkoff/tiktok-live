@@ -10,6 +10,7 @@ import { getSuperToken, superApi, superErrorText } from './superApi';
 import { OverviewPage } from './OverviewPage';
 import { StoresPage } from './StoresPage';
 import { StorePage } from './StorePage';
+import { AuditPage } from './AuditPage';
 import { KitchensPage } from './KitchensPage';
 import { ModulePage } from './ModulePage';
 import { ModulesPage } from './ModulesPage';
@@ -72,6 +73,7 @@ export function SuperAdminApp() {
         <Route path="licenses" element={<LicensesPage />} />
         <Route path="menu-scans" element={<MenuScansPage />} />
         <Route path="printers" element={<PrintersPage />} />
+        <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/super" replace />} />
       </Routes>
       {phase === 'expired' && (

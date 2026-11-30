@@ -17,8 +17,8 @@
 //  - the token travels in its own header (`X-POS-Super-Token`), never in
 //    `Authorization`, so it can never be mistaken for (or looked up as) a
 //    store session by `getAuthByToken`;
-//  - failed logins are rate-limited per IP in memory. One API instance today;
-//    move the counter to Redis before scaling out.
+//  - wrong passwords are counted per address in the database
+//    (`super-login.ts`, migration 122), so a deploy hands out no fresh attempts.
 
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -28,9 +28,6 @@ export const SUPER_TOKEN_HEADER = 'x-pos-super-token';
 /** Shorter than this and the variable is treated as unset — a typo, not a password. */
 export const SUPER_PASSWORD_MIN_LENGTH = 12;
 export const SUPER_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-
-const MAX_FAILURES = 5;
-const LOCK_MS = 60_000;
 
 function configuredPassword(): string | null {
   const raw = process.env.POS_SUPER_PASSWORD ?? '';
@@ -104,35 +101,6 @@ export function isMenuWallKey(key: unknown): boolean {
   const expected = menuWallKey();
   if (!expected || typeof key !== 'string' || key.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(key), Buffer.from(expected));
-}
-
-// ---- login rate limiting (per IP, in memory) --------------------------------
-
-const failures = new Map<string, { count: number; lockedUntil: number }>();
-
-export function loginAttemptAllowed(
-  ip: string,
-  now = Date.now()
-): { allowed: true } | { allowed: false; retryAfterMs: number } {
-  const entry = failures.get(ip);
-  if (!entry || entry.lockedUntil <= now) return { allowed: true };
-  return { allowed: false, retryAfterMs: entry.lockedUntil - now };
-}
-
-export function recordLoginFailure(ip: string, now = Date.now()): void {
-  const entry = failures.get(ip) ?? { count: 0, lockedUntil: 0 };
-  const count = entry.lockedUntil > now ? entry.count : entry.count + 1;
-  const lockedUntil = count >= MAX_FAILURES ? now + LOCK_MS : entry.lockedUntil;
-  failures.set(ip, { count: count >= MAX_FAILURES ? 0 : count, lockedUntil });
-}
-
-export function recordLoginSuccess(ip: string): void {
-  failures.delete(ip);
-}
-
-/** Test-only. */
-export function resetSuperRateLimiter(): void {
-  failures.clear();
 }
 
 // ---- request gate -----------------------------------------------------------

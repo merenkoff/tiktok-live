@@ -15,7 +15,7 @@ import { SuperAdminApp } from './SuperAdminApp';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
-import { getSuperToken, setSuperToken, superApi, type SuperOverview, type SuperStoreCard } from './superApi';
+import { getSuperToken, setSuperToken, superApi, type SuperAuditRow, type SuperOverview, type SuperStoreCard } from './superApi';
 import { onlineModule, storeRow } from './testing/storeRow';
 import { clearToasts } from './ui/toast';
 
@@ -63,6 +63,8 @@ beforeEach(() => {
   vi.spyOn(superApi, 'modules').mockRejectedValue({ response: { status: 404 } });
   // …and than the kitchen network (СА4): a store's «Віддалена кухня» tab is then the old block.
   vi.spyOn(superApi, 'kitchenNetwork').mockRejectedValue({ response: { status: 404 } });
+  // …and than the journal (СА5): a store's card then ends without its history.
+  vi.spyOn(superApi, 'audit').mockRejectedValue({ response: { status: 404 } });
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -119,6 +121,7 @@ describe('SuperAdminApp', () => {
       'Принтери',
       'Ліцензії',
       'QR-меню',
+      'Журнал дій',
     ]);
     expect(within(nav).getByRole('link', { name: 'Ліди' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Магазини' })).not.toHaveAttribute('aria-current');
@@ -286,6 +289,86 @@ describe('SuperAdminApp', () => {
     await user.click(screen.getByRole('button', { name: 'Модулі' }));
     expect(where()).toBe('/super/stores/3?tab=modules');
     expect(screen.getByRole('combobox', { name: 'Тип бізнесу' })).toBeVisible();
+  });
+
+  it('ends a store’s card with its history, and gives its owner a new password that is shown once (СА5)', async () => {
+    const user = userEvent.setup();
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue({
+      ...cardOf(store),
+      staff: [
+        { id: 1, name: 'Тарас', role: 'owner', login: 'owner@shablya.test', is_active: true, last_login_at: null },
+        { id: 2, name: 'Оля', role: 'seller', login: null, is_active: true, last_login_at: null },
+      ],
+    });
+    const row = (id: number, action: string, extra: Partial<SuperAuditRow> = {}): SuperAuditRow => ({
+      id,
+      created_at: '2026-11-30T09:00:00.000Z',
+      action,
+      store_ids: [3],
+      module_id: null,
+      changes: [],
+      details: null,
+      reason: null,
+      ip: '203.0.113.7',
+      session: 'abc123def456',
+      ...extra,
+    });
+    const audit = vi.mocked(superApi.audit).mockResolvedValue({
+      items: [row(41, 'store.update', { changes: [{ field: 'status', from: 'onboarding', to: 'live' }] })],
+      total: 12,
+      failed_logins: { count: 0, addresses: 0 },
+    });
+    const reset = vi.spyOn(superApi, 'resetOwnerPassword').mockResolvedValue({ staff_id: 1, login: 'owner@shablya.test', sessions_ended: 2 });
+    open('/super/stores/3');
+
+    const history = within(await screen.findByTestId('store-history'));
+    expect(audit).toHaveBeenCalledWith({ store_id: 3, limit: 8 });
+    // The store is this page's: its rows do not repeat its name.
+    expect(history.getByTestId('audit-41')).toHaveTextContent('Змінено магазин');
+    expect(history.getByTestId('audit-41')).toHaveTextContent('Статус: Підключається → Працює');
+    expect(history.getByTestId('audit-41')).not.toHaveTextContent('Шабля');
+    expect(history.getByRole('link', { name: 'Уся історія магазину (12)' })).toHaveAttribute('href', '/super/audit?store=3');
+
+    // Only an owner signs in with a password.
+    const people = within(screen.getByRole('region', { name: 'Люди' }));
+    expect(people.getAllByRole('button', { name: 'Новий пароль' })).toHaveLength(1);
+    await user.click(people.getByRole('button', { name: 'Новий пароль' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Новий пароль: Тарас' }));
+    const go = dialog.getByRole('button', { name: 'Змінити пароль' });
+    expect(go).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Згенерувати' }));
+    const password = (dialog.getByLabelText('Новий пароль') as HTMLInputElement).value;
+    expect(password).toMatch(/^[a-zA-Z2-9]{14}$/);
+    // A password alone is not enough: the journal wants to know who asked.
+    expect(go).toBeDisabled();
+    await user.type(dialog.getByLabelText('Причина'), 'Тарас забув пароль, дзвонив зі свого номера');
+    await user.click(go);
+
+    await waitFor(() => expect(reset).toHaveBeenCalledWith(3, 1, { password, reason: 'Тарас забув пароль, дзвонив зі свого номера' }));
+    const done = within(await screen.findByRole('status', { name: 'Новий пароль власника' }));
+    expect(done.getByTestId('new-password')).toHaveTextContent(password);
+    expect(done.getByText('owner@shablya.test')).toBeInTheDocument();
+    expect(done.getByText(/виведено з кабінету на всіх пристроях \(сеансів: 2\)/)).toBeInTheDocument();
+    // The history is read again — the act is in it now.
+    await waitFor(() => expect(audit).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the server’s refusal in the password dialog', async () => {
+    const user = userEvent.setup();
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue(cardOf(store));
+    vi.spyOn(superApi, 'resetOwnerPassword').mockRejectedValue(new Error('Власника в цьому магазині не знайдено'));
+    open('/super/stores/3');
+    await user.click(await screen.findByRole('button', { name: 'Новий пароль' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByLabelText('Новий пароль'), 'Довгий-Пароль-1');
+    await user.type(dialog.getByLabelText('Причина'), 'Попросив власник');
+    await user.click(dialog.getByRole('button', { name: 'Змінити пароль' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Власника в цьому магазині не знайдено');
+    // No history on a server without a journal — and no error in its place.
+    expect(screen.queryByTestId('store-history')).not.toBeInTheDocument();
   });
 
   it('reads the kitchen network again after a save on the store’s page', async () => {

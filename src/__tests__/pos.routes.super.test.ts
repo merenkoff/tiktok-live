@@ -5,10 +5,10 @@
 // src/__tests__/pos.routes.super.test.ts — `/api/pos/super/*`, the cross-store
 // admin behind POS_SUPER_PASSWORD (TechDocs/POS_SUPER_ADMIN.md).
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
-import { issueSuperToken, resetSuperRateLimiter, SUPER_TOKEN_TTL_MS } from '../pos/core/superAuth.js';
+import { issueSuperToken, SUPER_TOKEN_TTL_MS } from '../pos/core/superAuth.js';
 import { updateFiscalSettings } from '../pos/fiscal/settings.service.js';
 import {
   applyPosMigrations,
@@ -70,7 +70,6 @@ describe.skipIf(!hasDb)('POS super admin routes', () => {
     await pool.end();
   });
 
-  beforeEach(() => resetSuperRateLimiter());
 
   const login = (password: unknown) =>
     app.inject({ method: 'POST', url: '/api/pos/super/login', payload: { password } });
@@ -88,11 +87,23 @@ describe.skipIf(!hasDb)('POS super admin routes', () => {
       }
     });
 
-    it('401s a wrong password and locks the IP after five failures', async () => {
-      for (let i = 0; i < 5; i += 1) expect((await login('nope')).statusCode).toBe(401);
-      const locked = await login(PASSWORD);
-      expect(locked.statusCode).toBe(429);
-      expect(locked.headers['retry-after']).toBeDefined();
+    it('401s a wrong password and locks the address after five failures', async () => {
+      // An address of this test's own: the counter is in the database every
+      // suite shares, and the other tests of this file log in from 127.0.0.1.
+      const from = { 'x-real-ip': `10.91.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` };
+      const attempt = (password: string) =>
+        app.inject({ method: 'POST', url: '/api/pos/super/login', headers: from, payload: { password } });
+      try {
+        for (let i = 0; i < 5; i += 1) expect((await attempt('nope')).statusCode).toBe(401);
+        const locked = await attempt(PASSWORD);
+        expect(locked.statusCode).toBe(429);
+        expect(locked.headers['retry-after']).toBeDefined();
+        // Another address is not behind that door.
+        expect((await login(PASSWORD)).statusCode).toBe(200);
+      } finally {
+        await pool.query(`DELETE FROM pos_super_login_attempts WHERE ip = $1`, [from['x-real-ip']]);
+        await pool.query(`DELETE FROM pos_super_audit WHERE ip = $1`, [from['x-real-ip']]);
+      }
     });
 
     it('issues a token for the right password', async () => {

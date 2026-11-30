@@ -135,6 +135,9 @@ export function ModulePage() {
         subtitle={module.description ?? undefined}
         actions={
           <span className="flex flex-wrap items-center gap-2">
+            <Link to={`/super/audit?module=${module.id}`} className="text-[14px] font-semibold text-sq-blue hover:underline">
+              Журнал дій
+            </Link>
             <span className="font-mono text-[13px] text-sq-muted">{module.id}</span>
             <Pill tone="neutral">{KIND_LABEL[module.kind]}</Pill>
             {!module.is_active && <Pill tone="warn">не пропонується</Pill>}

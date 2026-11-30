@@ -11,10 +11,9 @@
 // releases of its own (version 90.x.x, removed afterwards) and makes its own
 // card (`zz-cat-…`) for everything else.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
-import { resetSuperRateLimiter } from '../pos/core/superAuth.js';
 import { updateFiscalSettings } from '../pos/fiscal/settings.service.js';
 import { compareVersions, kindOfModule, versionFromUrl } from '../pos/module-catalog.service.js';
 import { MODULE_REQUIRES } from '../pos/core/modules.js';
@@ -114,7 +113,6 @@ describe.skipIf(!hasDb)('module catalog routes', () => {
     await pool.end();
   });
 
-  beforeEach(() => resetSuperRateLimiter());
 
   it('is the super admin’s alone', async () => {
     for (const h of [{}, auth(cafe.ownerToken), auth(cafe.sellerToken)]) {

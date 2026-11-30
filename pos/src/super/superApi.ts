@@ -148,6 +148,36 @@ export interface SuperRollout {
   }>;
 }
 
+/** One field an act changed: what it was and what it became (`src/pos/super-audit.ts`). */
+export interface SuperAuditChange {
+  field: string;
+  from: string | number | boolean | null;
+  to: string | number | boolean | null;
+}
+
+/** A row of the super admin's journal (СА5, migration 122). */
+export interface SuperAuditRow {
+  id: number;
+  created_at: string;
+  action: string;
+  store_ids: number[];
+  module_id: string | null;
+  changes: SuperAuditChange[];
+  /** The request as it was sent, secrets blotted out, plus what the act reported. */
+  details: Record<string, unknown> | null;
+  reason: string | null;
+  ip: string | null;
+  /** A fingerprint of the login the act was made under. */
+  session: string | null;
+}
+
+export interface SuperAuditPage {
+  items: SuperAuditRow[];
+  total: number;
+  /** Wrong passwords at the super admin's door in the last 24 hours. */
+  failed_logins: { count: number; addresses: number };
+}
+
 export interface SuperModuleCatalog {
   modules: SuperCatalogModule[];
   /** Releases of modules the catalog has no card for yet. */
@@ -700,6 +730,30 @@ export class SuperApi {
 
   async unpinModule(storeId: number, moduleId: string): Promise<SuperStoreRow> {
     const { data } = await this.client.delete<SuperStoreRow>(`/stores/${storeId}/pins/${moduleId}`);
+    return data;
+  }
+
+  /** The journal, newest first; throws a 404 on a server older than СА5. */
+  async audit(query: { store_id?: number; module_id?: string; group?: string; limit?: number; offset?: number } = {}): Promise<SuperAuditPage> {
+    const { data } = await this.client.get<SuperAuditPage>('/audit', { params: query });
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      total: Number(data?.total ?? 0),
+      failed_logins: data?.failed_logins ?? { count: 0, addresses: 0 },
+    };
+  }
+
+  /**
+   * A new password for a store's owner. It travels once, in this request: the
+   * server keeps its hash and never sends it back, so the page that typed it is
+   * the only place it can be read.
+   */
+  async resetOwnerPassword(
+    storeId: number,
+    staffId: number,
+    body: { password: string; reason: string }
+  ): Promise<{ staff_id: number; login: string | null; sessions_ended: number }> {
+    const { data } = await this.client.post(`/stores/${storeId}/staff/${staffId}/password`, body);
     return data;
   }
 
