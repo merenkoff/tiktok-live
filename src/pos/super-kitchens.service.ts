@@ -48,6 +48,12 @@ export interface NetworkStore {
   status: StoreStatus;
   /** The phone the place publishes on its guest menu — the wizard's default for the kitchen's phone. */
   public_phone: string | null;
+  /**
+   * Its type of business has a kitchen. A store that does not is listed only as
+   * an end of a link — its vertical moved off the café after it was linked — so
+   * that link stays on «Кухні», where it can be revoked, instead of vanishing.
+   */
+  cooks: boolean;
   /** Its sell-screen module (`vertical-cafe`) is connected: without it there is no board and no café till. */
   has_vertical_module: boolean;
   /** «Віддалена кухня» is connected. */
@@ -148,9 +154,11 @@ export async function getKitchenNetwork(): Promise<KitchenNetwork> {
     ),
   ]);
 
+  const ends = new Set(linkRows.rows.flatMap((row) => [Number(row.cafe_store_id), Number(row.kitchen_store_id)]));
   const stores: NetworkStore[] = storeRows.rows
-    .filter((row) => verticalOrDefault(row.vertical as string | undefined).kitchen)
-    .map((row) => {
+    .map((row) => ({ row, cooks: verticalOrDefault(row.vertical as string | undefined).kitchen === true }))
+    .filter(({ row, cooks }) => cooks || ends.has(Number(row.id)))
+    .map(({ row, cooks }) => {
       const remotes = (row.module_remotes ?? {}) as Record<string, unknown>;
       const pausedUntil = row.paused_until == null ? null : new Date(row.paused_until as string);
       // A pause past its end has lifted itself (`getKitchenStatus`): read-time, no cron.
@@ -161,6 +169,7 @@ export async function getKitchenNetwork(): Promise<KitchenNetwork> {
         slug: String(row.slug),
         status: isStoreStatus(row.status) ? row.status : 'live',
         public_phone: (row.public_phone as string | null) ?? null,
+        cooks,
         has_vertical_module: `${VERTICAL_MODULE_PREFIX}${String(row.vertical)}` in remotes,
         has_module: REMOTE_KITCHEN_MODULE in remotes,
         sellers: Number(row.sellers),

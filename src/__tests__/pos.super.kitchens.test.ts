@@ -115,6 +115,7 @@ describe.skipIf(!hasDb)('the kitchen network (super admin)', () => {
       slug: expect.any(String),
       status: 'live',
       public_phone: '+380 44 111 22 33',
+      cooks: true,
       has_vertical_module: false,
       has_module: false,
       sellers: 1,
@@ -343,6 +344,19 @@ describe.skipIf(!hasDb)('the kitchen network (super admin)', () => {
       });
       expect(patch.statusCode).toBe(200);
       expect((await linksOf([second.storeId]))[0].status).toBe('revoked');
+    });
+
+    it('keeps an end whose type of business moved off the café — as not cooking — so its link can still be revoked', async () => {
+      await pool.query(`UPDATE pos_stores SET vertical = 'clothing' WHERE id = $1`, [cafe.storeId]);
+      try {
+        const net = await network();
+        expect(net.stores.find((s) => s.id === cafe.storeId)).toMatchObject({ cooks: false });
+        expect(net.links.some((l) => l.cafe_store_id === cafe.storeId && l.status !== 'revoked')).toBe(true);
+        // A store that is no end of any link and does not cook stays out.
+        expect(net.stores.some((s) => s.id === boutique.storeId)).toBe(false);
+      } finally {
+        await pool.query(`UPDATE pos_stores SET vertical = 'cafe' WHERE id = $1`, [cafe.storeId]);
+      }
     });
 
     it('carries counts and names only — never a price, a dish of an order or a guest', async () => {

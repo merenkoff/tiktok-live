@@ -17,11 +17,25 @@ interface KitchenNetworkState {
   missing: boolean;
   error: string | null;
   loading: boolean;
+  /**
+   * Reads the network unless it is here; `force` always starts a NEW read —
+   * the caller has just written, so a read already on its way may predate that.
+   */
   load: (force?: boolean) => Promise<void>;
+  /**
+   * Something the network shows changed elsewhere — a store's modules, status or
+   * type of business. Read it again if anyone has read it; otherwise the first
+   * page that needs it reads it fresh anyway.
+   */
+  stale: () => void;
   reset: () => void;
 }
 
 let inFlight: Promise<void> | null = null;
+// Every read takes a number, a reset bumps it too: only the newest read may
+// write its answer, so neither an older read nor one from before a re-login
+// puts an old network back.
+let seq = 0;
 
 const statusOf = (err: unknown): number | undefined => (err as { response?: { status?: number } })?.response?.status;
 
@@ -31,21 +45,33 @@ export const useKitchenNetwork = create<KitchenNetworkState>((set, get) => ({
   error: null,
   loading: false,
   load: (force = false) => {
-    if (inFlight) return inFlight;
+    if (!force && inFlight) return inFlight;
     if (!force && (get().network || get().missing)) return Promise.resolve();
+    const mine = ++seq;
     set({ loading: true, error: null });
-    inFlight = Promise.resolve()
+    const read: Promise<void> = Promise.resolve()
       .then(() => superApi.kitchenNetwork())
-      .then((network) => set({ network, missing: false, loading: false }))
-      .catch((err) =>
-        statusOf(err) === 404 ? set({ missing: true, loading: false }) : set({ error: superErrorText(err), loading: false })
+      .then(
+        (network) => {
+          if (mine === seq) set({ network, missing: false, loading: false });
+        },
+        (err) => {
+          if (mine !== seq) return;
+          if (statusOf(err) === 404) set({ missing: true, loading: false });
+          else set({ error: superErrorText(err), loading: false });
+        }
       )
       .finally(() => {
-        inFlight = null;
+        if (inFlight === read) inFlight = null;
       });
-    return inFlight;
+    inFlight = read;
+    return read;
+  },
+  stale: () => {
+    if (get().network || inFlight) void get().load(true);
   },
   reset: () => {
+    seq += 1;
     inFlight = null;
     set({ network: null, missing: false, error: null, loading: false });
   },

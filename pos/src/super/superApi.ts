@@ -448,6 +448,8 @@ export interface SuperNetworkStore {
   status: SuperStoreStatus;
   /** The phone on the place's guest menu — the wizard's default for the kitchen's. */
   public_phone: string | null;
+  /** Its type of business has a kitchen; one that does not is listed only as an end of a link. */
+  cooks: boolean;
   has_vertical_module: boolean;
   has_module: boolean;
   sellers: number;

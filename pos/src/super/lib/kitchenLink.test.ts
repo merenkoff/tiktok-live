@@ -17,6 +17,7 @@ import {
   groupNetwork,
   kitchenChoices,
   missingModules,
+  ownReadiness,
   readiness,
   transitOf,
   weekText,
@@ -68,6 +69,25 @@ describe('groupNetwork', () => {
     const g = groupNetwork({ stores: [kitchen], links: [netLink({ cafe_store_id: 99 })] });
     expect(g.kitchens[0].cafes).toEqual([{ link: expect.objectContaining({ cafe_store_id: 99 }), store: null }]);
   });
+
+  it('keeps a link whose kitchen the answer did not list — under its id, as not cooking', () => {
+    const g = groupNetwork({ stores: [park], links: [netLink({ kitchen_store_id: 42, kitchen_title: 'Кухня Пульчинелли' })] });
+    expect(g.kitchens.map((k) => [k.store.id, k.store.name, k.store.cooks, k.cafes.map((c) => c.store?.name)])).toEqual([
+      [42, '#42 (Кухня Пульчинелли)', false, ['Пульчинелла Парк']],
+    ]);
+    // Nothing offers to connect a module to it: its type of business is what is wrong.
+    expect(readiness(g.kitchens[0].store, 'kitchen')).toEqual([
+      { code: 'vertical', tone: 'danger', text: 'вид бізнесу без кухні — зв’язка не працює' },
+    ]);
+  });
+
+  it('lists a store that no longer cooks only as an end of its link, never as free', () => {
+    const moved = netStore({ id: 6, name: 'Колишня кав’ярня', cooks: false });
+    const g = groupNetwork({ stores: [...network.stores, moved], links: [...network.links, netLink({ id: 10, cafe_store_id: 6, kitchen_store_id: 4 })] });
+    expect(g.kitchens.find((k) => k.store.id === 4)?.cafes.map((c) => c.store?.name)).toEqual(['Колишня кав’ярня']);
+    const revokedOnly = groupNetwork({ stores: [kitchen, moved], links: [netLink({ cafe_store_id: 6, status: 'revoked' })] });
+    expect(revokedOnly.free.map((s) => s.id)).toEqual([1]);
+  });
 });
 
 describe('readiness', () => {
@@ -100,6 +120,14 @@ describe('readiness', () => {
     ]);
     // The kitchen end of the same link has no menu to import.
     expect(readiness(kitchen, 'kitchen')).toEqual([]);
+  });
+
+  it('gives a store both roles’ checks when it is a kitchen and another kitchen’s cafe, each once', () => {
+    const both = netStore({ id: 1, has_module: false, sellers: 2, sellers_closed: 1 });
+    const links = [netLink({ id: 7, kitchen_store_id: 1, cafe_store_id: 2 }), netLink({ id: 11, kitchen_store_id: 4, cafe_store_id: 1, dishes: 0 })];
+    expect(ownReadiness(both, links).map((i) => i.code)).toEqual(['modules', 'section', 'menu']);
+    // A revoked link asks nothing.
+    expect(ownReadiness(kitchen, [netLink({ kitchen_store_id: 4, cafe_store_id: 1, dishes: 0, status: 'revoked' })])).toEqual([]);
   });
 
   it('says how many sellers the section is closed for — a warning only when it is all of them', () => {
@@ -145,6 +173,12 @@ describe('who may be linked to whom', () => {
     expect(choices.at(-1)?.store.id).toBe(2);
   });
 
+  it('a store that no longer cooks is offered for neither end', () => {
+    const moved = { stores: [...network.stores, netStore({ id: 6, name: 'Колишня кав’ярня', cooks: false })], links: network.links };
+    expect(kitchenChoices(moved, null).some((c) => c.store.id === 6)).toBe(false);
+    expect(cafeChoices(moved, 1).some((c) => c.store.id === 6)).toBe(false);
+  });
+
   it('a cafe asks one kitchen: one that has another is greyed with its name', () => {
     const reasons = Object.fromEntries(cafeChoices(network, 4).map((c) => [c.store.name, c.reason]));
     expect(reasons).toEqual({
@@ -178,6 +212,13 @@ describe('what linking would connect', () => {
     expect(connectPlan(lacks, [])[0]).toEqual({ id: 'remote-kitchen', title: 'Віддалена кухня', version: null, blocked: 'модуля немає в каталозі' });
     expect(connectPlan(lacks, [catalogModule('remote-kitchen', null, { title: 'Віддалена кухня' })])[0].blocked).toBe('у модуля немає релізу');
     expect(connectPlan(lacks, [catalogModule('remote-kitchen', '2.10.1', { is_active: false })])[0].blocked).toBe('модуль вимкнено в каталозі');
+  });
+
+  it('before the catalog is read: what is missing, neither blocked nor versioned', () => {
+    expect(connectPlan(netStore({ has_module: false }), null)).toEqual([
+      { id: 'remote-kitchen', title: 'Віддалена кухня', version: null, blocked: null },
+    ]);
+    expect(connectPlan(kitchen, null)).toEqual([]);
   });
 });
 

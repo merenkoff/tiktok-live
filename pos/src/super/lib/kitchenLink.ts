@@ -41,14 +41,41 @@ export interface GroupedNetwork {
 
 const live = (link: SuperNetworkLink): boolean => link.status !== 'revoked';
 
+/** Its type of business has a kitchen; a row from a server before `cooks` was listed only if it did. */
+const cooks = (store: Pick<SuperNetworkStore, 'cooks'>): boolean => store.cooks !== false;
+
+/**
+ * An end of a link that is not in the network's stores — a server older than
+ * `cooks` left out a store whose vertical moved off the café. It is drawn as
+ * «#id» and reads as not cooking, so nothing offers to connect modules to it.
+ */
+function unlistedStore(id: number, title: string): SuperNetworkStore {
+  return {
+    id,
+    name: `#${id} (${title})`,
+    slug: '',
+    status: 'live',
+    public_phone: null,
+    cooks: false,
+    has_vertical_module: true,
+    has_module: true,
+    sellers: 0,
+    sellers_closed: 0,
+    accepting: true,
+    paused_until: null,
+    load_minutes: 0,
+  };
+}
+
 export function groupNetwork(network: SuperKitchenNetwork): GroupedNetwork {
   const byId = new Map(network.stores.map((s) => [s.id, s]));
   const kitchens = new Map<number, NetworkKitchen>();
   const linked = new Set<number>();
   for (const link of network.links.filter(live)) {
-    const kitchen = byId.get(link.kitchen_store_id);
     linked.add(link.kitchen_store_id).add(link.cafe_store_id);
-    if (!kitchen) continue;
+    // A kitchen the server did not list still heads its section, under its id,
+    // or its link would be on no list at all and could not be revoked.
+    const kitchen = byId.get(link.kitchen_store_id) ?? unlistedStore(link.kitchen_store_id, link.kitchen_title);
     const entry = kitchens.get(kitchen.id) ?? { store: kitchen, cafes: [] };
     entry.cafes.push({ link, store: byId.get(link.cafe_store_id) ?? null });
     kitchens.set(kitchen.id, entry);
@@ -56,7 +83,7 @@ export function groupNetwork(network: SuperKitchenNetwork): GroupedNetwork {
   const weekOf = (k: NetworkKitchen) => k.cafes.reduce((sum, c) => sum + c.link.week.orders, 0);
   return {
     kitchens: [...kitchens.values()].sort((a, b) => weekOf(b) - weekOf(a) || a.store.name.localeCompare(b.store.name, 'uk')),
-    free: network.stores.filter((s) => !linked.has(s.id)),
+    free: network.stores.filter((s) => cooks(s) && !linked.has(s.id)),
     revoked: network.links
       .filter((l) => !live(l))
       .map((link) => ({ link, cafe: byId.get(link.cafe_store_id) ?? null, kitchen: byId.get(link.kitchen_store_id) ?? null })),
@@ -72,7 +99,7 @@ export function missingModules(store: Pick<SuperNetworkStore, 'has_vertical_modu
 }
 
 export interface ReadyItem {
-  code: 'modules' | 'section' | 'menu' | 'accepting';
+  code: 'vertical' | 'modules' | 'section' | 'menu' | 'accepting';
   tone: PillTone;
   text: string;
   /** Module ids one tap would connect. */
@@ -88,6 +115,8 @@ const MODULE_NAME: Record<string, string> = { [KITCHEN_VERTICAL_MODULE]: '«Ка
  * ready. `link` is the cafe's own link — the menu is counted only there.
  */
 export function readiness(store: SuperNetworkStore, role: KitchenRole, link?: SuperNetworkLink): ReadyItem[] {
+  // Its type of business has no kitchen: no module would fix that, so none is offered.
+  if (!cooks(store)) return [{ code: 'vertical', tone: 'danger', text: 'вид бізнесу без кухні — зв’язка не працює' }];
   const out: ReadyItem[] = [];
   const missing = missingModules(store);
   if (missing.length > 0) {
@@ -114,6 +143,19 @@ export function readiness(store: SuperNetworkStore, role: KitchenRole, link?: Su
     out.push({ code: 'section', tone: 'neutral', text: `розділ закрито ${store.sellers_closed} з ${store.sellers} продавців` });
   }
   return out;
+}
+
+/**
+ * What a store lacks as every end it is of: a kitchen that is also some other
+ * kitchen's cafe gets both roles' checks — its own menu import included — each once.
+ */
+export function ownReadiness(store: SuperNetworkStore, links: readonly SuperNetworkLink[]): ReadyItem[] {
+  const mine = links.filter(live);
+  const asCafe = mine.find((l) => l.cafe_store_id === store.id);
+  const isKitchen = mine.some((l) => l.kitchen_store_id === store.id);
+  const items = [...(isKitchen ? readiness(store, 'kitchen') : []), ...(asCafe ? readiness(store, 'cafe', asCafe) : [])];
+  const seen = new Set<string>();
+  return items.filter((item) => !seen.has(item.code) && Boolean(seen.add(item.code)));
 }
 
 const plural = (n: number, one: string, few: string, many: string): string => {
@@ -165,6 +207,7 @@ const byName = (a: StoreChoice, b: StoreChoice) =>
 /** Who may be the kitchen: any store that cooks — one kitchen may cook for many cafes. */
 export function kitchenChoices(network: SuperKitchenNetwork, cafeId: number | null): StoreChoice[] {
   return network.stores
+    .filter(cooks)
     .map((store) => ({ store, reason: store.id === cafeId ? 'це сама точка' : null }))
     .sort(byName);
 }
@@ -173,6 +216,7 @@ export function kitchenChoices(network: SuperKitchenNetwork, cafeId: number | nu
 export function cafeChoices(network: SuperKitchenNetwork, kitchenId: number | null): StoreChoice[] {
   const byId = new Map(network.stores.map((s) => [s.id, s]));
   return network.stores
+    .filter(cooks)
     .map((store) => {
       const own = network.links.find((l) => live(l) && l.cafe_store_id === store.id);
       let reason: string | null = null;
@@ -187,7 +231,7 @@ export function cafeChoices(network: SuperKitchenNetwork, kitchenId: number | nu
 export interface ConnectStep {
   id: string;
   title: string;
-  /** The release a link would connect; null with `blocked` set. */
+  /** The release a link would connect; null with `blocked` set, or before the catalog is read. */
   version: string | null;
   /** Why the module cannot be connected — the link is then refused whole. */
   blocked: string | null;
@@ -195,12 +239,15 @@ export interface ConnectStep {
 
 /**
  * What linking would connect on one end, from the catalog: each module the
- * store lacks with its current release, or why it cannot be connected.
+ * store lacks with its current release, or why it cannot be connected. Before
+ * the catalog is read (`null`) a module is neither blocked nor versioned — the
+ * wizard waits for it rather than call every module missing from the catalog.
  */
-export function connectPlan(store: SuperNetworkStore, catalog: readonly SuperCatalogModule[]): ConnectStep[] {
+export function connectPlan(store: SuperNetworkStore, catalog: readonly SuperCatalogModule[] | null): ConnectStep[] {
   return missingModules(store).map((id) => {
-    const module = catalog.find((m) => m.id === id);
+    const module = catalog?.find((m) => m.id === id);
     const title = module?.title ?? MODULE_NAME[id].replace(/[«»]/g, '');
+    if (!catalog) return { id, title, version: null, blocked: null };
     if (!module) return { id, title, version: null, blocked: 'модуля немає в каталозі' };
     if (!module.is_active) return { id, title, version: null, blocked: 'модуль вимкнено в каталозі' };
     if (!module.current) return { id, title, version: null, blocked: 'у модуля немає релізу' };

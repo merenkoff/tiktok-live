@@ -14,6 +14,7 @@ export function netStore(over: Partial<SuperNetworkStore> = {}): SuperNetworkSto
     slug: 'pulcinella-kitchen',
     status: 'live',
     public_phone: null,
+    cooks: true,
     has_vertical_module: true,
     has_module: true,
     sellers: 2,

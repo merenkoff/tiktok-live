@@ -90,7 +90,7 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
   let kitchenLinked = false;
   const network = () => {
     const end = (id: number, name: string, slug: string, ready: boolean, phone: string | null) => ({
-      id, name, slug, status: 'live', public_phone: phone, has_vertical_module: ready, has_module: ready,
+      id, name, slug, status: 'live', public_phone: phone, cooks: true, has_vertical_module: ready, has_module: ready,
       sellers: 2, sellers_closed: 0, accepting: true, paused_until: null, load_minutes: 0,
     });
     return {

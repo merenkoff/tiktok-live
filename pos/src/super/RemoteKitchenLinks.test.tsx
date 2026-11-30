@@ -193,6 +193,18 @@ describe('RemoteKitchenLinks on the kitchen network (СА4)', () => {
     expect(within(rows.getByTestId('kitchen-link-7')).getByText('не підключено модуль «Віддалена кухня»')).toBeInTheDocument();
   });
 
+  it('a kitchen that is also another kitchen’s cafe hears about its own menu too', async () => {
+    // «Пульчинелла Кухня» cooks for the mall and buys desserts from «Стара кухня» as a cafe.
+    kitchenNetwork.mockResolvedValue({
+      stores: [kitchen, mall, old],
+      links: [netLink({ id: 8, cafe_store_id: 3, kitchen_store_id: 2 }), netLink({ id: 10, cafe_store_id: 2, kitchen_store_id: 4, dishes: 0 })],
+    });
+    open(store({ id: 2, name: 'Пульчинелла Кухня' }));
+    const own = within(await screen.findByTestId('rk-own'));
+    expect(own.getByText('не приймає замовлень')).toBeInTheDocument();
+    expect(own.getByText('власник точки ще не імпортував меню кухні')).toBeInTheDocument();
+  });
+
   it('opens the wizard with this store already on its side', async () => {
     const user = userEvent.setup();
     kitchenNetwork.mockResolvedValue({ stores: [park, kitchen, mall], links: [] });

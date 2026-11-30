@@ -14,7 +14,9 @@ import {
   type ConnectStep,
   type StoreChoice,
 } from '../lib/kitchenLink';
+import { useKitchenNetwork } from '../shell/useKitchenNetwork';
 import { useModuleCatalog } from '../shell/useModuleCatalog';
+import { useSuperStores } from '../shell/useSuperStores';
 import { superApi, superErrorText, type SuperKitchenNetwork, type SuperNetworkStore } from '../superApi';
 import { Button } from '../ui/Button';
 import { FIELD, INPUT } from '../ui/classes';
@@ -57,7 +59,7 @@ export function LinkWizard({
   onLinked: () => void;
   onClose: () => void;
 }) {
-  const { catalog, load: loadCatalog } = useModuleCatalog();
+  const { catalog, missing: catalogMissing, error: catalogError, loading: catalogLoading, load: loadCatalog } = useModuleCatalog();
   const [step, setStep] = useState<Step>(1);
   const [kitchenId, setKitchenId] = useState<number | null>(preset?.kitchenId ?? null);
   const [cafeId, setCafeId] = useState<number | null>(preset?.cafeId ?? null);
@@ -88,11 +90,14 @@ export function LinkWizard({
   const plans: Array<{ store: SuperNetworkStore; role: string; steps: ConnectStep[] }> =
     kitchen && cafe
       ? [
-          { store: kitchen, role: 'Кухня', steps: connectPlan(kitchen, catalog?.modules ?? []) },
-          { store: cafe, role: 'Точка', steps: connectPlan(cafe, catalog?.modules ?? []) },
+          { store: kitchen, role: 'Кухня', steps: connectPlan(kitchen, catalog?.modules ?? null) },
+          { store: cafe, role: 'Точка', steps: connectPlan(cafe, catalog?.modules ?? null) },
         ]
       : [];
   const blocked = plans.flatMap((p) => p.steps.filter((s) => s.blocked).map((s) => ({ ...s, store: p.store })));
+  // A module to connect and no catalog read yet: which release, and whether
+  // there is one, is not known — wait for it rather than guess either way.
+  const awaitingCatalog = !catalog && plans.some((p) => p.steps.length > 0);
 
   function next(e: FormEvent) {
     e.preventDefault();
@@ -129,6 +134,11 @@ export function LinkWizard({
       onLinked();
     } catch (err) {
       setError(superErrorText(err));
+      // The server connects one end's modules before the other's and links last,
+      // so a refusal may come after some of it is done: read both lists again,
+      // and step 3 shows what each end has now.
+      void useKitchenNetwork.getState().load(true);
+      void useSuperStores.getState().load(true);
     } finally {
       setBusy(false);
     }
@@ -175,7 +185,7 @@ export function LinkWizard({
             <Button onClick={step === 1 ? onClose : () => setStep((step - 1) as Step)} disabled={busy}>
               {step === 1 ? 'Скасувати' : 'Назад'}
             </Button>
-            <Button type="submit" variant="primary" disabled={busy || (step === 3 && blocked.length > 0)}>
+            <Button type="submit" variant="primary" disabled={busy || (step === 3 && (blocked.length > 0 || awaitingCatalog))}>
               {step === 3 ? (busy ? 'Зв’язую…' : 'Зв’язати') : 'Далі'}
             </Button>
           </>
@@ -262,7 +272,7 @@ export function LinkWizard({
                             </>
                           ) : (
                             <>
-                              Буде підключено «{s.title}» · версія {s.version}
+                              Буде підключено «{s.title}»{s.version ? ` · версія ${s.version}` : ''}
                             </>
                           )}
                         </li>
@@ -272,6 +282,20 @@ export function LinkWizard({
                 </div>
               ))}
             </div>
+            {awaitingCatalog && (
+              <p role={catalogError ? 'alert' : undefined} className="flex flex-wrap items-center gap-3 text-[14px] text-sq-secondary">
+                {catalogError
+                  ? `Каталог модулів не прочитано: ${catalogError}`
+                  : catalogMissing
+                    ? 'На сервері немає каталогу модулів — підключіть модулі на сторінці магазину.'
+                    : 'Читаю каталог модулів…'}
+                {catalogError && (
+                  <Button onClick={() => void loadCatalog(true)} disabled={catalogLoading}>
+                    Спробувати ще раз
+                  </Button>
+                )}
+              </p>
+            )}
             {blocked.length > 0 && (
               <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900">
                 Зв’язка не запрацює без цих модулів, тож її не буде створено. Зареєструйте реліз на сторінці модуля й поверніться.
@@ -305,7 +329,14 @@ export function LinkWizard({
                   касі нічого питати.
                 </li>
                 <li>Обидва: на «Співробітники» → «Доступ» перевірити, кому з продавців відкрито розділ «Віддалена кухня».</li>
-                <li>{done.kitchen.name}: на комп’ютері кухні в «Обладнанні» вибрати принтер талонів — замовлення точок друкуються там.</li>
+                <li>
+                  {done.kitchen.name}: на комп’ютері кухні в «Обладнанні» вибрати «Принтер кухні» — там друкуються тікети «П-…»
+                  оплачених замовлень точки.
+                </li>
+                <li>
+                  {done.cafe.name}: за бажанням на комп’ютері точки в «Обладнанні» вибрати принтер для «Талон гостю (віддалена
+                  кухня)» — гість отримає талон із часом, коли буде страва.
+                </li>
                 <li>Каси побачать модуль після наступного входу.</li>
               </ul>
             </div>

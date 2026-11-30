@@ -235,6 +235,10 @@ describe('the linking wizard', () => {
     expect(done.getByText('Шабля: підключено Віддалена кухня.')).toBeInTheDocument();
     // What is left is the owners', and it is said.
     expect(done.getByText(/«Імпорт меню кухні» — обрати страви й поставити свої ціни/)).toBeInTheDocument();
+    // The kitchen's tickets print on its kitchen printer; the guest's ticket is the cafe's, and optional.
+    expect(done.getByText(/Sun City: на комп’ютері кухні в «Обладнанні» вибрати «Принтер кухні» — там друкуються тікети «П-…»/)).toBeInTheDocument();
+    expect(done.getByText(/Шабля: за бажанням .* «Талон гостю \(віддалена\s+кухня\)»/)).toBeInTheDocument();
+    expect(done.queryByText(/принтер талонів/)).not.toBeInTheDocument();
     // The page behind re-read the network.
     await waitFor(() => expect(superApi.kitchenNetwork).toHaveBeenCalledTimes(2));
     await user.click(screen.getByRole('button', { name: 'Готово' }));
@@ -283,9 +287,34 @@ describe('the linking wizard', () => {
     await user.selectOptions(wizard.getByRole('combobox', { name: 'Точка' }), '5');
     await user.click(wizard.getByRole('button', { name: 'Далі' }));
     await user.click(wizard.getByRole('button', { name: 'Далі' }));
+    const reads = { network: vi.mocked(superApi.kitchenNetwork).mock.calls.length, stores: vi.mocked(superApi.listStores).mock.calls.length };
     await user.click(wizard.getByRole('button', { name: 'Зв’язати' }));
     expect(await wizard.findByRole('alert')).toHaveTextContent('У цього кафе вже є кухня');
     expect(wizard.getByText('3. Готовність')).toHaveAttribute('aria-current', 'step');
+    // The server may have connected one end before it refused: both lists are read again.
+    await waitFor(() => expect(vi.mocked(superApi.kitchenNetwork).mock.calls.length).toBe(reads.network + 1));
+    expect(vi.mocked(superApi.listStores).mock.calls.length).toBe(reads.stores + 1);
+  });
+
+  it('waits for the catalog rather than call every module missing from it', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.modules).mockRejectedValueOnce(new Error('Сервер не відповів'));
+    const wizard = await start(user);
+    await user.selectOptions(wizard.getByRole('combobox', { name: 'Кухня' }), '1');
+    await user.selectOptions(wizard.getByRole('combobox', { name: 'Точка' }), '5');
+    await user.click(wizard.getByRole('button', { name: 'Далі' }));
+    await user.click(wizard.getByRole('button', { name: 'Далі' }));
+
+    expect(await wizard.findByRole('alert')).toHaveTextContent('Каталог модулів не прочитано: Сервер не відповів');
+    const cafeEnd = within(wizard.getByTestId('wizard-end-5'));
+    expect(cafeEnd.getByText('Буде підключено «Віддалена кухня»')).toBeInTheDocument();
+    expect(cafeEnd.queryByText(/немає в каталозі/)).not.toBeInTheDocument();
+    expect(wizard.getByRole('button', { name: 'Зв’язати' })).toBeDisabled();
+
+    await user.click(wizard.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await cafeEnd.findByText('Буде підключено «Віддалена кухня» · версія 2.10.1')).toBeInTheDocument();
+    expect(wizard.queryByRole('alert')).not.toBeInTheDocument();
+    expect(wizard.getByRole('button', { name: 'Зв’язати' })).toBeEnabled();
   });
 
   it('opens from a kitchen with that kitchen already chosen', async () => {

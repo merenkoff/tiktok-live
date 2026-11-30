@@ -32,6 +32,24 @@ const OVERVIEW: SuperOverview = {
   inbox: { leads_new: 2, printer_reports: 0 },
 };
 
+const cardOf = (store: SuperStoreCard['store']): SuperStoreCard => {
+  return {
+    store,
+    timezone: 'Europe/Kyiv',
+    contacts: { phone: '+380 44 000 00 00', email: null, address: null },
+    staff: [{ id: 1, name: 'Тарас', role: 'owner', login: 'owner@shablya.test', is_active: true, last_login_at: null }],
+    days: Array.from({ length: 14 }, (_, i) => ({ day: `2026-11-${String(16 + i).padStart(2, '0')}`, receipts: i, turnover_cents: i * 10000 })),
+    fiscal: { enabled: true, provider: 'cashalot', offline_mode: false, registers: 2, shift: { status: 'open', opened_at: null }, stuck: [] },
+    guests: { menu_enabled: true, opens_7d: 760, feedback_30d: 12, score_30d: 4.6, low_unhandled: 1 },
+    printers: [],
+    pin_locked_until: null,
+    onboarding: [
+      { id: 'catalog', label: 'Каталог заповнено', done: true, detail: '166 товарів' },
+      { id: 'first_sale', label: 'Перший продаж', done: false, detail: null },
+    ],
+  };
+};
+
 let expire: () => void = () => undefined;
 
 beforeEach(() => {
@@ -241,21 +259,7 @@ describe('SuperAdminApp', () => {
   it('opens a store on its 360 card, and saves the operator’s status the moment it is picked', async () => {
     const user = userEvent.setup();
     const store = { ...STORES[0], status: 'onboarding' as const, contact: null, note: null };
-    const card: SuperStoreCard = {
-      store,
-      timezone: 'Europe/Kyiv',
-      contacts: { phone: '+380 44 000 00 00', email: null, address: null },
-      staff: [{ id: 1, name: 'Тарас', role: 'owner', login: 'owner@shablya.test', is_active: true, last_login_at: null }],
-      days: Array.from({ length: 14 }, (_, i) => ({ day: `2026-11-${String(16 + i).padStart(2, '0')}`, receipts: i, turnover_cents: i * 10000 })),
-      fiscal: { enabled: true, provider: 'cashalot', offline_mode: false, registers: 2, shift: { status: 'open', opened_at: null }, stuck: [] },
-      guests: { menu_enabled: true, opens_7d: 760, feedback_30d: 12, score_30d: 4.6, low_unhandled: 1 },
-      printers: [],
-      pin_locked_until: null,
-      onboarding: [
-        { id: 'catalog', label: 'Каталог заповнено', done: true, detail: '166 товарів' },
-        { id: 'first_sale', label: 'Перший продаж', done: false, detail: null },
-      ],
-    };
+    const card = cardOf(store);
     vi.mocked(superApi.storeCard).mockResolvedValue(card);
     const patch = vi.spyOn(superApi, 'patchStore').mockImplementation(async (_id, body) => ({ ...store, ...body }) as typeof store);
     open('/super/stores/3');
@@ -282,6 +286,21 @@ describe('SuperAdminApp', () => {
     await user.click(screen.getByRole('button', { name: 'Модулі' }));
     expect(where()).toBe('/super/stores/3?tab=modules');
     expect(screen.getByRole('combobox', { name: 'Тип бізнесу' })).toBeVisible();
+  });
+
+  it('reads the kitchen network again after a save on the store’s page', async () => {
+    const user = userEvent.setup();
+    const store = { ...STORES[0], status: 'onboarding' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue(cardOf(store));
+    const network = vi.mocked(superApi.kitchenNetwork).mockResolvedValue({ stores: [], links: [] });
+    vi.spyOn(superApi, 'patchStore').mockImplementation(async (_id, body) => ({ ...store, ...body }) as typeof store);
+    open('/super/stores/3');
+
+    const overview = within(await screen.findByTestId('store-overview'));
+    // The «Віддалена кухня» tab of a place that cooks read it once.
+    await waitFor(() => expect(network).toHaveBeenCalledTimes(1));
+    await user.selectOptions(overview.getByRole('combobox', { name: 'Статус магазину' }), 'live');
+    await waitFor(() => expect(network).toHaveBeenCalledTimes(2));
   });
 });
 

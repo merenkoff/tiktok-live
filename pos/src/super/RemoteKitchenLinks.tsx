@@ -23,7 +23,7 @@ import { SectionHead, Segmented } from '../components/ui/Page';
 import { LinkRow, ReadyPills } from './kitchens/LinkRow';
 import { LinkWizard } from './kitchens/LinkWizard';
 import { useLinkActions } from './kitchens/useLinkActions';
-import { readiness } from './lib/kitchenLink';
+import { ownReadiness } from './lib/kitchenLink';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import {
@@ -89,13 +89,12 @@ function NetworkLinks({ store, storeLink, network }: Props & { network: SuperKit
   const live = mine.filter((l) => l.status !== 'revoked');
   const revoked = mine.filter((l) => l.status === 'revoked');
   const asCafe = live.find((l) => l.cafe_store_id === store.id);
-  const isKitchen = live.some((l) => l.kitchen_store_id === store.id);
   const nameOf = (id: number) => {
     const name = byId.get(id)?.name ?? `#${id}`;
     return storeLink ? storeLink(id, name) : name;
   };
   // What THIS store lacks matters once it is an end of a link; before that the wizard connects it.
-  const own = self && live.length > 0 ? readiness(self, isKitchen ? 'kitchen' : 'cafe', asCafe) : [];
+  const own = self && live.length > 0 ? ownReadiness(self, live) : [];
 
   return (
     <section className="space-y-6" aria-label="Віддалена кухня">
