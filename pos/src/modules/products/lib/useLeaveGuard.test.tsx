@@ -6,6 +6,7 @@
 // The page-level behaviour (the question, «Піти») is `ProductPage.leave.test`.
 
 import { render, screen } from '@testing-library/react';
+import { useEffect } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { useLeaveGuard } from './useLeaveGuard';
@@ -53,5 +54,87 @@ describe('useLeaveGuard', () => {
     await userEvent.click(screen.getByText('anchor'));
     await userEvent.click(screen.getByText('new tab'));
     expect(onAttempt).not.toHaveBeenCalled();
+  });
+});
+
+// A dialog with its own unsaved edits over an unsaved card: the inner one is
+// asked, and passes the route on to the outer one once its owner agrees.
+function Nested({
+  outer,
+  inner,
+  onOuter,
+  onInner,
+  expose,
+}: {
+  outer: boolean;
+  inner: boolean;
+  onOuter: (href: string) => void;
+  onInner: (href: string) => void;
+  expose: (passOn: (href: string) => boolean) => void;
+}) {
+  useLeaveGuard(outer, onOuter);
+  return (
+    <>
+      <a href="/admin/products/9" onClick={(e) => e.preventDefault()}>link</a>
+      {/* Becomes dirty after the card did, as a dialog opened over it does. */}
+      <Inner dirty={inner} onAttempt={onInner} expose={expose} />
+    </>
+  );
+}
+
+function Inner({
+  dirty,
+  onAttempt,
+  expose,
+}: {
+  dirty: boolean;
+  onAttempt: (href: string) => void;
+  expose: (passOn: (href: string) => boolean) => void;
+}) {
+  const passOn = useLeaveGuard(dirty, onAttempt);
+  useEffect(() => {
+    expose(passOn);
+  }, [expose, passOn]);
+  return null;
+}
+
+describe('useLeaveGuard — nested', () => {
+  it('asks only the innermost guard, which passes the route on to the one outside it', async () => {
+    const onOuter = vi.fn();
+    const onInner = vi.fn();
+    let passOn: (href: string) => boolean = () => false;
+    const { rerender } = render(
+      <Nested outer inner={false} onOuter={onOuter} onInner={onInner} expose={(p) => (passOn = p)} />
+    );
+    rerender(<Nested outer inner onOuter={onOuter} onInner={onInner} expose={(p) => (passOn = p)} />);
+
+    await userEvent.click(screen.getByText('link'));
+    expect(onInner).toHaveBeenCalledWith('/admin/products/9');
+    expect(onOuter).not.toHaveBeenCalled();
+
+    expect(passOn('/admin/products/9')).toBe(true);
+    expect(onOuter).toHaveBeenCalledWith('/admin/products/9');
+  });
+
+  it('says there is no one to pass to when the outside holds nothing', async () => {
+    const onOuter = vi.fn();
+    const onInner = vi.fn();
+    let passOn: (href: string) => boolean = () => true;
+    render(<Nested outer={false} inner onOuter={onOuter} onInner={onInner} expose={(p) => (passOn = p)} />);
+
+    await userEvent.click(screen.getByText('link'));
+    expect(onInner).toHaveBeenCalledTimes(1);
+    expect(passOn('/admin/products/9')).toBe(false);
+    expect(onOuter).not.toHaveBeenCalled();
+  });
+
+  it('lets the outer guard answer once the inner one has nothing unsaved', async () => {
+    const onOuter = vi.fn();
+    const onInner = vi.fn();
+    render(<Nested outer inner={false} onOuter={onOuter} onInner={onInner} expose={() => {}} />);
+
+    await userEvent.click(screen.getByText('link'));
+    expect(onOuter).toHaveBeenCalledWith('/admin/products/9');
+    expect(onInner).not.toHaveBeenCalled();
   });
 });

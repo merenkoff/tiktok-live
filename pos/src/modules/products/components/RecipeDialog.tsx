@@ -101,7 +101,7 @@ export function RecipeDialog({
   const changed = sizes.filter((size, i) => JSON.stringify(size) !== JSON.stringify(initial[i]));
   const dirty = changed.length > 0;
   const sold = product.sellable !== false;
-  useLeaveGuard(dirty && !busy, (href) => {
+  const passOn = useLeaveGuard(dirty && !busy, (href) => {
     setClosing(false);
     setLeaving(href);
   });
@@ -212,7 +212,11 @@ export function RecipeDialog({
             <button
               type="button"
               className="min-h-11 px-4 rounded-sq text-[15px] font-semibold text-red-600 hover:bg-red-50"
-              onClick={() => navigate(leaving)}
+              onClick={() => {
+                // An unsaved card under the dialog is asked next; with none, go.
+                setLeaving(null);
+                if (!passOn(leaving)) navigate(leaving);
+              }}
               data-testid="recipe-dialog-leave"
             >
               Перейти

@@ -208,14 +208,36 @@ describe('excise and the bottle by its stamp — without ПРРО', () => {
     expect(form.getByTestId('product-excise-flag')).toBeInTheDocument();
   });
 
-  it('offers «Пляшка за маркою, мл» for a variant counted in мл, and for no other', async () => {
+  it('offers «Пляшка за маркою, мл» for an excise variant counted in мл', async () => {
     setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
     const user = userEvent.setup();
     const variant = card().variants[0];
     getProducts.mockResolvedValue([
-      card({ name: 'Горілка', variants: [{ ...variant, unit: 'мл' }] }),
+      card({
+        name: 'Горілка',
+        fiscal_excise: true,
+        fiscal_uktzed: '2208601100',
+        variants: [{ ...variant, unit: 'мл' }],
+      } as Partial<Product>),
     ]);
     await openCard();
+    await user.click(screen.getByRole('button', { name: /Ще/ }));
+    expect(await screen.findByTestId('variant-bottle-ml')).toBeInTheDocument();
+  });
+
+  it('offers it for an мл variant only once the product is marked «Підакцизний»', async () => {
+    // Milk, syrup, a florist's Hi-Float: counted in мл and never poured by a stamp.
+    setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
+    const user = userEvent.setup();
+    const variant = card().variants[0];
+    getProducts.mockResolvedValue([card({ name: 'Молоко', variants: [{ ...variant, unit: 'мл' }] })]);
+    await openCard();
+    await user.click(screen.getByRole('button', { name: /Ще/ }));
+    await screen.findByRole('dialog');
+    expect(screen.queryByTestId('variant-bottle-ml')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Закрити' }));
+
+    await user.click(screen.getByTestId('product-excise-flag'));
     await user.click(screen.getByRole('button', { name: /Ще/ }));
     expect(await screen.findByTestId('variant-bottle-ml')).toBeInTheDocument();
   });

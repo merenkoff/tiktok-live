@@ -48,7 +48,9 @@ export function VariantSheet({
   /**
    * Ask «Пляшка за маркою, мл» (ДК5) — every store's owner, with ПРРО or
    * without (Д17), with the product's excise fields as the card's draft
-   * holds them.
+   * holds them. Offered on a variant counted in мл only once the product is
+   * marked «Підакцизний»: milk, syrup or a florist's Hi-Float is counted in
+   * мл too and is never poured by a stamp.
    */
   bottle?: { excise: { on: boolean; perUnit: boolean; uktzed: string } };
   onApply: (next: VariantDraft) => void;
@@ -231,7 +233,7 @@ export function VariantSheet({
         )}
 
         {/* A variant that already has one keeps the field, whatever else changed. */}
-        {!menuOnly && ((bottle && local.unit === 'мл') || (local.bottleMl ?? '').trim() !== '') && (
+        {!menuOnly && ((bottle?.excise.on && local.unit === 'мл') || (local.bottleMl ?? '').trim() !== '') && (
           <BottleField
             value={local.bottleMl ?? ''}
             unit={local.unit}

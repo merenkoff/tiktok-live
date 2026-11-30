@@ -153,7 +153,7 @@ export function ModifierGroupDialog({
   const labelsInUse = group?.labels_in_use ?? [];
   const knownLabels = new Set(labelsInUse.map(labelKey));
   const dirty = !sameDraft(draft, baseline);
-  useLeaveGuard(dirty && !busy, (href) => {
+  const passOn = useLeaveGuard(dirty && !busy, (href) => {
     setClosing(false);
     setLeaving(href);
   });
@@ -255,7 +255,11 @@ export function ModifierGroupDialog({
             <button
               type="button"
               className="min-h-11 px-4 rounded-sq text-[15px] font-semibold text-red-600 hover:bg-red-50"
-              onClick={() => navigate(leaving)}
+              onClick={() => {
+                // An unsaved card under the dialog is asked next; with none, go.
+                setLeaving(null);
+                if (!passOn(leaving)) navigate(leaving);
+              }}
               data-testid="modifier-group-leave"
             >
               Перейти
