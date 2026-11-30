@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { SectionHead } from '../../components/ui/Page';
-import { actCounts, KIND_TEXT, reportLines, revertable, revertSummary, type Revertable } from '../lib/rollout';
+import { actCounts, KIND_TEXT, reportLines, revertable, revertCardText, revertSummary, type Revertable } from '../lib/rollout';
 import { superApi, superErrorText, type SuperCatalogModule, type SuperRollout, type SuperRolloutReport } from '../superApi';
 import { Button } from '../ui/Button';
 import { Pill, type PillTone } from '../ui/Pill';
@@ -56,6 +56,7 @@ export function RolloutJournal({
     report: SuperRolloutReport;
     restored: string | null;
     cleared: boolean;
+    card: string | null;
   } | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const targets = rollouts ? revertable(rollouts) : [];
@@ -72,7 +73,13 @@ export function RolloutJournal({
     setReport(null);
     try {
       const res = await superApi.revertRelease(module.id, target.release_id);
-      setReport({ version: target.version, report: res.report, restored: res.current_restored, cleared: res.current_cleared === true });
+      setReport({
+        version: target.version,
+        report: res.report,
+        restored: res.current_restored,
+        cleared: res.current_cleared === true,
+        card: revertCardText(res.card),
+      });
       toast(
         res.report.failed.length
           ? `Відкочено ${res.report.updated.length}, не вдалося ${res.report.failed.length}.`
@@ -112,6 +119,11 @@ export function RolloutJournal({
           {report.cleared && (
             <p className="text-sq-secondary">
               Поточного релізу тепер немає: галочка не підключатиме модуль, доки ви не зробите поточним інший реліз.
+            </p>
+          )}
+          {report.card && (
+            <p className="text-sq-secondary" data-testid="revert-card">
+              {report.card}
             </p>
           )}
         </div>

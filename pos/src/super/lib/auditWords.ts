@@ -186,6 +186,8 @@ const FIELD: Record<string, string> = {
   nav: 'Пункт меню каси',
   icon: 'Іконка',
   verticals: 'Для бізнесу',
+  requires: 'Працює поверх модулів',
+  card_from: 'Картку взято з релізу',
   description: 'Опис',
   sort_order: 'Порядок у каталозі',
   is_active: 'Пропонується магазинам',

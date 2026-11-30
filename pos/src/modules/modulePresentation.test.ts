@@ -14,7 +14,7 @@
 // The server's half — that it accepts every card as written and that the
 // dependencies are the ones it enforces — is `pos.module-presentation.test.ts`.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — plain ESM script, no declaration
@@ -35,6 +35,18 @@ const ROOT = path.resolve(__dirname, '../..');
 const FILE = path.join(ROOT, 'module-presentation.json');
 const file = JSON.parse(readFileSync(FILE, 'utf8')) as Record<string, Card>;
 const ids = Object.keys(file).filter((k) => !k.startsWith('$'));
+
+/**
+ * The public mirror carries this test but not the private modules' sources
+ * (TechDocs/POS_OPENCORE.md §11): a module whose directory is not here is
+ * compared where its source is — in the private repository — and is only
+ * allowed to be missing when `private-modules.json` names it.
+ */
+const privateIds = new Set(
+  (JSON.parse(readFileSync(path.join(ROOT, 'private-modules.json'), 'utf8')) as { remotes: string[] }).remotes
+);
+const hasSource = (id: string): boolean => existsSync(path.join(ROOT, 'src/modules', id));
+const withSource = ids.filter(hasSource);
 
 /** Every module's descriptor, by id — whatever its manifest calls the export. */
 const manifests = import.meta.glob('./*/manifest.ts', { eager: true }) as Record<string, Record<string, unknown>>;
@@ -81,7 +93,11 @@ describe('module-presentation.json', () => {
     for (const id of ids) expect(built, id).toContain(id);
   });
 
-  it.each(ids)('%s: the card says what the module’s own manifest says', (id) => {
+  it('a card whose module has no source here is a private module’s (the public mirror)', () => {
+    for (const id of ids.filter((i) => !hasSource(i))) expect(privateIds.has(id), id).toBe(true);
+  });
+
+  it.each(withSource)('%s: the card says what the module’s own manifest says', (id) => {
     const card = file[id];
     const descriptor = descriptors.get(id);
     expect(descriptor, `no manifest.ts exports a descriptor with id «${id}»`).toBeDefined();

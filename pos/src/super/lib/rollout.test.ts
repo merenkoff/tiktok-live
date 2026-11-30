@@ -20,6 +20,7 @@ import {
   releaseVersionOf,
   reportLines,
   revertable,
+  revertCardText,
   revertSummary,
   stateText,
   storesCount,
@@ -174,6 +175,23 @@ describe('a rollback', () => {
     expect(revertSummary(single, { current: r293 })).toContain('1 магазин повернеться на те, що було до розкочування (1 → свою адресу).');
     const nobody = revertable([rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: '2.9.3' })])[0];
     expect(revertSummary(nobody, { current: r2100 })).toMatch(/^Жоден магазин це розкочування не рухало\. Поточним релізом знову стане 2\.9\.3\./);
+  });
+
+  it('says the card goes back when the rollout replaced it, and what the rollback did to it after', () => {
+    const replaced = revertable([
+      rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: '2.9.3', card_replaced: true }),
+    ])[0];
+    expect(replaced.card_replaced).toBe(true);
+    expect(revertSummary(replaced, { current: r2100 })).toContain('Картка модуля повернеться такою, якою була до розкочування');
+    // Not current any more: the rollback leaves the current release, and the card, alone.
+    expect(revertSummary(replaced, { current: r293 })).not.toContain('Картка модуля');
+    const [kept] = revertable(acts);
+    expect(revertSummary(kept, { current: r2100 })).not.toContain('Картка модуля');
+
+    expect(revertCardText('restored')).toBe('Картка модуля знову така, як до розкочування.');
+    expect(revertCardText('kept')).toMatch(/^Картку модуля відтоді змінили/);
+    expect(revertCardText(null)).toBeNull();
+    expect(revertCardText(undefined)).toBeNull();
   });
 
   it('says that nothing will be current when the rollout made the module’s first current release', () => {

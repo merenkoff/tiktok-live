@@ -215,6 +215,7 @@ describe.skipIf(!hasDb)('the catalog takes a card from a release', () => {
   }, 120000);
 
   afterAll(async () => {
+    await pool.query(`DELETE FROM pos_module_rollouts WHERE module_id LIKE $1`, [`zz-pres-${RUN}%`]);
     await pool.query(`DELETE FROM pos_module_catalog WHERE id LIKE $1`, [`zz-pres-${RUN}%`]);
     await pool.query(`DELETE FROM pos_module_releases WHERE module_id LIKE $1`, [`zz-pres-${RUN}%`]);
     await pool.query(`DELETE FROM pos_super_audit WHERE module_id LIKE $1 OR ip = $2`, [`zz-pres-${RUN}%`, IP]);
@@ -266,6 +267,7 @@ describe.skipIf(!hasDb)('the catalog takes a card from a release', () => {
       // Registering never decides what a tick connects.
       current: null,
       stores: 0,
+      listed_by_release: true,
     });
     expect(card.nav).toEqual(first.nav);
     expect(card.releases).toHaveLength(1);
@@ -291,7 +293,10 @@ describe.skipIf(!hasDb)('the catalog takes a card from a release', () => {
     expect(refused.json().error).toMatch(/реліз/i);
 
     const card = (await cardOf(NEW_ID))!;
-    expect((await call('POST', `/modules/${NEW_ID}/current`, { release_id: card.releases[0].id })).statusCode).toBe(200);
+    const made = await call('POST', `/modules/${NEW_ID}/current`, { release_id: card.releases[0].id });
+    expect(made.statusCode).toBe(200);
+    // It has a current release now: no longer «listed by itself, waiting for one».
+    expect(made.json().listed_by_release).toBe(false);
     const connected = await call('PATCH', `/stores/${store.storeId}`, { connect: [NEW_ID] });
     expect(connected.statusCode, connected.body).toBe(200);
     const remotes = (await pool.query(`SELECT module_remotes FROM pos_stores WHERE id = $1`, [store.storeId])).rows[0].module_remotes;
@@ -434,5 +439,71 @@ describe.skipIf(!hasDb)('the catalog takes a card from a release', () => {
     expect(rerun.json()).toMatchObject({ status: 'already' });
     const stored = await pool.query(`SELECT presentation FROM pos_module_releases WHERE module_id = $1 AND version = '1.4.0'`, [NEW_ID]);
     expect(stored.rows[0].presentation.title).toBe(first.title);
+  });
+
+  it('a workflow’s word replaces a card an operator’s page sent — even when the build has none', async () => {
+    const typed = await call('POST', `/modules/${NEW_ID}/releases`, { url: cdn(NEW_ID, '1.5.0'), presentation: second });
+    expect(typed.json().release).toMatchObject({ source: 'manual', presentation: { title: 'Бронювання столів' } });
+    const upload = await register(NEW_ID, '1.5.0');
+    expect(upload.json()).toMatchObject({ status: 'already' });
+    const stored = await pool.query(`SELECT source, presentation FROM pos_module_releases WHERE module_id = $1 AND version = '1.5.0'`, [NEW_ID]);
+    expect(stored.rows[0]).toEqual({ source: 'upload', presentation: null });
+  });
+
+  describe('a rollout to everyone that replaced the card', () => {
+    const versionId = async (version: string) =>
+      (await cardOf(NEW_ID))!.releases.find((r: { version: string }) => r.version === version).id as number;
+    const rollAll = async (version: string) => {
+      const card = (await cardOf(NEW_ID))!;
+      const res = await call('POST', `/modules/${NEW_ID}/rollouts`, { release_id: await versionId(version), scope: 'all', confirm: card.title });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json();
+    };
+    const revert = async (version: string) => {
+      const res = await call('POST', `/modules/${NEW_ID}/rollouts/revert`, { release_id: await versionId(version) });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json();
+    };
+    const changesOf = async (action: string) => {
+      const row = (await journal(NEW_ID)).filter((r) => r.action === action).at(-1)!;
+      return Object.fromEntries((row.changes as Array<{ field: string; from: unknown; to: unknown }>).map((c) => [c.field, [c.from, c.to]]));
+    };
+
+    it('«Відкотити» gives the card back as it was before — the operator’s own words included', async () => {
+      const before = (await cardOf(NEW_ID))!;
+      // Typed by hand earlier in this file: not from any release.
+      expect(before).toMatchObject({ title: 'Броні закладу', card_release_id: null });
+      const out = await rollAll('1.3.0');
+      expect(out.module).toMatchObject({ title: 'Бронювання столів', icon: 'CalendarClock', card_release_id: await versionId('1.3.0') });
+      expect(out.rollout).toMatchObject({ made_current: true, card_replaced: true });
+      // The journal row of the rollout says what it did to the card, not only to the stores.
+      const rolled = await changesOf('module.rollout');
+      expect(rolled.title).toEqual(['Броні закладу', 'Бронювання столів']);
+      expect(rolled.card_from).toEqual(['вручну', '1.3.0']);
+
+      const back = await revert('1.3.0');
+      expect(back).toMatchObject({ current_restored: before.current.version, card: 'restored' });
+      expect(back.module).toMatchObject({
+        title: 'Броні закладу',
+        route_path: before.route_path,
+        icon: before.icon,
+        verticals: before.verticals,
+        description: before.description,
+        card_release_id: null,
+      });
+      expect(back.module.nav).toEqual(before.nav);
+      const reverted = await changesOf('module.revert');
+      expect(reverted.title).toEqual(['Бронювання столів', 'Броні закладу']);
+    });
+
+    it('a card edited since the rollout is left as it is, and the answer says so', async () => {
+      await rollAll('1.1.0');
+      const edited = await call('PATCH', `/modules/${NEW_ID}`, { title: 'Броні вечора' });
+      expect(edited.json()).toMatchObject({ title: 'Броні вечора', card_release_id: null });
+      const back = await revert('1.1.0');
+      expect(back).toMatchObject({ card: 'kept' });
+      expect(back.module).toMatchObject({ title: 'Броні вечора', card_release_id: null });
+      expect(back.module.current.version).not.toBe('1.1.0');
+    });
   });
 });

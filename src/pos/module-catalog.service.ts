@@ -41,7 +41,7 @@ import {
   type ModuleRemoteNavEntry,
 } from './core/modules.js';
 import { isFiscalProviderId } from './fiscal/types.js';
-import { cardFactsOf, sameCard, sanitizePresentation, type ModulePresentation } from './module-presentation.js';
+import { cardFactsOf, requiresForCard, sameCard, sanitizePresentation, type ModulePresentation } from './module-presentation.js';
 import { getVertical, hasVertical } from './verticals/index.js';
 import type { VerticalId } from './verticals/types.js';
 
@@ -59,7 +59,11 @@ export interface ModuleRelease {
   built_at: string | null;
   source: ReleaseSource;
   created_at: string;
-  /** The module's card as this build declares it (СА3-В); null — the release brought none. */
+  /**
+   * The module's card as this build declares it (СА3-В); null — the release
+   * brought none. Its `requires` are what the CARD would take: the server's
+   * rule where it has one, else the build's (`requiresForCard`).
+   */
   presentation: ModulePresentation | null;
 }
 
@@ -81,6 +85,11 @@ export interface CatalogModule {
    * by hand, or from the first seed.
    */
   card_release_id: number | null;
+  /**
+   * The catalog listed this module from a release's card by itself, and no
+   * release has been made current since (СА3-В).
+   */
+  listed_by_release: boolean;
   /** The release a tick connects. */
   current: ModuleRelease | null;
   /** Every registered release, newest first. */
@@ -162,6 +171,16 @@ export function versionFromUrl(moduleId: string, url: string): string | null {
 
 const iso = (value: unknown): string | null => (value ? new Date(value as string | Date).toISOString() : null);
 
+/**
+ * A stored presentation as the operator is shown it: checked again, and with
+ * the dependencies the card would take — so «what will change» on the page is
+ * what `writeCurrentRelease` writes, not what the build merely said.
+ */
+function presentationForCard(moduleId: string, stored: unknown): ModulePresentation | null {
+  const presentation = sanitizePresentation(moduleId, stored);
+  return presentation ? { ...presentation, requires: requiresForCard(moduleId, presentation) } : null;
+}
+
 function mapRelease(row: Record<string, unknown>): ModuleRelease {
   return {
     id: Number(row.id),
@@ -174,7 +193,7 @@ function mapRelease(row: Record<string, unknown>): ModuleRelease {
     source: row.source as ReleaseSource,
     created_at: iso(row.created_at) ?? '',
     // Checked again on the way out: the rules may have tightened since it was stored.
-    presentation: sanitizePresentation(String(row.module_id), row.presentation),
+    presentation: presentationForCard(String(row.module_id), row.presentation),
   };
 }
 
@@ -288,6 +307,7 @@ function mapModule(
     sort_order: Number(row.sort_order),
     is_active: row.is_active === true,
     card_release_id: row.card_release_id == null ? null : Number(row.card_release_id),
+    listed_by_release: row.listed_by_release === true,
     current,
     releases,
     stores: urls.length,
@@ -545,10 +565,11 @@ async function cardFromRelease(release: ModuleRelease): Promise<boolean> {
   const kind = kindOfModule(release.module_id);
   const inserted = await pool.query(
     `INSERT INTO pos_module_catalog
-       (id, title, route_path, nav, icon, kind, verticals, requires, description, sort_order, is_active, current_release_id, card_release_id)
+       (id, title, route_path, nav, icon, kind, verticals, requires, description, sort_order, is_active, current_release_id,
+        card_release_id, listed_by_release)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6::varchar, $7, $8, $9,
              COALESCE((SELECT MAX(sort_order) + 1 FROM pos_module_catalog WHERE kind = $6::varchar), 100),
-             TRUE, NULL, $10)
+             TRUE, NULL, $10, TRUE)
      ON CONFLICT (id) DO NOTHING
      RETURNING id`,
     [
@@ -620,7 +641,10 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
     }
     // What a workflow registered stays as it registered it: the same version
     // registered again by hand (the operator's page) does not touch the card
-    // of a release that came under the upload secret.
+    // of a release that came under the upload secret. And the workflow's word
+    // replaces whatever came before it — a build with no card leaves none,
+    // rather than keeping a card an operator's page sent and making it the
+    // workflow's (which no later registration by hand could correct).
     const updated = await pool.query(
       `UPDATE pos_module_releases
           SET url = $2,
@@ -629,6 +653,7 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
               built_at = COALESCE($5, built_at),
               source = CASE WHEN $6 = 'upload' THEN 'upload' ELSE source END,
               presentation = CASE
+                WHEN $6 = 'upload' AND source <> 'upload' THEN $7::jsonb
                 WHEN source = 'upload' AND $6 <> 'upload' THEN presentation
                 ELSE COALESCE($7::jsonb, presentation)
               END
@@ -682,10 +707,49 @@ export async function registerCatalogRelease(
 }
 
 /**
- * The write behind «make current», on the caller's connection — a rollout
- * records it in the same transaction as its own journal row. `null` leaves the
- * module with no current release (a rollback of the release that was the
- * module's first). Throws when the release is not one of this module's.
+ * The card as it was before a release became current — what a rollout keeps so
+ * that «Відкотити» can give it back (migration 125, `card_before`).
+ */
+export interface CardBefore {
+  /** The release's presentation replaced the card; false — the card was left as it was. */
+  taken: boolean;
+  title: string;
+  route_path: string;
+  nav: ModuleRemoteNavEntry[];
+  icon: string | null;
+  verticals: string[];
+  requires: string[];
+  description: string | null;
+  /**
+   * The build's description written into an empty one: a rollback empties the
+   * description again only while it is still this text.
+   */
+  description_filled: string | null;
+  card_release_id: number | null;
+  listed_by_release: boolean;
+}
+
+async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * The write behind «make current», on the caller's connection — run it in a
+ * transaction (it is two statements): a rollout records it in the same
+ * transaction as its own journal row. `null` leaves the module with no current
+ * release (a rollback of the release that was the module's first). Throws when
+ * the release is not one of this module's.
  *
  * The card follows the release (СА3-В): a release that declares the module's
  * presentation brings it to the card as it becomes current — the name, the
@@ -693,28 +757,51 @@ export async function registerCatalogRelease(
  * so a tick always connects a release with its own card. The operator's
  * description stays (the build's only fills an empty one), and so do the
  * card's place in the catalog and its switch. A release with no presentation
- * (an older one, a rollback target) leaves the card as it is.
+ * (an older one) leaves the card as it is, and so does `takeCard: false` — a
+ * rollback, which puts back the card it kept instead (`restoreCard`).
+ *
+ * Answers the card as it was before (null for `null`), for a rollout to keep.
  */
 export async function writeCurrentRelease(
   db: Pick<PoolClient, 'query'>,
   moduleId: string,
-  releaseId: number | null
-): Promise<void> {
+  releaseId: number | null,
+  options: { takeCard?: boolean } = {}
+): Promise<CardBefore | null> {
   if (releaseId === null) {
     await db.query(`UPDATE pos_module_catalog SET current_release_id = NULL, updated_at = NOW() WHERE id = $1`, [moduleId]);
-    return;
+    return null;
   }
+  const card = await db.query(
+    `SELECT title, route_path, nav, icon, verticals, requires, description, card_release_id, listed_by_release
+       FROM pos_module_catalog WHERE id = $1 FOR UPDATE`,
+    [moduleId]
+  );
   const updated = await db.query(
     `UPDATE pos_module_catalog c
-        SET current_release_id = r.id, updated_at = NOW()
+        SET current_release_id = r.id, listed_by_release = FALSE, updated_at = NOW()
        FROM pos_module_releases r
       WHERE c.id = $1 AND r.id = $2 AND r.module_id = c.id
       RETURNING r.presentation`,
     [moduleId, releaseId]
   );
-  if (!updated.rows.length) throw new ModuleCatalogError('Такого релізу в цього модуля немає', 404);
-  const presentation = sanitizePresentation(moduleId, updated.rows[0].presentation);
-  if (!presentation) return;
+  if (!updated.rows.length || !card.rows.length) throw new ModuleCatalogError('Такого релізу в цього модуля немає', 404);
+  const was = card.rows[0];
+  const before: CardBefore = {
+    taken: false,
+    title: String(was.title),
+    route_path: String(was.route_path),
+    nav: (was.nav as ModuleRemoteNavEntry[] | null) ?? [],
+    icon: (was.icon as string | null) ?? null,
+    verticals: (was.verticals as string[] | null) ?? [],
+    requires: (was.requires as string[] | null) ?? [],
+    description: (was.description as string | null) ?? null,
+    description_filled: null,
+    card_release_id: was.card_release_id == null ? null : Number(was.card_release_id),
+    listed_by_release: was.listed_by_release === true,
+  };
+  const presentation = options.takeCard === false ? null : sanitizePresentation(moduleId, updated.rows[0].presentation);
+  if (!presentation) return before;
   const facts = cardFactsOf(moduleId, presentation);
   await db.query(
     `UPDATE pos_module_catalog
@@ -723,6 +810,43 @@ export async function writeCurrentRelease(
       WHERE id = $1`,
     [moduleId, facts.title, facts.route_path, JSON.stringify(facts.nav), facts.icon, facts.verticals, facts.requires, presentation.description, releaseId]
   );
+  return { ...before, taken: true, description_filled: before.description === null ? presentation.description : null };
+}
+
+/**
+ * «Відкотити» gives the card back as it was before the rollout — only while it
+ * is still the card the rollout gave it (`card_release_id` = that release): one
+ * the operator has edited since, or that another release has replaced, is left
+ * as it is and the answer says so. The description goes back to empty only
+ * while it is still the build's text the rollout filled it with.
+ */
+export async function restoreCard(
+  db: Pick<PoolClient, 'query'>,
+  moduleId: string,
+  before: CardBefore,
+  fromReleaseId: number
+): Promise<boolean> {
+  const restored = await db.query(
+    `UPDATE pos_module_catalog
+        SET title = $2, route_path = $3, nav = $4::jsonb, icon = $5, verticals = $6, requires = $7,
+            description = CASE WHEN $8::text IS NOT NULL AND description IS NOT DISTINCT FROM $8::text THEN NULL ELSE description END,
+            card_release_id = $9, updated_at = NOW()
+      WHERE id = $1 AND card_release_id = $10
+      RETURNING id`,
+    [
+      moduleId,
+      before.title,
+      before.route_path,
+      JSON.stringify(before.nav),
+      before.icon,
+      before.verticals,
+      before.requires,
+      before.description_filled,
+      before.card_release_id,
+      fromReleaseId,
+    ]
+  );
+  return restored.rows.length > 0;
 }
 
 /** Make a registered release the one a tick connects. Moves no store. */
@@ -730,7 +854,8 @@ export async function setCurrentRelease(moduleId: string, releaseId: unknown): P
   if (typeof releaseId !== 'number' || !Number.isInteger(releaseId) || releaseId <= 0) {
     throw new ModuleCatalogError('release_id — номер релізу');
   }
-  await writeCurrentRelease(pool, moduleId, releaseId);
+  // One transaction: the current release and the card it brings change together or not at all.
+  await inTransaction((client) => writeCurrentRelease(client, moduleId, releaseId));
   const module = await getCatalogModule(moduleId);
   if (!module) throw new ModuleCatalogError('Модуля немає в каталозі', 404);
   return module;

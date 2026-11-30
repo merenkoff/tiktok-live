@@ -21,9 +21,25 @@
 -- did not list — when its first release is registered, with no current release
 -- at all: nothing starts running by itself (the owner's decision Д12).
 --
+-- `listed_by_release` — TRUE while a card the catalog took from a release (no
+-- one typed it) waits for its first current release; the first «Зробити
+-- поточним» clears it. It is what the page's «цей модуль потрапив у каталог
+-- сам» says, which `card_release_id` cannot: a card typed by hand and later
+-- taken from a release has one too.
+--
+-- `pos_module_rollouts.card_before` — the card as it was before a rollout to
+-- everyone made its release current and the card took that release's
+-- presentation; NULL — the act did not change the card. «Відкотити» puts it
+-- back (while the card is still the one the rollout gave it), as it puts back
+-- every store's address.
+--
 -- Columns only, each added once: re-applied on every boot.
 
 ALTER TABLE pos_module_releases ADD COLUMN IF NOT EXISTS presentation JSONB;
 
 ALTER TABLE pos_module_catalog
   ADD COLUMN IF NOT EXISTS card_release_id BIGINT REFERENCES pos_module_releases(id) ON DELETE SET NULL;
+
+ALTER TABLE pos_module_catalog ADD COLUMN IF NOT EXISTS listed_by_release BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE pos_module_rollouts ADD COLUMN IF NOT EXISTS card_before JSONB;

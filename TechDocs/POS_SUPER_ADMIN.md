@@ -180,7 +180,9 @@ manifest HTTP 403» на каждый закрытый модуль. Тепер�
   `125_pos_module_release_presentation.sql`, `pos/module-presentation.json` →
   `pos/scripts/sign-remote.mjs`; `presentation` принимают `POST /api/modules/register/:id/:version`,
   `commit` загрузки и `POST /api/pos/super/modules/:id/releases`. Новый модуль попадает в каталог сам,
-  без текущего релиза; существующая карточка обновляется на «Зробити поточним».
+  без текущего релиза (`listed_by_release`); существующая карточка обновляется на «Зробити поточним»
+  и раскатке на всех, а «Відкотити» возвращает карточку, какой она была до раскатки
+  (`pos_module_rollouts.card_before`).
 - Лиды: `src/crm/` (`leads.service.ts`, `journey.ts`, `sources.ts`, `limits.ts`; с СА7 — `funnel.ts`,
   `export.ts`, `notify.ts`), маршруты `/super/leads*` в `super.routes.ts`, миграции
   `070_crm_leads.sql` и `124_crm_lead_stores.sql`; утренний дайджест замолчавших магазинов —

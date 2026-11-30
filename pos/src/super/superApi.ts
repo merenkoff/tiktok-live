@@ -66,8 +66,11 @@ export interface SuperStoreRow {
   health?: SuperStoreHealth;
 }
 
-/** A release of a module the server has heard of (СА3-А, migration 120). */
-/** A module's catalog card as one of its builds declares it (СА3-В). */
+/**
+ * A module's catalog card as one of its builds declares it (СА3-В). `requires`
+ * are what the card would take: the server's rule where it has one, else the
+ * build's.
+ */
 export interface SuperModulePresentation {
   title: string;
   routePath: string;
@@ -78,6 +81,7 @@ export interface SuperModulePresentation {
   description: string | null;
 }
 
+/** A release of a module the server has heard of (СА3-А, migration 120). */
 export interface SuperModuleRelease {
   id: number;
   module_id: string;
@@ -113,6 +117,11 @@ export interface SuperCatalogModule {
    * Absent from a server older than СА3-В.
    */
   card_release_id?: number | null;
+  /**
+   * The catalog listed the module from a release's card by itself, and no
+   * release has been made current since. Absent from a server older than СА3-В.
+   */
+  listed_by_release?: boolean;
   current: SuperModuleRelease | null;
   /** Newest first. */
   releases: SuperModuleRelease[];
@@ -151,6 +160,8 @@ export interface SuperRollout {
   kind: 'trial' | 'all' | 'rollback';
   made_current: boolean;
   previous_version: string | null;
+  /** Making the release current replaced the card; «Відкотити» gives it back (СА3-В). */
+  card_replaced?: boolean;
   reverted_at: string | null;
   created_at: string;
   stores: Array<{
@@ -773,6 +784,11 @@ export class SuperApi {
     current_restored: string | null;
     /** The release was the module's first current one: now nothing is current. */
     current_cleared?: boolean;
+    /**
+     * The module's card: `restored` — back as it was before the rollout; `kept`
+     * — edited since, so left as it is; null/absent — the rollout did not change it.
+     */
+    card?: 'restored' | 'kept' | null;
     module: SuperCatalogModule;
   }> {
     const { data } = await this.client.post(`/modules/${id}/rollouts/revert`, { release_id: releaseId }, { timeout: 60_000 });

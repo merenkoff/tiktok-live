@@ -138,6 +138,9 @@ describe('changeWords', () => {
     expect(words('note', 'Ремонт до грудня', null)).toBe('Нотатка: Ремонт до грудня → —');
     expect(words('attribution', false, true)).toBe('Атрибуція The Live Shop: ні → так');
     expect(words('current', '2.9.3', '2.10.0')).toBe('Поточний реліз: 2.9.3 → 2.10.0');
+    // A release made current brings its card: where the card is from, and what the module works on.
+    expect(words('card_from', 'вручну', '2.10.0', 'module.rollout')).toBe('Картку взято з релізу: вручну → 2.10.0');
+    expect(words('requires', '', 'tables', 'module.current')).toBe('Працює поверх модулів: — → tables');
     expect(words('kitchen_store_id', null, 3)).toBe('Кухня: Шабля');
     expect(words('transit_minutes', 10, 15)).toBe('Дорога, хв: 10 → 15');
     expect(words('nav', '[1]', '[2]')).toBe('Пункт меню каси: змінено');

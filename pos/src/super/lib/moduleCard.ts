@@ -137,11 +137,13 @@ const navKey = (nav: SuperCatalogModule['nav']): string =>
 const businessText = (verticals: readonly string[]): string =>
   verticals.length ? verticals.map(verticalTitle).join(', ') : 'будь-який';
 
+const requiresText = (requires: readonly string[]): string => (requires.length ? requires.join(', ') : 'немає');
+
 /**
  * What «Зробити поточним» will change in the card, in words; empty — nothing
- * (or the release brings no card, and the card stays as it is). The module's
- * dependencies are left out: the server shows the rule it enforces, whatever a
- * build declares.
+ * (or the release brings no card, and the card stays as it is). The
+ * dependencies are compared as the server sends them: what the card would
+ * take — its own rule where it has one, else the build's.
  */
 export function cardChanges(module: SuperCatalogModule, release: SuperModuleRelease): string[] {
   const next = release.presentation;
@@ -158,6 +160,9 @@ export function cardChanges(module: SuperCatalogModule, release: SuperModuleRele
   if ([...next.verticals].sort().join() !== [...module.verticals].sort().join()) {
     out.push(`для бізнесу: ${businessText(module.verticals)} → ${businessText(next.verticals)}`);
   }
+  if ([...next.requires].sort().join() !== [...module.requires].sort().join()) {
+    out.push(`працює поверх модулів: ${requiresText(module.requires)} → ${requiresText(next.requires)}`);
+  }
   if (!module.description && next.description) out.push('опис (зі збірки, бо свого немає)');
   return out;
 }
@@ -173,6 +178,10 @@ export function cardSourceText(module: SuperCatalogModule): string | null {
   return release ? `Картка з релізу ${release.version}.` : 'Картка з релізу, якого вже немає в реєстрі.';
 }
 
-/** A module the catalog listed by itself and nobody has given a current release yet. */
+/**
+ * A module the catalog listed by itself and nobody has given a current release
+ * yet — the server's own flag, not guessed from where the card came from: a
+ * card typed by hand can be «from a release» too.
+ */
 export const awaitsFirstRelease = (module: SuperCatalogModule): boolean =>
-  !module.current && module.card_release_id != null && module.releases.length > 0;
+  !module.current && module.listed_by_release === true && module.releases.length > 0;

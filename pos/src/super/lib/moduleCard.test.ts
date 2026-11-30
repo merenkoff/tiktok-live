@@ -56,6 +56,14 @@ describe('cardChanges', () => {
     ]);
   });
 
+  it('names the dependencies the card would take', () => {
+    const next = declared({ requires: ['tables'] });
+    expect(cardChanges(flowers, release('vertical-flowers', '2.10.0', { presentation: next }))).toEqual(['працює поверх модулів: немає → tables']);
+    expect(cardChanges({ ...flowers, requires: ['tables'] }, release('vertical-flowers', '2.10.0', { presentation: declared() }))).toEqual([
+      'працює поверх модулів: tables → немає',
+    ]);
+  });
+
   it('a menu row that keeps its label but moves is said as that', () => {
     const moved = declared({ nav: [{ label: 'Квіти', location: 'cashier-primary', order: 81, icon: 'Flower2', match: '/flowers' }] });
     expect(cardChanges(flowers, release('vertical-flowers', '2.10.0', { presentation: moved }))).toEqual(['пункт меню (порядок чи іконка)']);
@@ -86,10 +94,11 @@ describe('cardSourceText', () => {
 describe('awaitsFirstRelease', () => {
   it('is a module the catalog listed by itself and nobody made current yet', () => {
     const fresh = catalogModule('booking', null, { versions: ['0.3.0'] });
-    expect(awaitsFirstRelease({ ...fresh, card_release_id: fresh.releases[0].id })).toBe(true);
-    // A card typed by hand with no release, one with a current release, and an older server.
-    expect(awaitsFirstRelease({ ...fresh, card_release_id: null })).toBe(false);
-    expect(awaitsFirstRelease({ ...flowers, card_release_id: flowers.releases[0].id })).toBe(false);
+    expect(awaitsFirstRelease({ ...fresh, card_release_id: fresh.releases[0].id, listed_by_release: true })).toBe(true);
+    // A card typed by hand whose card came from a release later (a rollout rolled back to nothing current) is not «listed by itself».
+    expect(awaitsFirstRelease({ ...fresh, card_release_id: fresh.releases[0].id, listed_by_release: false })).toBe(false);
+    // One with a current release, and an older server.
+    expect(awaitsFirstRelease({ ...flowers, listed_by_release: true })).toBe(false);
     expect(awaitsFirstRelease(fresh)).toBe(false);
   });
 });

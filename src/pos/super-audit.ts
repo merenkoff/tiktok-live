@@ -128,14 +128,20 @@ async function storeState(storeId: number | null, prefix = ''): Promise<State> {
   return state;
 }
 
-/** A module's catalog card and its registry of releases. */
+/**
+ * A module's catalog card and its registry of releases. The card's source
+ * (`card_from`: the version it was taken from, or «вручну») and its
+ * dependencies are in it because making a release current changes them too.
+ */
 async function moduleCard(moduleId: string | null): Promise<State> {
   if (!moduleId) return {};
   const state: State = {};
   const card = await pool.query(
-    `SELECT c.title, c.route_path, c.nav, c.icon, c.verticals, c.description, c.sort_order, c.is_active, r.version AS current
+    `SELECT c.title, c.route_path, c.nav, c.icon, c.verticals, c.requires, c.description, c.sort_order, c.is_active,
+            r.version AS current, src.version AS card_from
        FROM pos_module_catalog c
        LEFT JOIN pos_module_releases r ON r.id = c.current_release_id
+       LEFT JOIN pos_module_releases src ON src.id = c.card_release_id
       WHERE c.id = $1`,
     [moduleId]
   );
@@ -147,6 +153,8 @@ async function moduleCard(moduleId: string | null): Promise<State> {
       nav: JSON.stringify(row.nav ?? []),
       icon: row.icon ?? null,
       verticals: ((row.verticals as string[] | null) ?? []).join(', '),
+      requires: ((row.requires as string[] | null) ?? []).join(', '),
+      card_from: row.card_from ?? 'вручну',
       description: row.description ?? null,
       sort_order: Number(row.sort_order),
       is_active: row.is_active === true,
@@ -156,6 +164,13 @@ async function moduleCard(moduleId: string | null): Promise<State> {
   const releases = await pool.query(`SELECT version, url FROM pos_module_releases WHERE module_id = $1`, [moduleId]);
   for (const r of releases.rows) state[`release:${r.version}`] = r.url;
   return state;
+}
+
+/** The card (without its registry of releases, which a rollout never changes) and where every store points. */
+async function moduleCardAndStores(moduleId: string | null): Promise<State> {
+  const card = await moduleCard(moduleId);
+  for (const key of Object.keys(card)) if (key.startsWith('release:')) delete card[key];
+  return { ...card, ...(await moduleStores(moduleId)) };
 }
 
 /** Where every store's copy of a module points, and which release is current — what a rollout moves. */
@@ -265,8 +280,13 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   'PATCH /super/modules/:id': { action: 'module.update', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
   'POST /super/modules/:id/releases': { action: 'module.release', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
   'POST /super/modules/:id/current': { action: 'module.current', module: moduleParam, state: (ctx) => moduleCard(moduleParam(ctx)) },
-  'POST /super/modules/:id/rollouts': { action: 'module.rollout', module: moduleParam, state: (ctx) => moduleStores(moduleParam(ctx)) },
-  'POST /super/modules/:id/rollouts/revert': { action: 'module.revert', module: moduleParam, state: (ctx) => moduleStores(moduleParam(ctx)) },
+  // A rollout to everyone, and its rollback, also change the card (СА3-В): the row says that too.
+  'POST /super/modules/:id/rollouts': { action: 'module.rollout', module: moduleParam, state: (ctx) => moduleCardAndStores(moduleParam(ctx)) },
+  'POST /super/modules/:id/rollouts/revert': {
+    action: 'module.revert',
+    module: moduleParam,
+    state: (ctx) => moduleCardAndStores(moduleParam(ctx)),
+  },
   'POST /super/module-remotes/repoint': {
     action: 'module.repoint',
     module: (ctx) => ctx.body.module_id,

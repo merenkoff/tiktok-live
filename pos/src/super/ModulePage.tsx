@@ -205,8 +205,7 @@ export function ModulePage() {
         />
       )}
 
-      {/* Remounted when the card is replaced from a release: a form still holding the old card would save it back. */}
-      <CardForm key={`${module.id}:${module.card_release_id ?? 'hand'}`} module={module} onSaved={saved} />
+      <CardForm key={module.id} module={module} onSaved={saved} />
     </div>
   );
 }
@@ -445,11 +444,33 @@ function StoresWithModule({ module }: { module: SuperCatalogModule }) {
   );
 }
 
+/**
+ * The card's form. When the card changes on the server under it — a release
+ * made current brought its own card (СА3-В) — an untouched form follows the new
+ * card, and one with the operator's unsaved typing keeps that typing and says
+ * so: dropping it silently would lose their work, and keeping it silently would
+ * save the old card back over the release's.
+ */
 function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m: SuperCatalogModule) => void }) {
-  const [draft, setDraft] = useState<CardDraft>(() => cardDraftOf(module));
+  const fresh = cardDraftOf(module);
+  const freshKey = JSON.stringify(fresh);
+  // The card the draft was started from.
+  const [base, setBase] = useState(freshKey);
+  const [draft, setDraft] = useState<CardDraft>(fresh);
+  const [replaced, setReplaced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(cardDraftOf(module));
+  if (freshKey !== base) {
+    setBase(freshKey);
+    const typed = JSON.stringify(draft);
+    if (typed === base || typed === freshKey) {
+      setDraft(fresh);
+      setReplaced(false);
+    } else {
+      setReplaced(true);
+    }
+  }
+  const dirty = JSON.stringify(draft) !== freshKey;
   const source = cardSourceText(module);
 
   async function submit(e: FormEvent) {
@@ -462,6 +483,7 @@ function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
       const next = await superApi.patchModule(module.id, res.input);
       onSaved(next);
       setDraft(cardDraftOf(next));
+      setReplaced(false);
       toast(`Картку «${next.title}» збережено.`);
     } catch (err) {
       setError(superErrorText(err));
@@ -479,8 +501,14 @@ function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
       </p>
       {source && (
         <p className="max-w-3xl text-[14px] text-sq-muted" data-testid="card-source">
-          {source} Коли поточним стає реліз зі своєю карткою, назва, сторінка, пункт меню, іконка й типи бізнесу беруться з нього;
-          опис, порядок у каталозі й «пропонувати» лишаються вашими.
+          {source} Коли поточним стає реліз зі своєю карткою, назва, сторінка, пункт меню, іконка, типи бізнесу й модулі, поверх яких
+          він працює, беруться з нього; опис, порядок у каталозі й «пропонувати» лишаються вашими.
+        </p>
+      )}
+      {replaced && dirty && (
+        <p role="status" className="max-w-3xl rounded-card bg-sq-warning/10 px-4 py-3 text-[15px] text-sq-text" data-testid="card-replaced">
+          Поки ви редагували, картку змінено — реліз став поточним і приніс свою. У формі лишилися ваші незбережені правки поверх старої
+          картки: «Зберегти картку» запише форму як є, «Скасувати зміни» покаже нову картку.
         </p>
       )}
       <form onSubmit={(e) => void submit(e)} className="max-w-3xl space-y-4">
@@ -490,7 +518,13 @@ function CardForm({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
             {busy ? 'Зберігаю…' : 'Зберегти картку'}
           </Button>
           {dirty && (
-            <Button disabled={busy} onClick={() => setDraft(cardDraftOf(module))}>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setDraft(cardDraftOf(module));
+                setReplaced(false);
+              }}
+            >
               Скасувати зміни
             </Button>
           )}
