@@ -55,7 +55,7 @@ const TABLES_ENTRY = (url: string) => ({
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
 
-async function mockSuperApi(page: Page, options: { catalog?: boolean } = {}) {
+async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean } = {}) {
   lead.status = 'new';
   lead.note = '';
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
@@ -80,8 +80,28 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean } = {}) {
         }),
         card('pass', 'Роздача', { verticals: ['cafe'], requires: ['tables'], sort_order: 21, current: releaseOf(21, 'pass', '2.9.1'), releases: [releaseOf(21, 'pass', '2.9.1')] }),
         card('stocktake', 'Інвентаризація', { sort_order: 31 }),
+        card('vertical-cafe', 'Кафе', { kind: 'vertical', verticals: ['cafe'], sort_order: 10, current: releaseOf(31, 'vertical-cafe', '2.10.0'), releases: [releaseOf(31, 'vertical-cafe', '2.10.0')] }),
+        card('remote-kitchen', 'Віддалена кухня', { verticals: ['cafe'], requires: ['vertical-cafe'], sort_order: 22, current: releaseOf(32, 'remote-kitchen', '2.10.1'), releases: [releaseOf(32, 'remote-kitchen', '2.10.1')] }),
       ],
       unlisted: [],
+    };
+  };
+  // The kitchen network (СА4): a cafe that lacks both modules and a kitchen that has them.
+  let kitchenLinked = false;
+  const network = () => {
+    const end = (id: number, name: string, slug: string, ready: boolean, phone: string | null) => ({
+      id, name, slug, status: 'live', public_phone: phone, cooks: true, has_vertical_module: ready, has_module: ready,
+      sellers: 2, sellers_closed: 0, accepting: true, paused_until: null, load_minutes: 0,
+    });
+    return {
+      stores: [end(1, 'Demo Store', 'demo', kitchenLinked, null), end(3, 'Dark Kitchen', 'dark-kitchen', true, '+380 44 111 22 33')],
+      links: kitchenLinked
+        ? [{
+            id: 5, cafe_store_id: 1, kitchen_store_id: 3, status: 'active', kitchen_title: 'Dark Kitchen',
+            kitchen_phone: '+380 44 111 22 33', transit_minutes: 15, answer_seconds: 60, quote_ttl_seconds: 180,
+            auto_confirm_max_min: 40, dishes: 0, week: { orders: 0, on_time: 0, untimed: 0, cancelled: 0, last_order_at: null },
+          }]
+        : [],
     };
   };
   const stores = () => [
@@ -207,6 +227,20 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean } = {}) {
     if (path === '/stores/2' && req.method() === 'PATCH') {
       secondModules = (body as { enabled_modules: string[] }).enabled_modules;
       await route.fulfill({ json: stores()[1] });
+      return;
+    }
+    // «Кухні» (СА4). Without it — the default here — `/remote-kitchen/network`
+    // is the 404 below, and a store's tab is the block it was before.
+    if (options.kitchens && path === '/remote-kitchen/network') {
+      await route.fulfill({ json: network() });
+      return;
+    }
+    if (options.kitchens && path === '/remote-kitchen/links' && req.method() === 'POST') {
+      kitchenLinked = true;
+      await route.fulfill({
+        status: 201,
+        json: { ...network().links[0], connected: [{ store_id: 1, modules: ['vertical-cafe', 'remote-kitchen'] }] },
+      });
       return;
     }
     if (path === '/remote-kitchen/links') {
@@ -527,4 +561,60 @@ test('a café buys «Столи»: one tick connects the current release, and th
   expect(calls.find((c) => c.path === '/modules/tables/current')?.body).toEqual({ release_id: 12 });
   // The store that already has «Столи» is shown as lagging, with the update form ready for it.
   await expect(page.getByRole('region', { name: 'Магазини з модулем' }).getByRole('link', { name: /Demo Store/ })).toContainText('2.9.3 · відстає');
+});
+
+test('«Кухні»: a kitchen and a cafe are linked in three steps, the modules included', async ({ page }) => {
+  const calls = await mockSuperApi(page, { catalog: true, kitchens: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  await page.getByRole('link', { name: 'Кухні', exact: true }).click();
+  await expect(page).toHaveURL(/\/super\/kitchens$/);
+  await expect(page.getByText(/Зв’язок ще немає\./)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Без зв’язки' })).toContainText('Dark Kitchen');
+
+  await page.getByRole('button', { name: 'Зв’язати кухню й точку' }).click();
+  const wizard = page.getByRole('dialog', { name: 'Зв’язати кухню й точку' });
+  await wizard.getByRole('combobox', { name: 'Кухня' }).selectOption('3');
+  await wizard.getByRole('combobox', { name: 'Точка' }).selectOption('1');
+  await wizard.getByRole('button', { name: 'Далі' }).click();
+
+  // The kitchen's own name and the phone it publishes are already there.
+  await expect(wizard.getByLabel('Назва кухні для касира')).toHaveValue('Dark Kitchen');
+  await expect(wizard.getByLabel('Телефон кухні')).toHaveValue('+380 44 111 22 33');
+  await wizard.getByLabel('Дорога, хв').fill('15');
+  await wizard.getByRole('button', { name: 'Далі' }).click();
+
+  // What each end has, and what linking will connect — from the catalog.
+  await expect(wizard.getByTestId('wizard-end-3')).toContainText('Усі модулі вже підключено.');
+  await expect(wizard.getByTestId('wizard-end-1')).toContainText('Буде підключено «Кафе» · версія 2.10.0');
+  await expect(wizard.getByTestId('wizard-end-1')).toContainText('Буде підключено «Віддалена кухня» · версія 2.10.1');
+  await wizard.getByRole('button', { name: 'Зв’язати' }).click();
+
+  // One request did all of it.
+  await expect(page.getByTestId('wizard-done')).toContainText('«Demo Store» тепер питає кухню «Dark Kitchen».');
+  await expect(page.getByTestId('wizard-done')).toContainText('Demo Store: підключено Кафе, Віддалена кухня.');
+  await expect(page.getByTestId('wizard-done')).toContainText('Імпорт меню кухні');
+  const post = calls.find((c) => c.path === '/remote-kitchen/links' && c.body);
+  expect(post?.body).toEqual({
+    cafe_store_id: 1,
+    kitchen_store_id: 3,
+    kitchen_title: 'Dark Kitchen',
+    kitchen_phone: '+380 44 111 22 33',
+    transit_minutes: 15,
+    connect_modules: true,
+  });
+  await wizard.getByRole('button', { name: 'Готово' }).click();
+
+  // The network now shows the kitchen with its cafe, and what the cafe's owner still has to do.
+  const hub = page.getByRole('region', { name: 'Кухня Dark Kitchen' });
+  await expect(hub.getByTestId('kitchen-link-5')).toContainText('касир бачить «Dark Kitchen» · дорога 15 хв');
+  await expect(hub.getByTestId('kitchen-link-5')).toContainText('власник точки ще не імпортував меню кухні');
+  await expect(hub.getByTestId('kitchen-link-5').getByRole('button', { name: 'Підключити' })).toHaveCount(0);
+
+  // The same link from the cafe's own page.
+  await hub.getByRole('link', { name: 'Demo Store' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1\?tab=kitchen$/);
+  await expect(page.getByTestId('rk-links')).toContainText('Dark Kitchen');
 });

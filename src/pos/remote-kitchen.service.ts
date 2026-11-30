@@ -566,8 +566,21 @@ export interface CreateLinkInput {
   transit_minutes?: unknown;
 }
 
-/** Super-admin only (the route checks): a cafe may now ask this kitchen. */
-export async function createLink(input: CreateLinkInput): Promise<KitchenLink> {
+export interface LinkPlan {
+  cafe: number;
+  kitchen: number;
+  title: string;
+  phone: string | null;
+  transit: number;
+}
+
+/**
+ * Everything that can refuse a link, checked without writing: the two stores
+ * exist, both cook, and the cafe has no other kitchen. Apart from `createLink`
+ * so the super-admin's wizard can refuse a pair BEFORE it connects the module
+ * on either end (`super-kitchens.service.ts`).
+ */
+export async function assertLinkable(input: CreateLinkInput): Promise<LinkPlan> {
   const cafe = Number(input.cafe_store_id);
   const kitchen = Number(input.kitchen_store_id);
   if (!Number.isInteger(cafe) || cafe < 1 || !Number.isInteger(kitchen) || kitchen < 1) {
@@ -599,6 +612,12 @@ export async function createLink(input: CreateLinkInput): Promise<KitchenLink> {
   if (existing && existing.kitchen_store_id !== kitchen) {
     throw new RemoteKitchenConflict('У цього кафе вже є кухня');
   }
+  return { cafe, kitchen, title, phone, transit };
+}
+
+/** Super-admin only (the route checks): a cafe may now ask this kitchen. */
+export async function createLink(input: CreateLinkInput): Promise<KitchenLink> {
+  const { cafe, kitchen, title, phone, transit } = await assertLinkable(input);
   // Re-creating a revoked pair revives it rather than failing on the unique pair.
   const row = await pool.query(
     `INSERT INTO pos_kitchen_links (cafe_store_id, kitchen_store_id, kitchen_title, kitchen_phone, transit_minutes)
@@ -2506,11 +2525,11 @@ export const REPORT_MAX_DAYS = 90;
  * no tap at all: agreed by phone offline and filed only after its promise had
  * long passed (`phoneFiledStatus`) — it reached the guest, nobody timed it.
  */
-const REACHED_CAFE = `(o.dispatched_at IS NOT NULL OR o.arrived_at IS NOT NULL OR o.handed_at IS NOT NULL
+export const REACHED_CAFE = `(o.dispatched_at IS NOT NULL OR o.arrived_at IS NOT NULL OR o.handed_at IS NOT NULL
   OR o.status = 'handed_over')`;
 
 /** When the order was at the cafe: the cafe's own tap, else out of the kitchen's door plus the road. */
-const AT_CAFE = `COALESCE(o.arrived_at, o.handed_at,
+export const AT_CAFE = `COALESCE(o.arrived_at, o.handed_at,
   o.dispatched_at + make_interval(mins => COALESCE(o.transit_minutes, 0)))`;
 
 /**

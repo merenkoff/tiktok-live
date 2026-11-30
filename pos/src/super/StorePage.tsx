@@ -11,6 +11,7 @@ import { ChoiceQrImport } from './ChoiceQrImport';
 import { RemoteKitchenLinks } from './RemoteKitchenLinks';
 import { fiscalInfo, healthInfo } from './lib/storeList';
 import { SUPER_STORES } from './shell/nav';
+import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { ModulesForm } from './store/ModulesForm';
 import { StoreOverview } from './store/StoreOverview';
@@ -65,11 +66,15 @@ export function StorePage() {
     };
   }, [storeId, upsert]);
 
-  // A save anywhere on the page gives a new row: the list and the card both take it.
+  // A save anywhere on the page gives a new row: the list and the card both take
+  // it, and the kitchen network is read again — its «не підключено модуль» and
+  // its list of places that cook follow the modules, the status and the type of
+  // business this page writes.
   const onSaved = useCallback(
     (row: SuperStoreRow) => {
       upsert(row);
       setCard((prev) => (prev ? { ...prev, store: row } : prev));
+      useKitchenNetwork.getState().stale();
     },
     [upsert]
   );

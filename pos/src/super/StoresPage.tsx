@@ -25,6 +25,7 @@ import {
   type StoreListParams,
 } from './lib/storeList';
 import { SUPER_STORES } from './shell/nav';
+import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { Button } from './ui/Button';
 import { CELL, FIELD, INPUT, ROW, chipClass } from './ui/classes';
@@ -274,6 +275,8 @@ export function StoresPage() {
           onClose={() => setCreating(false)}
           onCreated={(store, login) => {
             upsert(store);
+            // A new place that cooks is one the linking wizard may offer.
+            useKitchenNetwork.getState().stale();
             setCreating(false);
             setHandover({ store, login });
           }}

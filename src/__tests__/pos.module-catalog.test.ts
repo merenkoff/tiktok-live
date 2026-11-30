@@ -79,6 +79,8 @@ describe.skipIf(!hasDb)('module catalog routes', () => {
   const halls = async (storeId: number) =>
     (await pool.query(`SELECT name FROM pos_halls WHERE store_id = $1`, [storeId])).rows.map((r) => r.name as string);
   const before = new Map<string, number | null>();
+  /** The seeded cards this file registers a 90.x release for. */
+  const TOUCHED = ['tables', 'debts', 'pass', 'fiscal-cashalot', 'fiscal-checkbox', 'vertical-flowers'];
 
   beforeAll(async () => {
     process.env.POS_SUPER_PASSWORD = PASSWORD;
@@ -94,12 +96,17 @@ describe.skipIf(!hasDb)('module catalog routes', () => {
   }, 120000);
 
   afterAll(async () => {
-    // Give the seeded cards back the release they pointed at, and take this file's away.
-    for (const [id, releaseId] of before) {
-      await pool.query(`UPDATE pos_module_catalog SET current_release_id = $2 WHERE id = $1`, [id, releaseId]);
+    // Give the seeded cards this file touched back the release they pointed at,
+    // and take this file's releases away — only those: another suite
+    // (`pos.super.kitchens`) holds its own on other cards at the same time.
+    for (const id of TOUCHED) {
+      await pool.query(`UPDATE pos_module_catalog SET current_release_id = $2 WHERE id = $1`, [id, before.get(id) ?? null]);
     }
     await pool.query(`DELETE FROM pos_module_catalog WHERE id = $1`, [OWN_ID]);
-    await pool.query(`DELETE FROM pos_module_releases WHERE version LIKE '90.%' OR module_id = $1`, [OWN_ID]);
+    await pool.query(
+      `DELETE FROM pos_module_releases WHERE (version LIKE '90.%' AND module_id = ANY($2::text[])) OR module_id = $1`,
+      [OWN_ID, TOUCHED]
+    );
     await app?.close();
     await dropTestStore(cafe?.storeId);
     await dropTestStore(shop?.storeId);
