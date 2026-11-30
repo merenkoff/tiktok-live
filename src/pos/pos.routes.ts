@@ -25,6 +25,7 @@ import { registerKitchenRoutes } from './routes/kitchen.routes.js';
 import { registerBottleRoutes } from './routes/bottles.routes.js';
 import { registerReceiptPrintRoutes } from './routes/receipt-print.routes.js';
 import { registerRoundPrintRoutes } from './routes/round-print.routes.js';
+import { registerDeviceRoutes } from './routes/devices.routes.js';
 import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.js';
 import { registerTablesRoutes } from './routes/tables.routes.js';
 import { registerFiscalRoutes } from './routes/fiscal.routes.js';
@@ -89,6 +90,8 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   { moduleId: null, register: registerReceiptPrintRoutes },
   // The kitchen and bar tickets of a table's rounds (TechDocs/POS_TABLES.md §11).
   { moduleId: null, register: registerRoundPrintRoutes },
+  // A till says which program it runs (СА6) — whatever modules the store has.
+  { moduleId: null, register: registerDeviceRoutes },
   // Shared printer profiles (TechDocs/POS_PRINTER_PROFILES.md): every store
   // prints, so a core group — the till reports, and reads what was approved.
   { moduleId: null, register: registerPrinterProfileRoutes },

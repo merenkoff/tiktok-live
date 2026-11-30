@@ -22,6 +22,7 @@ import { SUPPORT_DISPLAY_NAME, SUPPORT_FORBIDDEN, SUPPORT_JOURNAL_DOWN, supportM
 import { superKeyId } from './superAuth.js';
 // The journal of a support visit's writes (СА9) — written before each write.
 import { beginSupportWrite } from '../super-audit.js';
+import { noteDeviceSeen } from '../devices.service.js';
 
 /** The feedback QR's address for the session's store, or null (see `urls.ts`). */
 function feedbackUrlOf(row: Record<string, unknown>): string | null {
@@ -246,6 +247,13 @@ export async function ensurePosAuth(
       await reply.code(403).send({ error: SECTION_CLOSED_MESSAGE, code: 'section_closed', section });
       return null;
     }
+  }
+
+  // A desktop till names itself in every request (`X-POS-Device-ID`): note it
+  // for the operator's registry of tills (СА6). Background, throttled, and
+  // never a support visit — that is the operator's own browser.
+  if (!auth.support) {
+    noteDeviceSeen(auth.storeId, auth.staffId, request.headers['x-pos-device-id'], request.headers['x-pos-api-version']);
   }
 
   request.posAuth = auth;
