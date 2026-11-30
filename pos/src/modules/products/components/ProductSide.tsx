@@ -137,16 +137,25 @@ export function RegisterField({
 }
 
 /**
- * Excise goods (track ДК, ДК4, decision Д17 — every store with ПРРО): beer
- * and alcohol carry the 5 % retail excise on their receipt line, with the
- * УКТ ЗЕД; a bottle sold whole also carries its stamp, scanned at the sale.
+ * Excise goods (track ДК, ДК4): beer and alcohol carry the 5 % retail excise
+ * on their receipt line, with the УКТ ЗЕД; a bottle sold whole also carries
+ * its stamp, scanned at the sale.
+ *
+ * Asked in every store, with ПРРО or without (decision Д17 as the owner
+ * revised it on 2026-11-30): the stamps and the open bottles are the till's
+ * own bookkeeping and work before the first fiscal receipt, and a bar fills
+ * its cards before it connects the register. Only the excise LINE needs a
+ * registered receipt, so a store without ПРРО is told when it will appear.
  */
 export function ExciseFields({
   value,
   onPatch,
+  fiscalOn = true,
 }: {
   value: Pick<ProductDraft, 'fiscalExcise' | 'excisePerUnit' | 'uktzed'>;
   onPatch: (patch: Partial<Pick<ProductDraft, 'fiscalExcise' | 'excisePerUnit' | 'uktzed'>>) => void;
+  /** The store registers its receipts with ПРРО; without it there is no excise line yet. */
+  fiscalOn?: boolean;
 }) {
   return (
     <div className="space-y-3" data-testid="product-excise">
@@ -160,8 +169,10 @@ export function ExciseFields({
         />
         <span>
           Підакцизний (алкоголь, пиво, тютюн)
-          <span className="block text-[13px] text-sq-muted">
-            У чеку — рядок акцизу 5 %. Підакцизне пробивається касою ФОП, що має ліцензію
+          <span className="block text-[13px] text-sq-muted" data-testid="product-excise-hint">
+            {fiscalOn
+              ? 'У чеку — рядок акцизу 5 %. Підакцизне пробивається касою ФОП, що має ліцензію'
+              : "Рядок акцизу 5 % з'явиться у фіскальному чеку, коли ввімкнете ПРРО на екрані «Фіскалізація». Марки й розлив каса веде вже зараз"}
           </span>
         </span>
       </label>
@@ -222,6 +233,7 @@ export function ProductSide({
   askTillHome = false,
   registers = [],
   askExcise = false,
+  fiscalOn = true,
   corkage = false,
 }: {
   value: Fields;
@@ -234,8 +246,10 @@ export function ProductSide({
   askTillHome?: boolean;
   /** The store's registers; empty (one register) asks nothing. */
   registers?: RegisterChoice[];
-  /** Ask the excise questions — in a store that fiscalises (Д17). */
+  /** Ask the excise questions — every store's owner, never the marketer (Д17). */
   askExcise?: boolean;
+  /** ПРРО is on: the excise hint speaks of the receipt line as there today. */
+  fiscalOn?: boolean;
   flatTags: PosTag[];
   groups: ModifierGroup[];
   /** The catalogue — where else a question is asked, and what its neighbours ask. */
@@ -289,7 +303,7 @@ export function ProductSide({
             onChange={(fiscalRegister) => onPatch({ fiscalRegister })}
           />
         )}
-        {askExcise && <ExciseFields value={value} onPatch={onPatch} />}
+        {askExcise && <ExciseFields value={value} onPatch={onPatch} fiscalOn={fiscalOn} />}
       </section>
 
       <section className="space-y-3">

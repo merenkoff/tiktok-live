@@ -660,7 +660,8 @@ function ProductCard({ id }: { id: string | undefined }) {
                 askMenuHidden={scope.askDishFacts}
                 askTillHome={offersTillHome(vertical.id)}
                 registers={registers}
-                askExcise={!menuOnly && fiscal?.enabled === true}
+                askExcise={!menuOnly}
+                fiscalOn={fiscal?.enabled === true}
                 corkage={mode === 'edit' && corkageId === productId}
               />
             </div>
@@ -699,9 +700,9 @@ function ProductCard({ id }: { id: string | undefined }) {
           colours={colours}
           tagIds={draft.tagIds}
           bottle={
-            !menuOnly && fiscal?.enabled === true
-              ? { excise: { on: draft.fiscalExcise, perUnit: draft.excisePerUnit, uktzed: draft.uktzed } }
-              : undefined
+            menuOnly
+              ? undefined
+              : { excise: { on: draft.fiscalExcise, perUnit: draft.excisePerUnit, uktzed: draft.uktzed } }
           }
           onApply={(next) => {
             patchVariant(next.id, next);

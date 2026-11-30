@@ -184,3 +184,48 @@ describe('the card — by what the store sells, and never hiding what it holds',
     expect(screen.getByLabelText(FACTS)).toBeInTheDocument();
   });
 });
+
+// The owner's decision of 2026-11-30 (Д17 revised): a bar fills its alcohol
+// cards before it connects the register, so the excise questions and the
+// bottle's size are asked with ПРРО or without. This file's session has none.
+describe('excise and the bottle by its stamp — without ПРРО', () => {
+  it('asks «Підакцизний» and says when the excise line will appear', async () => {
+    setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
+    await openCard();
+
+    expect(screen.getByTestId('product-excise-flag')).toBeInTheDocument();
+    expect(screen.getByTestId('product-excise-hint')).toHaveTextContent('коли ввімкнете ПРРО');
+
+    await userEvent.setup().click(screen.getByTestId('product-excise-flag'));
+    expect(screen.getByTestId('product-uktzed')).toBeInTheDocument();
+    expect(screen.getByTestId('product-excise-per-unit')).toBeInTheDocument();
+  });
+
+  it('asks the same on the create page', async () => {
+    setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
+    const form = await openCreate();
+
+    expect(form.getByTestId('product-excise-flag')).toBeInTheDocument();
+  });
+
+  it('offers «Пляшка за маркою, мл» for a variant counted in мл, and for no other', async () => {
+    setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
+    const user = userEvent.setup();
+    const variant = card().variants[0];
+    getProducts.mockResolvedValue([
+      card({ name: 'Горілка', variants: [{ ...variant, unit: 'мл' }] }),
+    ]);
+    await openCard();
+    await user.click(screen.getByRole('button', { name: /Ще/ }));
+    expect(await screen.findByTestId('variant-bottle-ml')).toBeInTheDocument();
+  });
+
+  it('does not offer the bottle for a variant counted in pieces', async () => {
+    setVertical('cafe', { productKinds: ['simple', 'composite'], dishFacts: true });
+    const user = userEvent.setup();
+    await openCard();
+    await user.click(screen.getByRole('button', { name: /Ще/ }));
+    await screen.findByRole('dialog');
+    expect(screen.queryByTestId('variant-bottle-ml')).toBeNull();
+  });
+});
