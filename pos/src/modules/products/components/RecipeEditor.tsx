@@ -3,9 +3,10 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { uahInputToCents } from '@pos/platform';
 import type { Product, ProductComponentInput } from '@pos/platform';
-import { Printer, Search, X } from '@pos/platform/ui';
+import { ChevronRight, Printer, Search, X } from '@pos/platform/ui';
 import { Dialog } from './Dialog';
 import { IngredientPicker } from './IngredientPicker';
 import { NewIngredientDialog } from './NewIngredientDialog';
@@ -306,6 +307,7 @@ export function RecipeEditor({
   losses = false,
   emptyText = 'Порожньо. Складений товар без складу продати не можна.',
   batch,
+  cardHref,
 }: {
   value: ProductComponentInput[];
   /** What may go into this recipe — already without itself and within the vertical's depth. */
@@ -332,6 +334,14 @@ export function RecipeEditor({
    * the box's text, '' = for one unit.
    */
   batch?: { value: string; unit: string; onChange: (next: string) => void };
+  /**
+   * Where a line's own card lives: its name becomes a link there — the bottle
+   * a portion is poured from, the prep a dish is built on. A caller inside a
+   * router that can ask before an unsaved recipe is left passes it; without
+   * it (or without `money`, which is what knows a line's product) the name
+   * is plain text.
+   */
+  cardHref?: (productId: number) => string;
 }) {
   const [creating, setCreating] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
@@ -429,6 +439,8 @@ export function RecipeEditor({
           const caption = option?.caption ?? node?.caption ?? `Варіант ${row.component_variant_id}`;
           const unit = option?.unit ?? node?.unit ?? '';
           const emptyPrep = !!node && node.derived && node.components.length === 0;
+          // Only a line the recipe may still hold: an archived card has no page.
+          const href = cardHref && option && node ? cardHref(node.productId) : null;
           return (
             <li
               key={row.component_variant_id}
@@ -441,7 +453,19 @@ export function RecipeEditor({
               <span
                 className={`flex-1 ${grossNet ? 'basis-full sm:basis-32' : 'basis-44'} min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5`}
               >
-                <span className="text-[15px] text-sq-text truncate">{caption}</span>
+                {href ? (
+                  <Link
+                    to={href}
+                    title={`Відкрити картку: ${caption}`}
+                    className="group min-w-0 inline-flex items-center gap-0.5 text-[15px] text-sq-text hover:text-sq-blue"
+                    data-testid="recipe-line-card"
+                  >
+                    <span className="truncate group-hover:underline">{caption}</span>
+                    <ChevronRight size={16} className="shrink-0 text-sq-muted group-hover:text-sq-blue" />
+                  </Link>
+                ) : (
+                  <span className="text-[15px] text-sq-text truncate">{caption}</span>
+                )}
                 {node?.recipe && <span className={`${chipClass} bg-sq-blue/10 text-sq-blue-press`}>заготовка</span>}
                 {emptyPrep && <span className={`${chipClass} bg-amber-50 text-amber-800`}>порожній рецепт</span>}
               </span>

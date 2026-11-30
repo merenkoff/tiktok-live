@@ -10,6 +10,7 @@
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../../test/utils';
 import type { Product } from '../../../types';
@@ -200,6 +201,62 @@ describe('TechCardsPage', () => {
     expect(screen.getByTestId('tech-cards-flash')).toHaveTextContent('«Борщ»: рецепт збережено.');
     // The list is read again: the figures on it are the server's.
     expect(getProducts).toHaveBeenCalledTimes(2);
+  });
+
+  // From a dish to what it is made of: the bottle a portion is poured from,
+  // the meat in a borscht. The line's name is the way to that card.
+  function Where() {
+    return <p data-testid="where">{useLocation().pathname}</p>;
+  }
+  const openWithRoutes = () =>
+    renderWithProviders(
+      <>
+        <Where />
+        <Routes>
+          <Route path="/admin/tech-cards" element={<TechCardsPage />} />
+          <Route path="/admin/products/:id" element={<p>Картка</p>} />
+        </Routes>
+      </>,
+      { route: '/admin/tech-cards' }
+    );
+
+  it('goes from a recipe line to the ingredient’s own card', async () => {
+    const user = userEvent.setup();
+    openWithRoutes();
+    await user.click(await screen.findByTestId('tech-card-5'));
+    const dialog = within(await screen.findByTestId('recipe-dialog'));
+    const links = dialog.getAllByTestId('recipe-line-card');
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin/products/1', '/admin/products/3']);
+    expect(links[0]).toHaveTextContent('Яловичина');
+
+    await user.click(links[0]);
+    expect(await screen.findByText('Картка')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/products/1');
+  });
+
+  it('asks before an unsaved recipe is left for an ingredient’s card', async () => {
+    const user = userEvent.setup();
+    openWithRoutes();
+    await user.click(await screen.findByTestId('tech-card-5'));
+    const dialog = within(await screen.findByTestId('recipe-dialog'));
+    const beef = within(dialog.getAllByTestId('composition-row')[0]).getByLabelText('Кількість');
+    await user.clear(beef);
+    await user.type(beef, '120');
+
+    await user.click(dialog.getAllByTestId('recipe-line-card')[0]);
+    expect(dialog.getByText('Перейти без збереження рецепта?')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/tech-cards');
+
+    await user.click(dialog.getByRole('button', { name: 'Ні, повернутись' }));
+    expect(dialog.queryByText('Перейти без збереження рецепта?')).toBeNull();
+    // What was typed is still there.
+    expect(within(dialog.getAllByTestId('composition-row')[0]).getByLabelText('Кількість')).toHaveValue('120');
+
+    await user.click(dialog.getAllByTestId('recipe-line-card')[0]);
+    await user.click(dialog.getByTestId('recipe-dialog-leave'));
+    expect(await screen.findByText('Картка')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/products/1');
+    expect(updateVariant).not.toHaveBeenCalled();
   });
 
   it('shows the server’s refusal in its own words and keeps the recipe open', async () => {

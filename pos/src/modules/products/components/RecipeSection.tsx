@@ -10,6 +10,7 @@ import { RecipeEditor, type RecipeSource } from './RecipeEditor';
 import type { ComponentOption } from './componentOptions';
 import { foodCostPercent } from '../data/techCards';
 import { useFoodCostTarget } from '../lib/foodCostTarget';
+import { productCardHref } from '../lib/productCardHref';
 import { rowName, type ProductDraft, type VariantDraft } from '../lib/productDraft';
 import { compositionHint, type ProductShape } from '../lib/productShape';
 import { foodCostBps, recipeCost, type CostIndex } from '../lib/recipeCost';
@@ -186,6 +187,8 @@ export function RecipeSection({
         }}
         create={{ units, onCreated: onProductCreated }}
         sources={[...siblings, ...others]}
+        // The card's own leave guard asks before an unsaved card is left.
+        cardHref={productCardHref}
         losses={dish}
         // A kitchen writes a semi-finished for a batch (migration 116).
         batch={
