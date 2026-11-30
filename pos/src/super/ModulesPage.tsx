@@ -7,7 +7,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader, SectionHead } from '../components/ui/Page';
 import { Plus, Puzzle, RefreshCw } from '../platform/glyphs';
 import { RepointPanel } from './RepointPanel';
-import { KIND_LABEL } from './lib/moduleCard';
+import { awaitsFirstRelease, KIND_LABEL } from './lib/moduleCard';
 import { buildModuleMatrix } from './lib/moduleMatrix';
 import { inStores, pinText } from './lib/rollout';
 import { NewModuleDialog } from './module/NewModuleDialog';
@@ -229,7 +229,15 @@ function CatalogCard({ module }: { module: SuperCatalogModule }) {
       </span>
       <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <Pill tone="neutral">{KIND_LABEL[module.kind]}</Pill>
-        {module.current ? <Pill tone="info">версія {module.current.version}</Pill> : <Pill tone="warn">немає релізу</Pill>}
+        {module.current ? (
+          <Pill tone="info">версія {module.current.version}</Pill>
+        ) : awaitsFirstRelease(module) ? (
+          <Pill tone="warn" title="Картку приніс реліз; поточний реліз обираєте ви">
+            новий — оберіть реліз
+          </Pill>
+        ) : (
+          <Pill tone="warn">немає релізу</Pill>
+        )}
         {!module.is_active && <Pill tone="neutral">не пропонується</Pill>}
       </span>
       <span className="mt-1.5 block text-[13px] text-sq-muted">

@@ -555,3 +555,132 @@ describe('rolling a release out (СА3-Б)', () => {
     await waitFor(() => expect(screen.getByTestId('release-2.9.3')).toHaveTextContent('поточний'));
   });
 });
+
+// СА3-В: a release may bring the module's card; the card takes it when the
+// operator makes that release current.
+describe('the card comes from a release (СА3-В)', () => {
+  const declared = {
+    title: 'Столи й зали',
+    routePath: '/tables',
+    nav: [{ label: 'Зали', location: 'cashier-primary' as const, order: 60, icon: 'Table', match: '/tables' }],
+    icon: 'Table',
+    verticals: ['cafe'],
+    requires: [],
+    description: 'Опис зі збірки.',
+  };
+  const withCard = (version: string) => release('tables', version, { presentation: declared });
+  const fromRelease = () => {
+    const releases = [withCard('2.10.0'), release('tables', '2.9.3'), release('tables', '2.8.0')];
+    return { ...tables, releases, current: releases[1], card_release_id: null as number | null };
+  };
+
+  it('says before the tap what the card will take from the build, and after it where the card is from', async () => {
+    const user = userEvent.setup();
+    const module = fromRelease();
+    vi.spyOn(superApi, 'modules').mockResolvedValue({ ...CATALOG, modules: [module, ...CATALOG.modules.slice(1)] });
+    const next = { ...module, title: 'Столи й зали', nav: declared.nav, current: module.releases[0], card_release_id: module.releases[0].id };
+    const set = vi.spyOn(superApi, 'setCurrentRelease').mockResolvedValue(next);
+    open('/super/modules/tables');
+
+    // The card was typed by hand, and the row of the release says what it would change.
+    expect(await screen.findByTestId('card-source')).toHaveTextContent('Картку введено або змінено вручну.');
+    const row = screen.getByTestId('release-2.10.0');
+    expect(row).toHaveTextContent('Поточним — змінить картку: назва: «Столи» → «Столи й зали»; пункт меню: «Столи» → «Зали»');
+    // A release that brings no card says nothing about the card.
+    expect(screen.getByTestId('release-2.8.0')).not.toHaveTextContent('змінить картку');
+    expect(screen.getByLabelText('Назва')).toHaveValue('Столи');
+
+    await user.click(within(row).getByRole('button', { name: 'Зробити поточним' }));
+    const sheet = await screen.findByRole('alertdialog');
+    expect(sheet).toHaveTextContent('Картка модуля візьме зі збірки: назва: «Столи» → «Столи й зали»; пункт меню: «Столи» → «Зали».');
+    await user.click(within(sheet).getByRole('button', { name: 'Зробити поточним' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith('tables', module.releases[0].id));
+    expect(await screen.findByText('Поточний реліз «Столи й зали» — 2.10.0. Картку оновлено з релізу.')).toBeInTheDocument();
+
+    // The card says where it is from, and its form holds the new card — not the one it was opened with.
+    await waitFor(() => expect(screen.getByTestId('card-source')).toHaveTextContent('Картка з релізу 2.10.0.'));
+    expect(screen.getByLabelText('Назва')).toHaveValue('Столи й зали');
+    expect(screen.getByRole('button', { name: 'Зберегти картку' })).toBeDisabled();
+    expect(screen.getByTestId('release-2.10.0')).not.toHaveTextContent('змінить картку');
+  });
+
+  it('keeps what the operator was typing when a release replaces the card under the form — and says so', async () => {
+    const user = userEvent.setup();
+    const module = fromRelease();
+    vi.spyOn(superApi, 'modules').mockResolvedValue({ ...CATALOG, modules: [module, ...CATALOG.modules.slice(1)] });
+    const next = { ...module, title: 'Столи й зали', nav: declared.nav, current: module.releases[0], card_release_id: module.releases[0].id };
+    vi.spyOn(superApi, 'setCurrentRelease').mockResolvedValue(next);
+    open('/super/modules/tables');
+
+    const name = await screen.findByLabelText('Назва');
+    await user.clear(name);
+    await user.type(name, 'Столи закладу');
+    await user.click(within(screen.getByTestId('release-2.10.0')).getByRole('button', { name: 'Зробити поточним' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Зробити поточним' }));
+
+    // The typing stays, with a word that the card underneath it is now another.
+    expect(await screen.findByTestId('card-replaced')).toHaveTextContent('реліз став поточним і приніс свою');
+    expect(screen.getByLabelText('Назва')).toHaveValue('Столи закладу');
+    await user.click(screen.getByRole('button', { name: 'Скасувати зміни' }));
+    expect(screen.getByLabelText('Назва')).toHaveValue('Столи й зали');
+    expect(screen.queryByTestId('card-replaced')).toBeNull();
+  });
+
+  it('says the same before a release goes out to everyone — that makes it current too', async () => {
+    const user = userEvent.setup();
+    const module = fromRelease();
+    vi.spyOn(superApi, 'modules').mockResolvedValue({ ...CATALOG, modules: [module, ...CATALOG.modules.slice(1)] });
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.10.0' }));
+    // A trial moves a few stores and leaves the current release — and the card — alone.
+    expect(dialog.queryByTestId('rollout-card-changes')).toBeNull();
+    await user.click(dialog.getByRole('tab', { name: 'На всіх' }));
+    expect(dialog.getByTestId('rollout-card-changes')).toHaveTextContent(
+      'Коли реліз стане поточним, картка модуля візьме зі збірки: назва: «Столи» → «Столи й зали»'
+    );
+  });
+
+  it('passes the card of the signed manifest on when a release is registered by hand', async () => {
+    const user = userEvent.setup();
+    const url = releaseUrl('tables', '2.11.0');
+    const added = release('tables', '2.11.0', { source: 'manual', presentation: declared });
+    const register = vi
+      .spyOn(superApi, 'registerRelease')
+      .mockResolvedValue({ module: { ...tables, releases: [added, ...tables.releases] }, release: added, status: 'registered' });
+    inspectRemoteManifest.mockResolvedValue({ moduleId: 'tables', version: '2.11.0', minHostPlatform: 25, keyId: 'k', builtAt: 'b', presentation: declared });
+    open('/super/modules/tables');
+    const form = within(await screen.findByRole('region', { name: 'Релізи' }));
+    await user.type(form.getByLabelText('Адреса релізу'), url);
+    await user.click(form.getByRole('button', { name: 'Перевірити й зареєструвати' }));
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(register.mock.calls[0][1]).toMatchObject({ url, version: '2.11.0', presentation: declared });
+    // Registered — and the card is what it was until the release is made current.
+    expect(await form.findByTestId('release-2.11.0')).toHaveTextContent('Поточним — змінить картку');
+    expect(screen.getByLabelText('Назва')).toHaveValue('Столи');
+  });
+
+  it('says that a module listed itself and still needs its first current release', async () => {
+    const fresh = catalogModule('booking', null, { title: 'Бронювання', verticals: ['cafe'], versions: ['0.3.0'] });
+    const listed = { ...fresh, card_release_id: fresh.releases[0].id, listed_by_release: true };
+    vi.spyOn(superApi, 'modules').mockResolvedValue({ modules: [...CATALOG.modules, listed], unlisted: [] });
+    open('/super/modules');
+    const card = await screen.findByTestId('catalog-card-booking');
+    expect(card).toHaveTextContent('новий — оберіть реліз');
+    // The card is the link to the module's page.
+    await userEvent.setup().click(card);
+
+    const note = await screen.findByTestId('card-from-release');
+    expect(note).toHaveTextContent('потрапив у каталог сам');
+    expect(note).toHaveTextContent('галочкою його не підключити');
+    expect(screen.getByTestId('card-source')).toHaveTextContent('Картка з релізу 0.3.0.');
+    expect(within(screen.getByTestId('release-0.3.0')).getByRole('button', { name: 'Зробити поточним' })).toBeInTheDocument();
+  });
+
+  it('on a server that says nothing about the card’s source the page is what it was', async () => {
+    open('/super/modules/tables');
+    await screen.findByRole('region', { name: 'Релізи' });
+    expect(screen.queryByTestId('card-source')).toBeNull();
+    expect(screen.queryByTestId('card-from-release')).toBeNull();
+  });
+});

@@ -288,7 +288,11 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[-]` won
       `selectNav`/`renderRoutes` идут по `allModules()`, `alwaysEnabled`
       обходит `enabled_modules`. **Апдейт приложения для нового модуля не нужен**
       — метаданные показа приходят данными с бэкенда. `manifest`-presentation
-      отложена (почти не покрывает; вернуться при каталоге/сторонних модулях).
+      была отложена «до каталога» и сделана вместе с ним (2026-11-30, СА3-В,
+      `TechDocs/POS_SUPER_ADMIN_V2.md`): `sign-remote.mjs` кладёт карточку модуля из
+      `pos/module-presentation.json` в подписанный манифест, каталог берёт её при
+      регистрации релиза. Кассы поле не читают — запись магазина по-прежнему
+      приходит данными с бэкенда.
     - **[x] D. `NavItem.icon` принимает строку-имя** (`'PackageCheck'`) —
       сделано. `platform/icons.ts` (в барреле `@pos/platform`): `NAV_ICONS` —
       рукописный allowlist ~48 lucide-экспортов, `resolveNavIcon` (компонент →

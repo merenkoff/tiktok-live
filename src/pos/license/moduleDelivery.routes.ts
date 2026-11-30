@@ -19,6 +19,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
 import { ModuleCatalogError, registerRelease } from '../module-catalog.service.js';
+import { recordAudit } from '../super-audit.js';
 import { licenseTokenFromRequest } from './entitlement.js';
 import { licenseServerUrl } from './service.js';
 import type { VerifyOptions } from './token.js';
@@ -168,6 +169,16 @@ export function registerModuleDeliveryRoutes(fastify: FastifyInstance): void {
   );
 }
 
+/**
+ * A catalog card that appeared by itself (СА3-В): a release brought the card of
+ * a module the catalog did not list. Nobody typed it, so the operator's journal
+ * is the one place that says it happened — with no address and no session,
+ * because it was the release workflow and not a person.
+ */
+async function journalCardCreated(moduleId: string, version: string): Promise<void> {
+  await recordAudit({ action: 'module.card_created', module_id: moduleId, details: { version, by: 'release' } });
+}
+
 // ── Upload into the closed store (O-3) ─────────────────────────────────────
 
 let uploadKeysForTests: Readonly<Record<string, string>> | null = null;
@@ -253,8 +264,9 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
       // to choose. A failure is logged and never fails the upload — the bundle
       // is in place, and the operator can register the address by hand.
       let registered = false;
+      let cardCreated = false;
       try {
-        await registerRelease({
+        const outcome = await registerRelease({
           moduleId: id,
           // Absolute, on the origin a till's delivery token is issued for: a
           // root-relative address would reach the tills without one.
@@ -264,8 +276,13 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
           keyId: result.keyId,
           builtAt: result.builtAt,
           source: 'upload',
+          // The card the signed manifest declares (СА3-В): a module the
+          // catalog did not list is listed by its first release.
+          presentation: result.presentation,
         });
         registered = true;
+        cardCreated = outcome.card_created;
+        if (cardCreated) await journalCardCreated(id, version);
       } catch (error) {
         logger.warn('module upload: release not registered', {
           id,
@@ -273,7 +290,7 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
           error: error instanceof Error ? error.message : 'register_failed',
         });
       }
-      return { status: result.status, files: result.files, module_id: id, version, entry, registered };
+      return { status: result.status, files: result.files, module_id: id, version, entry, registered, card_created: cardCreated };
     } catch (error) {
       return fail(error, reply, id);
     }
@@ -292,7 +309,13 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
   fastify.post('/api/modules/register/:id/:version', async (request, reply) => {
     if (!guard(request.headers.authorization, reply)) return reply;
     const { id, version } = request.params as { id: string; version: string };
-    const body = (request.body ?? {}) as { url?: unknown; min_host_platform?: unknown; key_id?: unknown; built_at?: unknown };
+    const body = (request.body ?? {}) as {
+      url?: unknown;
+      min_host_platform?: unknown;
+      key_id?: unknown;
+      built_at?: unknown;
+      presentation?: unknown;
+    };
     const url = typeof body.url === 'string' ? body.url.trim() : '';
     try {
       checkModuleVersion(id, version);
@@ -316,9 +339,12 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
         keyId: typeof body.key_id === 'string' ? body.key_id : null,
         builtAt: typeof body.built_at === 'string' ? body.built_at : null,
         source: 'upload',
+        // Read by the workflow off the manifest it has just signed (СА3-В).
+        presentation: body.presentation,
       });
-      logger.info('module release registered by the workflow', { id, version, status: result.status });
-      return { status: result.status, module_id: id, version, url };
+      if (result.card_created) await journalCardCreated(id, version);
+      logger.info('module release registered by the workflow', { id, version, status: result.status, card_created: result.card_created });
+      return { status: result.status, module_id: id, version, url, card_created: result.card_created };
     } catch (error) {
       if (error instanceof ModuleCatalogError) {
         reply.status(error.status);

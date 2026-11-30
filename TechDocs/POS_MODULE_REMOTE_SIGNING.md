@@ -15,7 +15,7 @@ next to `remote-entry.js`:
 
 | file | contents |
 |---|---|
-| `manifest.json` | `{ schema, moduleId, version, minHostPlatform, entry, keyId, builtAt, files: { "<name>": "sha384-…" } }` — every `*.js` **and `*.css`** in the output dir, name-sorted, fixed key order. `minHostPlatform` = the checkout's `PLATFORM_VERSION`; a host with a lower one refuses the remote ([POS_MODULE_PLATFORM_VERSION.md](POS_MODULE_PLATFORM_VERSION.md)). `schema` stays `1` — older hosts ignore the field. |
+| `manifest.json` | `{ schema, moduleId, version, minHostPlatform, entry, keyId, builtAt, presentation?, files: { "<name>": "sha384-…" } }` — every `*.js` **and `*.css`** in the output dir, name-sorted, fixed key order. `presentation` is the module's catalog card as the build declares it (`pos/module-presentation.json`, copied by `sign-remote.mjs`): no till reads it — the server does, when the release is registered (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-В). `minHostPlatform` = the checkout's `PLATFORM_VERSION`; a host with a lower one refuses the remote ([POS_MODULE_PLATFORM_VERSION.md](POS_MODULE_PLATFORM_VERSION.md)). `schema` stays `1` — older hosts ignore the field. |
 | `manifest.json.sig` | base64 Ed25519 **detached** signature over the exact bytes of `manifest.json` |
 
 `serve:<id>-remote` (and any CDN serving the directory) exposes all three.

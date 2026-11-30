@@ -1,0 +1,102 @@
+{
+  "$comment": "The catalog card of every online module, as its release declares it (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-В). scripts/sign-remote.mjs copies a module's entry into the signed manifest as `presentation`; the server keeps it with the release, lists a NEW module from it, and brings it to an existing card when the operator makes that release current. `routePath` + `nav` are the page and the menu row the desktop draws while the bundle downloads — keep them in step with the module's own manifest.ts (src/modules/modulePresentation.test.ts compares them). `verticals`: the types of business the module is offered to, empty = any (a vertical-* module is always for its own). `requires`: what it works on top of — shown to the operator; the server enforces MODULE_REQUIRES of src/pos/core/modules.ts. A module not listed here is signed without a card.",
+  "vertical-cafe": {
+    "title": "Кафе",
+    "routePath": "/kitchen",
+    "nav": [{ "label": "Кухня", "location": "cashier-primary", "order": 80, "icon": "ChefHat", "match": "/kitchen" }],
+    "icon": "Coffee",
+    "verticals": ["cafe"],
+    "requires": [],
+    "description": "Каса кафе: меню плитками, модифікатори, кухонна дошка й стоп-лист."
+  },
+  "vertical-flowers": {
+    "title": "Квіти",
+    "routePath": "/flowers",
+    "nav": [{ "label": "Вітрина", "location": "cashier-primary", "order": 80, "icon": "Flower2", "match": "/flowers" }],
+    "icon": "Flower2",
+    "verticals": ["flowers"],
+    "requires": [],
+    "description": "Каса квіткового: стіл флориста, букети й вітрина."
+  },
+  "vertical-grocery": {
+    "title": "Продукти",
+    "routePath": "/grocery",
+    "nav": [{ "label": "Продукти", "location": "cashier-primary", "order": 85, "icon": "ShoppingCart", "match": "/grocery" }],
+    "icon": "ShoppingCart",
+    "verticals": ["grocery"],
+    "requires": [],
+    "description": "Каса продуктового: ваговий товар і продаж сканером."
+  },
+  "tables": {
+    "title": "Столи",
+    "routePath": "/tables",
+    "nav": [{ "label": "Столи", "location": "cashier-primary", "order": 60, "icon": "Table", "match": "/tables" }],
+    "icon": "Table",
+    "verticals": ["cafe"],
+    "requires": [],
+    "description": "Зали, столи й відкриті рахунки: ресторанне обслуговування поверх кафе."
+  },
+  "pass": {
+    "title": "Роздача",
+    "routePath": "/pass",
+    "nav": [{ "label": "Роздача", "location": "cashier-primary", "order": 61, "icon": "UtensilsCrossed", "match": "/pass" }],
+    "icon": "UtensilsCrossed",
+    "verticals": ["cafe"],
+    "requires": ["tables"],
+    "description": "Екран офіціанта: що з раундів уже винесли на столи."
+  },
+  "remote-kitchen": {
+    "title": "Віддалена кухня",
+    "routePath": "/remote-kitchen",
+    "nav": [{ "label": "Віддалена кухня", "location": "cashier-primary", "order": 62, "icon": "ChefHat", "match": "/remote-kitchen" }],
+    "icon": "ChefHat",
+    "verticals": ["cafe"],
+    "requires": ["vertical-cafe"],
+    "description": "Точка продає страви, які готує інша кухня: запит часу, один чек, трекер."
+  },
+  "debts": {
+    "title": "Борги",
+    "routePath": "/debts",
+    "nav": [{ "label": "Борги", "location": "cashier-primary", "order": 55, "icon": "Wallet", "match": "/debts" }],
+    "icon": "Wallet",
+    "verticals": [],
+    "requires": [],
+    "description": "Продаж «під запис»: ліміт покупця, журнал боргів і погашення."
+  },
+  "stocktake": {
+    "title": "Інвентаризація",
+    "routePath": "/stocktake",
+    "nav": [{ "label": "Інвентаризація", "location": "cashier-primary", "order": 70, "icon": "ClipboardCheck", "match": "/stocktake" }],
+    "icon": "ClipboardCheck",
+    "verticals": [],
+    "requires": [],
+    "description": "Перелік залишків з каси, працює без мережі."
+  },
+  "tiktok-live": {
+    "title": "Прямий ефір",
+    "routePath": "/live",
+    "nav": [{ "label": "Ефір", "location": "cashier-primary", "order": 85, "icon": "Video", "match": "/live" }],
+    "icon": "Video",
+    "verticals": [],
+    "requires": [],
+    "description": "Коментарі TikTok LIVE і керування ефіром у касі."
+  },
+  "fiscal-checkbox": {
+    "title": "Фіскалізація (Checkbox)",
+    "routePath": "/fiscal",
+    "nav": [{ "label": "Зміна", "location": "cashier-primary", "order": 90, "icon": "ShieldCheck", "match": "/fiscal" }],
+    "icon": "ShieldCheck",
+    "verticals": [],
+    "requires": [],
+    "description": "ПРРО через Checkbox: ключі, зміна, черга документів."
+  },
+  "fiscal-cashalot": {
+    "title": "Фіскалізація (Cashalot)",
+    "routePath": "/fiscal",
+    "nav": [{ "label": "Зміна", "location": "cashier-primary", "order": 90, "icon": "ShieldCheck", "match": "/fiscal" }],
+    "icon": "ShieldCheck",
+    "verticals": [],
+    "requires": [],
+    "description": "ПРРО через Cashalot: ключі, таблиця податків, зміна."
+  }
+}

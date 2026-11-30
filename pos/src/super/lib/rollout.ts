@@ -196,6 +196,8 @@ export interface Revertable {
   /** An act of it made the release current; null — none did. */
   previous_version: string | null;
   made_current: boolean;
+  /** Making it current replaced the module's card (СА3-В): the rollback gives the card back. */
+  card_replaced: boolean;
 }
 
 /**
@@ -210,7 +212,14 @@ export function revertable(rollouts: readonly SuperRollout[]): Revertable[] {
     if (act.kind === 'rollback' || act.reverted_at || act.release_id === null) continue;
     const entry =
       out.get(act.release_id) ??
-      ({ release_id: act.release_id, version: act.version, stores: [], previous_version: null, made_current: false } satisfies Revertable);
+      ({
+        release_id: act.release_id,
+        version: act.version,
+        stores: [],
+        previous_version: null,
+        made_current: false,
+        card_replaced: false,
+      } satisfies Revertable);
     for (const store of act.stores) {
       // Newest first: a store two acts moved goes back once, by the later one.
       if (store.outcome === 'updated' && !store.reverted_at && !entry.stores.some((s) => s.store_id === store.store_id)) {
@@ -220,6 +229,7 @@ export function revertable(rollouts: readonly SuperRollout[]): Revertable[] {
     if (act.made_current && !entry.made_current) {
       entry.made_current = true;
       entry.previous_version = act.previous_version;
+      entry.card_replaced = act.card_replaced === true;
     }
     out.set(act.release_id, entry);
   }
@@ -247,6 +257,9 @@ export function revertSummary(target: Revertable, module: Pick<SuperCatalogModul
         ? `Поточним релізом знову стане ${target.previous_version}.`
         : 'Поточного релізу до розкочування не було (або його вже не зареєстровано) — не буде й тепер: галочка не підключатиме модуль, доки ви не зробите поточним інший реліз.'
     );
+    if (target.card_replaced) {
+      parts.push('Картка модуля повернеться такою, якою була до розкочування, — якщо її відтоді не змінювали вручну.');
+    }
   }
   parts.push(
     'Магазин, якому адресу відтоді змінили вручну, лишається як є. Закріплений теж — доки закріплення не знімуть; тоді «Відкотити» поверне і його.'
@@ -259,6 +272,13 @@ export const KIND_TEXT: Record<SuperRollout['kind'], string> = {
   all: 'На всіх',
   rollback: 'Відкат',
 };
+
+/** What a rollback did to the module's card, in a sentence; null — nothing. */
+export function revertCardText(card: 'restored' | 'kept' | null | undefined): string | null {
+  if (card === 'restored') return 'Картка модуля знову така, як до розкочування.';
+  if (card === 'kept') return 'Картку модуля відтоді змінили, тож вона лишилася як є — перевірте її нижче.';
+  return null;
+}
 
 /** One act of the journal in a line: «оновлено 7 · не вдалося 1». */
 export function actCounts(act: Pick<SuperRollout, 'stores'>): string {

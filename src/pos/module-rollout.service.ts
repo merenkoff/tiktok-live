@@ -41,8 +41,10 @@ import {
   compareVersions,
   getCatalogModule,
   ModuleCatalogError,
+  restoreCard,
   versionFromUrl,
   writeCurrentRelease,
+  type CardBefore,
   type CatalogModule,
   type ModuleRelease,
 } from './module-catalog.service.js';
@@ -84,6 +86,11 @@ export interface Rollout {
   made_current: boolean;
   /** The release that was current before it, where it is still registered. */
   previous_version: string | null;
+  /**
+   * Making the release current gave the module's card the release's own
+   * presentation (СА3-В); «Відкотити» gives the card back as it was.
+   */
+  card_replaced: boolean;
   reverted_at: string | null;
   created_at: string;
   stores: RolloutStore[];
@@ -284,11 +291,12 @@ export async function rollOut(moduleId: string, input: RollOutInput): Promise<Ro
   const makeCurrent = input.scope === 'all' && !nobodyTookIt && module.current?.id !== release.id;
   if (makeCurrent) {
     await inTransaction(async (client) => {
-      await writeCurrentRelease(client, moduleId, release.id);
-      await client.query(`UPDATE pos_module_rollouts SET made_current = TRUE, previous_release_id = $2 WHERE id = $1`, [
-        id,
-        module.current?.id ?? null,
-      ]);
+      // The card as it was is kept with the act, as every store's address is.
+      const before = await writeCurrentRelease(client, moduleId, release.id);
+      await client.query(
+        `UPDATE pos_module_rollouts SET made_current = TRUE, previous_release_id = $2, card_before = $3::jsonb WHERE id = $1`,
+        [id, module.current?.id ?? null, before ? JSON.stringify(before) : null]
+      );
     });
   }
   return { rollout: await rolloutById(id), report, module: await freshModule(moduleId) };
@@ -306,6 +314,13 @@ export interface RevertResult {
    * nothing until the operator makes a release current.
    */
   current_cleared: boolean;
+  /**
+   * What happened to the module's card: `restored` — the rollout had replaced
+   * it and it is back as it was; `kept` — it had, but it was edited since (or
+   * another release replaced it), so it is left as it is; null — the rollout
+   * did not change the card, or this rollback did not move the current release.
+   */
+  card: 'restored' | 'kept' | null;
   module: CatalogModule;
 }
 
@@ -325,14 +340,14 @@ export interface RevertResult {
 export async function revertRelease(moduleId: string, input: { release_id?: unknown }): Promise<RevertResult> {
   const { module, release } = await moduleAndRelease(moduleId, input.release_id);
   const acts = await pool.query(
-    `SELECT id, made_current, previous_release_id
+    `SELECT id, made_current, previous_release_id, card_before
        FROM pos_module_rollouts
       WHERE module_id = $1 AND release_id = $2 AND kind IN ('trial', 'all') AND reverted_at IS NULL
       ORDER BY id DESC`,
     [moduleId, release.id]
   );
   const empty: RolloutReport = { updated: [], skipped: [], failed: [] };
-  if (acts.rows.length === 0) return { rollout: null, report: empty, current_restored: null, current_cleared: false, module };
+  if (acts.rows.length === 0) return { rollout: null, report: empty, current_restored: null, current_cleared: false, card: null, module };
 
   const actIds = acts.rows.map((r) => Number(r.id));
   const touched = await pool.query(
@@ -392,13 +407,23 @@ export async function revertRelease(moduleId: string, input: { release_id?: unkn
   // current and nobody has chosen another since. Current before it is what a
   // tick connects again; if nothing was current before, nothing is now — a bad
   // release must not stay the one a tick connects.
+  // The card goes back with it: the current release does not bring ITS card
+  // here — the card the rollout replaced is put back, while it is still the one
+  // the rollout gave it.
   let restored: string | null = null;
   let cleared = false;
+  let card: RevertResult['card'] = null;
   const made = acts.rows.find((r) => r.made_current === true);
   if (made && module.current?.id === release.id) {
     const previous =
       made.previous_release_id != null ? module.releases.find((r) => r.id === Number(made.previous_release_id)) : undefined;
-    await writeCurrentRelease(pool, moduleId, previous ? previous.id : null);
+    const before = (made.card_before as CardBefore | null) ?? null;
+    await inTransaction(async (client) => {
+      await writeCurrentRelease(client, moduleId, previous ? previous.id : null, { takeCard: false });
+      if (!before) return;
+      await client.query(`UPDATE pos_module_catalog SET listed_by_release = $2 WHERE id = $1`, [moduleId, before.listed_by_release]);
+      if (before.taken) card = (await restoreCard(client, moduleId, before, release.id)) ? 'restored' : 'kept';
+    });
     if (previous) restored = previous.version;
     else cleared = true;
   }
@@ -408,6 +433,7 @@ export async function revertRelease(moduleId: string, input: { release_id?: unkn
     report: reportOf(moduleId, moved, skipped),
     current_restored: restored,
     current_cleared: cleared,
+    card,
     module: await freshModule(moduleId),
   };
 }
@@ -471,6 +497,7 @@ async function readRollouts(where: string, params: unknown[]): Promise<Rollout[]
     kind: row.kind as RolloutKind,
     made_current: row.made_current === true,
     previous_version: (row.previous_version as string | null) ?? null,
+    card_replaced: (row.card_before as CardBefore | null)?.taken === true,
     reverted_at: iso(row.reverted_at),
     created_at: iso(row.created_at) ?? '',
     stores: byAct.get(Number(row.id)) ?? [],
