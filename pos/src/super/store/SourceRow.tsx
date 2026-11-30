@@ -26,6 +26,7 @@ export function SourceRow({
   onRemove,
   removeLabel,
   plain = false,
+  locked = null,
 }: {
   id: string;
   title: string;
@@ -38,6 +39,12 @@ export function SourceRow({
   onRemove: () => void;
   removeLabel: string;
   plain?: boolean;
+  /**
+   * Why the address may not change — the module is pinned (СА3-Б). The field
+   * is read-only and «Змінити» is gone; disconnecting stays (the pin leaves
+   * with the module). The server refuses a changed address of a pinned module too.
+   */
+  locked?: string | null;
 }) {
   const version = parseVersionFromUrl(url);
   return (
@@ -50,7 +57,7 @@ export function SourceRow({
         <span className="font-mono text-[12px] text-sq-muted">{note}</span>
         {!plain && version && <Pill tone="info">версія {version}</Pill>}
         <span className="ml-auto flex items-center gap-4">
-          {onEdit && (
+          {onEdit && !locked && (
             <Button variant="link" size="sm" onClick={onEdit}>
               Змінити
             </Button>
@@ -65,11 +72,13 @@ export function SourceRow({
           aria-label={`Джерело ${id}`}
           value={url}
           onChange={(e) => onUrl(e.target.value)}
+          readOnly={Boolean(locked)}
           spellCheck={false}
           className={`${INPUT} min-w-0 flex-1 font-mono text-[13px]`}
         />
         <Button onClick={onProbe}>Перевірити</Button>
       </div>
+      {locked && <p className="text-[13px] text-sq-muted">{locked}</p>}
       {probe && <ProbeNote probe={probe} />}
     </div>
   );

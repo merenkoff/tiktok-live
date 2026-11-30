@@ -47,6 +47,16 @@ import {
 
 let verifyOptionsForTests: VerifyOptions | null = null;
 
+/** An open module's release as the Module Release workflow publishes it: the release tag on jsDelivr's GitHub mirror. */
+const RELEASE_ON_CDN =
+  /^https:\/\/cdn\.jsdelivr\.net\/gh\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@module-([a-z0-9-]+)-v(\d+\.\d+\.\d+)\/([a-z0-9-]+)\/remote-entry\.js$/;
+
+/** Is `url` the entry of THIS release of THIS module, at the one place an open release lives? */
+export function isOwnReleaseOnCdn(url: string, id: string, version: string): boolean {
+  const m = RELEASE_ON_CDN.exec(url);
+  return m !== null && m[1] === id && m[2] === version && m[3] === id;
+}
+
 /** Test seam: verify licence tokens with these keys instead of the committed ones. */
 export function setModuleDeliveryKeysForTests(options: VerifyOptions | null): void {
   verifyOptionsForTests = options;
@@ -273,10 +283,12 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
   // uploaded here, so nothing told the registry of releases about it and the
   // operator pasted its address by hand. The Module Release workflow now says
   // so itself (СА3-Б), under the same secret: the address must be the release
-  // tag's own — `…@module-<id>-v<version>/<id>/remote-entry.js` — and a version
-  // already registered elsewhere is refused rather than re-addressed, so this
-  // route can never point a closed module's release at another file. Like the
-  // upload, it only REGISTERS: no store moves, the current release stays.
+  // tag's own on jsDelivr — `https://cdn.jsdelivr.net/gh/<owner>/<repo>@module-
+  // <id>-v<version>/<id>/remote-entry.js`, the only place the workflow publishes
+  // an open module — and a version already registered elsewhere is refused
+  // rather than re-addressed, so this route can never point a closed module's
+  // release at another file. Like the upload, it only REGISTERS: no store
+  // moves, the current release stays.
   fastify.post('/api/modules/register/:id/:version', async (request, reply) => {
     if (!guard(request.headers.authorization, reply)) return reply;
     const { id, version } = request.params as { id: string; version: string };
@@ -284,11 +296,11 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
     const url = typeof body.url === 'string' ? body.url.trim() : '';
     try {
       checkModuleVersion(id, version);
-      if (!url.startsWith('https://') || !url.endsWith(`@module-${id}-v${version}/${id}/remote-entry.js`)) {
+      if (!isOwnReleaseOnCdn(url, id, version)) {
         reply.status(400);
         return {
           error: 'bad_release_url',
-          message: `The address must be this release's own: https://…@module-${id}-v${version}/${id}/remote-entry.js`,
+          message: `The address must be this release's own: https://cdn.jsdelivr.net/gh/<owner>/<repo>@module-${id}-v${version}/${id}/remote-entry.js`,
         };
       }
       const known = await pool.query(`SELECT url FROM pos_module_releases WHERE module_id = $1 AND version = $2`, [id, version]);

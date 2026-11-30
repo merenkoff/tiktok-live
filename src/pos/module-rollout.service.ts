@@ -25,28 +25,33 @@
 // a time by the same function the bulk form uses (`setStoreModuleUrl`), so a
 // rollout can store nothing that form could not. Two stores are two rows with
 // no transaction over them — the report says which store moved and which did
-// not, and the journal records exactly that.
+// not, and the journal records exactly that. That is why the act is written
+// BEFORE the first store moves and each store right after its own move: a
+// refusal or a crash half-way leaves a journal that names every store moved and
+// the address it had, which is all «Відкотити» needs.
 //
 // A PIN keeps a store's module on the version it runs: «everyone» passes it by,
-// a trial that names it is told so, a rollback leaves it alone. The reason is
-// the operator's note and lives in its own table (the rule of migration 119).
+// a trial that names it is told so, a rollback leaves it alone — and comes back
+// for it once the pin is taken off. The reason is the operator's note and lives
+// in its own table (the rule of migration 119).
 
+import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
 import {
   compareVersions,
   getCatalogModule,
   ModuleCatalogError,
-  setCurrentRelease,
   versionFromUrl,
+  writeCurrentRelease,
   type CatalogModule,
   type ModuleRelease,
 } from './module-catalog.service.js';
-import { getStore, listStores, PINNED_REFUSAL, setStoreModuleUrl, type SuperStoreRow } from './super.service.js';
+import { entryUrl, getStore, listStores, ownEntry, PINNED_REFUSAL, setStoreModuleUrl, type SuperStoreRow } from './super.service.js';
 
 export type RolloutKind = 'trial' | 'all' | 'rollback';
 
 /** Why a store was passed by. The words are the report's; the code is for the page. */
-export type SkipReason = 'pinned' | 'own' | 'already' | 'absent' | 'changed';
+export type SkipReason = 'pinned' | 'own' | 'already' | 'ahead' | 'absent' | 'changed';
 
 export interface RolloutReport {
   updated: Array<{ id: number; slug: string; name: string; from_version: string | null; to_version: string | null }>;
@@ -62,6 +67,11 @@ export interface RolloutStore {
   to_version: string | null;
   outcome: 'updated' | 'failed';
   error: string | null;
+  /**
+   * When a rollback settled this store — put it back, or found it re-pointed or
+   * disconnected since. Null on a store still waiting for one (a pin, a refusal).
+   */
+  reverted_at: string | null;
 }
 
 export interface Rollout {
@@ -83,6 +93,7 @@ const SKIP_TEXT: Record<SkipReason, string> = {
   pinned: PINNED_REFUSAL,
   own: 'своя адреса модуля — оновлюється вручну',
   already: 'уже на цій версії',
+  ahead: 'на новішій версії (проба чи оновлення вручну) — лишається',
   absent: 'модуль не підключено',
   changed: 'адресу змінено після розкочування — лишається як є',
 };
@@ -91,8 +102,9 @@ const TRIAL_MAX_STORES = 200;
 const JOURNAL_LIMIT = 20;
 const REASON_MAX = 300;
 
-const urlOf = (entry: SuperStoreRow['module_remotes'][string] | undefined): string | null =>
-  entry === undefined ? null : typeof entry === 'string' ? entry : entry.url;
+/** The address the store runs for this module — its own key only. */
+const urlOf = (store: SuperStoreRow, moduleId: string): string | null => entryUrl(ownEntry(store.module_remotes, moduleId));
+const pinOf = (store: SuperStoreRow, moduleId: string) => ownEntry(store.module_pins, moduleId);
 
 const brief = (store: SuperStoreRow): { id: number; slug: string; name: string } => ({
   id: store.id,
@@ -118,11 +130,15 @@ interface Moved {
   error: string | null;
 }
 
-/** Write one store and say how it went — a refusal is the store's own, never the whole act's. */
+/**
+ * Write one store and say how it went — a refusal is the store's own, never the
+ * whole act's. The store is judged on the address the act read; if it has
+ * changed since, `setStoreModuleUrl` refuses rather than move it on a stale reading.
+ */
 async function move(store: SuperStoreRow, moduleId: string, to: string): Promise<Moved> {
-  const from = urlOf(store.module_remotes[moduleId]);
+  const from = urlOf(store, moduleId);
   try {
-    await setStoreModuleUrl(store, moduleId, to);
+    await setStoreModuleUrl(store.id, moduleId, to, from ?? undefined);
     return { store, from, to, error: null };
   } catch (error) {
     return { store, from, to, error: error instanceof Error ? error.message : String(error) };
@@ -145,46 +161,35 @@ function reportOf(moduleId: string, moved: readonly Moved[], skipped: RolloutRep
   return report;
 }
 
-async function writeRollout(params: {
-  moduleId: string;
-  release: Pick<ModuleRelease, 'id' | 'version' | 'url'>;
-  kind: RolloutKind;
-  madeCurrent: boolean;
-  previousReleaseId: number | null;
-  moved: readonly Moved[];
-  /** Rollouts this act undoes — marked in the same transaction. */
-  reverts?: readonly number[];
-}): Promise<number> {
+/** The act's own row — written before the first store moves. */
+async function openAct(moduleId: string, release: Pick<ModuleRelease, 'id' | 'version' | 'url'>, kind: RolloutKind): Promise<number> {
+  const inserted = await pool.query(
+    `INSERT INTO pos_module_rollouts (module_id, release_id, version, url, kind) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [moduleId, release.id, release.version, release.url, kind]
+  );
+  return Number(inserted.rows[0].id);
+}
+
+/**
+ * One store of an act, right after its move. If this write fails the act stops
+ * there (the error goes up): a store moved with no row would be a store no
+ * rollback can find.
+ */
+async function recordStore(actId: number, m: Moved): Promise<void> {
+  await pool.query(
+    `INSERT INTO pos_module_rollout_stores (rollout_id, store_id, from_url, to_url, outcome, error)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (rollout_id, store_id) DO NOTHING`,
+    [actId, m.store.id, m.from, m.to, m.error === null ? 'updated' : 'failed', m.error]
+  );
+}
+
+async function inTransaction(work: (client: PoolClient) => Promise<void>): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const inserted = await client.query(
-      `INSERT INTO pos_module_rollouts (module_id, release_id, version, url, kind, made_current, previous_release_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [
-        params.moduleId,
-        params.release.id,
-        params.release.version,
-        params.release.url,
-        params.kind,
-        params.madeCurrent,
-        params.previousReleaseId,
-      ]
-    );
-    const id = Number(inserted.rows[0].id);
-    for (const m of params.moved) {
-      await client.query(
-        `INSERT INTO pos_module_rollout_stores (rollout_id, store_id, from_url, to_url, outcome, error)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (rollout_id, store_id) DO NOTHING`,
-        [id, m.store.id, m.from, m.to, m.error === null ? 'updated' : 'failed', m.error]
-      );
-    }
-    if (params.reverts?.length) {
-      await client.query(`UPDATE pos_module_rollouts SET reverted_at = NOW() WHERE id = ANY($1::bigint[])`, [params.reverts]);
-    }
+    await work(client);
     await client.query('COMMIT');
-    return id;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -226,9 +231,9 @@ export async function rollOut(moduleId: string, input: RollOutInput): Promise<Ro
     }
     const wanted = new Set(ids as number[]);
     for (const store of all.filter((s) => wanted.has(s.id))) {
-      const current = urlOf(store.module_remotes[moduleId]);
+      const current = urlOf(store, moduleId);
       if (current === null) skip(store, 'absent');
-      else if (store.module_pins[moduleId]) skip(store, 'pinned');
+      else if (pinOf(store, moduleId)) skip(store, 'pinned');
       else if (current === release.url) skip(store, 'already');
       else targets.push(store);
     }
@@ -237,42 +242,55 @@ export async function rollOut(moduleId: string, input: RollOutInput): Promise<Ro
     if (typed !== module.title.trim().toLowerCase()) {
       throw new ModuleCatalogError(`Щоб розкотити на всіх, введіть назву модуля: «${module.title}»`);
     }
+    // The newest of this release and the current one. A store past it is on a
+    // trial of a newer release (or was moved forward by hand): «everyone» is the
+    // stores that follow releases, and taking a trial back is «Відкотити» on it.
+    // Rolling an OLDER release out still moves the stores on the current one
+    // back — that is what the operator asked for, and the dialog says so.
+    const ceiling = module.current && compareVersions(module.current.version, release.version) > 0 ? module.current.version : release.version;
     for (const store of all) {
-      const current = urlOf(store.module_remotes[moduleId]);
+      const current = urlOf(store, moduleId);
       if (current === null) continue;
       const version = versionFromUrl(moduleId, current);
-      if (store.module_pins[moduleId]) skip(store, 'pinned');
+      if (pinOf(store, moduleId)) skip(store, 'pinned');
       else if (current === release.url || (version !== null && compareVersions(version, release.version) === 0)) skip(store, 'already');
       // An address that names no version of this module is somebody's own
       // build — a developer's localhost, a bare-URL override. «Everyone» is
       // the stores that follow releases.
       else if (version === null) skip(store, 'own');
+      else if (compareVersions(version, ceiling) > 0) skip(store, 'ahead');
       else targets.push(store);
     }
   }
 
-  const moved: Moved[] = [];
-  for (const store of targets) moved.push(await move(store, moduleId, release.url));
-  const report = reportOf(moduleId, moved, skipped);
-
-  if (input.scope === 'stores' && moved.length === 0) {
-    return { rollout: null, report, module };
+  if (input.scope === 'stores' && targets.length === 0) {
+    return { rollout: null, report: reportOf(moduleId, [], skipped), module };
   }
+
+  const id = await openAct(moduleId, release, input.scope === 'all' ? 'all' : 'trial');
+  const moved: Moved[] = [];
+  for (const store of targets) {
+    const m = await move(store, moduleId, release.url);
+    moved.push(m);
+    await recordStore(id, m);
+  }
+  const report = reportOf(moduleId, moved, skipped);
 
   // «For everyone» also decides what a tick connects from now on — unless not
   // one store took the release, when making it current would only spread it.
+  // The catalog and the act's row change together, so the journal never says
+  // «став поточним» about a release that is not, nor the other way round.
   const nobodyTookIt = report.updated.length === 0 && report.failed.length > 0;
   const makeCurrent = input.scope === 'all' && !nobodyTookIt && module.current?.id !== release.id;
-  if (makeCurrent) await setCurrentRelease(moduleId, release.id);
-
-  const id = await writeRollout({
-    moduleId,
-    release,
-    kind: input.scope === 'all' ? 'all' : 'trial',
-    madeCurrent: makeCurrent,
-    previousReleaseId: makeCurrent ? (module.current?.id ?? null) : null,
-    moved,
-  });
+  if (makeCurrent) {
+    await inTransaction(async (client) => {
+      await writeCurrentRelease(client, moduleId, release.id);
+      await client.query(`UPDATE pos_module_rollouts SET made_current = TRUE, previous_release_id = $2 WHERE id = $1`, [
+        id,
+        module.current?.id ?? null,
+      ]);
+    });
+  }
   return { rollout: await rolloutById(id), report, module: await freshModule(moduleId) };
 }
 
@@ -282,6 +300,12 @@ export interface RevertResult {
   report: RolloutReport;
   /** The version that is current again, when the rollback moved it back. */
   current_restored: string | null;
+  /**
+   * The release was the module's FIRST current one (nothing was current before
+   * the rollout), so the rollback left the module with none: a tick connects
+   * nothing until the operator makes a release current.
+   */
+  current_cleared: boolean;
   module: CatalogModule;
 }
 
@@ -290,8 +314,13 @@ export interface RevertResult {
  *
  * A store gets back the address it had before ONLY while it still carries the
  * address the rollout gave it — one an operator has re-pointed since is left
- * and named, as a markdown campaign leaves a price somebody retyped. That is
- * also what makes a second call do nothing.
+ * and named, as a markdown campaign leaves a price somebody retyped.
+ *
+ * Each store is settled on its own: put back, or found re-pointed or
+ * disconnected since. A store the rollback could NOT put back — pinned since,
+ * or refused by the stores' rules — stays open, and so does its act, so the next
+ * «Відкотити» (after the pin comes off) tries exactly those stores again. A
+ * second call with nothing open does nothing.
  */
 export async function revertRelease(moduleId: string, input: { release_id?: unknown }): Promise<RevertResult> {
   const { module, release } = await moduleAndRelease(moduleId, input.release_id);
@@ -303,59 +332,82 @@ export async function revertRelease(moduleId: string, input: { release_id?: unkn
     [moduleId, release.id]
   );
   const empty: RolloutReport = { updated: [], skipped: [], failed: [] };
-  if (acts.rows.length === 0) return { rollout: null, report: empty, current_restored: null, module };
+  if (acts.rows.length === 0) return { rollout: null, report: empty, current_restored: null, current_cleared: false, module };
 
   const actIds = acts.rows.map((r) => Number(r.id));
   const touched = await pool.query(
     `SELECT rs.store_id, rs.from_url, rs.to_url
        FROM pos_module_rollout_stores rs
-      WHERE rs.rollout_id = ANY($1::bigint[]) AND rs.outcome = 'updated'
+      WHERE rs.rollout_id = ANY($1::bigint[]) AND rs.outcome = 'updated' AND rs.reverted_at IS NULL
       ORDER BY rs.rollout_id DESC`,
     [actIds]
   );
+  // Newest act first: a store two acts moved is put back once, to what the later one found.
+  const steps = new Map<number, { from: string | null; to: string }>();
+  for (const row of touched.rows) {
+    const storeId = Number(row.store_id);
+    if (!steps.has(storeId)) steps.set(storeId, { from: (row.from_url as string | null) ?? null, to: String(row.to_url) });
+  }
+
   const stores = new Map((await listStores()).map((s) => [s.id, s]));
+  const id = await openAct(moduleId, release, 'rollback');
   const skipped: RolloutReport['skipped'] = [];
   const moved: Moved[] = [];
-  // Newest act first: a store two acts moved is put back once, by the later.
-  const seen = new Set<number>();
-  for (const row of touched.rows) {
-    const store = stores.get(Number(row.store_id));
-    if (!store || seen.has(store.id)) continue;
-    seen.add(store.id);
-    const skip = (reason: SkipReason) => skipped.push({ ...brief(store), reason, text: SKIP_TEXT[reason] });
-    const current = urlOf(store.module_remotes[moduleId]);
-    const back = (row.from_url as string | null) ?? null;
-    if (current === null) skip('absent');
-    else if (store.module_pins[moduleId]) skip('pinned');
-    else if (current !== String(row.to_url) || back === null) skip('changed');
-    else moved.push(await move(store, moduleId, back));
-  }
-
-  // The release goes back to being a registered one — if an act of its made it
-  // current and nobody has chosen another since.
-  let restored: string | null = null;
-  const made = acts.rows.find((r) => r.made_current === true);
-  if (made && module.current?.id === release.id && made.previous_release_id != null) {
-    const previous = module.releases.find((r) => r.id === Number(made.previous_release_id));
-    if (previous) {
-      await setCurrentRelease(moduleId, previous.id);
-      restored = previous.version;
+  for (const [storeId, step] of steps) {
+    const store = stores.get(storeId);
+    let settled = true;
+    if (store) {
+      const skip = (reason: SkipReason) => skipped.push({ ...brief(store), reason, text: SKIP_TEXT[reason] });
+      const current = urlOf(store, moduleId);
+      if (current === null) skip('absent');
+      else if (pinOf(store, moduleId)) {
+        skip('pinned');
+        settled = false;
+      } else if (current !== step.to || step.from === null) skip('changed');
+      else {
+        const m = await move(store, moduleId, step.from);
+        moved.push(m);
+        await recordStore(id, m);
+        settled = m.error === null;
+      }
+    }
+    if (settled) {
+      await pool.query(
+        `UPDATE pos_module_rollout_stores SET reverted_at = NOW()
+          WHERE rollout_id = ANY($1::bigint[]) AND store_id = $2 AND reverted_at IS NULL`,
+        [actIds, storeId]
+      );
     }
   }
+  // An act is undone once none of its stores waits for a rollback any more.
+  await pool.query(
+    `UPDATE pos_module_rollouts r SET reverted_at = NOW()
+      WHERE r.id = ANY($1::bigint[]) AND r.reverted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM pos_module_rollout_stores rs
+                         WHERE rs.rollout_id = r.id AND rs.outcome = 'updated' AND rs.reverted_at IS NULL)`,
+    [actIds]
+  );
 
-  const id = await writeRollout({
-    moduleId,
-    release,
-    kind: 'rollback',
-    madeCurrent: false,
-    previousReleaseId: null,
-    moved,
-    reverts: actIds,
-  });
+  // The release goes back to being a registered one — if an act of its made it
+  // current and nobody has chosen another since. Current before it is what a
+  // tick connects again; if nothing was current before, nothing is now — a bad
+  // release must not stay the one a tick connects.
+  let restored: string | null = null;
+  let cleared = false;
+  const made = acts.rows.find((r) => r.made_current === true);
+  if (made && module.current?.id === release.id) {
+    const previous =
+      made.previous_release_id != null ? module.releases.find((r) => r.id === Number(made.previous_release_id)) : undefined;
+    await writeCurrentRelease(pool, moduleId, previous ? previous.id : null);
+    if (previous) restored = previous.version;
+    else cleared = true;
+  }
+
   return {
     rollout: await rolloutById(id),
     report: reportOf(moduleId, moved, skipped),
     current_restored: restored,
+    current_cleared: cleared,
     module: await freshModule(moduleId),
   };
 }
@@ -371,18 +423,23 @@ async function freshModule(moduleId: string): Promise<CatalogModule> {
 const iso = (value: unknown): string | null => (value ? new Date(value as string | Date).toISOString() : null);
 
 async function readRollouts(where: string, params: unknown[]): Promise<Rollout[]> {
-  const acts = await pool.query(
-    `SELECT r.*, prev.version AS previous_version
+  const select = `SELECT r.*, prev.version AS previous_version
        FROM pos_module_rollouts r
        LEFT JOIN pos_module_releases prev ON prev.id = r.previous_release_id
-      WHERE ${where}
-      ORDER BY r.id DESC
-      LIMIT ${JOURNAL_LIMIT}`,
-    params
-  );
+      WHERE ${where}`;
+  // The last acts, plus every act nobody has rolled back yet however old it is:
+  // the page builds «Відкотити» from this journal, and the server undoes all of
+  // them — a rollout must not drop out of reach because twenty acts came after it.
+  const [latest, open] = await Promise.all([
+    pool.query(`${select} ORDER BY r.id DESC LIMIT ${JOURNAL_LIMIT}`, params),
+    pool.query(`${select} AND r.reverted_at IS NULL AND r.kind <> 'rollback' ORDER BY r.id DESC`, params),
+  ]);
+  const byId = new Map<number, Record<string, unknown>>();
+  for (const row of [...latest.rows, ...open.rows]) byId.set(Number(row.id), row);
+  const acts = { rows: [...byId.values()].sort((a, b) => Number(b.id) - Number(a.id)) };
   if (acts.rows.length === 0) return [];
   const rows = await pool.query(
-    `SELECT rs.rollout_id, rs.store_id, rs.from_url, rs.to_url, rs.outcome, rs.error, s.name, s.slug
+    `SELECT rs.rollout_id, rs.store_id, rs.from_url, rs.to_url, rs.outcome, rs.error, rs.reverted_at, s.name, s.slug
        FROM pos_module_rollout_stores rs
        JOIN pos_stores s ON s.id = rs.store_id
       WHERE rs.rollout_id = ANY($1::bigint[])
@@ -402,6 +459,7 @@ async function readRollouts(where: string, params: unknown[]): Promise<Rollout[]
       to_version: versionFromUrl(moduleId, String(row.to_url)),
       outcome: row.outcome === 'failed' ? 'failed' : 'updated',
       error: (row.error as string | null) ?? null,
+      reverted_at: iso(row.reverted_at),
     });
     byAct.set(Number(row.rollout_id), list);
   }
@@ -435,7 +493,7 @@ export async function listRollouts(moduleId: string): Promise<{ rollouts: Rollou
 export async function pinModule(storeId: number, moduleId: string, reason: unknown): Promise<SuperStoreRow | null> {
   const store = await getStore(storeId);
   if (!store) return null;
-  if (!(moduleId in store.module_remotes)) {
+  if (ownEntry(store.module_remotes, moduleId) === undefined) {
     throw new ModuleCatalogError('Закріпити можна лише модуль, підключений у цьому магазині');
   }
   if (reason !== undefined && reason !== null && typeof reason !== 'string') {

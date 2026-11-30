@@ -48,28 +48,43 @@ export interface RolloutPlan {
   pinned: PlanRow[];
   own: PlanRow[];
   already: PlanRow[];
+  /** On a newer version than both this release and the current one — a trial, or moved forward by hand: they stay. */
+  ahead: PlanRow[];
 }
+
+/** A map's own entry — never `Object.prototype`'s (a module id like `constructor`). */
+const own = <T>(map: Record<string, T> | undefined, id: string): T | undefined =>
+  map && Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined;
 
 function rowsWith(stores: readonly SuperStoreRow[], moduleId: string): PlanRow[] {
   return stores
-    .filter((s) => moduleId in s.module_remotes)
+    .filter((s) => own(s.module_remotes, moduleId) !== undefined)
     .map((store) => ({ store, version: releaseVersionOf(moduleId, remoteUrlOf(store.module_remotes[moduleId])) }));
 }
 
 const onRelease = (row: PlanRow, moduleId: string, release: Pick<SuperModuleRelease, 'url' | 'version'>): boolean =>
   remoteUrlOf(row.store.module_remotes[moduleId]) === release.url || row.version === release.version;
 
+/**
+ * The server's rule for «на всіх» (`rollOut`, scope `all`): the pinned stay,
+ * those already on the release stay, an address of its own stays, and so does a
+ * store AHEAD of both this release and the current one — it is on a trial of a
+ * newer release, which is undone by «Відкотити» on that trial, not by this.
+ */
 export function planForAll(
   stores: readonly SuperStoreRow[],
   moduleId: string,
-  release: Pick<SuperModuleRelease, 'url' | 'version'>
+  release: Pick<SuperModuleRelease, 'url' | 'version'>,
+  current: Pick<SuperModuleRelease, 'version'> | null = null
 ): RolloutPlan {
-  const plan: RolloutPlan = { move: [], pinned: [], own: [], already: [] };
+  const ceiling = current && compareVersions(current.version, release.version) > 0 ? current.version : release.version;
+  const plan: RolloutPlan = { move: [], pinned: [], own: [], already: [], ahead: [] };
   for (const row of rowsWith(stores, moduleId)) {
-    const pin = row.store.module_pins?.[moduleId];
+    const pin = own(row.store.module_pins, moduleId);
     if (pin) plan.pinned.push({ ...row, reason: pin.reason });
     else if (onRelease(row, moduleId, release)) plan.already.push(row);
     else if (row.version === null) plan.own.push(row);
+    else if (compareVersions(row.version, ceiling) > 0) plan.ahead.push(row);
     else plan.move.push(row);
   }
   return plan;
@@ -90,7 +105,7 @@ export function trialChoices(
 ): TrialChoice[] {
   return rowsWith(stores, moduleId)
     .map((row) => {
-      const pin = row.store.module_pins?.[moduleId];
+      const pin = own(row.store.module_pins, moduleId);
       const blocked = pin ? pinText(pin.reason) : onRelease(row, moduleId, release) ? 'уже на цій версії' : null;
       return { ...row, blocked, preset: blocked === null && statusOf(row.store) === 'demo' };
     })
@@ -183,7 +198,12 @@ export interface Revertable {
   made_current: boolean;
 }
 
-/** The releases a «Відкотити» has something to undo for — acts of theirs nobody has rolled back. */
+/**
+ * The releases a «Відкотити» has something to undo for — acts of theirs nobody
+ * has rolled back. A store an earlier rollback already settled is not counted
+ * again; one it could not put back (a pin, a refusal) is, and the next
+ * «Відкотити» tries it again.
+ */
 export function revertable(rollouts: readonly SuperRollout[]): Revertable[] {
   const out = new Map<number, Revertable>();
   for (const act of rollouts) {
@@ -193,7 +213,9 @@ export function revertable(rollouts: readonly SuperRollout[]): Revertable[] {
       ({ release_id: act.release_id, version: act.version, stores: [], previous_version: null, made_current: false } satisfies Revertable);
     for (const store of act.stores) {
       // Newest first: a store two acts moved goes back once, by the later one.
-      if (store.outcome === 'updated' && !entry.stores.some((s) => s.store_id === store.store_id)) entry.stores.push(store);
+      if (store.outcome === 'updated' && !store.reverted_at && !entry.stores.some((s) => s.store_id === store.store_id)) {
+        entry.stores.push(store);
+      }
     }
     if (act.made_current && !entry.made_current) {
       entry.made_current = true;
@@ -219,10 +241,16 @@ export function revertSummary(target: Revertable, module: Pick<SuperCatalogModul
   } else {
     parts.push('Жоден магазин це розкочування не рухало.');
   }
-  if (target.made_current && module.current?.version === target.version && target.previous_version) {
-    parts.push(`Поточним релізом знову стане ${target.previous_version}.`);
+  if (target.made_current && module.current?.version === target.version) {
+    parts.push(
+      target.previous_version
+        ? `Поточним релізом знову стане ${target.previous_version}.`
+        : 'Поточного релізу до розкочування не було (або його вже не зареєстровано) — не буде й тепер: галочка не підключатиме модуль, доки ви не зробите поточним інший реліз.'
+    );
   }
-  parts.push('Магазин, якому адресу відтоді змінили вручну, і закріплений лишаються як є.');
+  parts.push(
+    'Магазин, якому адресу відтоді змінили вручну, лишається як є. Закріплений теж — доки закріплення не знімуть; тоді «Відкотити» поверне і його.'
+  );
   return parts.join(' ');
 }
 

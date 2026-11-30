@@ -228,8 +228,16 @@ describe('module upload routes', () => {
       expect((await register('3.1.0', { url: address('3.1.0') }, {})).statusCode).toBe(401);
       expect((await register('3.1.0', { url: address('3.1.0') }, { authorization: 'Bearer wrong' })).statusCode).toBe(401);
 
-      // The address must be this release's own: another version, another module, http or no address are refused.
-      for (const url of [address('3.1.1'), address('3.1.0').replaceAll(id, 'tables'), address('3.1.0').replace('https://', 'http://'), '']) {
+      // The address must be this release's own on jsDelivr: another version, another module, http, another
+      // host carrying the right tail, a tag in the middle of a path, or no address are refused.
+      for (const url of [
+        address('3.1.1'),
+        address('3.1.0').replaceAll(id, 'tables'),
+        address('3.1.0').replace('https://', 'http://'),
+        `https://evil.example/x@module-${id}-v3.1.0/${id}/remote-entry.js`,
+        `https://cdn.jsdelivr.net/gh/acme/shop/extra@module-${id}-v3.1.0/${id}/remote-entry.js`,
+        '',
+      ]) {
         const res = await register('3.1.0', { url });
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ error: 'bad_release_url' });

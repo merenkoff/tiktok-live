@@ -65,7 +65,8 @@ export function RolloutDialog({
   onClose: () => void;
 }) {
   const choices = useMemo(() => trialChoices(stores, module.id, release), [stores, module.id, release]);
-  const plan = useMemo(() => planForAll(stores, module.id, release), [stores, module.id, release]);
+  const current = module.current;
+  const plan = useMemo(() => planForAll(stores, module.id, release, current), [stores, module.id, release, current]);
   const onTrial = module.trial?.release_id === release.id ? module.trial : null;
   // A release already on trial comes back here for its second step.
   const [mode, setMode] = useState<Mode>(onTrial ? 'all' : 'trial');
@@ -238,7 +239,20 @@ export function RolloutDialog({
                 <PlanLine tone="warn" label={`Закріплені — лишаються: ${plan.pinned.length}`} rows={plan.pinned} detail={(r) => pinText(r.reason).replace(/^закріплено:? ?/, '')} />
               )}
               {plan.own.length > 0 && <PlanLine tone="warn" label={`Своя адреса — оновлюються вручну: ${plan.own.length}`} rows={plan.own} />}
+              {plan.ahead.length > 0 && (
+                <PlanLine
+                  tone="warn"
+                  label={`На новішій версії — лишаються: ${plan.ahead.length}`}
+                  rows={plan.ahead}
+                  detail={(r) => r.version ?? ''}
+                />
+              )}
             </ul>
+            {plan.ahead.length > 0 && (
+              <p className="text-[14px] text-sq-muted">
+                Магазини на новішій версії (проба чи оновлення вручну) не рухаються: щоб повернути пробу, натисніть «Відкотити» в журналі.
+              </p>
+            )}
             <p className="text-[14px] text-sq-muted">
               {release.version} стане поточним релізом: відтепер галочка підключатиме саме його. Кожному магазину запишеться, на чому він
               був, — «Відкотити» поверне це однією кнопкою.

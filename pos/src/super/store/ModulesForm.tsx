@@ -194,6 +194,13 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
   );
   const outside = catalog ? outsideCatalog(draft, modules) : [];
   const waiting = !catalog && !noCatalog && !catalogError;
+  // A pinned module keeps its address here too (the server refuses a change):
+  // its source is shown read-only, and taking the pin off is one tap above it.
+  const lockedText = (id: string): string | null =>
+    store.module_pins && Object.prototype.hasOwnProperty.call(store.module_pins, id)
+      ? 'Версію закріплено — адресу не змінити, доки закріплення не знято.'
+      : null;
+
   const sourceRow = (id: string, entry: ModuleRemoteEntry, plain = false) => (
     <SourceRow
       key={id}
@@ -208,6 +215,7 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
       onRemove={() => setRemote(id, null)}
       removeLabel="Відключити"
       plain={plain}
+      locked={lockedText(id)}
     />
   );
 
@@ -357,6 +365,7 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
               onProbe={() => void probe(id)}
               onRemove={() => setRemote(id, null)}
               removeLabel="Прибрати"
+              locked={lockedText(id)}
             />
           ))}
         </div>

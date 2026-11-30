@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PageHeader, SectionHead } from '../components/ui/Page';
 import { parseVersionFromUrl, remoteUrlOf, shortUrl } from '../lib/moduleRemoteForm';
@@ -65,21 +65,36 @@ export function ModulePage() {
 
   const module = catalog?.modules.find((m) => m.id === id);
 
-  // The journal of rollouts. `legacy` — a server that has none.
+  // The journal of rollouts. `legacy` — a server that has none. A failed read
+  // is said as such, never shown as an empty journal: «nothing to roll back»
+  // read off a 500 is the worst thing this page could say during an incident.
   const [rollouts, setRollouts] = useState<SuperRollout[] | null>(null);
   const [legacy, setLegacy] = useState(false);
+  const [journalError, setJournalError] = useState<string | null>(null);
+  // Only the newest request may fill the page: an answer for the module the
+  // operator has just left would put its releases under another module's «Відкотити».
+  const journalSeq = useRef(0);
   const loadRollouts = useCallback(async () => {
+    const seq = ++journalSeq.current;
     try {
-      setRollouts(await superApi.rollouts(id));
+      const list = await superApi.rollouts(id);
+      if (seq !== journalSeq.current) return;
+      setRollouts(list);
+      setJournalError(null);
       setLegacy(false);
     } catch (err) {
+      if (seq !== journalSeq.current) return;
       if ((err as { response?: { status?: number } })?.response?.status === 404) setLegacy(true);
-      else setRollouts([]);
+      else {
+        setRollouts(null);
+        setJournalError(superErrorText(err));
+      }
     }
   }, [id]);
   const known = Boolean(module);
   useEffect(() => {
     setRollouts(null);
+    setJournalError(null);
     if (known) void loadRollouts();
   }, [known, loadRollouts]);
 
@@ -161,7 +176,15 @@ export function ModulePage() {
         )}
       </section>
 
-      {!legacy && <RolloutJournal module={module} rollouts={rollouts} onDone={moved} />}
+      {!legacy && (
+        <RolloutJournal
+          module={module}
+          rollouts={rollouts}
+          error={journalError}
+          onRetry={() => void loadRollouts()}
+          onDone={moved}
+        />
+      )}
 
       <CardForm key={module.id} module={module} onSaved={saved} />
     </div>

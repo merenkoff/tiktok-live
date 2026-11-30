@@ -33,17 +33,30 @@ const TONE: Record<'ok' | 'warn' | 'danger', string> = {
 export function RolloutJournal({
   module,
   rollouts,
+  error = null,
+  onRetry,
   onDone,
 }: {
   module: SuperCatalogModule;
-  /** Newest first; null — still loading. */
+  /** Newest first; null — still loading (or failed: see `error`). */
   rollouts: SuperRollout[] | null;
+  /**
+   * The journal did not load. Said out loud: an empty journal would read as
+   * «nothing to roll back» — exactly when the operator came here to roll back.
+   */
+  error?: string | null;
+  onRetry?: () => void;
   /** After a rollback: the module as the server now has it. */
   onDone: (module: SuperCatalogModule) => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [report, setReport] = useState<{ version: string; report: SuperRolloutReport; restored: string | null } | null>(null);
+  const [report, setReport] = useState<{
+    version: string;
+    report: SuperRolloutReport;
+    restored: string | null;
+    cleared: boolean;
+  } | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const targets = rollouts ? revertable(rollouts) : [];
 
@@ -59,7 +72,7 @@ export function RolloutJournal({
     setReport(null);
     try {
       const res = await superApi.revertRelease(module.id, target.release_id);
-      setReport({ version: target.version, report: res.report, restored: res.current_restored });
+      setReport({ version: target.version, report: res.report, restored: res.current_restored, cleared: res.current_cleared === true });
       toast(
         res.report.failed.length
           ? `Відкочено ${res.report.updated.length}, не вдалося ${res.report.failed.length}.`
@@ -96,10 +109,24 @@ export function RolloutJournal({
             </p>
           ))}
           {report.restored && <p className="text-sq-secondary">Поточний реліз знову {report.restored}.</p>}
+          {report.cleared && (
+            <p className="text-sq-secondary">
+              Поточного релізу тепер немає: галочка не підключатиме модуль, доки ви не зробите поточним інший реліз.
+            </p>
+          )}
         </div>
       )}
 
-      {rollouts === null ? (
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-sq-danger">
+          <span>Журнал розкочувань не завантажився: {error}. «Відкотити» недоступне, доки його не видно.</span>
+          {onRetry && (
+            <Button variant="link" size="sm" onClick={onRetry}>
+              Спробувати ще раз
+            </Button>
+          )}
+        </div>
+      ) : rollouts === null ? (
         <p className="text-[15px] text-sq-muted">Завантаження…</p>
       ) : rollouts.length === 0 ? (
         <p className="text-[15px] text-sq-muted">

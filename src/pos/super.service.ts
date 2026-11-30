@@ -472,6 +472,10 @@ export async function patchStoreModules(
     // module the sell screen never asks for.
     await validatedRemotes(storeId, current.module_remotes, effectiveVertical);
   }
+  // A pin means the same thing on this page as in a rollout: the module stays
+  // on the address it runs. Taking the module away is allowed — its pin leaves
+  // with it, below.
+  if (patch.module_remotes) assertPinsKept(current, patch.module_remotes);
 
   if (vertical !== undefined && vertical !== current.vertical) {
     await setStoreVertical(storeId, vertical);
@@ -700,25 +704,59 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
 /** Why a pinned store is not moved — one sentence for the bulk form and a rollout alike. */
 export const PINNED_REFUSAL = 'версію закріплено — зніміть закріплення на сторінці магазину';
 
+/** Why a store was not moved after all: its address changed while the act was under way. */
+export const CHANGED_MEANWHILE = 'адресу модуля щойно змінили — магазин не чіпали';
+
+/**
+ * A map's OWN entry for `id` — never one of `Object.prototype`'s: a module id
+ * such as `constructor` passes the id rule, and `{}['constructor']` is a function.
+ */
+export function ownEntry<T>(map: Record<string, T>, id: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(map, id) ? map[id] : undefined;
+}
+
+/** The address an entry of `module_remotes` points at. */
+export function entryUrl(entry: string | ModuleRemoteEntry | undefined): string | null {
+  return entry === undefined ? null : typeof entry === 'string' ? entry : entry.url;
+}
+
+/** A pinned module may leave the store, but not change its address. */
+function assertPinsKept(current: SuperStoreRow, next: Record<string, string | ModuleRemoteEntry>): void {
+  for (const id of Object.keys(current.module_pins)) {
+    const before = entryUrl(ownEntry(current.module_remotes, id));
+    const after = entryUrl(ownEntry(next, id));
+    if (before !== null && after !== null && before !== after) {
+      throw new SuperValidationError(`«${id}»: ${PINNED_REFUSAL}`);
+    }
+  }
+}
+
 /**
  * Put `url` into one store's entry for `moduleId`: a string entry is replaced,
  * an object entry keeps its presentation. The whole map is validated as it
  * would stand, by the rules every other write passes. The store must have the
  * entry — connecting a module is `patchStoreModules`, not this.
+ *
+ * The store is read again here, right before the write: the map is written
+ * whole, and a rollout walks many stores one after another — an edit made to
+ * this store meanwhile must not be overwritten by what the act read at its
+ * start. A pinned module is refused here, so no caller can move one; and with
+ * `expectedUrl` a store whose address is no longer the one the caller judged is
+ * refused too, rather than moved on a stale reading.
  */
-export async function setStoreModuleUrl(
-  store: Pick<SuperStoreRow, 'id' | 'vertical' | 'module_remotes'>,
-  moduleId: string,
-  url: string
-): Promise<void> {
-  const entry = store.module_remotes[moduleId];
+export async function setStoreModuleUrl(storeId: number, moduleId: string, url: string, expectedUrl?: string): Promise<void> {
+  const store = await getStore(storeId);
+  if (!store) throw new SuperValidationError('store not found');
+  const entry = ownEntry(store.module_remotes, moduleId);
   if (entry === undefined) throw new SuperValidationError('module is not connected');
+  if (ownEntry(store.module_pins, moduleId)) throw new SuperValidationError(PINNED_REFUSAL);
+  if (expectedUrl !== undefined && entryUrl(entry) !== expectedUrl) throw new SuperValidationError(CHANGED_MEANWHILE);
   const next = {
     ...store.module_remotes,
     [moduleId]: typeof entry === 'string' ? url : { ...entry, url },
   };
   const sanitized = await validatedRemotes(store.id, next, store.vertical);
-  if (!(moduleId in sanitized)) throw new SuperValidationError('entry rejected by validation');
+  if (ownEntry(sanitized, moduleId) === undefined) throw new SuperValidationError('entry rejected by validation');
   await updateStore(store.id, { module_remotes: sanitized });
 }
 
@@ -762,15 +800,15 @@ export async function repointModuleRemote(params: {
 
   const report: RepointReport = { updated: [], skipped: [], failed: [] };
   for (const store of targets) {
-    if (store.module_remotes[moduleId] === undefined) {
+    if (ownEntry(store.module_remotes, moduleId) === undefined) {
       report.skipped.push({ id: store.id, slug: store.slug });
       continue;
     }
     try {
       // A pin means the same thing everywhere: this form may not move the
-      // store either. Unpinning is one tap on the store's page.
-      if (store.module_pins[moduleId]) throw new SuperValidationError(PINNED_REFUSAL);
-      await setStoreModuleUrl(store, moduleId, url);
+      // store either (`setStoreModuleUrl` refuses it). Unpinning is one tap on
+      // the store's page.
+      await setStoreModuleUrl(store.id, moduleId, url);
       report.updated.push({ id: store.id, slug: store.slug });
     } catch (error) {
       report.failed.push({

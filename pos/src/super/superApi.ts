@@ -115,7 +115,7 @@ export interface SuperModuleTrial {
 }
 
 /** Why a rollout passed a store by; `text` is the server's sentence. */
-export type SuperRolloutSkip = 'pinned' | 'own' | 'already' | 'absent' | 'changed';
+export type SuperRolloutSkip = 'pinned' | 'own' | 'already' | 'ahead' | 'absent' | 'changed';
 
 /** What one act of a rollout did, store by store (`src/pos/module-rollout.service.ts`). */
 export interface SuperRolloutReport {
@@ -143,6 +143,8 @@ export interface SuperRollout {
     to_version: string | null;
     outcome: 'updated' | 'failed';
     error: string | null;
+    /** A rollback settled this store; null — still waiting for one (a pin, a refusal). */
+    reverted_at?: string | null;
   }>;
 }
 
@@ -678,7 +680,14 @@ export class SuperApi {
   async revertRelease(
     id: string,
     releaseId: number
-  ): Promise<{ rollout: SuperRollout | null; report: SuperRolloutReport; current_restored: string | null; module: SuperCatalogModule }> {
+  ): Promise<{
+    rollout: SuperRollout | null;
+    report: SuperRolloutReport;
+    current_restored: string | null;
+    /** The release was the module's first current one: now nothing is current. */
+    current_cleared?: boolean;
+    module: SuperCatalogModule;
+  }> {
     const { data } = await this.client.post(`/modules/${id}/rollouts/revert`, { release_id: releaseId }, { timeout: 60_000 });
     return data;
   }

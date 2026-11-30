@@ -444,6 +444,62 @@ describe('rolling a release out (СА3-Б)', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent('введіть назву модуля');
   });
 
+  it('leaves a store on a newer trial where it is when the current release goes out to everyone', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.listStores).mockResolvedValue([
+      ...FLEET.filter((s) => s.id !== 4),
+      storeRow({ id: 4, name: 'Sun City', slug: 'demo-suncity', status: 'demo', module_remotes: { tables: onlineModule('tables', '2.10.0') } }),
+      storeRow({ id: 10, name: 'Кава', slug: 'kava', module_remotes: { tables: onlineModule('tables', '2.8.0') } }),
+    ]);
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.9.3')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.9.3' }));
+    await user.click(dialog.getByRole('tab', { name: 'На всіх' }));
+    const plan = within(dialog.getByTestId('rollout-plan'));
+    expect(plan.getByText('Оновляться: 1 магазин').closest('li')).toHaveTextContent('Кава');
+    expect(plan.getByText('На новішій версії — лишаються: 1').closest('li')).toHaveTextContent('Sun City (2.10.0)');
+    expect(dialog.getByText(/щоб повернути пробу, натисніть «Відкотити» в журналі/)).toBeInTheDocument();
+  });
+
+  it('says so when the journal does not load — never an empty journal with no way back', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.rollouts)
+      .mockRejectedValueOnce(Object.assign(new Error('Сервер не відповів'), { response: { status: 500 } }))
+      .mockResolvedValueOnce([rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(4, 'Sun City', '2.9.3', '2.10.0')] })]);
+    open('/super/modules/tables');
+    const journal = within(await screen.findByRole('region', { name: 'Розкочування' }));
+    expect(await journal.findByRole('alert')).toHaveTextContent('Журнал розкочувань не завантажився');
+    expect(journal.queryByText(/Ще жодного/)).not.toBeInTheDocument();
+    expect(journal.queryByTestId('revert-actions')).not.toBeInTheDocument();
+
+    await user.click(journal.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await journal.findByRole('button', { name: 'Відкотити 2.10.0' })).toBeInTheDocument();
+    expect(journal.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says that nothing is current after rolling back the module’s first current release', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, current: r2100 }, ...CATALOG.modules.slice(1)] });
+    vi.mocked(superApi.rollouts).mockResolvedValue([
+      rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: null, stores: [moved(3, 'Шабля', '2.9.3', '2.10.0')] }),
+    ]);
+    vi.spyOn(superApi, 'revertRelease').mockResolvedValue({
+      rollout: rollout({ release_id: r2100.id, version: '2.10.0', kind: 'rollback' }),
+      report: report({ updated: [{ id: 3, slug: 's3', name: 'Шабля', from_version: '2.10.0', to_version: '2.9.3' }] }),
+      current_restored: null,
+      current_cleared: true,
+      module: { ...tables, current: null },
+    });
+    open('/super/modules/tables');
+    const journal = within(await screen.findByRole('region', { name: 'Розкочування' }));
+    await user.click(await journal.findByRole('button', { name: 'Відкотити 2.10.0' }));
+    const sheet = await screen.findByRole('alertdialog', { name: 'Відкотити 2.10.0 модуля «Столи»?' });
+    expect(sheet).toHaveTextContent('Поточного релізу до розкочування не було');
+    await user.click(within(sheet).getByRole('button', { name: 'Відкотити 2.10.0' }));
+    const done = within(await journal.findByRole('status', { name: 'Звіт відкату' }));
+    expect(done.getByText(/Поточного релізу тепер немає/)).toBeInTheDocument();
+  });
+
   it('rolls a release back by one button, after saying what goes back where', async () => {
     const user = userEvent.setup();
     vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, current: r2100 }, ...CATALOG.modules.slice(1)] });

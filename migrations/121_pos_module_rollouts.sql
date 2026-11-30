@@ -62,8 +62,14 @@ CREATE TABLE IF NOT EXISTS pos_module_rollout_stores (
   to_url     TEXT NOT NULL,
   outcome    VARCHAR(10) NOT NULL DEFAULT 'updated',
   error      TEXT,
+  -- Settled by a rollback: put back, or found re-pointed or disconnected since.
+  -- A store the rollback could not put back (a pin, a refusal) stays NULL, and
+  -- so does its act's `reverted_at` — the next «Відкотити» tries it again.
+  reverted_at TIMESTAMPTZ,
   PRIMARY KEY (rollout_id, store_id)
 );
+-- A database that ran an earlier draft of this file.
+ALTER TABLE pos_module_rollout_stores ADD COLUMN IF NOT EXISTS reverted_at TIMESTAMPTZ;
 
 ALTER TABLE pos_module_rollout_stores DROP CONSTRAINT IF EXISTS pos_module_rollout_stores_outcome_check;
 ALTER TABLE pos_module_rollout_stores ADD CONSTRAINT pos_module_rollout_stores_outcome_check

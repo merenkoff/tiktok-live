@@ -476,6 +476,19 @@ describe('ModulesForm with the module catalog (СА3-А)', () => {
       expect(screen.queryByTestId('pin-tables')).not.toBeInTheDocument();
     });
 
+    it('shows a pinned module’s source read-only — its address does not change here either', async () => {
+      const user = userEvent.setup();
+      render(<Page start={{ ...lagging, module_pins: pin }} onSaved={vi.fn()} />);
+      const tables = within(await card('tables'));
+      await user.click(tables.getByRole('button', { name: 'Джерело' }));
+      const source = within(await screen.findByTestId('source-tables'));
+      expect(source.getByLabelText('Джерело tables')).toHaveAttribute('readonly');
+      expect(source.queryByRole('button', { name: 'Змінити' })).not.toBeInTheDocument();
+      expect(source.getByText(/Версію закріплено — адресу не змінити/)).toBeInTheDocument();
+      // Disconnecting stays: the pin leaves with the module.
+      expect(source.getByRole('button', { name: 'Відключити' })).toBeInTheDocument();
+    });
+
     it('keeps the server’s refusal in the dialog, and offers no pins on a server that has none', async () => {
       const user = userEvent.setup();
       pinModule.mockRejectedValue(new Error('Закріпити можна лише модуль, підключений у цьому магазині'));

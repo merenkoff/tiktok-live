@@ -53,19 +53,34 @@ describe('releaseVersionOf', () => {
 
 describe('planForAll', () => {
   it('moves everyone who follows releases; the pinned, the self-addressed and the ones already there stay', () => {
-    const plan = planForAll(STORES, 'tables', r2100);
+    const plan = planForAll(STORES, 'tables', r2100, tables.current);
     expect(names(plan.move)).toEqual(['Шабля', 'Sun City']);
     expect(names(plan.pinned)).toEqual(['Пульчинелла']);
     expect(plan.pinned[0].reason).toBe('каса на 2.6');
     expect(names(plan.own)).toEqual(['Розробка']);
     expect(names(plan.already)).toEqual(['Проба']);
+    expect(plan.ahead).toEqual([]);
   });
 
-  it('an older release moves the newer stores back, and a pin wins over «already there»', () => {
-    const plan = planForAll(STORES, 'tables', r280);
-    expect(names(plan.move)).toEqual(['Шабля', 'Проба']);
+  it('an older release moves the stores on the current one back, never a store ahead on a trial; a pin wins over «already there»', () => {
+    // Current is 2.9.3: Шабля on it goes back to 2.8.0; Проба on the 2.10.0 trial stays where it is.
+    const plan = planForAll(STORES, 'tables', r280, tables.current);
+    expect(names(plan.move)).toEqual(['Шабля']);
+    expect(names(plan.ahead)).toEqual(['Проба']);
     expect(names(plan.already)).toEqual(['Sun City']);
     expect(names(plan.pinned)).toEqual(['Пульчинелла']);
+  });
+
+  it('a release newer than the current one leaves a store on a still newer trial alone', () => {
+    const withNewer = [...STORES, storeRow({ id: 9, name: 'Ще новіша', module_remotes: { tables: onlineModule('tables', '2.11.0') } })];
+    const plan = planForAll(withNewer, 'tables', r2100, tables.current);
+    expect(names(plan.ahead)).toEqual(['Ще новіша']);
+    expect(names(plan.move)).toEqual(['Шабля', 'Sun City']);
+  });
+
+  it('never reads a module out of Object.prototype', () => {
+    const plan = planForAll(STORES, 'constructor', r2100, null);
+    expect(plan).toEqual({ move: [], pinned: [], own: [], already: [], ahead: [] });
   });
 });
 
@@ -152,13 +167,38 @@ describe('a rollback', () => {
     const whileCurrent = revertSummary(target, { current: r2100 });
     expect(whileCurrent).toContain('3 магазини повернуться на те, що було до розкочування (2 → 2.9.3, 1 → 2.8.0).');
     expect(whileCurrent).toContain('Поточним релізом знову стане 2.9.3.');
-    expect(whileCurrent).toContain('закріплений лишаються як є');
+    expect(whileCurrent).toContain('Закріплений теж — доки закріплення не знімуть; тоді «Відкотити» поверне і його.');
     expect(revertSummary(target, { current: r293 })).not.toContain('Поточним релізом');
 
     const single = revertable([rollout({ release_id: r2100.id, version: '2.10.0', stores: [moved(2, 'Sun City', null, '2.10.0')] })])[0];
     expect(revertSummary(single, { current: r293 })).toContain('1 магазин повернеться на те, що було до розкочування (1 → свою адресу).');
     const nobody = revertable([rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: '2.9.3' })])[0];
     expect(revertSummary(nobody, { current: r2100 })).toMatch(/^Жоден магазин це розкочування не рухало\. Поточним релізом знову стане 2\.9\.3\./);
+  });
+
+  it('says that nothing will be current when the rollout made the module’s first current release', () => {
+    const first = revertable([
+      rollout({ release_id: r2100.id, version: '2.10.0', kind: 'all', made_current: true, previous_version: null, stores: [moved(1, 'Шабля', '2.9.3', '2.10.0')] }),
+    ])[0];
+    expect(revertSummary(first, { current: r2100 })).toContain('Поточного релізу до розкочування не було');
+    expect(revertSummary(first, { current: r2100 })).not.toContain('Поточним релізом знову стане');
+  });
+
+  it('counts only the stores still waiting: one an earlier rollback settled is not offered again', () => {
+    const partly = [
+      rollout({
+        release_id: r2100.id,
+        version: '2.10.0',
+        kind: 'all',
+        stores: [
+          moved(1, 'Шабля', '2.9.3', '2.10.0', { reverted_at: '2026-11-29T10:00:00.000Z' }),
+          moved(3, 'Пульчинелла', '2.8.0', '2.10.0', { reverted_at: null }),
+        ],
+      }),
+    ];
+    const [target] = revertable(partly);
+    expect(target.stores.map((s) => s.name)).toEqual(['Пульчинелла']);
+    expect(revertSummary(target, { current: r293 })).toContain('1 магазин повернеться на те, що було до розкочування (1 → 2.8.0).');
   });
 });
 

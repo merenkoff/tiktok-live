@@ -287,6 +287,7 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
         updated: result.report.updated.map((s) => s.id),
         failed: result.report.failed.map((s) => s.id),
         currentRestored: result.current_restored,
+        currentCleared: result.current_cleared,
       });
       return result;
     } catch (error) {

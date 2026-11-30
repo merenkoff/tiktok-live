@@ -22,6 +22,7 @@
 //
 // Must not import `super.service.ts` — that one calls into here.
 
+import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
 import {
   isAllowedRemoteUrl,
@@ -194,15 +195,24 @@ async function connectedUrls(): Promise<Map<string, ConnectedUrl[]>> {
 /**
  * module id → the release on trial. A trial ends when it is rolled back, when
  * its release goes out to everyone, or when the release becomes current.
+ *
+ * Its stores are the ones a trial moved that STILL run its address: a store
+ * re-pointed since — by hand, or by a rollout of another release — is not on
+ * trial any more. A trial nobody runs is no trial; of several live ones the
+ * newest is the module's.
  */
 async function trials(): Promise<Map<string, ModuleTrial>> {
   const result = await pool.query(
-    `SELECT DISTINCT ON (r.module_id) r.module_id, r.release_id, r.version,
+    `SELECT DISTINCT ON (r.module_id, r.release_id) r.module_id, r.release_id, r.version, r.id AS last_id,
             (SELECT count(DISTINCT rs.store_id)::int
                FROM pos_module_rollouts r2
                JOIN pos_module_rollout_stores rs ON rs.rollout_id = r2.id AND rs.outcome = 'updated'
+               JOIN pos_stores st ON st.id = rs.store_id
               WHERE r2.module_id = r.module_id AND r2.release_id = r.release_id
-                AND r2.kind = 'trial' AND r2.reverted_at IS NULL) AS stores,
+                AND r2.kind = 'trial' AND r2.reverted_at IS NULL
+                AND (CASE WHEN jsonb_typeof(st.module_remotes -> r2.module_id) = 'object'
+                          THEN st.module_remotes -> r2.module_id ->> 'url'
+                          ELSE st.module_remotes ->> r2.module_id END) = rs.to_url) AS stores,
             (SELECT min(r2.created_at)
                FROM pos_module_rollouts r2
               WHERE r2.module_id = r.module_id AND r2.release_id = r.release_id
@@ -215,14 +225,19 @@ async function trials(): Promise<Map<string, ModuleTrial>> {
               SELECT 1 FROM pos_module_rollouts a
                WHERE a.module_id = r.module_id AND a.release_id = r.release_id
                  AND a.kind = 'all' AND a.reverted_at IS NULL)
-      ORDER BY r.module_id, r.id DESC`
+      ORDER BY r.module_id, r.release_id, r.id DESC`
   );
   const out = new Map<string, ModuleTrial>();
+  const lastAct = new Map<string, number>();
   for (const row of result.rows) {
-    out.set(String(row.module_id), {
+    const stores = Number(row.stores ?? 0);
+    const moduleId = String(row.module_id);
+    if (stores === 0 || Number(row.last_id) < (lastAct.get(moduleId) ?? 0)) continue;
+    lastAct.set(moduleId, Number(row.last_id));
+    out.set(moduleId, {
       release_id: Number(row.release_id),
       version: String(row.version),
-      stores: Number(row.stores ?? 0),
+      stores,
       since: iso(row.since) ?? '',
     });
   }
@@ -573,12 +588,22 @@ export async function registerCatalogRelease(
   return { module, release: result.release, status: result.status };
 }
 
-/** Make a registered release the one a tick connects. Moves no store. */
-export async function setCurrentRelease(moduleId: string, releaseId: unknown): Promise<CatalogModule> {
-  if (typeof releaseId !== 'number' || !Number.isInteger(releaseId) || releaseId <= 0) {
-    throw new ModuleCatalogError('release_id — номер релізу');
+/**
+ * The write behind «make current», on the caller's connection — a rollout
+ * records it in the same transaction as its own journal row. `null` leaves the
+ * module with no current release (a rollback of the release that was the
+ * module's first). Throws when the release is not one of this module's.
+ */
+export async function writeCurrentRelease(
+  db: Pick<PoolClient, 'query'>,
+  moduleId: string,
+  releaseId: number | null
+): Promise<void> {
+  if (releaseId === null) {
+    await db.query(`UPDATE pos_module_catalog SET current_release_id = NULL, updated_at = NOW() WHERE id = $1`, [moduleId]);
+    return;
   }
-  const updated = await pool.query(
+  const updated = await db.query(
     `UPDATE pos_module_catalog c
         SET current_release_id = r.id, updated_at = NOW()
        FROM pos_module_releases r
@@ -587,6 +612,14 @@ export async function setCurrentRelease(moduleId: string, releaseId: unknown): P
     [moduleId, releaseId]
   );
   if (!updated.rows.length) throw new ModuleCatalogError('Такого релізу в цього модуля немає', 404);
+}
+
+/** Make a registered release the one a tick connects. Moves no store. */
+export async function setCurrentRelease(moduleId: string, releaseId: unknown): Promise<CatalogModule> {
+  if (typeof releaseId !== 'number' || !Number.isInteger(releaseId) || releaseId <= 0) {
+    throw new ModuleCatalogError('release_id — номер релізу');
+  }
+  await writeCurrentRelease(pool, moduleId, releaseId);
   const module = await getCatalogModule(moduleId);
   if (!module) throw new ModuleCatalogError('Модуля немає в каталозі', 404);
   return module;

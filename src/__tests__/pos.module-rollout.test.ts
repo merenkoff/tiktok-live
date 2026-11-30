@@ -16,6 +16,7 @@ import { pool } from '../db.js';
 import { resetSuperRateLimiter } from '../pos/core/superAuth.js';
 import { registerRelease, setCurrentRelease, type CatalogModule } from '../pos/module-catalog.service.js';
 import type { Rollout, RolloutReport } from '../pos/module-rollout.service.js';
+import { CHANGED_MEANWHILE, setStoreModuleUrl } from '../pos/super.service.js';
 import {
   applyPosMigrations,
   auth,
@@ -237,6 +238,30 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
       const act = (await journal())[0];
       expect(act.stores.find((s) => s.store_id === b.storeId)).toMatchObject({ outcome: 'failed', from_version: '92.0.1' });
     });
+
+    it('leaves a store on a newer trial where it is — and the trial counts only the stores still on it', async () => {
+      await rollOut({ release_id: releases['92.0.3'], scope: 'stores', store_ids: [a.storeId, b.storeId] });
+      expect((await moduleOf()).trial).toMatchObject({ version: '92.0.3', stores: 2 });
+      // b is taken back by hand: it is not on the trial any more.
+      await call('POST', '/module-remotes/repoint', { module_id: ID, url: url('92.0.1'), store_ids: [b.storeId] });
+      expect((await moduleOf()).trial).toMatchObject({ version: '92.0.3', stores: 1 });
+
+      const body = (await rollOut({ release_id: releases['92.0.2'], scope: 'all', confirm: TITLE })).json() as {
+        report: RolloutReport;
+        module: CatalogModule;
+      };
+      expect(names(body.report.updated)).toEqual([b.storeId, c.storeId].sort((x, y) => x - y));
+      expect(body.report.skipped).toEqual([{ id: a.storeId, slug: a.slug, name: expect.any(String), reason: 'ahead', text: expect.any(String) }]);
+      expect(await versions()).toEqual(['92.0.3', '92.0.2', '92.0.2']);
+      expect(body.module.trial).toMatchObject({ version: '92.0.3', stores: 1 });
+    });
+
+    it('rolling an older release out still takes the stores on the current one back', async () => {
+      await rollOut({ release_id: releases['92.0.3'], scope: 'all', confirm: TITLE });
+      const body = (await rollOut({ release_id: releases['92.0.2'], scope: 'all', confirm: TITLE })).json() as { report: RolloutReport };
+      expect(names(body.report.updated)).toEqual([a.storeId, b.storeId, c.storeId].sort((x, y) => x - y));
+      expect(await versions()).toEqual(['92.0.2', '92.0.2', '92.0.2']);
+    });
   });
 
   describe('the rollback', () => {
@@ -288,6 +313,65 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
       expect(await versions()).toEqual(['92.0.3', '92.0.2', null]);
       // The release itself is no longer what a tick connects.
       expect(body.current_restored).toBe('92.0.1');
+
+      // The pinned store is still owed: its act stays open, and once the pin
+      // comes off the next «Відкотити» puts back that store alone.
+      expect((await journal()).find((r) => r.kind === 'all')?.reverted_at).toBeNull();
+      await call('DELETE', `/stores/${b.storeId}/pins/${ID}`);
+      const retry = (await revert('92.0.2')).json() as { report: RolloutReport; current_restored: string | null };
+      expect(names(retry.report.updated)).toEqual([b.storeId]);
+      expect(retry.report.skipped).toEqual([]);
+      expect(retry.current_restored).toBeNull();
+      expect(await versions()).toEqual(['92.0.3', '92.0.1', null]);
+      expect((await journal()).find((r) => r.kind === 'all')?.reverted_at).not.toBeNull();
+      expect((await revert('92.0.2')).json().rollout).toBeNull();
+    });
+
+    it('tries again a store it could not put back, and only that one', async () => {
+      await rollOut({ release_id: releases['92.0.2'], scope: 'all', confirm: TITLE });
+      // b's map stops passing the stores' rules: a module that needs another one, without it.
+      const pass = {
+        url: 'https://the-live.shop/api/modules/pass/2.9.0/remote-entry.js',
+        title: 'Роздача',
+        routePath: '/pass',
+        nav: [{ label: 'Роздача', location: 'cashier-primary', order: 61 }],
+      };
+      await pool.query(`UPDATE pos_stores SET module_remotes = module_remotes || $2::jsonb WHERE id = $1`, [
+        b.storeId,
+        JSON.stringify({ pass }),
+      ]);
+
+      const first = (await revert('92.0.2')).json() as { report: RolloutReport };
+      expect(names(first.report.updated)).toEqual([a.storeId, c.storeId].sort((x, y) => x - y));
+      expect(first.report.failed.map((s) => s.id)).toEqual([b.storeId]);
+      expect(await versions()).toEqual(['92.0.1', '92.0.2', '92.0.1']);
+      const act = (await journal()).find((r) => r.kind === 'all');
+      expect(act?.reverted_at).toBeNull();
+      expect(act?.stores.find((s) => s.store_id === b.storeId)?.reverted_at).toBeNull();
+      expect(act?.stores.find((s) => s.store_id === a.storeId)?.reverted_at).not.toBeNull();
+
+      await pool.query(`UPDATE pos_stores SET module_remotes = module_remotes - 'pass' WHERE id = $1`, [b.storeId]);
+      const second = (await revert('92.0.2')).json() as { report: RolloutReport };
+      expect(names(second.report.updated)).toEqual([b.storeId]);
+      expect(second.report.skipped).toEqual([]);
+      expect(await versions()).toEqual(['92.0.1', '92.0.1', '92.0.1']);
+      expect((await journal()).find((r) => r.kind === 'all')?.reverted_at).not.toBeNull();
+    });
+
+    it('leaves no release current when the rollout made the module’s first one', async () => {
+      await pool.query(`UPDATE pos_module_catalog SET current_release_id = NULL WHERE id = $1`, [ID]);
+      const out = (await rollOut({ release_id: releases['92.0.2'], scope: 'all', confirm: TITLE })).json() as { rollout: Rollout };
+      expect(out.rollout).toMatchObject({ made_current: true, previous_version: null });
+
+      const body = (await revert('92.0.2')).json() as {
+        current_restored: string | null;
+        current_cleared: boolean;
+        module: CatalogModule;
+      };
+      expect(body.current_restored).toBeNull();
+      expect(body.current_cleared).toBe(true);
+      expect(body.module.current).toBeNull();
+      expect(await versions()).toEqual(['92.0.1', '92.0.1', '92.0.1']);
     });
 
     it('does not take the current release back when the operator has chosen another since', async () => {
@@ -345,6 +429,23 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
       expect((await pool.query(`SELECT 1 FROM pos_module_pins WHERE store_id = $1`, [a.storeId])).rows).toEqual([]);
     });
 
+    it('holds on the store’s own page too: a pinned module keeps its address', async () => {
+      await call('PUT', `/stores/${a.storeId}/pins/${ID}`, { reason: 'каса 2.6' });
+      const changed = await call('PATCH', `/stores/${a.storeId}`, { module_remotes: { [ID]: entry(url('92.0.3')) } });
+      expect(changed.statusCode).toBe(400);
+      expect(changed.json().error).toMatch(/закріплено/);
+      expect(await versionOf(a.storeId)).toBe('92.0.1');
+      // The same address saved again is no change.
+      expect((await call('PATCH', `/stores/${a.storeId}`, { module_remotes: { [ID]: entry(url('92.0.1')) } })).statusCode).toBe(200);
+      expect((await pool.query(`SELECT 1 FROM pos_module_pins WHERE store_id = $1`, [a.storeId])).rows).toHaveLength(1);
+    });
+
+    it('is never one of Object.prototype’s keys', async () => {
+      // `constructor` passes the id rule, and `{}.constructor` is a function — no store has that module.
+      expect((await call('PUT', `/stores/${a.storeId}/pins/constructor`, {})).statusCode).toBe(400);
+      expect((await pool.query(`SELECT 1 FROM pos_module_pins WHERE store_id = $1`, [a.storeId])).rows).toEqual([]);
+    });
+
     it('never shows its reason to the store it is about', async () => {
       await call('PUT', `/stores/${a.storeId}/pins/${ID}`, { reason: 'СЕКРЕТНА-ПРИЧИНА-ЗАКРІПЛЕННЯ' });
       for (const path of ['/api/pos/me', '/api/pos/store']) {
@@ -369,10 +470,53 @@ describe.skipIf(!hasDb)('rolling a module release out (super admin)', () => {
     expect(acts).toHaveLength(2);
     expect(acts[0]).toMatchObject({ module_id: ID, kind: 'trial', version: '92.0.2', release_id: releases['92.0.2'] });
     expect(acts[0].stores).toEqual([
-      { store_id: b.storeId, name: expect.any(String), slug: b.slug, from_version: '92.0.1', to_version: '92.0.2', outcome: 'updated', error: null },
+      {
+        store_id: b.storeId,
+        name: expect.any(String),
+        slug: b.slug,
+        from_version: '92.0.1',
+        to_version: '92.0.2',
+        outcome: 'updated',
+        error: null,
+        reverted_at: null,
+      },
     ]);
     // Two trials of one release are one trial to the catalog: both stores, since the first.
     expect((await moduleOf()).trial).toMatchObject({ version: '92.0.2', stores: 2 });
     expect((await call('GET', '/modules/zz-no-such-module/rollouts')).statusCode).toBe(404);
+  });
+
+  it('keeps every act nobody has rolled back in the journal, however many came after it', async () => {
+    const first = (await rollOut({ release_id: releases['92.0.2'], scope: 'stores', store_ids: [a.storeId] })).json().rollout.id;
+    for (let i = 0; i < 11; i += 1) {
+      await rollOut({ release_id: releases['92.0.3'], scope: 'stores', store_ids: [b.storeId] });
+      await revert('92.0.3');
+    }
+    // 22 acts after the first: the last twenty, and the first because it is still open.
+    const acts = await journal();
+    expect(acts).toHaveLength(21);
+    expect(acts[acts.length - 1]).toMatchObject({ id: first, kind: 'trial', reverted_at: null });
+  }, 60000);
+
+  it('writes a store as it stands now, never over a change made since the act read it', async () => {
+    // The caller judged the store on 92.0.0; it runs 92.0.1 — nothing is written.
+    await expect(setStoreModuleUrl(a.storeId, ID, url('92.0.2'), url('92.0.0'))).rejects.toThrow(CHANGED_MEANWHILE);
+    expect(await versionOf(a.storeId)).toBe('92.0.1');
+
+    // Another module connected after the act read the store survives the write.
+    const other = {
+      url: 'https://the-live.shop/api/modules/zz-other/1.0.0/remote-entry.js',
+      title: 'Інший',
+      routePath: '/zz-other',
+      nav: [{ label: 'Інший', location: 'cashier-primary', order: 91 }],
+    };
+    await pool.query(`UPDATE pos_stores SET module_remotes = module_remotes || $2::jsonb WHERE id = $1`, [
+      a.storeId,
+      JSON.stringify({ 'zz-other': other }),
+    ]);
+    await setStoreModuleUrl(a.storeId, ID, url('92.0.2'), url('92.0.1'));
+    const stored = (await pool.query(`SELECT module_remotes FROM pos_stores WHERE id = $1`, [a.storeId])).rows[0].module_remotes;
+    expect(stored['zz-other']).toMatchObject({ url: other.url });
+    expect(await versionOf(a.storeId)).toBe('92.0.2');
   });
 });
