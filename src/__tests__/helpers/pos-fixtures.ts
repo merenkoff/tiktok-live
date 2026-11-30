@@ -55,10 +55,22 @@ export async function applyPosMigrations(): Promise<void> {
  */
 export async function reapplyMigration(file: string, attempts = 5): Promise<void> {
   const sql = readMigration(file);
+  await retryOnDeadlock(() => pool.query(sql), attempts);
+}
+
+/**
+ * Run one idempotent statement again when Postgres picked it as the victim of
+ * a deadlock (40P01). Which side of a deadlock dies is Postgres's choice — the
+ * one whose `deadlock_timeout` ran out first — so BOTH sides of the race above
+ * need this: the re-applied migration, and the other file's `dropTestStore`,
+ * whose `DELETE FROM pos_stores` cascades through the very tables the
+ * migration alters (CI on 2026-11-30 killed the DELETE, not 078). A victim's
+ * statement is rolled back whole, so sending it again is exactly right.
+ */
+async function retryOnDeadlock<T>(run: () => Promise<T>, attempts = 5): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await pool.query(sql);
-      return;
+      return await run();
     } catch (error) {
       if ((error as { code?: string }).code !== '40P01' || attempt >= attempts) throw error;
       await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
@@ -289,7 +301,8 @@ export async function dropTestStore(storeId: number | undefined): Promise<void> 
     'DELETE FROM pos_stores WHERE id = $1',
   ];
   for (const sql of ordered) {
-    await pool.query(sql, [storeId]);
+    // Each DELETE is its own transaction and idempotent: see `retryOnDeadlock`.
+    await retryOnDeadlock(() => pool.query(sql, [storeId]));
   }
 }
 

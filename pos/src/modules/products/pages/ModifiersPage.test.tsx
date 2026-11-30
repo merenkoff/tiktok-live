@@ -12,6 +12,7 @@
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../../test/utils';
 import type { ModifierGroup, PosTag, Product } from '../../../types';
@@ -324,6 +325,75 @@ describe('ModifiersPage', () => {
     expect(dialog.getByText('Закрити без збереження?')).toBeInTheDocument();
     await user.click(dialog.getByTestId('modifier-group-discard'));
     expect(screen.queryByTestId('modifier-group-dialog')).not.toBeInTheDocument();
+    expect(posRequest).not.toHaveBeenCalled();
+  });
+
+  // From an answer to what it takes off the shelf: «вівсяне» → the oat milk's
+  // own card, where its purchase price lives (a coffee with cognac → the bottle).
+  function Where() {
+    return <p data-testid="where">{useLocation().pathname}</p>;
+  }
+  async function openPageWithRoutes() {
+    renderWithProviders(
+      <>
+        <Where />
+        <Routes>
+          <Route path="/admin/modifiers" element={<ModifiersPage />} />
+          <Route path="/admin/products/:id" element={<p>Картка</p>} />
+        </Routes>
+      </>,
+      { route: '/admin/modifiers' }
+    );
+    await screen.findByTestId('group-card-1');
+  }
+
+  it('goes from an answer to the card of what it writes off — beside the summary and under the picker', async () => {
+    const user = userEvent.setup();
+    await openPageWithRoutes();
+    await user.click(screen.getByTestId('group-edit-1'));
+    const dialog = within(await screen.findByTestId('modifier-group-dialog'));
+    const rows = dialog.getAllByTestId('answer-row');
+    // «звичайне» takes plain milk (product 2), «вівсяне» the oat one (product 3).
+    expect(within(rows[0]).getByTestId('answer-component-card')).toHaveAttribute('href', '/admin/products/2');
+    expect(within(rows[1]).getByTestId('answer-component-card')).toHaveAttribute('href', '/admin/products/3');
+
+    // Opened, the row shows the link under the picker instead.
+    await user.click(within(rows[1]).getByTestId('answer-more'));
+    const details = within(within(rows[1]).getByTestId('answer-details'));
+    expect(details.getByTestId('answer-component-card')).toHaveAttribute('href', '/admin/products/3');
+    expect(within(rows[1]).getAllByTestId('answer-component-card')).toHaveLength(1);
+
+    await user.click(details.getByTestId('answer-component-card'));
+    expect(await screen.findByText('Картка')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/products/3');
+  });
+
+  it('shows no card link for an answer that writes nothing off', async () => {
+    const user = userEvent.setup();
+    await openPageWithRoutes();
+    await user.click(screen.getByTestId('group-edit-2'));
+    const dialog = within(await screen.findByTestId('modifier-group-dialog'));
+    expect(dialog.queryByTestId('answer-component-card')).toBeNull();
+  });
+
+  it('asks before an unsaved question is left for an ingredient’s card', async () => {
+    const user = userEvent.setup();
+    await openPageWithRoutes();
+    await user.click(screen.getByTestId('group-edit-1'));
+    const dialog = within(await screen.findByTestId('modifier-group-dialog'));
+    await user.type(dialog.getByTestId('modifier-group-name'), '!');
+
+    await user.click(dialog.getAllByTestId('answer-component-card')[0]);
+    expect(dialog.getByText('Перейти без збереження модифікатора?')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/modifiers');
+
+    await user.click(dialog.getByRole('button', { name: 'Ні, повернутись' }));
+    expect(dialog.getByTestId('modifier-group-name')).toHaveValue('Молоко!');
+
+    await user.click(dialog.getAllByTestId('answer-component-card')[0]);
+    await user.click(dialog.getByTestId('modifier-group-leave'));
+    expect(await screen.findByText('Картка')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/products/2');
     expect(posRequest).not.toHaveBeenCalled();
   });
 

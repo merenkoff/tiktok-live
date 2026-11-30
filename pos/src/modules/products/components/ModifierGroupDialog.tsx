@@ -3,8 +3,9 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { ModifierGroup } from '@pos/platform';
-import { ArrowDown, ArrowUp, Check, MoreHorizontal, Segmented, Trash2, X } from '@pos/platform/ui';
+import { ArrowDown, ArrowUp, Check, ChevronRight, MoreHorizontal, Segmented, Trash2, X } from '@pos/platform/ui';
 import { Dialog } from './Dialog';
 import { IngredientPicker } from './IngredientPicker';
 import type { ComponentOption } from './componentOptions';
@@ -12,6 +13,8 @@ import { captionClass, checkboxClass, chipClass, panelFieldClass } from './formS
 import { errorText, signedUahInputToCents } from './modifierInput';
 import { saveGroupWhole } from '../data/modifiersApi';
 import { useMenuOnly } from '../lib/menuOnly';
+import { productCardHref } from '../lib/productCardHref';
+import { useLeaveGuard } from '../lib/useLeaveGuard';
 import {
   GROUP_TEMPLATES,
   addSizeColumn,
@@ -137,6 +140,10 @@ export function ModifierGroupDialog({
   const [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
+  // A link out of an unsaved question — the card of what an answer writes
+  // off — is held here until the owner says the edits may go.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const navigate = useNavigate();
   const [sizesOpen, setSizesOpen] = useState(initial.sizeColumns.length > 0);
   const [customSize, setCustomSize] = useState('');
   const nameRefs = useRef(new Map<string, HTMLInputElement>());
@@ -146,6 +153,10 @@ export function ModifierGroupDialog({
   const labelsInUse = group?.labels_in_use ?? [];
   const knownLabels = new Set(labelsInUse.map(labelKey));
   const dirty = !sameDraft(draft, baseline);
+  const passOn = useLeaveGuard(dirty && !busy, (href) => {
+    setClosing(false);
+    setLeaving(href);
+  });
   const rule = ruleOf(draft);
   const shared = (others?.count ?? 0) > 0;
   // A copy of a question whose answers write something off would carry the
@@ -161,6 +172,7 @@ export function ModifierGroupDialog({
   }
 
   function requestClose() {
+    setLeaving(null);
     if (dirty && !busy) setClosing(true);
     else onClose();
   }
@@ -234,7 +246,26 @@ export function ModifierGroupDialog({
       }}
       testId="modifier-group-dialog"
       footer={
-        closing ? (
+        leaving ? (
+          <>
+            <span className="mr-auto text-[15px] text-sq-text">Перейти без збереження модифікатора?</span>
+            <button type="button" className="sq-btn-quiet" onClick={() => setLeaving(null)}>
+              Ні, повернутись
+            </button>
+            <button
+              type="button"
+              className="min-h-11 px-4 rounded-sq text-[15px] font-semibold text-red-600 hover:bg-red-50"
+              onClick={() => {
+                // An unsaved card under the dialog is asked next; with none, go.
+                setLeaving(null);
+                if (!passOn(leaving)) navigate(leaving);
+              }}
+              data-testid="modifier-group-leave"
+            >
+              Перейти
+            </button>
+          </>
+        ) : closing ? (
           <>
             <span className="mr-auto text-[15px] text-sq-text">Закрити без збереження?</span>
             <button type="button" className="sq-btn-quiet" onClick={() => setClosing(false)}>
@@ -458,16 +489,19 @@ export function ModifierGroupDialog({
                         data-testid="answer-name"
                       />
                       {!blank && !expanded && !menuOnly && (
-                        <button
-                          type="button"
-                          className="mt-1 text-left text-[13px] text-sq-blue font-medium"
-                          onClick={() => setOpen(answer.key)}
-                          data-testid="answer-writeoff-link"
-                        >
-                          {answer.componentId != null
-                            ? `списує: ${part?.caption ?? 'складник'} × ${answer.componentQty || '?'} ${part?.unit ?? ''}`.trim()
-                            : '+ списання зі складу'}
-                        </button>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <button
+                            type="button"
+                            className="text-left text-[13px] text-sq-blue font-medium"
+                            onClick={() => setOpen(answer.key)}
+                            data-testid="answer-writeoff-link"
+                          >
+                            {answer.componentId != null
+                              ? `списує: ${part?.caption ?? 'складник'} × ${answer.componentQty || '?'} ${part?.unit ?? ''}`.trim()
+                              : '+ списання зі складу'}
+                          </button>
+                          {part && <ComponentCardLink part={part} />}
+                        </span>
                       )}
                     </div>
 
@@ -567,6 +601,7 @@ export function ModifierGroupDialog({
                             }
                             testId="answer-component"
                           />
+                          {part && <ComponentCardLink part={part} />}
                         </div>
                         {answer.componentId != null && (
                           <label className="flex flex-col gap-1.5">
@@ -753,5 +788,24 @@ export function ModifierGroupDialog({
         </section>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * The way from an answer to the card of what it writes off — the cognac a
+ * coffee takes 20 ml of. Shown only for a variant the shop still lists; the
+ * dialog's leave guard asks first when the question has unsaved edits.
+ */
+function ComponentCardLink({ part }: { part: ComponentOption }) {
+  return (
+    <Link
+      to={productCardHref(part.product_id)}
+      title={`Відкрити картку: ${part.caption}`}
+      className="group self-start inline-flex items-center gap-0.5 text-[13px] text-sq-secondary hover:text-sq-blue"
+      data-testid="answer-component-card"
+    >
+      <span className="group-hover:underline">картка складника</span>
+      <ChevronRight size={14} className="shrink-0" />
+    </Link>
   );
 }

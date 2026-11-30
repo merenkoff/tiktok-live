@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, uahInputToCents, useAuthStore } from '@pos/platform';
 import type { Product, ProductComponentInput } from '@pos/platform';
 import { Dialog } from './Dialog';
@@ -12,7 +12,9 @@ import { captionClass } from './formStyles';
 import { errorText } from './modifierInput';
 import { foodCostPercent } from '../data/techCards';
 import { ingredientOptions } from '../lib/ingredientOptions';
+import { productCardHref } from '../lib/productCardHref';
 import { centsToInput } from '../lib/productDraft';
+import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { foodCostBps, recipeCost, type CostIndex } from '../lib/recipeCost';
 import { recipeLineOf } from '../lib/recipeLoss';
 import { buildTechCardSheet } from '../lib/techCardSheet';
@@ -84,6 +86,10 @@ export function RecipeDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
+  // A link out of an unsaved recipe — a line's own card, «Відкрити картку» —
+  // is held here until the owner says the edits may go.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const navigate = useNavigate();
   const storeName = useAuthStore((s) => s.auth?.store.name ?? '');
   const { print, portal } = useTechCardPrint();
 
@@ -95,6 +101,10 @@ export function RecipeDialog({
   const changed = sizes.filter((size, i) => JSON.stringify(size) !== JSON.stringify(initial[i]));
   const dirty = changed.length > 0;
   const sold = product.sellable !== false;
+  const passOn = useLeaveGuard(dirty && !busy, (href) => {
+    setClosing(false);
+    setLeaving(href);
+  });
 
   const sources: RecipeSource[] = useMemo(() => {
     const out: RecipeSource[] = [];
@@ -161,6 +171,7 @@ export function RecipeDialog({
   }
 
   function requestClose() {
+    setLeaving(null);
     if (dirty && !busy) setClosing(true);
     else onClose();
   }
@@ -192,7 +203,26 @@ export function RecipeDialog({
       }}
       testId="recipe-dialog"
       footer={
-        closing ? (
+        leaving ? (
+          <>
+            <span className="mr-auto text-[15px] text-sq-text">Перейти без збереження рецепта?</span>
+            <button type="button" className="sq-btn-quiet" onClick={() => setLeaving(null)}>
+              Ні, повернутись
+            </button>
+            <button
+              type="button"
+              className="min-h-11 px-4 rounded-sq text-[15px] font-semibold text-red-600 hover:bg-red-50"
+              onClick={() => {
+                // An unsaved card under the dialog is asked next; with none, go.
+                setLeaving(null);
+                if (!passOn(leaving)) navigate(leaving);
+              }}
+              data-testid="recipe-dialog-leave"
+            >
+              Перейти
+            </button>
+          </>
+        ) : closing ? (
           <>
             <span className="mr-auto text-[15px] text-sq-text">Закрити без збереження?</span>
             <button type="button" className="sq-btn-quiet" onClick={() => setClosing(false)}>
@@ -210,7 +240,7 @@ export function RecipeDialog({
         ) : (
           <>
             <Link
-              to={`/admin/products/${product.id}`}
+              to={productCardHref(product.id)}
               className="mr-auto min-h-11 px-2 inline-flex items-center text-[15px] font-semibold text-sq-blue"
             >
               Відкрити картку
@@ -294,6 +324,8 @@ export function RecipeDialog({
           }}
           create={{ units, onCreated: onProductChanged }}
           sources={sources}
+          // An unsaved recipe is asked about first — the leave guard above.
+          cardHref={productCardHref}
           losses={kitchen}
           // A kitchen writes a semi-finished for a batch (migration 116).
           batch={
