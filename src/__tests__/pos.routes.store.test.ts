@@ -223,10 +223,17 @@ describe.skipIf(!hasDb)('POS store, analytics, QR & GTIN routes', () => {
     });
 
     describe('module_remotes — not the owner’s to write', () => {
+      // The release is addressed on jsDelivr, not on the licence server: a bare
+      // `https://the-live.shop/api/modules/…` address gets this copy's delivery
+      // token in every answer to a till (`moduleRemotesForTill`), and that token
+      // is ONE row for the whole database — `pos.module-delivery.test.ts` sets it
+      // while this file runs in another worker, and the map came back with
+      // `/api/modules/t/<token>/…` in it (main, 2026-11-30). What is tested here is
+      // that the owner and the till see what the support connected, not the token.
       const STORED = {
         stock: 'https://cdn.example.com/stock.js',
         tables: {
-          url: 'https://the-live.shop/api/modules/tables/2.9.3/remote-entry.js',
+          url: 'https://cdn.jsdelivr.net/gh/merenkoff/tiktok-live@module-tables-v2.9.3/tables/remote-entry.js',
           title: 'Столи',
           routePath: '/tables',
           nav: [{ label: 'Столи', location: 'cashier-primary', order: 60 }],
