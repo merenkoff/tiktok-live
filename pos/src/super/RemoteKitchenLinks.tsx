@@ -9,14 +9,30 @@
 // other pair by name.
 //
 // The link is half of what makes it work: both stores also need the
-// `remote-kitchen` module connected. That used to be a sentence in the help
-// text; here every link says whether each end has it, read off the stores the
-// page already holds (TechDocs/POS_SUPER_ADMIN_V2.md, СА1 — the network page
-// and the wizard that connects the module itself are СА3).
+// `remote-kitchen` module connected. Since СА4 (TechDocs/POS_SUPER_ADMIN_V2.md)
+// the tab reads the kitchen network — the same rows the «Кухні» page draws —
+// so each link says what the other end lacks, with «Підключити» beside it, and
+// a new link is made by the wizard, which connects the modules itself.
+//
+// On a server older than the network (a 404) the tab is the block it was
+// before: the links as the store's own endpoint lists them and the inline form.
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { SectionHead, Segmented } from '../components/ui/Page';
-import { superApi, superErrorText, type SuperKitchenLink, type SuperStoreRow } from './superApi';
+import { LinkRow, ReadyPills } from './kitchens/LinkRow';
+import { LinkWizard } from './kitchens/LinkWizard';
+import { useLinkActions } from './kitchens/useLinkActions';
+import { readiness } from './lib/kitchenLink';
+import { useKitchenNetwork } from './shell/useKitchenNetwork';
+import { useSuperStores } from './shell/useSuperStores';
+import {
+  superApi,
+  superErrorText,
+  type SuperKitchenLink,
+  type SuperKitchenNetwork,
+  type SuperStoreRow,
+} from './superApi';
 import { Button } from './ui/Button';
 import { FIELD, INPUT } from './ui/classes';
 import { Field } from './ui/Field';
@@ -43,7 +59,139 @@ interface Props {
 
 export function RemoteKitchenLinks(props: Props) {
   // A store that does not cook asks nothing of the server.
-  return props.store.vertical === 'cafe' ? <LinksBlock {...props} /> : null;
+  return props.store.vertical === 'cafe' ? <Tab {...props} /> : null;
+}
+
+function Tab(props: Props) {
+  const { network, missing, error, load } = useKitchenNetwork();
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (missing) return <LinksBlock {...props} />;
+  if (network) return <NetworkLinks {...props} network={network} />;
+  return (
+    <p role={error ? 'alert' : undefined} className={`text-[15px] ${error ? 'text-sq-danger' : 'text-sq-muted'}`}>
+      {error ?? 'Завантажую…'}
+    </p>
+  );
+}
+
+/** The tab on a server that has the network: this store's links, and the wizard for a new one. */
+function NetworkLinks({ store, storeLink, network }: Props & { network: SuperKitchenNetwork }) {
+  const loadNetwork = useKitchenNetwork((s) => s.load);
+  const loadStores = useSuperStores((s) => s.load);
+  const actions = useLinkActions(network.stores);
+  const [wizard, setWizard] = useState<{ kitchenId?: number; cafeId?: number } | null>(null);
+
+  const self = network.stores.find((s) => s.id === store.id) ?? null;
+  const byId = new Map(network.stores.map((s) => [s.id, s]));
+  const mine = network.links.filter((l) => l.cafe_store_id === store.id || l.kitchen_store_id === store.id);
+  const live = mine.filter((l) => l.status !== 'revoked');
+  const revoked = mine.filter((l) => l.status === 'revoked');
+  const asCafe = live.find((l) => l.cafe_store_id === store.id);
+  const isKitchen = live.some((l) => l.kitchen_store_id === store.id);
+  const nameOf = (id: number) => {
+    const name = byId.get(id)?.name ?? `#${id}`;
+    return storeLink ? storeLink(id, name) : name;
+  };
+  // What THIS store lacks matters once it is an end of a link; before that the wizard connects it.
+  const own = self && live.length > 0 ? readiness(self, isKitchen ? 'kitchen' : 'cafe', asCafe) : [];
+
+  return (
+    <section className="space-y-6" aria-label="Віддалена кухня">
+      <div className="space-y-2">
+        <p className="max-w-3xl text-[15px] leading-relaxed text-sq-secondary">
+          Точка питає кухню іншого магазину, коли буде страва, і продає її своїм чеком; кухня готує й бачить замовлення на
+          своїй дошці. Зв’язку створює лише супер-адмін — модулі в обох магазинах майстер підключає сам. Уся мережа — в
+          розділі{' '}
+          <Link to="/super/kitchens" className="text-sq-blue hover:underline">
+            «Кухні»
+          </Link>
+          .
+        </p>
+        {own.length > 0 && (
+          <p className="flex flex-wrap items-center gap-2 text-[14px] text-sq-secondary" data-testid="rk-own">
+            Цей магазин:
+            <ReadyPills items={own} busy={actions.busy} onConnect={(modules) => actions.connect(store.id, modules)} />
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <SectionHead title="Зв’язки" count={live.length} />
+        {live.length === 0 && <p className="text-[15px] text-sq-muted">Зв’язок немає.</p>}
+        {live.length > 0 && (
+          <ul className="space-y-2" data-testid="rk-links">
+            {live.map((link) => {
+              // The row is about the OTHER end: this store is the page itself.
+              const otherIsKitchen = link.cafe_store_id === store.id;
+              const otherId = otherIsKitchen ? link.kitchen_store_id : link.cafe_store_id;
+              return (
+                <LinkRow
+                  key={link.id}
+                  link={link}
+                  store={byId.get(otherId) ?? null}
+                  role={otherIsKitchen ? 'kitchen' : 'cafe'}
+                  name={nameOf(otherId)}
+                  busy={actions.busy}
+                  onConnect={actions.connect}
+                  onStatus={actions.setStatus}
+                  onRevoke={(l) => void actions.revoke(l)}
+                  onSettings={actions.openSettings}
+                />
+              );
+            })}
+          </ul>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {!asCafe && (
+            <Button variant="primary" disabled={actions.busy} onClick={() => setWizard({ cafeId: store.id })}>
+              Обрати кухню для цієї точки
+            </Button>
+          )}
+          <Button variant={asCafe ? 'primary' : 'quiet'} disabled={actions.busy} onClick={() => setWizard({ kitchenId: store.id })}>
+            Додати точку цій кухні
+          </Button>
+        </div>
+        {actions.error && (
+          <p role="alert" className="text-[15px] text-sq-danger">
+            {actions.error}
+          </p>
+        )}
+      </div>
+
+      {revoked.length > 0 && (
+        <div className="space-y-2">
+          <SectionHead title="Відкликані" count={revoked.length} />
+          <ul className="space-y-1.5">
+            {revoked.map((link) => (
+              <li key={link.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-sq-secondary" data-testid={`rk-revoked-${link.id}`}>
+                <span>
+                  {nameOf(link.cafe_store_id)} → {nameOf(link.kitchen_store_id)}
+                </span>
+                <Button variant="link" size="sm" onClick={() => setWizard({ kitchenId: link.kitchen_store_id, cafeId: link.cafe_store_id })}>
+                  Зв’язати знову
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {wizard && (
+        <LinkWizard
+          network={network}
+          preset={wizard}
+          onClose={() => setWizard(null)}
+          onLinked={() => {
+            void loadNetwork(true);
+            void loadStores(true);
+          }}
+        />
+      )}
+      {actions.overlays}
+    </section>
+  );
 }
 
 function LinksBlock({ store, stores, storeLink }: Props) {

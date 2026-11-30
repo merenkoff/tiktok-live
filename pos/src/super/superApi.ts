@@ -440,6 +440,56 @@ export interface SuperKitchenLink {
   transit_minutes: number;
 }
 
+/** A store that cooks, with what a kitchen link needs of it (СА4) — facts; the words are `lib/kitchenLink.ts`. */
+export interface SuperNetworkStore {
+  id: number;
+  name: string;
+  slug: string;
+  status: SuperStoreStatus;
+  /** The phone on the place's guest menu — the wizard's default for the kitchen's. */
+  public_phone: string | null;
+  has_vertical_module: boolean;
+  has_module: boolean;
+  sellers: number;
+  /** Sellers the owner keeps off the «Віддалена кухня» section. */
+  sellers_closed: number;
+  accepting: boolean;
+  paused_until: string | null;
+  load_minutes: number;
+}
+
+export interface SuperNetworkLink {
+  id: number;
+  cafe_store_id: number;
+  kitchen_store_id: number;
+  status: 'active' | 'paused' | 'revoked';
+  kitchen_title: string;
+  kitchen_phone: string | null;
+  transit_minutes: number;
+  answer_seconds: number;
+  quote_ttl_seconds: number;
+  auto_confirm_max_min: number | null;
+  /** Kitchen dishes the cafe sells; 0 — its owner has imported no menu yet. */
+  dishes: number;
+  /** Paid orders of the last seven days. */
+  week: { orders: number; on_time: number; untimed: number; cancelled: number; last_order_at: string | null };
+}
+
+export interface SuperKitchenNetwork {
+  stores: SuperNetworkStore[];
+  links: SuperNetworkLink[];
+}
+
+/** What the operator may change on a link. */
+export interface SuperLinkSettings {
+  status?: SuperNetworkLink['status'];
+  kitchen_title?: string;
+  kitchen_phone?: string | null;
+  transit_minutes?: number;
+  answer_seconds?: number;
+  auto_confirm_max_min?: number | null;
+}
+
 export class SuperApi {
   private client: AxiosInstance;
   private listeners = new Set<UnauthorizedListener>();
@@ -589,19 +639,40 @@ export class SuperApi {
     return Array.isArray(data?.links) ? data.links : [];
   }
 
-  /** A cafe may now ask this kitchen; creating a revoked pair again revives it. */
+  /**
+   * A cafe may now ask this kitchen; creating a revoked pair again revives it.
+   * With `connect_modules` the server first connects, from the catalog, the
+   * modules either end lacks (СА4) and says which in `connected` — empty from a
+   * server older than that, which links and connects nothing.
+   */
   async createRemoteKitchenLink(body: {
     cafe_store_id: number;
     kitchen_store_id: number;
     kitchen_title: string;
     kitchen_phone?: string | null;
     transit_minutes?: number;
-  }): Promise<void> {
-    await this.client.post('/remote-kitchen/links', body);
+    connect_modules?: boolean;
+  }): Promise<{ id: number; connected: Array<{ store_id: number; modules: string[] }> }> {
+    const { data } = await this.client.post<{ id?: number; connected?: Array<{ store_id: number; modules: string[] }> }>(
+      '/remote-kitchen/links',
+      body
+    );
+    return { id: Number(data?.id ?? 0), connected: Array.isArray(data?.connected) ? data.connected : [] };
   }
 
   async setRemoteKitchenLinkStatus(linkId: number, status: SuperKitchenLink['status']): Promise<void> {
     await this.client.patch(`/remote-kitchen/links/${linkId}`, { status });
+  }
+
+  /** A link's own settings: the name the cashier sees, the phone, the road, the waits. */
+  async patchRemoteKitchenLink(linkId: number, body: SuperLinkSettings): Promise<void> {
+    await this.client.patch(`/remote-kitchen/links/${linkId}`, body);
+  }
+
+  /** «Кухні»: every store that cooks and every link; throws a 404 on a server older than СА4. */
+  async kitchenNetwork(): Promise<SuperKitchenNetwork> {
+    const { data } = await this.client.get<SuperKitchenNetwork>('/remote-kitchen/network');
+    return { stores: Array.isArray(data?.stores) ? data.stores : [], links: Array.isArray(data?.links) ? data.links : [] };
   }
 
   async repoint(body: { module_id: string; url: string; store_ids?: number[] }): Promise<RepointReport> {

@@ -19,13 +19,29 @@ const DOT: Record<PillTone, string | null> = {
  * panel — and only the dot carries the colour, so a table of them never
  * becomes a wall of red and green.
  */
-export function Pill({ tone = 'neutral', title, children }: { tone?: PillTone; title?: string; children: ReactNode }) {
+export function Pill({
+  tone = 'neutral',
+  title,
+  wrap = false,
+  children,
+}: {
+  tone?: PillTone;
+  title?: string;
+  /**
+   * A sentence rather than a word («12 замовлень за тиждень · вчасно 83 %»):
+   * it may break onto a second line instead of pushing a phone's page sideways.
+   */
+  wrap?: boolean;
+  children: ReactNode;
+}) {
   const dot = DOT[tone];
   return (
     <span
       title={title}
       data-tone={tone}
-      className="inline-flex items-center gap-1.5 rounded-full bg-sq-empty px-2 py-0.5 text-[13px] font-medium text-sq-text whitespace-nowrap"
+      className={`inline-flex items-center gap-1.5 bg-sq-empty px-2 py-0.5 text-[13px] font-medium text-sq-text ${
+        wrap ? 'max-w-full rounded-xl' : 'rounded-full whitespace-nowrap'
+      }`}
     >
       {dot && <i aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />}
       {children}

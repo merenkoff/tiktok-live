@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SuperAdminApp } from './SuperAdminApp';
+import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
 import { getSuperToken, setSuperToken, superApi, type SuperOverview, type SuperStoreCard } from './superApi';
@@ -42,6 +43,8 @@ beforeEach(() => {
   vi.spyOn(superApi, 'overview').mockResolvedValue(OVERVIEW);
   // …and older than the module catalog (СА3-А): its pages have their own tests.
   vi.spyOn(superApi, 'modules').mockRejectedValue({ response: { status: 404 } });
+  // …and than the kitchen network (СА4): a store's «Віддалена кухня» tab is then the old block.
+  vi.spyOn(superApi, 'kitchenNetwork').mockRejectedValue({ response: { status: 404 } });
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -52,6 +55,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useSuperStores.getState().reset();
   useModuleCatalog.getState().reset();
+  useKitchenNetwork.getState().reset();
   clearToasts();
   setSuperToken(null);
 });
@@ -91,6 +95,7 @@ describe('SuperAdminApp', () => {
     expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Огляд',
       'Магазини',
+      'Кухні',
       'Ліди',
       'Модулі та релізи',
       'Принтери',

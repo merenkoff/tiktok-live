@@ -21,7 +21,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
 import { ensureSuper } from '../core/superAuth.js';
+import { logger } from '../../logger.js';
 import * as rk from '../remote-kitchen.service.js';
+import * as superKitchens from '../super-kitchens.service.js';
 import * as rkPrint from '../remote-kitchen-print.service.js';
 import { readDeviceId } from './_shared.js';
 import { invalidatePublicMenu } from '../public-menu/menu.service.js';
@@ -384,14 +386,32 @@ export function registerRemoteKitchenRoutes(fastify: FastifyInstance): void {
 
   // ── super-admin: who may ask whom ────────────────────────────────
 
+  // With `connect_modules` the modules both ends need are connected from the
+  // catalog first (TechDocs/POS_SUPER_ADMIN_V2.md, СА4); the answer is the link
+  // itself, as it always was, plus `connected` — what this call added where.
   fastify.post('/super/remote-kitchen/links', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     try {
-      const link = await rk.createLink((request.body ?? {}) as rk.CreateLinkInput);
-      return reply.code(201).send(link);
+      const body = (request.body ?? {}) as rk.CreateLinkInput & { connect_modules?: unknown };
+      const { link, connected } = await superKitchens.linkStores(body);
+      logger.info('pos super: kitchen linked', {
+        ip: request.ip,
+        linkId: link.id,
+        cafe: link.cafe_store_id,
+        kitchen: link.kitchen_store_id,
+        connected,
+      });
+      return reply.code(201).send({ ...link, connected });
     } catch (error) {
       return sendError(reply, error);
     }
+  });
+
+  // «Кухні»: every store that cooks and every link between them — facts and
+  // counts, never an order's dishes or a price.
+  fastify.get('/super/remote-kitchen/network', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return superKitchens.getKitchenNetwork();
   });
 
   // Both ends of every link a store has, for its card in the super-admin.
