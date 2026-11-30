@@ -412,4 +412,27 @@ describe.skipIf(!hasDb)('the catalog takes a card from a release', () => {
     expect(card.releases[0]).toMatchObject({ version: '2.0.0', url: `https://pres-test.invalid/api/modules/${UP_ID}/2.0.0/remote-entry.js`, source: 'upload' });
     expect((await journal(UP_ID)).map((r) => r.action)).toEqual(['module.card_created']);
   });
+
+  it('the same version registered again by hand does not replace the card the upload brought', async () => {
+    const url = `https://pres-test.invalid/api/modules/${UP_ID}/2.0.0/remote-entry.js`;
+    const again = await call('POST', `/modules/${UP_ID}/releases`, { url, presentation: good({ title: 'Підмінена назва', routePath: '/closed', requires: [] }) });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toMatchObject({ status: 'already' });
+    expect(again.json().release).toMatchObject({ source: 'upload', presentation: { title: 'Закритий модуль' } });
+    // A workflow's own re-run still brings its card.
+    const stored = await pool.query(`SELECT presentation FROM pos_module_releases WHERE module_id = $1 AND version = '2.0.0'`, [UP_ID]);
+    expect(stored.rows[0].presentation.title).toBe('Закритий модуль');
+  });
+
+  it('a release a workflow registered with no card gets none by hand; the workflow’s re-run brings its own', async () => {
+    const bare = await register(NEW_ID, '1.4.0');
+    expect(bare.statusCode, bare.body).toBe(200);
+    expect(bare.json()).toMatchObject({ status: 'registered' });
+    const typed = await call('POST', `/modules/${NEW_ID}/releases`, { url: cdn(NEW_ID, '1.4.0'), presentation: second });
+    expect(typed.json().release).toMatchObject({ source: 'upload', presentation: null });
+    const rerun = await register(NEW_ID, '1.4.0', { presentation: first });
+    expect(rerun.json()).toMatchObject({ status: 'already' });
+    const stored = await pool.query(`SELECT presentation FROM pos_module_releases WHERE module_id = $1 AND version = '1.4.0'`, [NEW_ID]);
+    expect(stored.rows[0].presentation.title).toBe(first.title);
+  });
 });

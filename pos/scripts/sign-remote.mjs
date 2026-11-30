@@ -18,7 +18,10 @@
 // server reads it when the release is registered: a module the catalog did not
 // list is listed from it, and a card that exists takes it when the operator
 // makes the release current. Being inside the signed bytes, it is as trusted as
-// the bundle. A module with no entry there (a bundled module built as an
+// the bundle where the server checks the signature itself (a private module's
+// upload) or takes it from this workflow under the upload secret; a release
+// the operator registers by address carries the card their browser read, on
+// the operator's word. A module with no entry there (a bundled module built as an
 // override) is signed without one. No till reads the field.
 //
 // `minHostPlatform` is this checkout's `PLATFORM_VERSION` (src/platform/

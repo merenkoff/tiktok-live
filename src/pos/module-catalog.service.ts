@@ -618,6 +618,9 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
     if (row.url !== url && input.source !== 'upload') {
       throw new ModuleCatalogError(`Версія ${version} модуля «${moduleId}» уже зареєстрована за іншою адресою`, 409);
     }
+    // What a workflow registered stays as it registered it: the same version
+    // registered again by hand (the operator's page) does not touch the card
+    // of a release that came under the upload secret.
     const updated = await pool.query(
       `UPDATE pos_module_releases
           SET url = $2,
@@ -625,7 +628,10 @@ export async function registerRelease(input: RegisterReleaseInput): Promise<Regi
               key_id = COALESCE($4, key_id),
               built_at = COALESCE($5, built_at),
               source = CASE WHEN $6 = 'upload' THEN 'upload' ELSE source END,
-              presentation = COALESCE($7::jsonb, presentation)
+              presentation = CASE
+                WHEN source = 'upload' AND $6 <> 'upload' THEN presentation
+                ELSE COALESCE($7::jsonb, presentation)
+              END
         WHERE id = $1
         RETURNING *`,
       [row.id, url, minHost, keyId, builtAt, input.source, presentationJson]
@@ -662,8 +668,12 @@ export async function registerCatalogRelease(
     keyId: typeof body.key_id === 'string' ? body.key_id : null,
     builtAt: typeof body.built_at === 'string' ? body.built_at : null,
     source: 'manual',
-    // What the page read off the release's signed manifest — kept with the
-    // release and applied to the card when the operator makes it current.
+    // What the page read off the release's signed manifest (it verified the
+    // signature in the browser; the server does not fetch the address to check
+    // again, so this is the operator's word — no more than the card form
+    // already lets them type). Kept with the release and applied to the card
+    // when the operator makes it current; it never lists a new module and
+    // never replaces a card a workflow brought.
     presentation: body.presentation,
   });
   const module = await getCatalogModule(moduleId);
