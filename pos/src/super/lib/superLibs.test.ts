@@ -181,10 +181,19 @@ describe('editing a connected module', () => {
 
 describe('the leads’ view in the address', () => {
   it('round-trips the chip, the product and the words, and reads an unknown status as «усі»', () => {
-    const view = { status: 'demo' as const, interest: 'kafe', q: 'олена' };
+    const view = { status: 'demo' as const, interest: 'kafe', q: 'олена', days: 90, lead: null };
     expect(readLeadParams(new URLSearchParams(writeLeadParams(view)))).toEqual(view);
-    expect(writeLeadParams({ status: '', interest: '', q: '  ' })).toBe('');
+    expect(writeLeadParams({ status: '', interest: '', q: '  ', days: 90, lead: null })).toBe('');
     expect(readLeadParams(new URLSearchParams('status=archived')).status).toBe('');
+  });
+
+  it('keeps the funnel’s window and the open card, and reads anything else as the default', () => {
+    const view = { status: '' as const, interest: '', q: '', days: 365, lead: 41 };
+    expect(writeLeadParams(view)).toBe('days=365&lead=41');
+    expect(readLeadParams(new URLSearchParams(writeLeadParams(view)))).toEqual(view);
+    // A window the funnel does not offer, and a card that is not a number.
+    expect(readLeadParams(new URLSearchParams('days=7&lead=abc'))).toMatchObject({ days: 90, lead: null });
+    expect(readLeadParams(new URLSearchParams('lead=0')).lead).toBeNull();
   });
 });
 

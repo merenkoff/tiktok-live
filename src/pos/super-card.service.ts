@@ -13,6 +13,7 @@
 
 import { pool } from '../db.js';
 import { listStores, getStore, type SuperStoreRow } from './super.service.js';
+import { leadOfStore } from '../crm/leads.service.js';
 import { verticalOrDefault } from './verticals/index.js';
 
 /** One line of the overview's «потребують уваги». */
@@ -155,6 +156,8 @@ export interface OnboardingStep {
 
 export interface SuperStoreCard {
   store: SuperStoreRow;
+  /** The site lead this store came from (migration 124): who and from where — never the phone. Null — none linked. */
+  lead: { id: number; name: string | null; source: string } | null;
   timezone: string;
   /** The place's own public contacts, where the owner filled them in. */
   contacts: { phone: string | null; email: string | null; address: string | null };
@@ -364,6 +367,7 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
 
   return {
     store,
+    lead: await leadOfStore(storeId),
     timezone: String(row.timezone ?? 'Europe/Kyiv'),
     contacts: {
       phone: (row.public_phone as string | null) ?? null,

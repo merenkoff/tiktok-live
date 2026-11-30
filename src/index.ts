@@ -22,6 +22,7 @@ import { closeDueShifts } from './pos/fiscal/shifts.service.js';
 import { retryPendingFiscalDocs } from './pos/fiscal/fiscal.service.js';
 import { refillAllStores } from './pos/fiscal/offline/pool.js';
 import { runBootHeartbeat, runLicenseHeartbeat } from './pos/license/service.js';
+import { sendSilentStoresDigest } from './pos/super-digest.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
@@ -283,6 +284,19 @@ async function main(): Promise<void> {
         logger.info(`🔑 Module delivery token: ${await refreshModuleToken()}`);
       } catch (error) {
         logger.error('Licence heartbeat cron error', { error });
+      }
+    });
+
+    // The operator's morning list (TechDocs/POS_SUPER_ADMIN_V2.md, СА7): shops
+    // that sold nearly every day and have gone quiet, to the operator's Telegram
+    // — 07:30 UTC, the start of a working day in Kyiv. Nothing is sent when no
+    // shop is in the red, or when Telegram is not set up.
+    cron.schedule('30 7 * * *', async () => {
+      try {
+        const sent = await sendSilentStoresDigest();
+        if (sent > 0) logger.info(`📣 Silent stores digest: ${sent}`);
+      } catch (error) {
+        logger.error('Silent stores digest cron error', { error });
       }
     });
 

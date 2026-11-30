@@ -3,16 +3,20 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/ui/Page';
-import { Megaphone, RefreshCw, Search } from '../platform/glyphs';
+import { DownloadLine, Megaphone, RefreshCw, Search } from '../platform/glyphs';
 import { superApi, superErrorText, type SuperLeadList, type SuperLeadRow } from './superApi';
 import { INTEREST_OPTIONS, STATUS_LABEL, STATUS_ORDER, formatWhen, interestLabel, intentLabel } from './leadLabels';
 import { LeadCard } from './LeadCard';
+import { FunnelPanel } from './leads/FunnelPanel';
+import { NotifyLine } from './leads/NotifyLine';
+import { saveBlob } from './lib/download';
 import { readLeadParams, writeLeadParams, type LeadListParams } from './lib/leadParams';
 import { Button } from './ui/Button';
 import { CELL, FIELD, INPUT, ROW, chipClass } from './ui/classes';
 import { NoteRow, TableFrame, Th } from './ui/Table';
+import { toast } from './ui/toast';
 
 const PAGE = 50;
 
@@ -22,6 +26,11 @@ const PAGE = 50;
  * activity first. Read only when this section is open; nothing here touches
  * stores. The status chip, the product and the search words live in the
  * address, so the list survives a reload.
+ *
+ * Since СА7 (TechDocs/POS_SUPER_ADMIN_V2.md) the page opens with the funnel —
+ * how the window's leads became shops that sell — and the list can be taken
+ * away as a CSV under the same filters. The open card is in the address too
+ * (`?lead=`): a Telegram message about a new lead links straight to it.
  */
 export function LeadsPage() {
   const [search, setSearch] = useSearchParams();
@@ -33,12 +42,27 @@ export function LeadsPage() {
   const [list, setList] = useState<SuperLeadList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
+  // Bumped when a lead changed in a way the funnel counts, so it is read again.
+  const [funnelVersion, setFunnelVersion] = useState(0);
+  const open = params.lead;
+  const location = useLocation();
+  const navigate = useNavigate();
 
+  // The view changes in place (`replace`); a card opened from the list is an
+  // entry of its own, so «назад» — the phone's back gesture above all, where a
+  // Telegram link lands — closes the card instead of leaving «Ліди».
   const patch = useCallback(
-    (next: Partial<LeadListParams>) => setSearch(writeLeadParams({ ...readLeadParams(search), ...next }), { replace: true }),
-    [search, setSearch]
+    (next: Partial<LeadListParams>, how: 'replace' | 'push' = 'replace') =>
+      setSearch(
+        writeLeadParams({ ...readLeadParams(search), ...next }),
+        how === 'push' ? { state: { leadCard: true } } : { replace: true, state: location.state }
+      ),
+    [search, setSearch, location.state]
   );
+  const openLead = (id: number) => patch({ lead: id }, 'push');
+  // A card this page pushed goes back the way it came; one the address opened (a link) is just closed.
+  const closeLead = () => ((location.state as { leadCard?: boolean } | null)?.leadCard ? navigate(-1) : patch({ lead: null }));
 
   useEffect(() => {
     if (query.trim() === q) return undefined;
@@ -66,7 +90,26 @@ export function LeadsPage() {
     void load(0);
   }, [load]);
 
-  function replaceRow(row: Pick<SuperLeadRow, 'id' | 'status' | 'note'>) {
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const file = await superApi.exportLeads({ status: status || undefined, interest, q });
+      saveBlob(file.blob, file.filename);
+      toast(
+        file.truncated
+          ? `У файлі ${file.rows === null ? 'лише частина' : `перші ${file.rows}`} лідів — усі не вмістились. Звузьте фільтр, щоб забрати решту.`
+          : `${file.rows === null ? 'Ліди вивантажено' : `Вивантажено лідів: ${file.rows}`}. Це записано в журналі дій.`
+      );
+    } catch {
+      // The answer was asked for as a file, so a refusal's own words are not readable here.
+      toast('Не вдалося вивантажити ліди. Спробуйте ще раз.', { tone: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function replaceRow(row: Pick<SuperLeadRow, 'id' | 'status' | 'note' | 'stores'>) {
+    setFunnelVersion((v) => v + 1);
     setList((prev) => {
       if (!prev) return prev;
       const was = prev.items.find((i) => i.id === row.id)?.status;
@@ -78,7 +121,9 @@ export function LeadsPage() {
       return {
         ...prev,
         counts,
-        items: prev.items.map((i) => (i.id === row.id ? { ...i, status: row.status, note: row.note } : i)),
+        items: prev.items.map((i) =>
+          i.id === row.id ? { ...i, status: row.status, note: row.note, ...(row.stores ? { stores: row.stores } : {}) } : i
+        ),
       };
     });
   }
@@ -92,12 +137,21 @@ export function LeadsPage() {
         glyph={Megaphone}
         subtitle="Ті, хто залишив телефон на the-live.shop: що хочуть, звідки прийшли і що робили на сайті до заявки."
         actions={
-          <Button onClick={() => void load(0)} disabled={loading}>
-            <RefreshCw size={20} />
-            Оновити
-          </Button>
+          <>
+            <Button onClick={() => void exportCsv()} disabled={exporting || !list || list.total === 0} title="Список за обраними фільтрами — файлом для Excel">
+              <DownloadLine size={20} />
+              {exporting ? 'Готую…' : 'CSV'}
+            </Button>
+            <Button onClick={() => void load(0)} disabled={loading}>
+              <RefreshCw size={20} />
+              Оновити
+            </Button>
+          </>
         }
       />
+
+      <FunnelPanel days={params.days} onDays={(days) => patch({ days })} version={funnelVersion} />
+      <NotifyLine />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Статус">
@@ -153,12 +207,12 @@ export function LeadsPage() {
               key={lead.id}
               className={`${ROW} cursor-pointer focus:outline-none focus-visible:bg-sq-blue/[0.06]`}
               tabIndex={0}
-              onClick={() => setOpen(lead.id)}
+              onClick={() => openLead(lead.id)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  setOpen(lead.id);
+                  openLead(lead.id);
                 }
               }}
               data-testid={`lead-row-${lead.id}`}
@@ -185,7 +239,12 @@ export function LeadsPage() {
                 </div>
               </td>
               <td className={`${CELL} text-right tabular-nums text-sq-secondary`}>{lead.touches}</td>
-              <td className={`${CELL} whitespace-nowrap`}>{STATUS_LABEL[lead.status]}</td>
+              <td className={CELL}>
+                <div className="whitespace-nowrap">{STATUS_LABEL[lead.status]}</div>
+                {(lead.stores ?? []).length > 0 && (
+                  <div className="text-[13px] text-sq-muted">{(lead.stores ?? []).map((s) => s.name).join(', ')}</div>
+                )}
+              </td>
             </tr>
           ))}
           {!list && !error && <NoteRow colSpan={7}>Завантаження…</NoteRow>}
@@ -199,7 +258,7 @@ export function LeadsPage() {
         </Button>
       )}
 
-      {open != null && <LeadCard id={open} onClose={() => setOpen(null)} onSaved={replaceRow} />}
+      {open != null && <LeadCard id={open} onClose={closeLead} onSaved={replaceRow} />}
     </div>
   );
 }
