@@ -1107,6 +1107,14 @@ export const FEATURES = {
       'Роздача: офіціанти відмічають, які страви раунду вже винесли на стіл, — по одній і різні офіціанти; кухня бачить «Винесено 3 з 5», а повністю винесений раунд сам зникає з дошки',
   },
   waiterTablet: { status: 'available', label: 'Планшет офіціанта як застосунок: відкривається без мережі й показує зал, рахунки й меню' },
+  // Track РК (TechDocs/POS_REMOTE_KITCHEN.md): POS 2.10.0 and the module
+  // `remote-kitchen` 2.10.0, released 2026-11-29/30; the super admin links the
+  // two stores of one owner and connects the modules on both.
+  remoteKitchen: {
+    status: 'available',
+    label:
+      'Віддалена кухня (dark kitchen): точка — кав\'ярня чи кіоск — питає вашу окрему кухню, коли буде страва, гість погоджується, і один чек точки оплачує і своє, і страви кухні; кухня відповідає одним дотиком (або сервер — сам, до порогу), друкує тікет і бачить замовлення на дошці; точка бачить «Готується → Їде → Привезли»; звіт, скільки замовлень вчасно',
+  },
   // Track МР (TechDocs/POS_MARKETER_ROLE.md): live at «Шабля» since 2026-11-07.
   marketerRole: {
     status: 'available',
@@ -1222,6 +1230,7 @@ export const POS_FEATURE_IDS: FeatureId[] = [
   'tablesSplitBill',
   'dishRunner',
   'waiterTablet',
+  'remoteKitchen',
   'marketerRole',
   'exciseStamps',
   'openBottles',
@@ -1371,7 +1380,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для кав\'ярні за стійкою',
     tagline: 'Тап — і «як завжди»; модифікатори, дошка кухні, стоп-лист, техкарти з фудкостом і матриця меню.',
     bullets: ['Модифікатори з ціною на кнопці', 'Дошка кухні й бару, стоп-лист', 'Техкарти й фудкост'],
-    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-cafe/latte.svg', '/demo-cafe/croissant.svg', '/demo-cafe/espresso.svg'],
     tint: 'bg-tint-cafe',
   },
@@ -1384,7 +1393,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для ресторану зі столами',
     tagline: 'План залу, відкриті рахунки, раунди на кухню, передчек і розділення рахунку — з планшета офіціанта.',
     bullets: ['План залу з рахунками столів', 'Раунди на кухню з планшета', 'Розділити рахунок, передчек'],
-    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-restaurant/borscht.svg', '/demo-restaurant/ribeye.svg', '/demo-restaurant/wine-red.svg'],
     tint: 'bg-tint-restaurant',
   },
