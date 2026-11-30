@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { CORE_MODULE_IDS, DEFAULT_ENABLED_MODULE_IDS } from './constants';
 import { MODULES } from './registry';
+import { adminIconOf } from './navGroups';
+import { isNavIconName } from '../platform/icons';
 import type { ModuleId, NavLocation } from './types';
 
 const ids = MODULES.map((m) => m.id);
@@ -153,6 +155,19 @@ describe('MODULES nav', () => {
             expect(n.visible, `${m.id} / ${location} / order ${order}`).toBeDefined();
           }
         }
+      }
+    }
+  });
+
+  it('draws a glyph beside every entry of the owner\'s sidebar', () => {
+    // The sidebar is a glyph and a label per row. An entry that names no icon
+    // gets one by its route (`ADMIN_ICON`); one that is in neither place is a
+    // row with a hole where the glyph should be — «Відгуки» and «Пляшки» were.
+    for (const m of MODULES) {
+      for (const n of m.nav.filter((x) => x.location === 'admin-sidebar')) {
+        const icon = adminIconOf(n);
+        expect(icon, `${m.id} / ${n.to}`).toBeDefined();
+        if (typeof icon === 'string') expect(isNavIconName(icon), `${m.id} / ${n.to} / ${icon}`).toBe(true);
       }
     }
   });
