@@ -22,7 +22,7 @@ import {
   SUPER_TOKEN_HEADER,
   verifySuperPassword,
 } from '../core/superAuth.js';
-import { listAudit, recordLogin, registerSuperAudit } from '../super-audit.js';
+import { listAudit, recordAudit, recordLogin, registerSuperAudit, sessionOfToken } from '../super-audit.js';
 import { attemptSuperLogin } from '../super-login.js';
 import { remoteIpOf } from '../license/activations.service.js';
 import { menuScansSummary, menuWallSnapshot } from '../menu-opens.service.js';
@@ -34,6 +34,9 @@ import * as moduleRollout from '../module-rollout.service.js';
 import * as menuImport from '../import/menu-import.service.js';
 import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
+import { exportLeads } from '../../crm/export.js';
+import { FunnelError, leadFunnel } from '../../crm/funnel.js';
+import { leadPhoneInMessages, opsTelegramConfigured, sendOps, superUrl } from '../../crm/notify.js';
 import * as licenses from '../license/activations.service.js';
 import * as licenseNotice from '../license/notice.js';
 import { moduleUrlForTill } from '../license/moduleToken.js';
@@ -65,6 +68,10 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
         return reply.code(429).send({ error: 'Too many attempts, try again later', retry_after_seconds: seconds });
       }
       logger.warn('pos super: failed login', { ip });
+      // The fifth miss closed the door for that address: worth the operator's phone.
+      if (outcome.lockedUntil) {
+        void sendOps(`Супер-адмін: вхід з адреси ${ip} закрито після невірних паролів.\n${superUrl('/audit?group=login')}`);
+      }
       await recordLogin(
         request,
         outcome.lockedUntil ? 'login.locked' : 'login.failed',
@@ -116,8 +123,21 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
   fastify.post('/super/stores', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     try {
-      const created = await superService.createStore((request.body ?? {}) as superService.CreateStoreInput);
+      const input = (request.body ?? {}) as superService.CreateStoreInput & { lead_id?: unknown };
+      // «Відкрити магазин» on a lead's card (СА7): the lead is checked BEFORE
+      // the store is made — a store opened for nobody is worse than a refusal.
+      const leadId = input.lead_id === undefined || input.lead_id === null ? null : Number(input.lead_id);
+      if (leadId !== null && (!Number.isInteger(leadId) || leadId <= 0 || !(await leads.leadExists(leadId)))) {
+        return reply.code(400).send({ error: 'Лід, для якого відкривається магазин, не знайдено' });
+      }
+      const created = await superService.createStore(input);
       logger.info('pos super: new store', { ip: request.ip, storeId: created.id, slug: created.slug });
+      if (leadId !== null) {
+        // The store exists whatever happens here: a link that failed is made by hand on the card.
+        await leads.linkLeadStore(leadId, created.id).catch((error) => {
+          logger.warn('pos super: new store not linked to its lead', { storeId: created.id, leadId, error: String(error) });
+        });
+      }
       return reply.code(201).send(created);
     } catch (error) {
       if (error instanceof superService.SuperValidationError) {
@@ -576,6 +596,94 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       if (error instanceof licenseNotice.NoticePolicyError) return reply.code(400).send({ error: error.message });
       throw error;
     }
+  });
+
+  // How leads become shops that sell (СА7): the funnel of a window and how
+  // long a new shop waits for its first receipt. Counts, days and our own
+  // clients' shop names — never a phone.
+  fastify.get('/super/leads/funnel', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    try {
+      return await leadFunnel((request.query as { days?: unknown } | undefined)?.days);
+    } catch (error) {
+      if (error instanceof FunnelError) return reply.code(400).send({ error: errorMessage(error) });
+      throw error;
+    }
+  });
+
+  // The list under the page's filters as a spreadsheet. It hands out every
+  // phone at once, so — alone among the reads — it leaves a row in the journal.
+  fastify.get('/super/leads/export.csv', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const query = (request.query ?? {}) as leads.LeadFilter;
+    try {
+      const file = await exportLeads(query);
+      const token = request.headers['x-pos-super-token'];
+      await recordAudit({
+        action: 'lead.export',
+        details: {
+          rows: file.rows,
+          truncated: file.truncated,
+          filter: { status: query.status ?? null, interest: query.interest ?? null, q: query.q ?? null },
+        },
+        ip: remoteIpOf(request),
+        session: sessionOfToken(Array.isArray(token) ? token[0] : token),
+      });
+      logger.info('pos super: leads exported', { rows: file.rows });
+      return reply
+        .header('content-type', 'text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="leads-${new Date().toISOString().slice(0, 10)}.csv"`)
+        .header('x-leads-rows', String(file.rows))
+        .header('x-leads-truncated', file.truncated ? '1' : '0')
+        .send(file.csv);
+    } catch (error) {
+      if (error instanceof leads.LeadValidationError) return reply.code(400).send({ error: errorMessage(error) });
+      throw error;
+    }
+  });
+
+  // The operator's Telegram (Д6): whether it is set up, and a test message.
+  fastify.get('/super/leads/notify', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return { configured: opsTelegramConfigured(), with_phone: leadPhoneInMessages() };
+  });
+
+  fastify.post('/super/leads/notify/test', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const sent = await sendOps(`Тест сповіщень The Live Shop: нові заявки приходитимуть сюди.\n${superUrl('/leads')}`);
+    if (!sent.ok) return reply.code(502).send({ error: sent.error ?? 'Не надіслано' });
+    return { ok: true };
+  });
+
+  // A lead becomes a store: link one that exists, or take the link away.
+  // («Відкрити магазин» from a lead is `POST /super/stores` with `lead_id`.)
+  fastify.put('/super/leads/:id/stores/:storeId', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const params = request.params as { id: string; storeId: string };
+    const [id, storeId] = [Number(params.id), Number(params.storeId)];
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(storeId) || storeId <= 0) {
+      return reply.code(400).send({ error: 'bad lead or store id' });
+    }
+    try {
+      const lead = await leads.linkLeadStore(id, storeId);
+      if (!lead) return reply.code(404).send({ error: 'Лід або магазин не знайдено' });
+      return lead;
+    } catch (error) {
+      if (error instanceof leads.LeadConflictError) return reply.code(409).send({ error: errorMessage(error) });
+      throw error;
+    }
+  });
+
+  fastify.delete('/super/leads/:id/stores/:storeId', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const params = request.params as { id: string; storeId: string };
+    const [id, storeId] = [Number(params.id), Number(params.storeId)];
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(storeId) || storeId <= 0) {
+      return reply.code(400).send({ error: 'bad lead or store id' });
+    }
+    const lead = await leads.unlinkLeadStore(id, storeId);
+    if (!lead) return reply.code(404).send({ error: 'Лід не знайдено' });
+    return lead;
   });
 
   fastify.patch('/super/leads/:id', async (request, reply) => {

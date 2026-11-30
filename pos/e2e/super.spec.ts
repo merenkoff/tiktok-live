@@ -71,9 +71,15 @@ const SUPPORT_AUTH = () => {
   };
 };
 
-async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean } = {}) {
+async function mockSuperApi(
+  page: Page,
+  options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean; leads?: boolean } = {}
+) {
   lead.status = 'new';
   lead.note = '';
+  // The shops the lead turned into (СА7); a server older than it says nothing about them.
+  const leadStores: Array<Record<string, unknown>> = [];
+  const withStores = <T extends object>(row: T) => (options.leads ? { ...row, stores: leadStores } : row);
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
   let currentUrl = OLD;
   let secondModules = ['returns'];
@@ -221,10 +227,15 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
       return;
     }
     if (path === '/stores' && req.method() === 'POST') {
-      const b = body as { name: string; slug: string; template_store_id: number | null };
+      const b = body as { name: string; slug: string; template_store_id: number | null; lead_id?: number };
       if (b.slug === 'demo') {
         await route.fulfill({ status: 409, json: { error: 'Код «demo» уже зайнятий' } });
         return;
+      }
+      if (b.lead_id === 7) {
+        // Opened from the lead's card: the server links the store as it makes it.
+        leadStores.push({ id: 3, name: b.name, slug: b.slug, linked_at: '2026-11-30T10:00:00Z', opened_at: '2026-11-30T10:00:00Z', first_sale_at: null });
+        lead.status = 'client';
       }
       await route.fulfill({
         status: 201,
@@ -387,16 +398,74 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
       return;
     }
     if (path === '/leads' && req.method() === 'GET') {
-      await route.fulfill({ json: { items: [LEAD_ROW()], total: 1, counts: { new: lead.status === 'new' ? 1 : 0, contacted: 0, demo: lead.status === 'demo' ? 1 : 0, client: 0, lost: 0 } } });
+      const count = (status: string) => (lead.status === status ? 1 : 0);
+      await route.fulfill({
+        json: {
+          items: [withStores(LEAD_ROW())],
+          total: 1,
+          counts: { new: count('new'), contacted: count('contacted'), demo: count('demo'), client: count('client'), lost: count('lost') },
+        },
+      });
       return;
     }
     if (path === '/leads/7' && req.method() === 'GET') {
-      await route.fulfill({ json: LEAD_CARD() });
+      await route.fulfill({ json: withStores(LEAD_CARD()) });
       return;
     }
     if (path === '/leads/7' && req.method() === 'PATCH') {
       Object.assign(lead, body as object);
-      await route.fulfill({ json: LEAD_CARD() });
+      await route.fulfill({ json: withStores(LEAD_CARD()) });
+      return;
+    }
+    // СА7: the funnel, the Telegram line, the export and the lead's stores. Without
+    // `leads` they are the 404 below — the page is then the list it was.
+    if (options.leads && path === '/leads/funnel') {
+      const days = Number(new URL(req.url()).searchParams.get('days'));
+      await route.fulfill({
+        json: {
+          days, leads: days === 30 ? 12 : 40, contacted: 30, demo: 12, client: 5, lost: 8, with_store: 5, selling: 3,
+          median_days: { lead_to_store: 6, store_to_first_sale: 2, lead_to_first_sale: 9 },
+          sources: [{ source: 'AI-асистент: ChatGPT', leads: 14, clients: 3 }, { source: 'Google (пошук)', leads: 26, clients: 2 }],
+          interests: [{ interest: 'kafe', leads: 25, clients: 4 }, { interest: 'odyah', leads: 15, clients: 1 }],
+          onboarding: { opened: 6, selling: 4, median_days_to_first_sale: 1, waiting: [{ id: 2, name: 'Second Store', slug: 'second', days: 9 }] },
+        },
+      });
+      return;
+    }
+    if (options.leads && path === '/leads/notify') {
+      await route.fulfill({ json: { configured: true, with_phone: false } });
+      return;
+    }
+    if (options.leads && path === '/leads/notify/test') {
+      await route.fulfill({ json: { ok: true } });
+      return;
+    }
+    if (options.leads && path === '/leads/export.csv') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/csv; charset=utf-8',
+        headers: {
+          'content-disposition': 'attachment; filename="leads-2026-11-30.csv"',
+          'x-leads-rows': '1',
+          'x-leads-truncated': '0',
+          'access-control-expose-headers': 'content-disposition, x-leads-rows, x-leads-truncated',
+        },
+        body: String.fromCharCode(0xfeff) + 'Остання заявка;Ім’я;Телефон\r\n24.10.2026 12:30;Олена;\'+380671234567\r\n',
+      });
+      return;
+    }
+    const leadStore = /^\/leads\/7\/stores\/(\d+)$/.exec(path);
+    if (options.leads && leadStore && req.method() === 'PUT') {
+      const store = stores().find((x) => x.id === Number(leadStore[1]))!;
+      leadStores.push({ id: store.id, name: store.name, slug: store.slug, linked_at: '2026-11-30T10:00:00Z', opened_at: store.created_at, first_sale_at: '2026-01-04T10:00:00Z' });
+      lead.status = 'client';
+      await route.fulfill({ json: withStores(LEAD_CARD()) });
+      return;
+    }
+    if (options.leads && leadStore && req.method() === 'DELETE') {
+      const at = leadStores.findIndex((x) => x.id === Number(leadStore[1]));
+      if (at >= 0) leadStores.splice(at, 1);
+      await route.fulfill({ json: withStores(LEAD_CARD()) });
       return;
     }
     if (path === '/module-remotes/repoint') {
@@ -527,6 +596,82 @@ test('«Ліди» lists the site leads with where they came from, and keeps a s
   await expect(page.getByTestId('lead-row-7')).toContainText('Демо');
 });
 
+
+test('a lead becomes a store from its own card: the funnel above the list, a CSV of it, and one form that links the two', async ({ page }) => {
+  const calls = await mockSuperApi(page, { leads: true });
+  // A Telegram message about a new lead links straight to its card.
+  await page.goto('/super/leads?lead=7');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  const card = page.getByRole('dialog', { name: 'Лід' });
+  await expect(card).toContainText('vertical-kafe');
+  const shop = card.getByTestId('lead-stores');
+  await expect(shop).toContainText('Ще не клієнт');
+
+  // «Відкрити магазин»: the «Новий магазин» form, with what the lead already said.
+  await shop.getByRole('button', { name: 'Відкрити магазин' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Магазин для ліда' });
+  await expect(dialog.getByLabel('Ім’я власника')).toHaveValue('Олена');
+  await dialog.getByLabel('Назва').fill('Кава в Олени');
+  await dialog.getByLabel('Логін власника').fill('olena@kava.test');
+  await dialog.getByLabel('Пароль власника').fill('typed-by-the-super-admin');
+  await dialog.getByRole('button', { name: 'Створити магазин' }).click();
+  await expect(dialog).toBeHidden();
+
+  // One request made the store and linked it; the lead is a client now.
+  const post = calls.filter((c) => c.path === '/stores' && c.body).at(-1);
+  expect(post?.body).toMatchObject({ name: 'Кава в Олени', slug: 'kava-v-oleny', owner_name: 'Олена', lead_id: 7 });
+  await expect(shop.getByRole('link', { name: 'Кава в Олени' })).toHaveAttribute('href', '/super/stores/3');
+  await expect(shop).toContainText('ще без продажів');
+  await expect(shop.getByRole('status')).toContainText('olena@kava.test');
+  await expect(page.locator('body')).not.toContainText('typed-by-the-super-admin');
+  await expect(card.getByRole('button', { name: 'Клієнт' })).toHaveAttribute('aria-pressed', 'true');
+
+  // A shop that was opened before anyone tied it to its lead.
+  await shop.getByRole('button', { name: 'Прив’язати наявний' }).click();
+  await shop.getByLabel('Наявний магазин').selectOption('2');
+  await shop.getByRole('button', { name: 'Прив’язати', exact: true }).click();
+  await expect(shop.getByRole('link', { name: 'Second Store' })).toBeVisible();
+  await expect(shop).toContainText('перший чек');
+
+  // …and untied again, after a question.
+  await shop.getByRole('listitem').filter({ hasText: 'Second Store' }).getByRole('button', { name: 'Відв’язати' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Відв’язати' }).click();
+  await expect(shop.getByRole('link', { name: 'Second Store' })).toBeHidden();
+  expect(calls.filter((c) => c.path === '/leads/7/stores/2')).toHaveLength(2);
+
+  // Behind the card: the row names the shop, the chips moved the lead to «Клієнти».
+  await page.keyboard.press('Escape');
+  await expect(card).toBeHidden();
+  await expect(page).toHaveURL(/\/super\/leads$/);
+  await expect(page.getByTestId('lead-row-7')).toContainText('Кава в Олени');
+  await expect(page.getByRole('group', { name: 'Статус', exact: true }).getByRole('button', { name: /^Клієнт/ })).toHaveText('Клієнт 1');
+
+  // The funnel: four steps, how long the road takes, and the detail on demand.
+  const funnel = page.getByTestId('lead-funnel');
+  await expect(funnel.getByTestId('funnel-leads')).toContainText('40');
+  await expect(funnel.getByTestId('funnel-client')).toContainText('13 %');
+  await expect(funnel).toContainText('Від заявки до першого чека — за 9 днів');
+  await funnel.getByRole('button', { name: /Докладніше/ }).click();
+  await expect(funnel.getByRole('link', { name: 'Second Store' })).toHaveAttribute('href', '/super/stores/2');
+  await funnel.getByRole('button', { name: '30 днів' }).click();
+  await expect(page).toHaveURL(/\/super\/leads\?days=30$/);
+  await expect(funnel.getByTestId('funnel-leads')).toContainText('12');
+
+  // Telegram is set up on this server; the test message is one tap.
+  const notify = page.getByTestId('lead-notify');
+  await expect(notify).toContainText('увімкнено — без телефону');
+  await notify.getByRole('button', { name: 'Надіслати тест' }).click();
+  await expect(page.getByText('Тестове повідомлення надіслано — перевірте чат.')).toBeVisible();
+
+  // The list as a file, fetched with the key in a header and handed to the browser.
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'CSV' }).click();
+  expect((await download).suggestedFilename()).toBe('leads-2026-11-30.csv');
+  await expect(page.getByText('Вивантажено лідів: 1. Це записано в журналі дій.')).toBeVisible();
+  expect(calls.find((c) => c.path === '/leads/export.csv')?.token).toBe('9999999999999.e2e');
+});
 
 test('«Імпорт меню з ChoiceQR» previews the plan, then walks the chunks', async ({ page }) => {
   const calls = await mockSuperApi(page);

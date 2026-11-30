@@ -234,6 +234,8 @@ export interface SuperOnboardingStep {
 /** One store's 360 card (`GET /super/stores/:id`): counts and names, never a receipt. */
 export interface SuperStoreCard {
   store: SuperStoreRow;
+  /** The site lead this store came from — a name and a source, never the phone. Absent on an older server. */
+  lead?: { id: number; name: string | null; source: string } | null;
   timezone: string;
   contacts: { phone: string | null; email: string | null; address: string | null };
   staff: Array<{ id: number; name: string; role: string; login: string | null; is_active: boolean; last_login_at: string | null }>;
@@ -297,6 +299,38 @@ export interface SuperLeadTouch {
   days_to_lead: number | null;
 }
 
+/** A store a lead turned into (migration 124): its name and two dates, nothing of what it sells. */
+export interface SuperLeadStore {
+  id: number;
+  name: string;
+  slug: string;
+  linked_at: string;
+  opened_at: string;
+  /** The store's first receipt that was not voided; null while it has not sold. */
+  first_sale_at: string | null;
+}
+
+/** How leads become shops that sell (`src/crm/funnel.ts`) — counts, days and our clients' shop names. */
+export interface SuperLeadFunnel {
+  days: number;
+  leads: number;
+  contacted: number;
+  demo: number;
+  client: number;
+  lost: number;
+  with_store: number;
+  selling: number;
+  median_days: { lead_to_store: number | null; store_to_first_sale: number | null; lead_to_first_sale: number | null };
+  sources: Array<{ source: string; leads: number; clients: number }>;
+  interests: Array<{ interest: string | null; leads: number; clients: number }>;
+  onboarding: {
+    opened: number;
+    selling: number;
+    median_days_to_first_sale: number | null;
+    waiting: Array<{ id: number; name: string; slug: string; days: number }>;
+  };
+}
+
 export interface SuperLeadRow {
   id: number;
   phone: string;
@@ -306,6 +340,8 @@ export interface SuperLeadRow {
   created_at: string;
   last_touch_at: string;
   touches: number;
+  /** Absent from a server older than migration 124: read as «none». */
+  stores?: SuperLeadStore[];
   interest: string | null;
   last: SuperLeadTouch | null;
 }
@@ -628,6 +664,8 @@ export class SuperApi {
     owner_login: string;
     owner_password: string;
     owner_name?: string;
+    /** «Відкрити магазин» on a lead's card: the store is linked to that lead as it is made. */
+    lead_id?: number;
   }): Promise<SuperStoreRow> {
     const { data } = await this.client.post<SuperStoreRow>('/stores', body);
     return data;
@@ -873,6 +911,55 @@ export class SuperApi {
   async patchLead(id: number, body: { status?: SuperLeadStatus; note?: string }): Promise<SuperLeadCard> {
     const { data } = await this.client.patch<SuperLeadCard>(`/leads/${id}`, body);
     return data;
+  }
+
+  /** How the leads of the last `days` days became shops that sell. */
+  async leadFunnel(days: number): Promise<SuperLeadFunnel> {
+    const { data } = await this.client.get<SuperLeadFunnel>('/leads/funnel', { params: { days } });
+    return data;
+  }
+
+  /**
+   * The list under the page's filters as a CSV file. Fetched, not linked: the
+   * key travels in a header a plain link cannot send.
+   */
+  async exportLeads(filter: Pick<SuperLeadFilter, 'status' | 'interest' | 'q'> = {}): Promise<{
+    blob: Blob;
+    filename: string;
+    /** Null — the answer's headers were not readable (a proxy, or CORS on an older server). */
+    rows: number | null;
+    truncated: boolean;
+  }> {
+    const params = Object.fromEntries(Object.entries(filter).filter(([, v]) => v !== undefined && v !== ''));
+    const res = await this.client.get<Blob>('/leads/export.csv', { params, responseType: 'blob' });
+    const named = /filename="([^"]+)"/.exec(String(res.headers['content-disposition'] ?? ''));
+    return {
+      blob: res.data,
+      filename: named?.[1] ?? 'leads.csv',
+      rows: res.headers['x-leads-rows'] === undefined ? null : Number(res.headers['x-leads-rows']),
+      truncated: res.headers['x-leads-truncated'] === '1',
+    };
+  }
+
+  /** This store is what that lead turned into; the lead becomes a client. */
+  async linkLeadStore(leadId: number, storeId: number): Promise<SuperLeadCard> {
+    const { data } = await this.client.put<SuperLeadCard>(`/leads/${leadId}/stores/${storeId}`);
+    return data;
+  }
+
+  async unlinkLeadStore(leadId: number, storeId: number): Promise<SuperLeadCard> {
+    const { data } = await this.client.delete<SuperLeadCard>(`/leads/${leadId}/stores/${storeId}`);
+    return data;
+  }
+
+  /** Whether the server's Telegram for new leads is set up, and whether it sends phones. */
+  async leadNotify(): Promise<{ configured: boolean; with_phone: boolean }> {
+    const { data } = await this.client.get<{ configured: boolean; with_phone: boolean }>('/leads/notify');
+    return data;
+  }
+
+  async testLeadNotify(): Promise<void> {
+    await this.client.post('/leads/notify/test');
   }
 
   /** Licence activations, most recently seen first (TechDocs/POS_LICENSING.md). */

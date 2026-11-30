@@ -10,7 +10,8 @@ import { readFile } from 'fs/promises';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { logger } from './logger.js';
-import { LeadValidationError, cleanLeadInput, recordLead } from './crm/leads.service.js';
+import { LeadValidationError, cleanLeadInput, getLead, recordLead } from './crm/leads.service.js';
+import { notifyNewLead } from './crm/notify.js';
 import {
   ActivationError,
   activationAllowed,
@@ -104,7 +105,11 @@ export async function createServer(): Promise<FastifyInstance> {
       // (src/pos/routes/_shared.ts readDeviceId). Same preflight trap.
       'X-POS-Device-ID',
     ],
-    exposedHeaders: ['X-POS-API-Version'],
+    // What a cross-origin page may READ off an answer. The leads' export
+    // (`/api/pos/super/leads/export.csv`) says its file name and how many rows
+    // it holds in headers, and the POS web is another origin: unlisted, the
+    // browser hides them and the page calls the file «leads.csv» with no count.
+    exposedHeaders: ['X-POS-API-Version', 'Content-Disposition', 'X-Leads-Rows', 'X-Leads-Truncated'],
   });
 
   // ⭐ CRITICAL: Register static file serving BEFORE routes
@@ -282,6 +287,9 @@ export async function createServer(): Promise<FastifyInstance> {
       }
       const { leadId, touchId } = await recordLead(input);
       logger.info('Lead captured', { leadId, touchId, form: input.formId });
+      // To the operator's Telegram, when one is set up (Д6). Not awaited: a
+      // visitor's form never waits on a message, and never fails for one.
+      void notifyNewLead(() => getLead(leadId));
       return { success: true, id: leadId };
     } catch (error) {
       if (error instanceof LeadValidationError) {

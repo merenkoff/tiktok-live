@@ -286,6 +286,17 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   'PUT /super/license-notice': { action: 'license.notice' },
   'PUT /super/license-copies/:instanceId/notice': { action: 'license.copy_notice' },
   'PATCH /super/leads/:id': { action: 'lead.update', state: (ctx) => leadState(idOf(ctx.params.id)) },
+  // A lead becomes a store (СА7). The row names the store; the lead is a number.
+  'PUT /super/leads/:id/stores/:storeId': {
+    action: 'lead.link',
+    stores: (ctx) => [ctx.params.storeId],
+    state: (ctx) => leadState(idOf(ctx.params.id)),
+  },
+  'DELETE /super/leads/:id/stores/:storeId': {
+    action: 'lead.unlink',
+    stores: (ctx) => [ctx.params.storeId],
+  },
+  'POST /super/leads/notify/test': { action: 'lead.notify_test' },
   'POST /super/printer-profiles/reports/:id/approve': { action: 'printer.approve', extra: printerName },
   'DELETE /super/printer-profiles/reports/:id': { action: 'printer.report_delete' },
   'PATCH /super/printer-profiles/:id': { action: 'printer.update', extra: printerName },
@@ -431,6 +442,11 @@ let failedLoginCeiling = process.env.VITEST ? Number.POSITIVE_INFINITY : FAILED_
 /** Tests: set the hourly ceiling, or `null` for the default. */
 export function setFailedLoginCeilingForTests(ceiling: number | null): void {
   failedLoginCeiling = ceiling ?? (process.env.VITEST ? Number.POSITIVE_INFINITY : FAILED_LOGIN_ROWS_PER_HOUR);
+}
+
+/** The journal's «вхід» for a token, for a route that writes its own row (the leads export). */
+export function sessionOfToken(token: string | undefined): string | null {
+  return token && verifySuperToken(token) ? sessionOf(token) : null;
 }
 
 /** A login, journalled by its own route: there is no token for the hooks to trust yet. */

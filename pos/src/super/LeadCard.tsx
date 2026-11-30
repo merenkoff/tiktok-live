@@ -3,15 +3,25 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { type ReactNode, useEffect, useState } from 'react';
-import { superApi, superErrorText, type SuperLeadCard, type SuperLeadStatus, type SuperLeadTouch } from './superApi';
+import {
+  superApi,
+  superErrorText,
+  type SuperLeadCard,
+  type SuperLeadStatus,
+  type SuperLeadStore,
+  type SuperLeadTouch,
+} from './superApi';
 import { STATUS_LABEL, STATUS_ORDER, formLabel, formatWhen, interestLabel, intentLabel } from './leadLabels';
+import { LeadStores } from './leads/LeadStores';
 import { Button } from './ui/Button';
 import { INPUT, chipClass } from './ui/classes';
 import { Drawer } from './ui/Drawer';
 
 /**
  * One lead: the status and the note the super admin keeps, and every form the
- * person sent with where they came from and what they did before it.
+ * person sent with where they came from and what they did before it. Since СА7
+ * also the shops the lead turned into (`LeadStores`) — drawn only where the
+ * server says which (`stores`; one older than migration 124 says nothing).
  */
 export function LeadCard({
   id,
@@ -20,7 +30,8 @@ export function LeadCard({
 }: {
   id: number;
   onClose: () => void;
-  onSaved: (lead: { id: number; status: SuperLeadStatus; note: string }) => void;
+  /** `stores` only when they are what changed — a status or note save says nothing about them. */
+  onSaved: (lead: { id: number; status: SuperLeadStatus; note: string; stores?: SuperLeadStore[] }) => void;
 }) {
   const [lead, setLead] = useState<SuperLeadCard | null>(null);
   const [note, setNote] = useState('');
@@ -103,6 +114,17 @@ export function LeadCard({
                 ))}
               </div>
             </section>
+
+            {lead.stores && (
+              <LeadStores
+                lead={lead}
+                onChanged={(card) => {
+                  // The note being typed is not the server's to put back.
+                  setLead(card);
+                  onSaved({ id: card.id, status: card.status, note: card.note, stores: card.stores ?? [] });
+                }}
+              />
+            )}
 
             <section className="space-y-2">
               <h3 className="sq-section-label">Нотатка</h3>
