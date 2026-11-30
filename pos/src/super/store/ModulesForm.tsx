@@ -21,7 +21,9 @@ import { INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
 import { toast } from '../ui/toast';
 import { useConfirm } from '../ui/useConfirm';
+import { parseVersionFromUrl, remoteUrlOf } from '../../lib/moduleRemoteForm';
 import { CatalogSection } from './CatalogSection';
+import { PinDialog } from './PinDialog';
 import { OnlineModuleDialog } from './OnlineModuleDialog';
 import { SourceRow } from './SourceRow';
 
@@ -56,6 +58,7 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
   const [error, setError] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const [dialog, setDialog] = useState<{ editing?: { id: string; entry: ModuleRemoteEntry } } | null>(null);
+  const [pinFor, setPinFor] = useState<string | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const { catalog, missing: noCatalog, error: catalogError, load: loadCatalog } = useModuleCatalog();
   const modules = useMemo(() => catalog?.modules ?? [], [catalog]);
@@ -156,6 +159,21 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
       setError(superErrorText(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  // A pin is written at once and is no part of the draft: it says nothing
+  // about what the store runs, only that mass updates leave it alone.
+  const pinned = (row: SuperStoreRow, text: string) => {
+    onSaved(row);
+    void loadCatalog(true);
+    toast(text);
+  };
+  async function unpin(id: string) {
+    try {
+      pinned(await superApi.unpinModule(store.id, id), `Закріплення знято: «${modules.find((m) => m.id === id)?.title ?? id}» знову оновлюється з усіма.`);
+    } catch (err) {
+      toast(superErrorText(err), { tone: 'error' });
     }
   }
 
@@ -273,6 +291,16 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
               const entry = draft.remotes[id];
               return entry && typeof entry !== 'string' ? sourceRow(id, entry, true) : null;
             }}
+            pins={
+              store.module_pins
+                ? {
+                    of: (id) => store.module_pins?.[id],
+                    saved: (id) => id in store.module_remotes,
+                    onPin: setPinFor,
+                    onUnpin: (id) => void unpin(id),
+                  }
+                : undefined
+            }
           />
           {outside.length > 0 && (
             <div className="space-y-2">
@@ -395,6 +423,16 @@ export function ModulesForm({ store, onSaved }: { store: SuperStoreRow; onSaved:
         />
       )}
       {confirmSheet}
+      {pinFor && pinFor in store.module_remotes && (
+        <PinDialog
+          store={store}
+          moduleId={pinFor}
+          moduleTitle={modules.find((m) => m.id === pinFor)?.title ?? pinFor}
+          version={parseVersionFromUrl(remoteUrlOf(store.module_remotes[pinFor]))}
+          onDone={(row) => pinned(row, 'Версію закріплено: розкочування «на всіх» оминатиме цей магазин.')}
+          onClose={() => setPinFor(null)}
+        />
+      )}
     </div>
   );
 }

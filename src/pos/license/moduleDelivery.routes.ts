@@ -16,8 +16,9 @@
 // changes, but a gated one must not sit in a shared cache for whoever asks next.
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
-import { registerRelease } from '../module-catalog.service.js';
+import { ModuleCatalogError, registerRelease } from '../module-catalog.service.js';
 import { licenseTokenFromRequest } from './entitlement.js';
 import { licenseServerUrl } from './service.js';
 import type { VerifyOptions } from './token.js';
@@ -36,6 +37,7 @@ import {
 } from './moduleDelivery.js';
 import {
   ModuleUploadError,
+  checkModuleVersion,
   clearStaged,
   commitStaged,
   moduleUploadSecret,
@@ -263,6 +265,53 @@ export async function moduleUploadRoutes(fastify: FastifyInstance): Promise<void
       }
       return { status: result.status, files: result.files, module_id: id, version, entry, registered };
     } catch (error) {
+      return fail(error, reply, id);
+    }
+  });
+
+  // An OPEN module is published to the public `module-builds` branch, not
+  // uploaded here, so nothing told the registry of releases about it and the
+  // operator pasted its address by hand. The Module Release workflow now says
+  // so itself (СА3-Б), under the same secret: the address must be the release
+  // tag's own — `…@module-<id>-v<version>/<id>/remote-entry.js` — and a version
+  // already registered elsewhere is refused rather than re-addressed, so this
+  // route can never point a closed module's release at another file. Like the
+  // upload, it only REGISTERS: no store moves, the current release stays.
+  fastify.post('/api/modules/register/:id/:version', async (request, reply) => {
+    if (!guard(request.headers.authorization, reply)) return reply;
+    const { id, version } = request.params as { id: string; version: string };
+    const body = (request.body ?? {}) as { url?: unknown; min_host_platform?: unknown; key_id?: unknown; built_at?: unknown };
+    const url = typeof body.url === 'string' ? body.url.trim() : '';
+    try {
+      checkModuleVersion(id, version);
+      if (!url.startsWith('https://') || !url.endsWith(`@module-${id}-v${version}/${id}/remote-entry.js`)) {
+        reply.status(400);
+        return {
+          error: 'bad_release_url',
+          message: `The address must be this release's own: https://…@module-${id}-v${version}/${id}/remote-entry.js`,
+        };
+      }
+      const known = await pool.query(`SELECT url FROM pos_module_releases WHERE module_id = $1 AND version = $2`, [id, version]);
+      if (known.rows.length && known.rows[0].url !== url) {
+        reply.status(409);
+        return { error: 'release_registered_elsewhere', message: `${id} ${version} is already registered at another address.` };
+      }
+      const result = await registerRelease({
+        moduleId: id,
+        url,
+        version,
+        minHostPlatform: typeof body.min_host_platform === 'number' ? body.min_host_platform : null,
+        keyId: typeof body.key_id === 'string' ? body.key_id : null,
+        builtAt: typeof body.built_at === 'string' ? body.built_at : null,
+        source: 'upload',
+      });
+      logger.info('module release registered by the workflow', { id, version, status: result.status });
+      return { status: result.status, module_id: id, version, url };
+    } catch (error) {
+      if (error instanceof ModuleCatalogError) {
+        reply.status(error.status);
+        return { error: 'release_refused', message: error.message };
+      }
       return fail(error, reply, id);
     }
   });

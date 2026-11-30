@@ -54,10 +54,13 @@ name: Module Release
 #                `products`, `stock`, `returns`). A private module has no source
 #                there.
 #
-# That URL is NOT wired into any store automatically — registering it in a
-# store's `module_remotes` (Settings → "Онлайн-модулі", or `PATCH /api/pos/store`)
-# is a separate, deliberate step. See the job summary for the exact URLs once
-# this workflow finishes.
+# That URL is NOT wired into any store automatically. The release is REGISTERED
+# in the module catalog (a private module by its upload, an open one by the
+# «Register the release» step, both under `MODULE_UPLOAD_SECRET`), and moving
+# stores onto it is the operator's own, deliberate step: super admin → «Модулі»
+# → the module's page → «Розкотити» — a trial on a few stores, then everyone,
+# with a one-button rollback (TechDocs/POS_SUPER_ADMIN_V2.md, СА3-Б). See the
+# job summary for the exact URLs once this workflow finishes.
 
 on:
   workflow_dispatch:
@@ -325,9 +328,48 @@ jobs:
           git tag -f "${TAG}"
           git push -f origin "${TAG}"
 
+      - name: Register the release in the module catalog (open modules)
+        # A private module's upload registers itself (the `commit` above). An
+        # open one lives on jsdelivr, so nothing told the catalog about it and
+        # the operator pasted its address by hand. This only REGISTERS the
+        # release — no store moves and the module's current release stays the
+        # operator's to choose (super admin → «Модулі» → the module → «Розкотити»).
+        # Never fatal: the bundle is already published, and the address can
+        # still be registered by hand on the module's page.
+        id: register
+        if: steps.kind.outputs.private != 'true'
+        continue-on-error: true
+        working-directory: src/pos
+        env:
+          MODULE_UPLOAD_SECRET: ${{ secrets.MODULE_UPLOAD_SECRET }}
+          STORE_URL: ${{ vars.MODULE_STORE_URL || 'https://the-live.shop' }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MODULE_UPLOAD_SECRET}" ]; then
+            echo "::warning::MODULE_UPLOAD_SECRET is not set — the release was published but not registered in the module catalog. Register its address on the module's page in the super admin."
+            exit 1
+          fi
+          entry="https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${TAG}/${MODULE}/remote-entry.js"
+          body="$(ENTRY="$entry" node -e "
+            const m = require('./dist-remotes/' + process.env.MODULE + '/manifest.json');
+            process.stdout.write(JSON.stringify({
+              url: process.env.ENTRY,
+              min_host_platform: Number.isInteger(m.minHostPlatform) ? m.minHostPlatform : undefined,
+              key_id: m.keyId,
+              built_at: m.builtAt,
+            }));
+          ")"
+          curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer ${MODULE_UPLOAD_SECRET}" -H 'Content-Type: application/json' \
+            --data "$body" "${STORE_URL%/}/api/modules/register/${MODULE}/${VERSION}" | tee /tmp/register.json
+          echo
+          node -e "const r=require('/tmp/register.json'); if (!['registered','already'].includes(r.status)) process.exit(1)"
+
       - name: Summarize
         env:
           PRIVATE: ${{ steps.kind.outputs.private }}
+          REGISTERED: ${{ steps.register.outcome }}
           STORE_URL: ${{ vars.MODULE_STORE_URL || 'https://the-live.shop' }}
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
@@ -343,6 +385,13 @@ jobs:
             echo "- Style: \`${base}/style.css\`"
             echo "- Manifest: \`${base}/manifest.json\`"
             echo ""
-            echo "Not wired into any store yet — register the entry URL in"
-            echo "Settings → «Онлайн-модулі» (or \`PATCH /api/pos/store\`)."
+            if [ "$PRIVATE" = "true" ] || [ "$REGISTERED" = "success" ]; then
+              echo "Registered in the module catalog. No store runs it yet: open the module's"
+              echo "page in the super admin (/super/modules/${MODULE}) and press «Розкотити» —"
+              echo "a trial on a few stores first, then everyone."
+            else
+              echo "**Not registered in the module catalog** (see the «Register the release» step)."
+              echo "Register the entry URL by hand on the module's page in the super admin"
+              echo "(/super/modules/${MODULE}), then roll it out from there."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

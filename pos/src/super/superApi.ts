@@ -28,6 +28,11 @@ export interface SuperStoreRow {
   vertical: VerticalId;
   enabled_modules: string[];
   module_remotes: Record<string, string | ModuleRemoteEntry>;
+  /**
+   * Modules kept on the version the store runs (СА3-Б): a rollout for everyone
+   * and the bulk update pass them by. Absent from an older server → none.
+   */
+  module_pins?: Record<string, { reason: string | null; pinned_at: string }>;
   live_tiktok_username: string | null;
   /**
    * The Live Shop's attribution on the store's receipts, price tags and guest
@@ -94,7 +99,51 @@ export interface SuperCatalogModule {
   /** Newest first. */
   releases: SuperModuleRelease[];
   stores: number;
+  /** Stores on a release older than the current one; a pinned store is in `pinned`, never here. */
   behind: number;
+  /** Absent from a server older than СА3-Б. */
+  pinned?: number;
+  /** A release tried on a few stores and not yet the current one (СА3-Б). */
+  trial?: SuperModuleTrial | null;
+}
+
+export interface SuperModuleTrial {
+  release_id: number;
+  version: string;
+  stores: number;
+  since: string;
+}
+
+/** Why a rollout passed a store by; `text` is the server's sentence. */
+export type SuperRolloutSkip = 'pinned' | 'own' | 'already' | 'absent' | 'changed';
+
+/** What one act of a rollout did, store by store (`src/pos/module-rollout.service.ts`). */
+export interface SuperRolloutReport {
+  updated: Array<{ id: number; slug: string; name: string; from_version: string | null; to_version: string | null }>;
+  skipped: Array<{ id: number; slug: string; name: string; reason: SuperRolloutSkip; text: string }>;
+  failed: Array<{ id: number; slug: string; name: string; error: string }>;
+}
+
+/** A row of a module's rollout journal. */
+export interface SuperRollout {
+  id: number;
+  module_id: string;
+  release_id: number | null;
+  version: string;
+  kind: 'trial' | 'all' | 'rollback';
+  made_current: boolean;
+  previous_version: string | null;
+  reverted_at: string | null;
+  created_at: string;
+  stores: Array<{
+    store_id: number;
+    name: string;
+    slug: string;
+    from_version: string | null;
+    to_version: string | null;
+    outcome: 'updated' | 'failed';
+    error: string | null;
+  }>;
 }
 
 export interface SuperModuleCatalog {
@@ -603,6 +652,45 @@ export class SuperApi {
   /** The release a tick connects from now on. */
   async setCurrentRelease(id: string, releaseId: number): Promise<SuperCatalogModule> {
     const { data } = await this.client.post<SuperCatalogModule>(`/modules/${id}/current`, { release_id: releaseId });
+    return data;
+  }
+
+  /** A module's rollout journal, newest first; throws a 404 on a server older than СА3-Б. */
+  async rollouts(id: string): Promise<SuperRollout[]> {
+    const { data } = await this.client.get<{ rollouts: SuperRollout[] }>(`/modules/${id}/rollouts`);
+    return Array.isArray(data?.rollouts) ? data.rollouts : [];
+  }
+
+  /**
+   * Move stores onto a release: `stores` — a trial on the ones named, `all` —
+   * everyone who is not pinned, with the module's name typed as `confirm`; the
+   * release then becomes the current one.
+   */
+  async rollOut(
+    id: string,
+    body: { release_id: number; scope: 'stores'; store_ids: number[] } | { release_id: number; scope: 'all'; confirm: string }
+  ): Promise<{ rollout: SuperRollout | null; report: SuperRolloutReport; module: SuperCatalogModule }> {
+    const { data } = await this.client.post(`/modules/${id}/rollouts`, body, { timeout: 60_000 });
+    return data;
+  }
+
+  /** «Відкотити»: every store a rollout of this release moved gets back what it had. */
+  async revertRelease(
+    id: string,
+    releaseId: number
+  ): Promise<{ rollout: SuperRollout | null; report: SuperRolloutReport; current_restored: string | null; module: SuperCatalogModule }> {
+    const { data } = await this.client.post(`/modules/${id}/rollouts/revert`, { release_id: releaseId }, { timeout: 60_000 });
+    return data;
+  }
+
+  /** Keep a store's module on the version it runs. */
+  async pinModule(storeId: number, moduleId: string, reason: string): Promise<SuperStoreRow> {
+    const { data } = await this.client.put<SuperStoreRow>(`/stores/${storeId}/pins/${moduleId}`, { reason });
+    return data;
+  }
+
+  async unpinModule(storeId: number, moduleId: string): Promise<SuperStoreRow> {
+    const { data } = await this.client.delete<SuperStoreRow>(`/stores/${storeId}/pins/${moduleId}`);
     return data;
   }
 

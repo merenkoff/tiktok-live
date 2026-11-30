@@ -5,7 +5,7 @@
 // A module of the catalog as `GET /super/modules` sends it, for the super
 // admin's tests.
 
-import type { SuperCatalogModule, SuperModuleRelease } from '../superApi';
+import type { SuperCatalogModule, SuperModuleRelease, SuperRollout } from '../superApi';
 import { releaseUrl } from './storeRow';
 
 let nextReleaseId = 1;
@@ -56,4 +56,33 @@ export function catalogModule(
     behind: 0,
     ...rest,
   };
+}
+
+let nextRolloutId = 100;
+
+/** A row of a module's rollout journal, as `GET /super/modules/:id/rollouts` sends it. */
+export function rollout(over: Partial<SuperRollout> & Pick<SuperRollout, 'release_id' | 'version'>): SuperRollout {
+  nextRolloutId += 1;
+  return {
+    id: nextRolloutId,
+    module_id: 'tables',
+    kind: 'trial',
+    made_current: false,
+    previous_version: null,
+    reverted_at: null,
+    created_at: '2026-11-28T09:00:00.000Z',
+    stores: [],
+    ...over,
+  };
+}
+
+/** A store a rollout moved. */
+export function moved(
+  store_id: number,
+  name: string,
+  from_version: string | null,
+  to_version: string | null,
+  over: Partial<SuperRollout['stores'][number]> = {}
+): SuperRollout['stores'][number] {
+  return { store_id, name, slug: `s${store_id}`, from_version, to_version, outcome: 'updated', error: null, ...over };
 }

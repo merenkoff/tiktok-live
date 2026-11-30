@@ -29,6 +29,7 @@ import * as printerProfiles from '../printer-profiles.service.js';
 import * as superService from '../super.service.js';
 import * as superCard from '../super-card.service.js';
 import * as moduleCatalog from '../module-catalog.service.js';
+import * as moduleRollout from '../module-rollout.service.js';
 import * as menuImport from '../import/menu-import.service.js';
 import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
@@ -236,6 +237,98 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       return catalogFail(error, reply);
     }
+  });
+
+  // Rolling a release out (СА3-Б, migration 121). A rollout is the operator's
+  // own step, always: `stores` tries the release on the stores named, `all`
+  // moves everyone who is not pinned and makes the release current, `revert`
+  // puts back the address every store had before. Each answer carries the
+  // report — which store moved, which was passed by and why.
+  fastify.get('/super/modules/:id/rollouts', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    try {
+      return await moduleRollout.listRollouts(id);
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  fastify.post('/super/modules/:id/rollouts', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as moduleRollout.RollOutInput;
+    try {
+      const result = await moduleRollout.rollOut(id, body);
+      logger.info('pos super: module release rolled out', {
+        ip: request.ip,
+        moduleId: id,
+        scope: body.scope,
+        version: result.rollout?.version,
+        updated: result.report.updated.map((s) => s.id),
+        failed: result.report.failed.map((s) => s.id),
+        skipped: result.report.skipped.length,
+      });
+      return result;
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  fastify.post('/super/modules/:id/rollouts/revert', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const { id } = request.params as { id: string };
+    try {
+      const result = await moduleRollout.revertRelease(id, (request.body ?? {}) as { release_id?: unknown });
+      logger.info('pos super: module release rolled back', {
+        ip: request.ip,
+        moduleId: id,
+        version: result.rollout?.version,
+        updated: result.report.updated.map((s) => s.id),
+        failed: result.report.failed.map((s) => s.id),
+        currentRestored: result.current_restored,
+      });
+      return result;
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  // A pin: this store's module stays on the version it runs. The reason is the
+  // operator's note, so it is not logged and never reaches the store.
+  const pinTarget = (request: FastifyRequest, reply: FastifyReply): { storeId: number; moduleId: string } | null => {
+    const params = request.params as { id: string; moduleId: string };
+    const storeId = Number(params.id);
+    if (!Number.isInteger(storeId) || storeId <= 0 || !/^[a-z][a-z0-9-]{1,40}$/.test(params.moduleId)) {
+      void reply.code(400).send({ error: 'bad store or module id' });
+      return null;
+    }
+    return { storeId, moduleId: params.moduleId };
+  };
+
+  fastify.put('/super/stores/:id/pins/:moduleId', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const target = pinTarget(request, reply);
+    if (!target) return;
+    const body = (request.body ?? {}) as { reason?: unknown };
+    try {
+      const store = await moduleRollout.pinModule(target.storeId, target.moduleId, body.reason);
+      if (!store) return reply.code(404).send({ error: 'Store not found' });
+      logger.info('pos super: module pinned', { ip: request.ip, ...target });
+      return store;
+    } catch (error) {
+      return catalogFail(error, reply);
+    }
+  });
+
+  fastify.delete('/super/stores/:id/pins/:moduleId', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const target = pinTarget(request, reply);
+    if (!target) return;
+    const store = await moduleRollout.unpinModule(target.storeId, target.moduleId);
+    if (!store) return reply.code(404).send({ error: 'Store not found' });
+    logger.info('pos super: module unpinned', { ip: request.ip, ...target });
+    return store;
   });
 
   fastify.post('/super/module-remotes/repoint', async (request, reply) => {

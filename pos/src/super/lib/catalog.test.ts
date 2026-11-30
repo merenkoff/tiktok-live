@@ -253,6 +253,21 @@ describe('the versions table against the catalog', () => {
     expect(tables).toMatchObject({ latest: '2.10.0', fromCatalog: false, behind: 1 });
   });
 
+  it('a pinned store is kept back on purpose: «закріплено», never «відстає» (СА3-Б)', () => {
+    const known = new Map([['tables', { title: 'Столи', current: '2.10.0' }]]);
+    const pinned = [
+      storeRow({ ...stores[0], module_pins: { tables: { reason: 'каса на 2.6', pinned_at: '2026-11-20T10:00:00.000Z' } } }),
+      stores[1],
+      storeRow({ id: 3, module_remotes: { tables: onlineModule('tables', '2.8.0') } }),
+    ];
+    const matrix = buildModuleMatrix(pinned, known);
+    expect(matrix.modules.find((m) => m.id === 'tables')).toMatchObject({ stores: 3, behind: 1, pinned: 1 });
+    expect(matrix.rows[0].cells.tables).toMatchObject({ version: '2.9.3', behind: false, pinned: true, pinReason: 'каса на 2.6' });
+    expect(matrix.rows[2].cells.tables).toMatchObject({ behind: true, pinned: false });
+    // The pin is of that module alone.
+    expect(matrix.rows[0].cells.booking).toMatchObject({ pinned: false });
+  });
+
   it('a card with no current release does not make every store lag', () => {
     const known = new Map([['tables', { title: 'Столи', current: null }]]);
     expect(buildModuleMatrix(stores, known).modules.find((m) => m.id === 'tables')).toMatchObject({ latest: '2.10.0', fromCatalog: false, behind: 1 });

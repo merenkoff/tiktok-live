@@ -4,9 +4,19 @@
 
 import { useState, type ReactNode } from 'react';
 import type { CatalogGroups, CatalogRow } from '../lib/catalogView';
+import type { SuperStoreRow } from '../superApi';
 import { Button } from '../ui/Button';
 import { FIELD } from '../ui/classes';
 import { Pill } from '../ui/Pill';
+
+/** Pinning, where the server knows pins and for modules the store has SAVED. */
+export interface CatalogPins {
+  of: (id: string) => NonNullable<SuperStoreRow['module_pins']>[string] | undefined;
+  /** The module is in the store as saved — an unsaved entry has nothing to pin yet. */
+  saved: (id: string) => boolean;
+  onPin: (id: string) => void;
+  onUnpin: (id: string) => void;
+}
 
 /**
  * The module catalog on a store's «Модулі» tab (СА3-А): a tick per module the
@@ -17,6 +27,11 @@ import { Pill } from '../ui/Pill';
  * A connected module keeps its tick; taking it off disconnects it (the save
  * bar asks first). What the store cannot have is greyed with the reason beside
  * it, and a module of another type of business is not listed at all.
+ *
+ * A connected module can be PINNED (СА3-Б): the store stays on the version it
+ * runs and every mass update passes it by. Unlike the ticks, a pin is written
+ * at once — it is the operator's note about this store, not a part of what the
+ * store runs — so it is no line of the save bar.
  */
 export function CatalogSection({
   groups,
@@ -25,6 +40,7 @@ export function CatalogSection({
   onUntick,
   onVersion,
   source,
+  pins,
 }: {
   groups: CatalogGroups;
   verticalTitle: string;
@@ -34,6 +50,8 @@ export function CatalogSection({
   onVersion: (id: string, url: string) => void;
   /** A connected module's address, its check and «Змінити» — shown on demand. */
   source: (id: string) => ReactNode;
+  /** Absent on a server older than СА3-Б: no pins are offered. */
+  pins?: CatalogPins;
 }) {
   const sections: Array<[string, CatalogRow[]]> = [
     [`Для типу «${verticalTitle}»`, groups.forType],
@@ -50,7 +68,7 @@ export function CatalogSection({
             <p className="text-[13px] font-semibold text-sq-secondary">{title}</p>
             <div className="grid gap-2 lg:grid-cols-2">
               {rows.map((row) => (
-                <CatalogCard key={row.module.id} row={row} onTick={onTick} onUntick={onUntick} onVersion={onVersion} source={source} />
+                <CatalogCard key={row.module.id} row={row} onTick={onTick} onUntick={onUntick} onVersion={onVersion} source={source} pins={pins} />
               ))}
             </div>
           </div>
@@ -66,12 +84,14 @@ function CatalogCard({
   onUntick,
   onVersion,
   source,
+  pins,
 }: {
   row: CatalogRow;
   onTick: (id: string) => void;
   onUntick: (id: string) => void;
   onVersion: (id: string, url: string) => void;
   source: (id: string) => ReactNode;
+  pins?: CatalogPins;
 }) {
   const { module, state } = row;
   const [open, setOpen] = useState(false);
@@ -80,6 +100,8 @@ function CatalogCard({
   const current = module.current;
   // The release the store runs, when it is one of the registered ones.
   const running = state === 'on' ? module.releases.find((r) => r.version === row.version) : undefined;
+  const pin = state === 'on' ? pins?.of(module.id) : undefined;
+  const canPin = Boolean(pins && state === 'on' && pins.saved(module.id));
 
   return (
     <div
@@ -112,9 +134,9 @@ function CatalogCard({
         </span>
         <span className="shrink-0 pt-0.5">
           {state === 'on' && (
-            <Pill tone={row.behind || row.warn ? 'warn' : 'ok'}>
+            <Pill tone={pin ? 'neutral' : row.behind || row.warn ? 'warn' : 'ok'}>
               {row.version ? `версія ${row.version}` : 'своя адреса'}
-              {row.behind ? ' · відстає' : ''}
+              {pin ? ' · закріплено' : row.behind ? ' · відстає' : ''}
             </Pill>
           )}
           {state === 'ticked' && <Pill tone="info">підключиться{current ? ` · ${current.version}` : ''}</Pill>}
@@ -124,7 +146,7 @@ function CatalogCard({
 
       {state === 'on' && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-7">
-          {module.releases.length > 0 && (
+          {module.releases.length > 0 && !pin && (
             <select
               aria-label={`Версія модуля ${module.title}`}
               value={running ? String(running.id) : ''}
@@ -143,9 +165,25 @@ function CatalogCard({
               ))}
             </select>
           )}
-          {row.behind && current && (
+          {row.behind && current && !pin && (
             <Button variant="link" size="sm" onClick={() => onVersion(module.id, current.url)}>
               Оновити до {current.version}
+            </Button>
+          )}
+          {pin && (
+            <span className="text-[14px] text-sq-secondary" data-testid={`pin-${module.id}`}>
+              Закріплено{row.version ? ` на ${row.version}` : ''}
+              {pin.reason ? ` · ${pin.reason}` : ''}
+            </span>
+          )}
+          {pin && pins && (
+            <Button variant="link" size="sm" onClick={() => pins.onUnpin(module.id)}>
+              Зняти закріплення
+            </Button>
+          )}
+          {!pin && canPin && pins && (
+            <Button variant="link" size="sm" onClick={() => pins.onPin(module.id)}>
+              Закріпити версію
             </Button>
           )}
           <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>

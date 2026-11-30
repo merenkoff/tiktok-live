@@ -22,12 +22,19 @@ import type { SuperModuleCatalog, SuperStoreRow } from '../superApi';
 
 const patchStore = vi.fn<(id: number, body: Record<string, unknown>) => Promise<SuperStoreRow>>();
 const modules = vi.fn<() => Promise<SuperModuleCatalog>>();
+const pinModule = vi.fn<(storeId: number, moduleId: string, reason: string) => Promise<SuperStoreRow>>();
+const unpinModule = vi.fn<(storeId: number, moduleId: string) => Promise<SuperStoreRow>>();
 
 vi.mock('../superApi', async () => {
   const real = await vi.importActual<typeof import('../superApi')>('../superApi');
   return {
     ...real,
-    superApi: { patchStore: (id: number, body: Record<string, unknown>) => patchStore(id, body), modules: () => modules() },
+    superApi: {
+      patchStore: (id: number, body: Record<string, unknown>) => patchStore(id, body),
+      modules: () => modules(),
+      pinModule: (storeId: number, moduleId: string, reason: string) => pinModule(storeId, moduleId, reason),
+      unpinModule: (storeId: number, moduleId: string) => unpinModule(storeId, moduleId),
+    },
   };
 });
 
@@ -405,6 +412,84 @@ describe('ModulesForm with the module catalog (СА3-А)', () => {
     await user.click(within(cafeCard).getByRole('button', { name: 'Джерело' }));
     expect(screen.getByLabelText('Джерело vertical-cafe')).toHaveValue(releaseUrl('vertical-cafe', '2.9.0'));
     expect(within(cafeCard).getByRole('button', { name: 'Перевірити' })).toBeInTheDocument();
+  });
+
+  describe('a pinned version (СА3-Б)', () => {
+    const lagging = storeRow({
+      ...cafe,
+      module_remotes: { ...cafe.module_remotes, tables: onlineModule('tables', '2.8.0', { title: 'Столи' }) },
+      module_pins: {},
+    });
+    const pin = { tables: { reason: 'каса на 2.6', pinned_at: '2026-11-30T09:00:00.000Z' } };
+
+    function Page({ start, onSaved }: { start: SuperStoreRow; onSaved: (row: SuperStoreRow) => void }) {
+      const [row, setRow] = useState(start);
+      return (
+        <MemoryRouter>
+          <ModulesForm
+            store={row}
+            onSaved={(next) => {
+              onSaved(next);
+              setRow(next);
+            }}
+          />
+        </MemoryRouter>
+      );
+    }
+
+    it('pins a connected module at once, with a reason — no line in the save bar, no update offered while pinned', async () => {
+      const user = userEvent.setup();
+      const onSaved = vi.fn();
+      pinModule.mockResolvedValue({ ...lagging, module_pins: pin });
+      render(<Page start={lagging} onSaved={onSaved} />);
+
+      const tables = within(await card('tables'));
+      expect(tables.getByRole('button', { name: 'Оновити до 2.9.3' })).toBeInTheDocument();
+      // A module the store does not run has nothing to pin.
+      expect(within(await card('debts')).queryByRole('button', { name: 'Закріпити версію' })).not.toBeInTheDocument();
+
+      await user.click(tables.getByRole('button', { name: 'Закріпити версію' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Закріпити «Столи» на 2.8.0' }));
+      await user.type(dialog.getByLabelText('Причина закріплення'), ' каса на 2.6 ');
+      await user.click(dialog.getByRole('button', { name: 'Закріпити' }));
+
+      await waitFor(() => expect(pinModule).toHaveBeenCalledWith(7, 'tables', 'каса на 2.6'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(patchStore).not.toHaveBeenCalled();
+      expect(bar()).not.toBeInTheDocument();
+      expect(await screen.findByTestId('pin-tables')).toHaveTextContent('Закріплено на 2.8.0 · каса на 2.6');
+      expect(await card('tables')).toHaveTextContent('версія 2.8.0 · закріплено');
+      expect(within(await card('tables')).queryByRole('button', { name: 'Оновити до 2.9.3' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Версія модуля Столи' })).not.toBeInTheDocument();
+      expect(useToasts.getState().items.map((t) => t.text)).toContain('Версію закріплено: розкочування «на всіх» оминатиме цей магазин.');
+    });
+
+    it('takes the pin off by one tap, and the update is offered again', async () => {
+      const user = userEvent.setup();
+      unpinModule.mockResolvedValue(lagging);
+      render(<Page start={{ ...lagging, module_pins: pin }} onSaved={vi.fn()} />);
+
+      await user.click(within(await card('tables')).getByRole('button', { name: 'Зняти закріплення' }));
+      await waitFor(() => expect(unpinModule).toHaveBeenCalledWith(7, 'tables'));
+      expect(await within(await card('tables')).findByRole('button', { name: 'Оновити до 2.9.3' })).toBeInTheDocument();
+      expect(screen.queryByTestId('pin-tables')).not.toBeInTheDocument();
+    });
+
+    it('keeps the server’s refusal in the dialog, and offers no pins on a server that has none', async () => {
+      const user = userEvent.setup();
+      pinModule.mockRejectedValue(new Error('Закріпити можна лише модуль, підключений у цьому магазині'));
+      const { unmount } = render(<Page start={lagging} onSaved={vi.fn()} />);
+      await user.click(within(await card('tables')).getByRole('button', { name: 'Закріпити версію' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Закріпити' }));
+      expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('лише модуль, підключений');
+      unmount();
+
+      // `module_pins` absent from the row — a server older than СА3-Б.
+      const { module_pins: _none, ...older } = lagging;
+      render(<Page start={older} onSaved={vi.fn()} />);
+      expect(within(await card('tables')).queryByRole('button', { name: 'Закріпити версію' })).not.toBeInTheDocument();
+    });
   });
 
   it('says so when the catalog would not load, and falls back to an address', async () => {

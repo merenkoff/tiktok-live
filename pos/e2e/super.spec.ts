@@ -55,15 +55,35 @@ const TABLES_ENTRY = (url: string) => ({
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
 
-async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean } = {}) {
+async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean } = {}) {
   lead.status = 'new';
   lead.note = '';
   const calls: Array<{ path: string; body: unknown; token: string | undefined }> = [];
   let currentUrl = OLD;
   let secondModules = ['returns'];
   // «Столи» in the first store, once a tick connected it; and which of its releases is current.
-  let tablesUrl: string | null = null;
+  let tablesUrl: string | null = options.rollouts ? TABLES_RELEASES[1].url : null;
   let tablesCurrent = 11;
+  // The journal of rollouts (СА3-Б), newest first.
+  type Act = {
+    id: number; module_id: string; release_id: number; version: string; kind: 'trial' | 'all' | 'rollback';
+    made_current: boolean; previous_version: string | null; reverted_at: string | null; created_at: string;
+    stores: Array<{ store_id: number; name: string; slug: string; from_version: string | null; to_version: string | null; outcome: 'updated'; error: null }>;
+  };
+  const acts: Act[] = [];
+  const act = (kind: Act['kind'], extra: Partial<Act>): Act => {
+    const row: Act = {
+      id: 500 + acts.length, module_id: 'tables', release_id: 12, version: '2.10.0', kind, made_current: false,
+      previous_version: null, reverted_at: null, created_at: '2026-11-30T09:00:00Z', stores: [], ...extra,
+    };
+    acts.unshift(row);
+    return row;
+  };
+  const demoMoved = (from: string, to: string) => ({ store_id: 1, name: 'Demo Store', slug: 'demo', from_version: from, to_version: to, outcome: 'updated' as const, error: null });
+  const trialOf = () => {
+    const live = acts.filter((a) => a.kind === 'trial' && !a.reverted_at && a.release_id !== tablesCurrent);
+    return live.length ? { release_id: 12, version: '2.10.0', stores: 1, since: live[live.length - 1].created_at } : null;
+  };
   const catalog = () => {
     const current = TABLES_RELEASES.find((r) => r.id === tablesCurrent)!;
     const card = (id: string, title: string, extra: Record<string, unknown>) => ({
@@ -77,6 +97,7 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
           route_path: '/tables', nav: TABLES_ENTRY('').nav, icon: 'Table',
           verticals: ['cafe'], description: 'Зали, столи й відкриті рахунки.', sort_order: 20,
           current, releases: TABLES_RELEASES, stores: tablesUrl ? 1 : 0, behind: tablesUrl && tablesUrl !== current.url ? 1 : 0,
+          ...(options.rollouts ? { pinned: 0, trial: trialOf() } : {}),
         }),
         card('pass', 'Роздача', { verticals: ['cafe'], requires: ['tables'], sort_order: 21, current: releaseOf(21, 'pass', '2.9.1'), releases: [releaseOf(21, 'pass', '2.9.1')] }),
         card('stocktake', 'Інвентаризація', { sort_order: 31 }),
@@ -214,6 +235,47 @@ async function mockSuperApi(page: Page, options: { catalog?: boolean; kitchens?:
     if (options.catalog && path === '/modules/tables/current') {
       tablesCurrent = (body as { release_id: number }).release_id;
       await route.fulfill({ json: catalog().modules[0] });
+      return;
+    }
+    // Rollouts (СА3-Б). Without them — the default here — these are the 404
+    // below, and a module's page keeps the address form it had.
+    if (options.rollouts && path === '/modules/tables/rollouts' && req.method() === 'GET') {
+      await route.fulfill({ json: { rollouts: acts } });
+      return;
+    }
+    if (options.rollouts && path === '/modules/tables/rollouts') {
+      const b = body as { scope: 'stores' | 'all'; confirm?: string };
+      const report = { updated: [] as unknown[], skipped: [] as unknown[], failed: [] };
+      let row: Act;
+      if (b.scope === 'stores') {
+        tablesUrl = TABLES_RELEASES[0].url;
+        row = act('trial', { stores: [demoMoved('2.9.3', '2.10.0')] });
+        report.updated.push({ id: 1, slug: 'demo', name: 'Demo Store', from_version: '2.9.3', to_version: '2.10.0' });
+      } else {
+        if ((b.confirm ?? '').toLowerCase() !== 'столи') {
+          await route.fulfill({ status: 400, json: { error: 'Щоб розкотити на всіх, введіть назву модуля: «Столи»' } });
+          return;
+        }
+        report.skipped.push({ id: 1, slug: 'demo', name: 'Demo Store', reason: 'already', text: 'уже на цій версії' });
+        tablesCurrent = 12;
+        row = act('all', { made_current: true, previous_version: '2.9.3' });
+      }
+      await route.fulfill({ json: { rollout: row, report, module: catalog().modules[0] } });
+      return;
+    }
+    if (options.rollouts && path === '/modules/tables/rollouts/revert') {
+      for (const a of acts) if (a.kind !== 'rollback') a.reverted_at = '2026-11-30T10:00:00Z';
+      tablesUrl = TABLES_RELEASES[1].url;
+      tablesCurrent = 11;
+      const row = act('rollback', { stores: [demoMoved('2.10.0', '2.9.3')] });
+      await route.fulfill({
+        json: {
+          rollout: row,
+          report: { updated: [{ id: 1, slug: 'demo', name: 'Demo Store', from_version: '2.10.0', to_version: '2.9.3' }], skipped: [], failed: [] },
+          current_restored: '2.9.3',
+          module: catalog().modules[0],
+        },
+      });
       return;
     }
     if (path === '/stores/1' && req.method() === 'PATCH') {
@@ -617,4 +679,56 @@ test('«Кухні»: a kitchen and a cafe are linked in three steps, the module
   await hub.getByRole('link', { name: 'Demo Store' }).click();
   await expect(page).toHaveURL(/\/super\/stores\/1\?tab=kitchen$/);
   await expect(page.getByTestId('rk-links')).toContainText('Dark Kitchen');
+});
+
+test('a release is tried on one store, rolled out to everyone and rolled back by one button', async ({ page }) => {
+  const calls = await mockSuperApi(page, { catalog: true, rollouts: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await page.getByRole('link', { name: 'Модулі та релізи' }).click();
+  await page.getByTestId('catalog-card-tables').click();
+  await expect(page.getByTestId('release-2.9.3')).toContainText('поточний');
+  const journal = page.getByRole('region', { name: 'Розкочування' });
+  await expect(journal).toContainText('Ще жодного');
+
+  // A trial first: the store is ticked by hand (it is no demo), the current release stays.
+  await page.getByTestId('release-2.10.0').getByRole('button', { name: 'Розкотити…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Розкотити «Столи» 2.10.0' });
+  await expect(dialog.getByRole('button', { name: /Поставити на пробу/ })).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: 'Demo Store' }).check();
+  await dialog.getByRole('button', { name: 'Поставити на пробу в 1 магазині' }).click();
+  await expect(page.getByRole('status', { name: 'Звіт розкочування' })).toContainText('Оновлено 1 магазин: Demo Store');
+  expect(calls.find((c) => c.path === '/modules/tables/rollouts' && c.body)?.body).toEqual({ release_id: 12, scope: 'stores', store_ids: [1] });
+  await page.getByRole('button', { name: 'Готово' }).click();
+  await expect(page.getByTestId('release-2.10.0')).toContainText('на пробі в 1 магазині');
+  await expect(page.getByTestId('release-2.9.3')).toContainText('поточний');
+  await expect(journal).toContainText('На пробу');
+  await expect(page.getByRole('region', { name: 'Магазини з модулем' }).getByRole('link', { name: /Demo Store/ })).toContainText('2.10.0');
+
+  // Then everyone: the dialog opens on its second step and wants the module's name typed.
+  await page.getByTestId('release-2.10.0').getByRole('button', { name: 'Розкотити…' }).click();
+  await expect(dialog.getByRole('tab', { name: 'На всіх' })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByTestId('rollout-plan')).toContainText('Уже на цій версії: 1');
+  const go = dialog.getByRole('button', { name: 'Зробити поточним' });
+  await expect(go).toBeDisabled();
+  await dialog.getByLabel('Назва модуля для підтвердження').fill('Столи');
+  await go.click();
+  await expect(page.getByRole('status', { name: 'Звіт розкочування' })).toContainText('Поточний реліз «Столи» тепер 2.10.0');
+  await page.getByRole('button', { name: 'Готово' }).click();
+  await expect(page.getByTestId('release-2.10.0')).toContainText('поточний');
+  await expect(journal).toContainText('став поточним замість 2.9.3');
+
+  // And back: one button, after a question that says what returns where.
+  await journal.getByRole('button', { name: 'Відкотити 2.10.0' }).click();
+  const sheet = page.getByRole('alertdialog', { name: 'Відкотити 2.10.0 модуля «Столи»?' });
+  await expect(sheet).toContainText('1 магазин повернеться на те, що було до розкочування (1 → 2.9.3).');
+  await expect(sheet).toContainText('Поточним релізом знову стане 2.9.3.');
+  await sheet.getByRole('button', { name: 'Відкотити 2.10.0' }).click();
+  await expect(journal.getByRole('status', { name: 'Звіт відкату' })).toContainText('Поточний реліз знову 2.9.3.');
+  expect(calls.find((c) => c.path === '/modules/tables/rollouts/revert')?.body).toEqual({ release_id: 12 });
+  await expect(page.getByTestId('release-2.9.3')).toContainText('поточний');
+  await expect(page.getByTestId('release-2.10.0')).toContainText('відкочено');
+  await expect(page.getByRole('region', { name: 'Магазини з модулем' }).getByRole('link', { name: /Demo Store/ })).toContainText('2.9.3');
+  await expect(journal.getByRole('button', { name: /Відкотити/ })).toHaveCount(0);
 });

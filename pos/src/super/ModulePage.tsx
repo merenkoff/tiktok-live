@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PageHeader, SectionHead } from '../components/ui/Page';
 import { parseVersionFromUrl, remoteUrlOf, shortUrl } from '../lib/moduleRemoteForm';
@@ -12,11 +12,21 @@ import { ProbeNote } from './ProbeNote';
 import { RepointPanel } from './RepointPanel';
 import { cardDraftOf, cardInputOf, KIND_LABEL, SOURCE_LABEL, type CardDraft } from './lib/moduleCard';
 import { compareVersions } from './lib/moduleMatrix';
+import { pinText, releaseState, stateText } from './lib/rollout';
 import { ModuleCardFields } from './module/ModuleCardFields';
+import { RolloutDialog } from './module/RolloutDialog';
+import { RolloutJournal } from './module/RolloutJournal';
 import { useProbe } from './probe';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
-import { superApi, superErrorText, type SuperCatalogModule, type SuperModuleRelease } from './superApi';
+import {
+  superApi,
+  superErrorText,
+  type SuperCatalogModule,
+  type SuperModuleRelease,
+  type SuperRollout,
+  type SuperStoreRow,
+} from './superApi';
 import { Button } from './ui/Button';
 import { CELL, INPUT, ROW } from './ui/classes';
 import { Field } from './ui/Field';
@@ -33,10 +43,14 @@ const day = (iso: string | null): string =>
  * which is current, registering a new one — the stores that run it, and its
  * catalog card.
  *
- * Two steps are kept apart on purpose. «Зробити поточним» decides what a tick
- * connects from now on and moves no store; «Оновити магазини» moves the stores
- * that already run the module, the ones the operator picks. A new release only
- * registers — nothing reaches a till by itself.
+ * A new release only registers — nothing reaches a till by itself. Moving the
+ * stores is «Розкотити…» (СА3-Б): a trial on a few, then everyone who is not
+ * pinned, each act kept in the journal below with the way back. «Зробити
+ * поточним» stays for the narrower wish — what a tick connects from now on,
+ * with no store moved.
+ *
+ * On a server older than СА3-Б (its rollouts answer 404) the page is what it
+ * was: the address form that moves the stores the operator ticks.
  */
 export function ModulePage() {
   const { id = '' } = useParams();
@@ -50,6 +64,24 @@ export function ModulePage() {
   }, [load, loadStores]);
 
   const module = catalog?.modules.find((m) => m.id === id);
+
+  // The journal of rollouts. `legacy` — a server that has none.
+  const [rollouts, setRollouts] = useState<SuperRollout[] | null>(null);
+  const [legacy, setLegacy] = useState(false);
+  const loadRollouts = useCallback(async () => {
+    try {
+      setRollouts(await superApi.rollouts(id));
+      setLegacy(false);
+    } catch (err) {
+      if ((err as { response?: { status?: number } })?.response?.status === 404) setLegacy(true);
+      else setRollouts([]);
+    }
+  }, [id]);
+  const known = Boolean(module);
+  useEffect(() => {
+    setRollouts(null);
+    if (known) void loadRollouts();
+  }, [known, loadRollouts]);
 
   if (missing) {
     return <Note>Сервер ще не має каталогу модулів — оновіть API.</Note>;
@@ -68,6 +100,12 @@ export function ModulePage() {
   }
 
   const saved = (next: SuperCatalogModule) => upsert(next);
+  /** After a rollout or a rollback: the stores moved, the journal grew. */
+  const moved = (next: SuperCatalogModule) => {
+    upsert(next);
+    void loadStores(true);
+    void loadRollouts();
+  };
 
   return (
     <div className="space-y-8">
@@ -99,7 +137,7 @@ export function ModulePage() {
         )}
       </dl>
 
-      <Releases module={module} onSaved={saved} />
+      <Releases module={module} onSaved={saved} onMoved={moved} stores={stores} rollouts={legacy ? null : rollouts} />
 
       <section className="space-y-3" aria-label="Магазини з модулем">
         <SectionHead title="Магазини" count={module.stores} />
@@ -108,7 +146,7 @@ export function ModulePage() {
         ) : (
           <>
             <StoresWithModule module={module} />
-            {module.current && (
+            {legacy && module.current && (
               <RepointPanel
                 stores={stores}
                 moduleId={module.id}
@@ -122,6 +160,8 @@ export function ModulePage() {
           </>
         )}
       </section>
+
+      {!legacy && <RolloutJournal module={module} rollouts={rollouts} onDone={moved} />}
 
       <CardForm key={module.id} module={module} onSaved={saved} />
     </div>
@@ -145,7 +185,21 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m: SuperCatalogModule) => void }) {
+function Releases({
+  module,
+  onSaved,
+  onMoved,
+  stores,
+  rollouts,
+}: {
+  module: SuperCatalogModule;
+  onSaved: (m: SuperCatalogModule) => void;
+  onMoved: (m: SuperCatalogModule) => void;
+  stores: SuperStoreRow[] | null;
+  /** Null — the server has no rollouts: no «Розкотити…», the address form below moves the stores. */
+  rollouts: SuperRollout[] | null;
+}) {
+  const [rolling, setRolling] = useState<number | null>(null);
   const [url, setUrl] = useState('');
   const [version, setVersion] = useState('');
   const [probe, runProbe] = useProbe();
@@ -186,7 +240,7 @@ function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
     const older = module.current && compareVersions(release.version, module.current.version) < 0;
     const yes = await confirm({
       title: `Зробити ${release.version} поточним релізом «${module.title}»?`,
-      message: `Відтепер галочка підключатиме ${release.version}.${older ? ' Це старіша версія, ніж поточна.' : ''} Магазини, де модуль уже є (${module.stores}), лишаються на своїх версіях — їх оновлюють окремо, нижче.`,
+      message: `Відтепер галочка підключатиме ${release.version}.${older ? ' Це старіша версія, ніж поточна.' : ''} Магазини, де модуль уже є (${module.stores}), лишаються на своїх версіях — їх рухає «Розкотити…».`,
       confirmLabel: 'Зробити поточним',
       ...(older ? { tone: 'danger' as const } : {}),
     });
@@ -203,8 +257,8 @@ function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
     <section className="space-y-3" aria-label="Релізи">
       <SectionHead title="Релізи" count={module.releases.length} />
       <p className="max-w-3xl text-[14px] text-sq-muted">
-        Новий реліз лише реєструється — закритий модуль сам, щойно Module Release його завантажив, відкритий — адресою нижче.
-        Поточним його робите ви, і тільки тоді його отримують нові підключення.
+        Новий реліз лише реєструється — сам, щойно Module Release його опублікував, або адресою нижче. До кас він доходить, коли
+        ви його розкочуєте: спершу на кілька магазинів, потім на всіх.
       </p>
       <TableFrame minWidth={720}>
         <thead>
@@ -220,10 +274,13 @@ function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
         <tbody>
           {module.releases.map((r) => {
             const isCurrent = module.current?.id === r.id;
+            const state = releaseState(module, r, rollouts ?? []);
+            const stateWords = stateText(state);
             return (
               <tr key={r.id} className={ROW} data-testid={`release-${r.version}`}>
                 <td className={`${CELL} font-semibold`}>
-                  {r.version} {isCurrent && <Pill tone="ok">поточний</Pill>}
+                  {r.version}{' '}
+                  {stateWords && <Pill tone={state.kind === 'current' ? 'ok' : state.kind === 'trial' ? 'info' : 'neutral'}>{stateWords}</Pill>}
                 </td>
                 <td className={CELL}>{SOURCE_LABEL[r.source]}</td>
                 <td className={CELL}>{r.min_host_platform ? `платформа ${r.min_host_platform}` : '—'}</td>
@@ -232,11 +289,18 @@ function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
                   {shortUrl(r.url, 34)}
                 </td>
                 <td className={`${CELL} text-right`}>
-                  {!isCurrent && (
-                    <Button variant="link" size="sm" onClick={() => void makeCurrent(r)}>
-                      Зробити поточним
-                    </Button>
-                  )}
+                  <span className="inline-flex flex-wrap justify-end gap-x-3 gap-y-1">
+                    {rollouts && stores && (
+                      <Button variant="link" size="sm" onClick={() => setRolling(r.id)}>
+                        Розкотити…
+                      </Button>
+                    )}
+                    {!isCurrent && (
+                      <Button variant="link" size="sm" onClick={() => void makeCurrent(r)}>
+                        Зробити поточним
+                      </Button>
+                    )}
+                  </span>
                 </td>
               </tr>
             );
@@ -277,6 +341,15 @@ function Releases({ module, onSaved }: { module: SuperCatalogModule; onSaved: (m
         </div>
       </form>
       {confirmSheet}
+      {rolling !== null && stores && module.releases.some((r) => r.id === rolling) && (
+        <RolloutDialog
+          module={module}
+          release={module.releases.find((r) => r.id === rolling)!}
+          stores={stores}
+          onDone={onMoved}
+          onClose={() => setRolling(null)}
+        />
+      )}
     </section>
   );
 }
@@ -287,14 +360,18 @@ function StoresWithModule({ module }: { module: SuperCatalogModule }) {
     () =>
       (stores ?? [])
         .filter((s) => module.id in s.module_remotes)
-        .map((s) => ({ store: s, version: parseVersionFromUrl(remoteUrlOf(s.module_remotes[module.id])) })),
+        .map((s) => ({
+          store: s,
+          version: parseVersionFromUrl(remoteUrlOf(s.module_remotes[module.id])),
+          pin: s.module_pins?.[module.id] ?? null,
+        })),
     [stores, module.id]
   );
   if (rows.length === 0) return <p className="text-[15px] text-sq-muted">Модуль ще не підключено в жодному магазині.</p>;
   return (
     <ul className="flex flex-wrap gap-2">
-      {rows.map(({ store, version }) => {
-        const behind = Boolean(version && module.current && compareVersions(version, module.current.version) < 0);
+      {rows.map(({ store, version, pin }) => {
+        const behind = Boolean(!pin && version && module.current && compareVersions(version, module.current.version) < 0);
         return (
           <li key={store.id}>
             <Link
@@ -302,9 +379,9 @@ function StoresWithModule({ module }: { module: SuperCatalogModule }) {
               className="inline-flex items-center gap-2 rounded-sq bg-sq-empty/70 px-3 py-1.5 text-[14px] text-sq-text hover:bg-sq-empty"
             >
               {store.name}
-              <Pill tone={behind ? 'warn' : version ? 'ok' : 'neutral'}>
+              <Pill tone={pin ? 'neutral' : behind ? 'warn' : version ? 'ok' : 'neutral'} title={pin ? pinText(pin.reason) : undefined}>
                 {version ?? 'своя адреса'}
-                {behind ? ' · відстає' : ''}
+                {pin ? ' · закріплено' : behind ? ' · відстає' : ''}
               </Pill>
             </Link>
           </li>

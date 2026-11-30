@@ -69,9 +69,27 @@ export interface CatalogModule {
   current: ModuleRelease | null;
   /** Every registered release, newest first. */
   releases: ModuleRelease[];
-  /** How many stores have the module connected, and how many of them run a release older than the current one. */
+  /**
+   * How many stores have the module connected, and how many of them run a
+   * release older than the current one. A pinned store is kept back on purpose
+   * and is counted in `pinned`, never in `behind`.
+   */
   stores: number;
   behind: number;
+  pinned: number;
+  /**
+   * A release that is being tried on a few stores and is not the current one
+   * yet (СА3-Б): the newest trial nobody has rolled back or rolled out to all.
+   */
+  trial: ModuleTrial | null;
+}
+
+export interface ModuleTrial {
+  release_id: number;
+  version: string;
+  /** Stores the trial moved. */
+  stores: number;
+  since: string;
 }
 
 export interface CatalogList {
@@ -147,21 +165,66 @@ async function allReleases(): Promise<ModuleRelease[]> {
   return result.rows.map(mapRelease).sort((a, b) => compareVersions(b.version, a.version) || b.id - a.id);
 }
 
+interface ConnectedUrl {
+  url: string;
+  /** The operator keeps this store on the version it runs. */
+  pinned: boolean;
+}
+
 /** module id → the release addresses the stores run, one per store that has the module. */
-async function connectedUrls(): Promise<Map<string, string[]>> {
+async function connectedUrls(): Promise<Map<string, ConnectedUrl[]>> {
   const result = await pool.query(
     `SELECT e.key AS module_id,
-            CASE WHEN jsonb_typeof(e.value) = 'object' THEN e.value->>'url' ELSE e.value #>> '{}' END AS url
+            CASE WHEN jsonb_typeof(e.value) = 'object' THEN e.value->>'url' ELSE e.value #>> '{}' END AS url,
+            EXISTS (SELECT 1 FROM pos_module_pins pin WHERE pin.store_id = s.id AND pin.module_id = e.key) AS pinned
        FROM pos_stores s
       CROSS JOIN LATERAL jsonb_each(
               CASE WHEN jsonb_typeof(s.module_remotes) = 'object' THEN s.module_remotes ELSE '{}'::jsonb END
             ) AS e`
   );
-  const out = new Map<string, string[]>();
+  const out = new Map<string, ConnectedUrl[]>();
   for (const row of result.rows) {
     const list = out.get(row.module_id) ?? [];
-    list.push(String(row.url ?? ''));
+    list.push({ url: String(row.url ?? ''), pinned: row.pinned === true });
     out.set(row.module_id, list);
+  }
+  return out;
+}
+
+/**
+ * module id → the release on trial. A trial ends when it is rolled back, when
+ * its release goes out to everyone, or when the release becomes current.
+ */
+async function trials(): Promise<Map<string, ModuleTrial>> {
+  const result = await pool.query(
+    `SELECT DISTINCT ON (r.module_id) r.module_id, r.release_id, r.version,
+            (SELECT count(DISTINCT rs.store_id)::int
+               FROM pos_module_rollouts r2
+               JOIN pos_module_rollout_stores rs ON rs.rollout_id = r2.id AND rs.outcome = 'updated'
+              WHERE r2.module_id = r.module_id AND r2.release_id = r.release_id
+                AND r2.kind = 'trial' AND r2.reverted_at IS NULL) AS stores,
+            (SELECT min(r2.created_at)
+               FROM pos_module_rollouts r2
+              WHERE r2.module_id = r.module_id AND r2.release_id = r.release_id
+                AND r2.kind = 'trial' AND r2.reverted_at IS NULL) AS since
+       FROM pos_module_rollouts r
+       LEFT JOIN pos_module_catalog c ON c.id = r.module_id
+      WHERE r.kind = 'trial' AND r.reverted_at IS NULL AND r.release_id IS NOT NULL
+        AND r.release_id IS DISTINCT FROM c.current_release_id
+        AND NOT EXISTS (
+              SELECT 1 FROM pos_module_rollouts a
+               WHERE a.module_id = r.module_id AND a.release_id = r.release_id
+                 AND a.kind = 'all' AND a.reverted_at IS NULL)
+      ORDER BY r.module_id, r.id DESC`
+  );
+  const out = new Map<string, ModuleTrial>();
+  for (const row of result.rows) {
+    out.set(String(row.module_id), {
+      release_id: Number(row.release_id),
+      version: String(row.version),
+      stores: Number(row.stores ?? 0),
+      since: iso(row.since) ?? '',
+    });
   }
   return out;
 }
@@ -169,14 +232,15 @@ async function connectedUrls(): Promise<Map<string, string[]>> {
 function mapModule(
   row: Record<string, unknown>,
   releases: ModuleRelease[],
-  urls: readonly string[]
+  urls: readonly ConnectedUrl[],
+  trial: ModuleTrial | null
 ): CatalogModule {
   const id = String(row.id);
   const current = releases.find((r) => r.id === Number(row.current_release_id)) ?? null;
   const behind = current
-    ? urls.filter((url) => {
+    ? urls.filter(({ url, pinned }) => {
         const version = versionFromUrl(id, url);
-        return version !== null && compareVersions(version, current.version) < 0;
+        return !pinned && version !== null && compareVersions(version, current.version) < 0;
       }).length
     : 0;
   return {
@@ -195,14 +259,17 @@ function mapModule(
     releases,
     stores: urls.length,
     behind,
+    pinned: urls.filter((u) => u.pinned).length,
+    trial,
   };
 }
 
 export async function listCatalog(): Promise<CatalogList> {
-  const [rows, releases, urls] = await Promise.all([
+  const [rows, releases, urls, onTrial] = await Promise.all([
     pool.query(`SELECT * FROM pos_module_catalog ORDER BY sort_order, id`),
     allReleases(),
     connectedUrls(),
+    trials(),
   ]);
   const byModule = new Map<string, ModuleRelease[]>();
   for (const release of releases) {
@@ -210,7 +277,9 @@ export async function listCatalog(): Promise<CatalogList> {
     list.push(release);
     byModule.set(release.module_id, list);
   }
-  const modules = rows.rows.map((row) => mapModule(row, byModule.get(String(row.id)) ?? [], urls.get(String(row.id)) ?? []));
+  const modules = rows.rows.map((row) =>
+    mapModule(row, byModule.get(String(row.id)) ?? [], urls.get(String(row.id)) ?? [], onTrial.get(String(row.id)) ?? null)
+  );
   const listed = new Set(modules.map((m) => m.id));
   const unlisted = [...byModule.entries()]
     .filter(([id]) => !listed.has(id))

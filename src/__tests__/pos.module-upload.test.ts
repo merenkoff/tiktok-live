@@ -217,6 +217,50 @@ describe('module upload routes', () => {
     expect(await release()).toHaveLength(1);
   });
 
+  it.skipIf(!hasDb)('the workflow registers an OPEN module’s release by its tag address — and only registers (СА3-Б)', async () => {
+    const id = 'zz-register-probe';
+    const address = (version: string) => `https://cdn.jsdelivr.net/gh/acme/shop@module-${id}-v${version}/${id}/remote-entry.js`;
+    const rows = async () =>
+      (await pool.query(`SELECT version, url, min_host_platform, key_id, source FROM pos_module_releases WHERE module_id = $1 ORDER BY version`, [id])).rows;
+    const register = (version: string, payload: Record<string, unknown>, headers: Record<string, string> = auth) =>
+      app.inject({ method: 'POST', url: `/api/modules/register/${id}/${version}`, headers, payload });
+    try {
+      expect((await register('3.1.0', { url: address('3.1.0') }, {})).statusCode).toBe(401);
+      expect((await register('3.1.0', { url: address('3.1.0') }, { authorization: 'Bearer wrong' })).statusCode).toBe(401);
+
+      // The address must be this release's own: another version, another module, http or no address are refused.
+      for (const url of [address('3.1.1'), address('3.1.0').replaceAll(id, 'tables'), address('3.1.0').replace('https://', 'http://'), '']) {
+        const res = await register('3.1.0', { url });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ error: 'bad_release_url' });
+      }
+      expect((await register('not-a-version', { url: address('3.1.0') })).statusCode).toBe(400);
+      expect(await rows()).toEqual([]);
+
+      const first = await register('3.1.0', { url: address('3.1.0'), min_host_platform: 25, key_id: key.keyId, built_at: '2026-11-30T08:00:00.000Z' });
+      expect(first.statusCode).toBe(200);
+      expect(first.json()).toEqual({ status: 'registered', module_id: id, version: '3.1.0', url: address('3.1.0') });
+      expect(await rows()).toEqual([{ version: '3.1.0', url: address('3.1.0'), min_host_platform: 25, key_id: key.keyId, source: 'upload' }]);
+      // No card appears and nothing becomes current: a release only registers.
+      expect((await pool.query(`SELECT 1 FROM pos_module_catalog WHERE id = $1`, [id])).rows).toHaveLength(0);
+
+      // A workflow re-run is a no-op.
+      expect((await register('3.1.0', { url: address('3.1.0') })).json()).toMatchObject({ status: 'already' });
+      expect(await rows()).toHaveLength(1);
+
+      // A version registered at another address is never re-addressed from here.
+      await pool.query(`UPDATE pos_module_releases SET url = $2 WHERE module_id = $1`, [id, `https://upload-test.invalid/api/modules/${id}/3.1.0/remote-entry.js`]);
+      const clash = await register('3.1.0', { url: address('3.1.0') });
+      expect(clash.statusCode).toBe(409);
+      expect((await rows())[0].url).toBe(`https://upload-test.invalid/api/modules/${id}/3.1.0/remote-entry.js`);
+
+      process.env.MODULE_UPLOAD_SECRET = '';
+      expect((await register('3.2.0', { url: address('3.2.0') })).statusCode).toBe(503);
+    } finally {
+      await pool.query(`DELETE FROM pos_module_releases WHERE module_id = $1`, [id]);
+    }
+  });
+
   it('refuses what does not prove itself, and publishes nothing', async () => {
     const stranger = ephemeralKey();
     const foreign = await upload('debts', '2.9.0', build(stranger, { id: 'debts' }));

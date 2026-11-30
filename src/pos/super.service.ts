@@ -44,6 +44,12 @@ export interface SuperStoreRow {
   /** Effective set (defaults applied), not the raw column. */
   enabled_modules: string[];
   module_remotes: Record<string, string | ModuleRemoteEntry>;
+  /**
+   * Modules the operator keeps on the version the store runs (СА3-Б,
+   * `pos_module_pins`): a rollout for everyone and the bulk update pass them
+   * by. The reason is the operator's note — it never reaches the store.
+   */
+  module_pins: Record<string, { reason: string | null; pinned_at: string }>;
   live_tiktok_username: string | null;
   /**
    * The Live Shop's attribution on the store's paper and guest menu — written
@@ -113,6 +119,9 @@ const STORE_SELECT = `
          (SELECT count(*)::int FROM pos_staff st WHERE st.store_id = s.id AND st.is_active) AS staff_count,
          (SELECT max(sa.created_at) FROM pos_sales sa WHERE sa.store_id = s.id) AS last_sale_at,
          COALESCE(card.status, 'live') AS card_status, card.contact AS card_contact, card.note AS card_note,
+         (SELECT COALESCE(jsonb_object_agg(pin.module_id,
+                   jsonb_build_object('reason', pin.reason, 'pinned_at', pin.created_at)), '{}'::jsonb)
+            FROM pos_module_pins pin WHERE pin.store_id = s.id) AS module_pins,
          COALESCE(agg.receipts_today, 0) AS receipts_today,
          COALESCE(agg.receipts_7d, 0) AS receipts_7d,
          COALESCE(agg.receipts_prev_28d, 0) AS receipts_prev_28d,
@@ -152,6 +161,18 @@ const STORE_SELECT = `
 const iso = (value: unknown): string | null =>
   value == null ? null : value instanceof Date ? value.toISOString() : String(value);
 
+function pinsOf(value: unknown): SuperStoreRow['module_pins'] {
+  const out: SuperStoreRow['module_pins'] = {};
+  if (!value || typeof value !== 'object') return out;
+  for (const [id, raw] of Object.entries(value as Record<string, { reason?: unknown; pinned_at?: unknown }>)) {
+    out[id] = {
+      reason: typeof raw?.reason === 'string' && raw.reason ? raw.reason : null,
+      pinned_at: raw?.pinned_at ? new Date(String(raw.pinned_at)).toISOString() : '',
+    };
+  }
+  return out;
+}
+
 function mapRow(row: Record<string, unknown>): SuperStoreRow {
   const created = row.created_at as Date | string;
   const lastSale = row.last_sale_at as Date | string | null;
@@ -168,6 +189,7 @@ function mapRow(row: Record<string, unknown>): SuperStoreRow {
     vertical: verticalOrDefault(row.vertical as string | null).id,
     enabled_modules: effectiveEnabledModules(row.enabled_modules as string[] | null),
     module_remotes: (row.module_remotes as SuperStoreRow['module_remotes'] | null) ?? {},
+    module_pins: pinsOf(row.module_pins),
     live_tiktok_username: (row.live_tiktok_username as string | null) ?? null,
     attribution: row.attribution === true,
     fiscal: {
@@ -458,6 +480,13 @@ export async function patchStoreModules(
   if (patch.module_remotes && 'tables' in patch.module_remotes && !('tables' in current.module_remotes)) {
     await ensureFirstHall(storeId);
   }
+  if (patch.module_remotes) {
+    // A pin is about a module the store runs: one that left takes its pin along.
+    await pool.query(`DELETE FROM pos_module_pins WHERE store_id = $1 AND NOT (module_id = ANY($2::text[]))`, [
+      storeId,
+      Object.keys(patch.module_remotes),
+    ]);
+  }
   if (typeof body.attribution === 'boolean' && body.attribution !== current.attribution) {
     // Its own statement, like `vertical`: the column is not in
     // `STORE_PATCH_COLUMNS`, which is what keeps the owner from writing it.
@@ -668,6 +697,31 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
   return row;
 }
 
+/** Why a pinned store is not moved — one sentence for the bulk form and a rollout alike. */
+export const PINNED_REFUSAL = 'версію закріплено — зніміть закріплення на сторінці магазину';
+
+/**
+ * Put `url` into one store's entry for `moduleId`: a string entry is replaced,
+ * an object entry keeps its presentation. The whole map is validated as it
+ * would stand, by the rules every other write passes. The store must have the
+ * entry — connecting a module is `patchStoreModules`, not this.
+ */
+export async function setStoreModuleUrl(
+  store: Pick<SuperStoreRow, 'id' | 'vertical' | 'module_remotes'>,
+  moduleId: string,
+  url: string
+): Promise<void> {
+  const entry = store.module_remotes[moduleId];
+  if (entry === undefined) throw new SuperValidationError('module is not connected');
+  const next = {
+    ...store.module_remotes,
+    [moduleId]: typeof entry === 'string' ? url : { ...entry, url },
+  };
+  const sanitized = await validatedRemotes(store.id, next, store.vertical);
+  if (!(moduleId in sanitized)) throw new SuperValidationError('entry rejected by validation');
+  await updateStore(store.id, { module_remotes: sanitized });
+}
+
 export interface RepointReport {
   updated: Array<{ id: number; slug: string }>;
   /** Stores that do not use this module at all — nothing to re-point. */
@@ -708,21 +762,15 @@ export async function repointModuleRemote(params: {
 
   const report: RepointReport = { updated: [], skipped: [], failed: [] };
   for (const store of targets) {
-    const entry = store.module_remotes[moduleId];
-    if (entry === undefined) {
+    if (store.module_remotes[moduleId] === undefined) {
       report.skipped.push({ id: store.id, slug: store.slug });
       continue;
     }
-    const next = {
-      ...store.module_remotes,
-      [moduleId]: typeof entry === 'string' ? url : { ...entry, url },
-    };
     try {
-      const sanitized = await validatedRemotes(store.id, next, store.vertical);
-      if (!(moduleId in sanitized)) {
-        throw new SuperValidationError('entry rejected by validation');
-      }
-      await updateStore(store.id, { module_remotes: sanitized });
+      // A pin means the same thing everywhere: this form may not move the
+      // store either. Unpinning is one tap on the store's page.
+      if (store.module_pins[moduleId]) throw new SuperValidationError(PINNED_REFUSAL);
+      await setStoreModuleUrl(store, moduleId, url);
       report.updated.push({ id: store.id, slug: store.slug });
     } catch (error) {
       report.failed.push({
