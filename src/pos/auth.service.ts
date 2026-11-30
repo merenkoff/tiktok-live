@@ -18,6 +18,7 @@ import { getAuthByToken, sessionExpiresAt } from './core/auth.js';
 import { effectiveEnabledModules } from './core/modules.js';
 import { getVertical, publicConfigOf, verticalOffersRole } from './verticals/index.js';
 import { ROLE_UNAVAILABLE } from './core/roles.js';
+import { SUPPORT_SESSION_MINUTES } from './core/support.js';
 import { normalizeBlockedSections, readBlockedSections, StaffSectionsError } from './core/staffSections.js';
 import { clearPinMisses, reservePinAttempt, type PinLock } from './pin-attempts.js';
 import { moduleRemotesForTill } from './license/moduleToken.js';
@@ -35,6 +36,12 @@ import type {
 export interface AuthResponse {
   token: string;
   expires_at: string;
+  /**
+   * Present only on a support session — the super admin in the owner's place
+   * (TechDocs/POS_SUPER_ADMIN_V2.md, СА9). The client draws its strip and its
+   * countdown from it; every other session has no such key at all.
+   */
+  support?: { expires_at: string };
   staff: {
     id: number;
     display_name: string;
@@ -183,6 +190,55 @@ async function createSession(storeId: number, staffId: number): Promise<AuthResp
 }
 
 /**
+ * A session of the store's owner for the super admin (СА9): thirty minutes,
+ * never extended, marked by `support_session_id` so every request knows what it
+ * is (`core/support.ts` says what it may write). The caller has already checked
+ * that `staffId` is an active owner of `storeId`, and journals the reason.
+ */
+export async function createSupportSession(
+  storeId: number,
+  staffId: number
+): Promise<{ auth: AuthResponse; supportId: number }> {
+  const token = generateSessionToken();
+  const expiresAt = new Date(Date.now() + SUPPORT_SESSION_MINUTES * 60_000);
+  const client = await pool.connect();
+  let supportId: number;
+  try {
+    await client.query('BEGIN');
+    const visit = await client.query(
+      `INSERT INTO pos_support_sessions (store_id, staff_id, expires_at) VALUES ($1, $2, $3) RETURNING id`,
+      [storeId, staffId, expiresAt]
+    );
+    supportId = Number(visit.rows[0].id);
+    await client.query(
+      `INSERT INTO pos_sessions (store_id, staff_id, token, expires_at, support_session_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [storeId, staffId, token, expiresAt, supportId]
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  const auth = await getAuthByToken(token);
+  if (!auth) throw new Error('Failed to create support session');
+  return {
+    supportId,
+    auth: toAuthResponse(
+      auth,
+      expiresAt,
+      { bottles: await storeHasBottles(storeId), remoteKitchen: await storeIsRemoteKitchen(storeId) },
+      await moduleRemotesForTill(auth.moduleRemotes),
+      // Not a client's launch: the operator opening a cabinet is not counted.
+      null
+    ),
+  };
+}
+
+/**
  * `moduleRemotes` is the store's map as a till should receive it: bare module
  * URLs of the licence server carry this copy's delivery token
  * (`moduleRemotesForTill`, POS_OPENCORE.md §8) — the stored map never does.
@@ -197,6 +253,7 @@ function toAuthResponse(
   return {
     token: auth.token,
     expires_at: expiresAt.toISOString(),
+    ...(auth.support ? { support: { expires_at: auth.support.expiresAt.toISOString() } } : {}),
     staff: {
       id: auth.staffId,
       display_name: auth.displayName,
@@ -349,6 +406,13 @@ export async function loginWithPin(storeSlug: string, pin: string): Promise<Auth
 }
 
 export async function logout(token: string): Promise<void> {
+  // A support visit that was ended by hand says so; one that ran out does not.
+  await pool.query(
+    `UPDATE pos_support_sessions SET ended_at = NOW()
+      WHERE ended_at IS NULL
+        AND id = (SELECT support_session_id FROM pos_sessions WHERE token = $1)`,
+    [token]
+  );
   await pool.query(`DELETE FROM pos_sessions WHERE token = $1`, [token]);
 }
 
@@ -364,8 +428,9 @@ export async function me(auth: PosAuthContext): Promise<AuthResponse> {
     expiresAt,
     { bottles: await storeHasBottles(auth.storeId), remoteKitchen: await storeIsRemoteKitchen(auth.storeId) },
     await moduleRemotesForTill(auth.moduleRemotes),
-    // The app restoring its session when it opens is a client launch too.
-    await noteClientLaunch()
+    // The app restoring its session when it opens is a client launch too —
+    // unless it is the operator's own visit.
+    auth.support ? null : await noteClientLaunch()
   );
 }
 

@@ -12,6 +12,7 @@
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { updateStore, type StorePatch } from './analytics.service.js';
+import { createSupportSession, type AuthResponse } from './auth.service.js';
 import {
   assertSingleFiscalRemote,
   assertRequiredRemotes,
@@ -130,7 +131,8 @@ const STORE_SELECT = `
          ((NOW() AT TIME ZONE s.timezone)::date - (life.last_live_sale_at AT TIME ZONE s.timezone)::date) AS days_silent,
          ((NOW() AT TIME ZONE s.timezone)::date - (s.created_at AT TIME ZONE s.timezone)::date) AS days_since_created,
          (SELECT count(*)::int FROM pos_products p WHERE p.store_id = s.id AND p.is_active) AS products,
-         (SELECT max(se.created_at) FROM pos_sessions se WHERE se.store_id = s.id) AS last_login_at,
+         (SELECT max(se.created_at) FROM pos_sessions se
+           WHERE se.store_id = s.id AND se.support_session_id IS NULL) AS last_login_at,
          (SELECT count(*)::int FROM pos_fiscal_receipts r
            WHERE r.store_id = s.id
              AND (r.status = 'abandoned' OR (r.status = 'failed' AND r.next_attempt_at IS NULL))) AS fiscal_docs,
@@ -743,6 +745,31 @@ export async function resetOwnerPassword(storeId: number, staffId: number, passw
   } finally {
     client.release();
   }
+}
+
+export interface SupportSessionStart {
+  support_id: number;
+  staff_id: number;
+  login: string | null;
+  /** The store session the operator's new tab runs on — the same shape a login answers. */
+  auth: AuthResponse;
+}
+
+/**
+ * «Увійти як власник» (TechDocs/POS_SUPER_ADMIN_V2.md, СА9): a thirty-minute
+ * session of an ACTIVE OWNER of this store, for the operator. What it may do is
+ * `core/support.ts`; the reason is the route's to require and the journal's to
+ * keep. Null — no such store, or no such active owner in it.
+ */
+export async function startSupportSession(storeId: number, staffId: number): Promise<SupportSessionStart | null> {
+  const found = await pool.query(
+    `SELECT id, login FROM pos_staff WHERE id = $1 AND store_id = $2 AND role = 'owner' AND is_active`,
+    [staffId, storeId]
+  );
+  if (found.rows.length === 0) return null;
+  const { auth, supportId } = await createSupportSession(storeId, staffId);
+  logger.info('pos super: support session started', { storeId, staffId, supportId });
+  return { support_id: supportId, staff_id: staffId, login: (found.rows[0].login as string | null) ?? null, auth };
 }
 
 /** Why a pinned store is not moved — one sentence for the bulk form and a rollout alike. */

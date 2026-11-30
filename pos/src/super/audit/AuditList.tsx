@@ -4,7 +4,15 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { actionText, actionTone, changeWords, moreChanges, type AuditNames } from '../lib/auditWords';
+import {
+  actionText,
+  actionTone,
+  changeWords,
+  moreChanges,
+  supportFieldsText,
+  supportVisitText,
+  type AuditNames,
+} from '../lib/auditWords';
 import { SUPER_STORES } from '../shell/nav';
 import type { SuperAuditRow } from '../superApi';
 import { Button } from '../ui/Button';
@@ -46,6 +54,8 @@ function AuditItem({ row, names, hideStoreId }: { row: SuperAuditRow; names: Aud
   const stores = row.store_ids.filter((id) => id !== hideStoreId);
   const shown = open ? row.changes : row.changes.slice(0, SHOWN);
   const hidden = row.changes.length - shown.length;
+  const visit = supportVisitText(row);
+  const fields = supportFieldsText(row);
 
   return (
     <li className="space-y-1.5 px-3.5 py-2.5" data-testid={`audit-${row.id}`}>
@@ -97,14 +107,19 @@ function AuditItem({ row, names, hideStoreId }: { row: SuperAuditRow; names: Aud
         </div>
       )}
 
+      {fields && (
+        <p className="break-words pl-0 text-[14px] sm:pl-[124px]">
+          <span className="text-sq-secondary">Поля:</span> <span className="font-mono text-[13px] text-sq-text">{fields}</span>
+        </p>
+      )}
       {row.reason && (
         <p className="pl-0 text-[14px] text-sq-text sm:pl-[124px]">
           <span className="text-sq-secondary">Причина:</span> {row.reason}
         </p>
       )}
-      {(row.ip || row.session) && (
+      {(row.ip || row.session || visit) && (
         <p className="pl-0 font-mono text-[12px] text-sq-muted sm:pl-[124px]">
-          {[row.ip, row.session ? `вхід ${row.session}` : null].filter(Boolean).join(' · ')}
+          {[row.ip, row.session ? `вхід ${row.session}` : null, visit].filter(Boolean).join(' · ')}
         </p>
       )}
     </li>

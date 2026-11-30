@@ -18,6 +18,7 @@ import { verticalOrDefault } from '../verticals/index.js';
 import { feedbackMenuKey, feedbackUrl } from '../public-menu/urls.js';
 import { MARKETER_FORBIDDEN, marketerMay, roleUnavailable, type StaffCapability } from './roles.js';
 import { readBlockedSections, SECTION_CLOSED_MESSAGE, sectionClosed, sectionOfRoute } from './staffSections.js';
+import { SUPPORT_DISPLAY_NAME, SUPPORT_FORBIDDEN, supportMay } from './support.js';
 
 /** The feedback QR's address for the session's store, or null (see `urls.ts`). */
 function feedbackUrlOf(row: Record<string, unknown>): string | null {
@@ -49,6 +50,8 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
     `SELECT
        s.id AS session_id,
        s.token,
+       s.support_session_id,
+       s.expires_at AS session_expires_at,
        s.store_id,
        s.staff_id,
        st.role,
@@ -107,7 +110,12 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
     storeId: Number(row.store_id),
     staffId: Number(row.staff_id),
     role: row.role as PosRole,
-    displayName: row.display_name,
+    // A support session (СА9) is the owner's in what it may read — and says
+    // who it really is wherever the store keeps an author's name.
+    displayName: row.support_session_id ? SUPPORT_DISPLAY_NAME : row.display_name,
+    support: row.support_session_id
+      ? { id: Number(row.support_session_id), expiresAt: new Date(row.session_expires_at) }
+      : null,
     // The owner is never limited, whatever the column holds.
     blockedSections: row.role === 'owner' ? [] : readBlockedSections(row.blocked_sections),
     storeName: row.store_name,
@@ -204,6 +212,13 @@ export async function ensurePosAuth(
       await reply.code(403).send({ error: MARKETER_FORBIDDEN, code: 'role_forbidden' });
       return null;
     }
+  }
+
+  // The super admin in the owner's place (TechDocs/POS_SUPER_ADMIN_V2.md, СА9):
+  // it reads what the owner reads and writes only what `core/support.ts` names.
+  if (auth.support && !supportMay(request.method, request.routeOptions?.url)) {
+    await reply.code(403).send({ error: SUPPORT_FORBIDDEN, code: 'support_forbidden' });
+    return null;
   }
 
   // A section the owner closed for this person (TechDocs/POS_STAFF_SECTIONS.md):

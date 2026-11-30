@@ -8,6 +8,7 @@ import type { AuthResponse, PosRole } from '../types';
 import { isOfflineReadsEnabled } from '../offline/enabled';
 import { OfflineAuthError } from '../offline/errors';
 import { getAppliedRemotes, sameRemoteMap } from '../modules/appliedRemotes';
+import { isSupportTab } from '../lib/sessionKeys';
 
 /**
  * True when a fresh server auth carries a `store.module_remotes` map that differs
@@ -56,6 +57,8 @@ export function loadLastStoreSlug(): string {
 function persistStoreSlug(slug: string | undefined): void {
   const value = slug?.trim();
   if (!value) return;
+  // A support visit is not this device's store: the operator's own remembered code stays.
+  if (isSupportTab()) return;
   try {
     localStorage.setItem(LAST_SLUG_KEY, value);
   } catch {

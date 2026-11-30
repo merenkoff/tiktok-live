@@ -26,6 +26,7 @@
  */
 
 import type { ModuleRemoteEntry } from '../types';
+import { sessionKeyStore } from '../lib/sessionKeys';
 
 // Both keys are owned by `services/api.ts`; named here by value because this
 // file runs before React mounts and must stay import-free of the API client.
@@ -107,7 +108,8 @@ function fromEnv(spec: string, knownIds: ReadonlySet<string>): Map<string, Resol
 function readJson(key: string): unknown {
   let raw: string | null = null;
   try {
-    raw = localStorage.getItem(key);
+    // A support visit's tab keeps its login — and its store's module map — to itself.
+    raw = sessionKeyStore().getItem(key);
   } catch {
     return undefined;
   }

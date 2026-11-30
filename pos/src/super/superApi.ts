@@ -12,7 +12,7 @@
 
 import axios, { type AxiosAdapter, type AxiosInstance } from 'axios';
 import { posApiBase } from '../lib/urls';
-import type { ModuleRemoteEntry, VerticalId } from '../types';
+import type { AuthResponse, ModuleRemoteEntry, VerticalId } from '../types';
 
 export const SUPER_TOKEN_KEY = 'pos_super_token';
 export const SUPER_EXPIRES_KEY = 'pos_super_expires';
@@ -754,6 +754,20 @@ export class SuperApi {
     body: { password: string; reason: string }
   ): Promise<{ staff_id: number; login: string | null; sessions_ended: number }> {
     const { data } = await this.client.post(`/stores/${storeId}/staff/${staffId}/password`, body);
+    return data;
+  }
+
+  /**
+   * «Увійти як власник» (СА9): a thirty-minute session of this store's owner.
+   * `auth` is the store session the new tab runs on — it is handed over to
+   * that tab and kept nowhere else on this page.
+   */
+  async startSupportSession(
+    storeId: number,
+    staffId: number,
+    body: { reason: string }
+  ): Promise<{ support_id: number; staff_id: number; login: string | null; auth: AuthResponse }> {
+    const { data } = await this.client.post(`/stores/${storeId}/staff/${staffId}/support-session`, body);
     return data;
   }
 

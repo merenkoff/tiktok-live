@@ -34,6 +34,7 @@ import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { effectiveEnabledModules } from './core/modules.js';
 import { SUPER_TOKEN_HEADER, verifySuperToken } from './core/superAuth.js';
+import { SUPPORT_UNJOURNALLED, supportRouteKey } from './core/support.js';
 import { remoteIpOf } from './license/activations.service.js';
 
 export interface AuditChange {
@@ -242,6 +243,18 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     action: 'store.owner_password',
     stores: (ctx) => [storeParam(ctx)],
     extra: (ctx) => ({ staff_id: ctx.result?.staff_id, login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
+  },
+  // «Увійти як власник» (СА9). The answer carries the store session's token;
+  // only what is named here is kept, and a key called `token` is blotted anyway.
+  'POST /super/stores/:id/staff/:staffId/support-session': {
+    action: 'support.start',
+    stores: (ctx) => [storeParam(ctx)],
+    extra: (ctx) => ({
+      staff_id: ctx.result?.staff_id,
+      login: ctx.result?.login,
+      support_id: ctx.result?.support_id,
+      expires_at: objectOf(ctx.result?.auth).expires_at,
+    }),
   },
   'PUT /super/stores/:id/pins/:moduleId': {
     action: 'store.pin',
@@ -452,6 +465,7 @@ const objectOf = (value: unknown): Record<string, unknown> =>
  * is not a super write one map lookup.
  */
 export function registerSuperAudit(fastify: FastifyInstance): void {
+  registerSupportJournal(fastify);
   fastify.addHook('preHandler', async (request) => {
     const spec = specOf(request);
     if (!spec) return;
@@ -512,10 +526,69 @@ export function registerSuperAudit(fastify: FastifyInstance): void {
   });
 }
 
+// ── What a support session wrote ────────────────────────────────────────────
+
+/** A customer's or a buyer's own data: the journal says THAT it was written, not what it was. */
+const PERSONAL_KEY_RE = /phone|email|buyer|document|address|birthday/i;
+
+function withoutPersonal(value: unknown, depth = 0): unknown {
+  if (value === null || typeof value !== 'object' || depth > 6) return value;
+  if (Array.isArray(value)) return value.map((v) => withoutPersonal(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value)) {
+    out[key] = PERSONAL_KEY_RE.test(key) ? REDACTED : withoutPersonal(inner, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * Every write a support session makes in a store (СА9) — the other half of
+ * «Увійти як власник»: the operator is in somebody's cabinet, so what it
+ * changed there is on record, under the visit it belongs to (`support_id`).
+ *
+ * It hangs on the STORE's routes, not the super admin's: the request carries a
+ * store session, which `ensurePosAuth` has already put in `request.posAuth`. A
+ * refusal, a read and the two dry runs (`SUPPORT_UNJOURNALLED`) write nothing.
+ * The body is kept with secrets and personal data blotted out, and dropped
+ * whole when it is too long to be worth reading.
+ */
+function registerSupportJournal(fastify: FastifyInstance): void {
+  fastify.addHook('onSend', async (request, reply, payload) => {
+    const support = request.posAuth?.support;
+    if (!support || reply.statusCode >= 400) return payload;
+    const key = supportRouteKey(request.method, request.routeOptions?.url);
+    if (!key || key.startsWith('GET ') || SUPPORT_UNJOURNALLED.has(key)) return payload;
+    const auth = request.posAuth!;
+    const ended = key === 'POST /auth/logout';
+    try {
+      const params = objectOf(request.params);
+      const body = objectOf(request.body);
+      const details: Record<string, unknown> = { support_id: support.id, route: key };
+      if (!ended) {
+        if (Object.keys(params).length > 0) details.params = params;
+        if (Object.keys(body).length > 0) {
+          const kept = withoutPersonal(redact(body));
+          if (JSON.stringify(kept).length <= DETAILS_MAX_BYTES) details.body = kept;
+          else details.truncated = true;
+        }
+      }
+      await recordAudit({
+        action: ended ? 'support.end' : 'support.write',
+        store_ids: [auth.storeId],
+        details,
+        ip: remoteIpOf(request),
+      });
+    } catch (error) {
+      logger.warn('Super audit: support write not journalled', { route: key, error: String(error) });
+    }
+    return payload;
+  });
+}
+
 // ── Reading the journal ─────────────────────────────────────────────────────
 
 /** The sections of the journal's filter — a prefix of the action each. */
-export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'login'] as const;
+export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'support', 'login'] as const;
 
 export interface AuditQuery {
   store_id?: unknown;

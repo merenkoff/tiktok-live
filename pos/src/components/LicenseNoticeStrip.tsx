@@ -2,8 +2,9 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { useAuthStore } from '@pos/platform';
+import { useTopStrip } from '../lib/useTopStrip';
 
 /**
  * What a copy WITHOUT a valid licence key tells every user of the POS once it
@@ -21,32 +22,7 @@ export function LicenseNoticeStrip() {
   const text = useAuthStore((s) => (s.isAuthenticated ? s.auth?.store.license_notice?.text ?? null : null));
   const ref = useRef<HTMLDivElement>(null);
 
-  // The strip's height is whatever its text needs (a long one wraps on a
-  // phone), and the frames below must start exactly under it.
-  useLayoutEffect(() => {
-    const strip = ref.current;
-    if (!strip) return;
-    const root = document.documentElement;
-    const apply = () => {
-      const height = `${strip.offsetHeight}px`;
-      root.style.setProperty('--lic-h', height);
-      document.body.style.paddingTop = height;
-    };
-    apply();
-    // Both: the observer catches the text re-wrapping, and the window's own
-    // event is the one that still fires where observers are not delivered
-    // (a page that is not being painted) — a stale height would leave the
-    // frames starting in the wrong place.
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : null;
-    observer?.observe(strip);
-    window.addEventListener('resize', apply);
-    return () => {
-      window.removeEventListener('resize', apply);
-      observer?.disconnect();
-      root.style.removeProperty('--lic-h');
-      document.body.style.paddingTop = '';
-    };
-  }, [text]);
+  useTopStrip(ref, text);
 
   if (!text) return null;
   return (

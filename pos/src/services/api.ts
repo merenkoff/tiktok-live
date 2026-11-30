@@ -72,6 +72,9 @@ import { POS_API_CLIENT_VERSION } from '../platform/version';
 // Deliberate reach into the modules layer for the shared telemetry seam
 // (roadmap #6). `telemetry.ts` is a dependency-free leaf, so no cycle.
 import { reportModuleEvent } from '../modules/telemetry';
+// Where this tab keeps its login: `localStorage`, or — in a support visit —
+// the tab's own `sessionStorage` (a dependency-free leaf, so no cycle).
+import { sessionKeyStore } from '../lib/sessionKeys';
 
 const TOKEN_KEY = 'pos_token';
 const AUTH_KEY = 'pos_auth';
@@ -111,7 +114,7 @@ class PosApi {
     this.client.interceptors.request.use((config) => {
       config.headers['X-POS-API-Version'] = String(POS_API_CLIENT_VERSION);
       if (this.deviceId) config.headers['X-POS-Device-ID'] = this.deviceId;
-      const token = localStorage.getItem(TOKEN_KEY);
+      const token = sessionKeyStore().getItem(TOKEN_KEY);
       if (token && !token.startsWith('offline:')) {
         config.headers.Authorization = `Bearer ${token}`;
       }
@@ -138,15 +141,15 @@ class PosApi {
   }
 
   hasLiveJwt(): boolean {
-    const token = localStorage.getItem(TOKEN_KEY);
+    const token = sessionKeyStore().getItem(TOKEN_KEY);
     const auth = this.loadAuth();
     if (!token || !auth || token.startsWith('offline:')) return false;
     return new Date(auth.expires_at).getTime() > Date.now();
   }
 
   saveAuth(auth: AuthResponse) {
-    localStorage.setItem(TOKEN_KEY, auth.token);
-    localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+    sessionKeyStore().setItem(TOKEN_KEY, auth.token);
+    sessionKeyStore().setItem(AUTH_KEY, JSON.stringify(auth));
     // The store's module-remote map is kept under its own key, because
     // `applyModuleRemotes()` reads it at boot — before any login — and the
     // desktop cashier boots into whatever this device last knew:
@@ -158,7 +161,7 @@ class PosApi {
     // Only a server-issued auth carries the authoritative map, so only that
     // writes here.
     if (!auth.offlineSession && auth.store.module_remotes !== undefined) {
-      localStorage.setItem(
+      sessionKeyStore().setItem(
         MODULE_REMOTES_KEY,
         JSON.stringify({ storeId: auth.store.id, map: auth.store.module_remotes })
       );
@@ -166,13 +169,13 @@ class PosApi {
   }
 
   clearAuth() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(AUTH_KEY);
+    sessionKeyStore().removeItem(TOKEN_KEY);
+    sessionKeyStore().removeItem(AUTH_KEY);
   }
 
   loadAuth(): AuthResponse | null {
-    const raw = localStorage.getItem(AUTH_KEY);
-    const token = localStorage.getItem(TOKEN_KEY);
+    const raw = sessionKeyStore().getItem(AUTH_KEY);
+    const token = sessionKeyStore().getItem(TOKEN_KEY);
     if (!raw || !token) return null;
     try {
       return JSON.parse(raw) as AuthResponse;

@@ -271,6 +271,13 @@ export interface AuthResponse {
   expires_at: string;
   /** Local PIN/owner session without a live JWT — cashier shell only. */
   offlineSession?: boolean;
+  /**
+   * Present only on a support visit — the super admin in the owner's place for
+   * thirty minutes (TechDocs/POS_SUPER_ADMIN_V2.md, СА9). Draws the strip that
+   * cannot be closed and its countdown; the server refuses what the visit may
+   * not write.
+   */
+  support?: { expires_at: string };
   staff: {
     id: number;
     display_name: string;

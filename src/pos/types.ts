@@ -134,6 +134,12 @@ export interface PosAuthContext {
   role: PosRole;
   displayName: string;
   /**
+   * Set when the session is the super admin's in the owner's place (СА9,
+   * `core/support.ts`): which visit it is and when it runs out. Null or absent
+   * for every session a store's own people opened.
+   */
+  support?: { id: number; expiresAt: Date } | null;
+  /**
    * The till's sections the owner closed for this person (migration 111,
    * `core/staffSections.ts`): module ids. Always empty for the owner.
    */

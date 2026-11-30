@@ -259,6 +259,7 @@ export const POS_MIGRATIONS = [
   // wrong-password counter moved from process memory into the database, keyed
   // by the address a request really came from (TechDocs/POS_SUPER_ADMIN_V2.md, СА5).
   '122_pos_super_audit.sql',
+  '123_pos_support_sessions.sql',
 ] as const;
 
 export function readMigration(file: string): string {
