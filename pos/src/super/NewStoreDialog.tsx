@@ -5,6 +5,7 @@
 import { type FormEvent, useState } from 'react';
 import { verticalTitle } from '../lib/vertical';
 import { Dialog } from '../modules/products/components/Dialog';
+import { templateFor } from './lib/leadFunnel';
 import { superApi, superErrorText, type SuperStoreRow } from './superApi';
 import { STORE_CODE_RE, suggestStoreCode } from './storeCode';
 import { Button } from './ui/Button';
@@ -18,21 +19,32 @@ const MIN_PASSWORD = 10;
  * client, its owner and — from a template — the configuration of a store that
  * already works (vertical, modules, module remotes). The password is typed
  * here by the super admin, sent once and never shown back.
+ *
+ * Opened from a lead's card (`lead`, СА7) it is the same form with what the
+ * lead already said filled in — the owner's name, and a template of the type of
+ * business they asked about — and the store it makes is linked to that lead as
+ * it is made, so «лід → магазин» is one form and not two screens.
  */
 export function NewStoreDialog({
   stores,
+  lead,
   onClose,
   onCreated,
 }: {
   stores: SuperStoreRow[];
+  lead?: { id: number; name: string | null; interest: string | null };
   onClose: () => void;
-  onCreated: (store: SuperStoreRow, ownerLogin: string) => void;
+  /** `leadLinked` — only for a store opened for a lead: false when the server made the store but not the link. */
+  onCreated: (store: SuperStoreRow, ownerLogin: string, leadLinked?: boolean) => void;
 }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
-  const [templateId, setTemplateId] = useState('');
-  const [ownerName, setOwnerName] = useState('');
+  const [templateId, setTemplateId] = useState(() => {
+    const guess = lead ? templateFor(lead.interest, stores) : null;
+    return guess === null ? '' : String(guess);
+  });
+  const [ownerName, setOwnerName] = useState(lead?.name ?? '');
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -49,15 +61,16 @@ export function NewStoreDialog({
     setBusy(true);
     setError(null);
     try {
-      const created = await superApi.createStore({
+      const { lead_linked: leadLinked, ...created } = await superApi.createStore({
         name: name.trim(),
         slug: effectiveCode,
         template_store_id: templateId ? Number(templateId) : null,
         owner_login: login.trim(),
         owner_password: password,
         owner_name: ownerName.trim() || undefined,
+        ...(lead ? { lead_id: lead.id } : {}),
       });
-      onCreated(created, login.trim());
+      onCreated(created, login.trim(), leadLinked);
     } catch (err) {
       setError(superErrorText(err));
     } finally {
@@ -67,8 +80,12 @@ export function NewStoreDialog({
 
   return (
     <Dialog
-      title="Новий магазин"
-      description="Для нового клієнта: магазин і його власник. З шаблону береться лише налаштування — тип, модулі та їхні джерела, вигляд меню; каталог, персонал, ПРРО й QR-меню в нього будуть свої."
+      title={lead ? 'Магазин для ліда' : 'Новий магазин'}
+      description={
+        lead
+          ? `Магазин і його власник для ліда «${lead.name ?? 'без імені'}»: лід стане клієнтом, а магазин запам’ятає, з якої заявки прийшов. З шаблону береться лише налаштування — каталог, персонал, ПРРО й QR-меню в нього будуть свої.`
+          : 'Для нового клієнта: магазин і його власник. З шаблону береться лише налаштування — тип, модулі та їхні джерела, вигляд меню; каталог, персонал, ПРРО й QR-меню в нього будуть свої.'
+      }
       testId="new-store-dialog"
       onClose={() => !busy && onClose()}
       onSubmit={(e) => void submit(e)}

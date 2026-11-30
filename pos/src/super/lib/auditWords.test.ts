@@ -48,6 +48,11 @@ describe('actionText', () => {
     expect(actionText(row('store.owner_password', { login: 'owner@shablya.test' }))).toBe('Новий пароль власника: owner@shablya.test');
     expect(actionText(row('store.import', { created: 12 }))).toBe('Імпорт меню з ChoiceQR: створено карток — 12');
     expect(actionText(row('lead.update', { params: { id: '7' } }))).toBe('Змінено лід №7');
+    // The number is the lead's: put after «магазином» it read as the store's.
+    expect(actionText(row('lead.link', { params: { id: '7', storeId: '31' } }))).toBe('Лід №7 став магазином');
+    expect(actionText(row('lead.unlink', { params: { id: '7', storeId: '31' } }))).toBe('Лід №7 відв’язано від магазину');
+    expect(actionText(row('lead.export', { rows: 214, truncated: false }))).toBe('Вивантажено ліди в CSV: рядків — 214');
+    expect(actionText(row('lead.notify_test'))).toBe('Тест сповіщень у Telegram');
     expect(actionText(row('printer.approve', { driver: 'XP-58IIH', title: 'Xprinter XP-58IIH' }))).toBe('Затверджено профіль принтера: Xprinter XP-58IIH');
     expect(actionText(row('printer.update', { body: { title: 'Xprinter 58' } }))).toBe('Змінено профіль принтера: Xprinter 58');
     expect(actionText(row('printer.delete', { params: { id: '4' } }))).toBe('Видалено профіль принтера');

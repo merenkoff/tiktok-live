@@ -61,6 +61,7 @@
 | Адрес для проверки источника | `POST /api/pos/super/module-remotes/probe-url {url}` → `{url}` | «Перевірити джерело» (оба места): адрес, который касса этой копии получила бы при входе, — для закрытого модуля с токеном доставки; ничего не хранит |
 | Новый магазин | `POST /api/pos/super/stores {name, slug, template_store_id, owner_login, owner_password, owner_name?}` → 201 / 400 / 409 | кнопка «Новий магазин»: назва, код (підказка з назви), шаблон, власник, пароль; після — плашка «Передайте власнику» без пароля ([POS_ONBOARDING.md](POS_ONBOARDING.md)) |
 | Лиды с сайта | `GET /api/pos/super/leads?status=&interest=&q=&limit=&offset=`, `GET /api/pos/super/leads/:id`, `PATCH /api/pos/super/leads/:id {status?, note?}` | вкладка «Ліди» (`/super/leads`): статус-чипи, фільтр за продуктом, пошук; картка з історією заявок, статусом і нотаткою ([CRM_LEADS.md](CRM_LEADS.md)) |
+| Лид → магазин, воронка, CSV, Telegram (СА7) | `GET /api/pos/super/leads/funnel?days=30\|90\|365`, `GET /api/pos/super/leads/export.csv?status=&interest=&q=` (пишет строку `lead.export` в журнал), `GET /api/pos/super/leads/notify` → `{configured, with_phone}`, `POST /api/pos/super/leads/notify/test`, `PUT` / `DELETE /api/pos/super/leads/:id/stores/:storeId` (404 / 409), `lead_id` в `POST /api/pos/super/stores` | «Ліди»: воронка над списком (вікно в `?days=`), «CSV», рядок про Telegram з «Надіслати тест»; картка ліда (`?lead=<id>`) → «Магазин»: «Відкрити магазин», «Прив’язати наявний», «Відв’язати»; на сторінці магазину — «Прийшов із заявки» ([POS_SUPER_ADMIN_V2.md](POS_SUPER_ADMIN_V2.md), «Що зроблено в СА7») |
 | Відкриття QR-меню | `GET /api/pos/super/menu-scans` (зведення), `GET /api/pos/super/menu-wall-key` (ключ телевізора), `GET /api/pos/super/menu-wall?key=&after=` (знімок — за ключем, не за токеном) | вкладка «QR-меню» (`/super/menu-scans`): плитки сьогодні / 7 д / 30 д / усього, таблиця закладів, кнопка «📺 Відкрити віджет» → `/super/wall?key=…` ([POS_MENU_WALL.md](POS_MENU_WALL.md)) |
 | Спільні профілі принтерів | `GET /api/pos/super/printer-profiles` (звіти кас + затверджені), `POST /api/pos/super/printer-profiles/reports/:id/approve {title}`, `DELETE /api/pos/super/printer-profiles/reports/:id`, `PATCH /api/pos/super/printer-profiles/:id {title}`, `DELETE /api/pos/super/printer-profiles/:id` | вкладка «Принтери» (`/super/printers`): що надіслали каси — драйвер, кодування, код магазину, кількість документів; «Затвердити для всіх» з назвою (один профіль на драйвер), «Перейменувати», «Прибрати» ([POS_PRINTER_PROFILES.md](POS_PRINTER_PROFILES.md)) |
 
@@ -175,8 +176,10 @@ manifest HTTP 403» на каждый закрытый модуль. Тепер�
   в `RouteErrorBoundary`.
   Общие правила формы записи `module_remotes` — `pos/src/lib/moduleRemoteForm.ts`
   (их же использует Settings).
-- Лиды: `src/crm/` (`leads.service.ts`, `journey.ts`, `sources.ts`, `limits.ts`), три маршрута
-  `/super/leads*` в `super.routes.ts`, миграция `070_crm_leads.sql`.
+- Лиды: `src/crm/` (`leads.service.ts`, `journey.ts`, `sources.ts`, `limits.ts`; с СА7 — `funnel.ts`,
+  `export.ts`, `notify.ts`), маршруты `/super/leads*` в `super.routes.ts`, миграции
+  `070_crm_leads.sql` и `124_crm_lead_stores.sql`; утренний дайджест замолчавших магазинов —
+  `src/pos/super-digest.ts`. Клиент: `pos/src/super/leads/`, `lib/leadFunnel.ts`.
 - Тесты: `src/__tests__/pos.routes.super.test.ts`, `src/__tests__/pos.super.create-store.test.ts`, `pos/src/super/storeCode.test.ts`, `pos/src/lib/moduleRemoteForm.test.ts`,
   `pos/src/super/superApi.test.ts`, `pos/src/super/leadLabels.test.ts`, `pos/e2e/super.spec.ts`.
 

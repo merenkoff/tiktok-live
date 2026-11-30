@@ -91,6 +91,58 @@ describe('SuperApi', () => {
     expect(seen[1]).toMatchObject({ method: 'patch', url: '/leads/7', data: { status: 'demo', note: 'показати' }, header: 't.0k' });
   });
 
+  it('reads the funnel, links and unlinks a store, and asks about the Telegram alerts', async () => {
+    setSuperToken('t.0k');
+    const seen: Array<{ method?: string; url?: string; params?: unknown }> = [];
+    const api = new SuperApi(
+      adapterReplying((c) => {
+        seen.push({ method: c.method, url: c.url, params: c.params });
+        return { status: 200, data: c.url === '/leads/notify' ? { configured: true, with_phone: false } : {} };
+      })
+    );
+    await api.leadFunnel(30);
+    await api.linkLeadStore(7, 31);
+    await api.unlinkLeadStore(7, 31);
+    await expect(api.leadNotify()).resolves.toEqual({ configured: true, with_phone: false });
+    await api.testLeadNotify();
+    expect(seen).toEqual([
+      { method: 'get', url: '/leads/funnel', params: { days: 30 } },
+      { method: 'put', url: '/leads/7/stores/31', params: undefined },
+      { method: 'delete', url: '/leads/7/stores/31', params: undefined },
+      { method: 'get', url: '/leads/notify', params: undefined },
+      { method: 'post', url: '/leads/notify/test', params: undefined },
+    ]);
+  });
+
+  it('fetches the export as a file under the list’s filters and reads its name and size from the headers', async () => {
+    setSuperToken('t.0k');
+    const seen: Array<{ url?: string; params?: unknown; responseType?: string; header?: string }> = [];
+    const blob = new Blob(['a;b'], { type: 'text/csv' });
+    const api = new SuperApi(async (config) => {
+      seen.push({
+        url: config.url,
+        params: config.params,
+        responseType: config.responseType,
+        header: AxiosHeaders.from(config.headers).get('X-POS-Super-Token') as string | undefined,
+      });
+      return {
+        status: 200,
+        statusText: '200',
+        data: blob,
+        headers: { 'content-disposition': 'attachment; filename="leads-2026-11-30.csv"', 'x-leads-rows': '214', 'x-leads-truncated': '1' },
+        config,
+      };
+    });
+    await expect(api.exportLeads({ status: 'demo', interest: '', q: 'олена' })).resolves.toEqual({
+      blob,
+      filename: 'leads-2026-11-30.csv',
+      rows: 214,
+      truncated: true,
+    });
+    // The key travels in the header — which is why the export is fetched and not linked.
+    expect(seen).toEqual([{ url: '/leads/export.csv', params: { status: 'demo', q: 'олена' }, responseType: 'blob', header: 't.0k' }]);
+  });
+
   it('opens a store with a POST carrying the token, and reads a taken code as text', async () => {
     setSuperToken('t.0k');
     const seen: Array<{ method?: string; url?: string; data?: unknown; header?: string }> = [];

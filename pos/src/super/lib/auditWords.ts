@@ -56,6 +56,10 @@ const ACTION: Record<string, string> = {
   'license.notice': 'Змінено попередження для копій без ключа',
   'license.copy_notice': 'Змінено попередження однієї копії',
   'lead.update': 'Змінено лід',
+  'lead.link': 'Лід став магазином',
+  'lead.unlink': 'Лід відв’язано від магазину',
+  'lead.export': 'Вивантажено ліди в CSV',
+  'lead.notify_test': 'Тест сповіщень у Telegram',
   'printer.approve': 'Затверджено профіль принтера',
   'printer.report_delete': 'Відхилено звіт про принтер',
   'printer.update': 'Змінено профіль принтера',
@@ -133,6 +137,11 @@ export function actionText(row: SuperAuditRow): string {
   if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
   if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
   if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;
+  // The number is the LEAD's; the store is the row's own store chip. Put after
+  // «магазином» it read as the store's number — and named another shop.
+  if (row.action === 'lead.link' && params.id) return `Лід №${String(params.id)} став магазином`;
+  if (row.action === 'lead.unlink' && params.id) return `Лід №${String(params.id)} відв’язано від магазину`;
+  if (row.action === 'lead.export' && typeof details.rows === 'number') return `${base}: рядків — ${details.rows}`;
   if (row.action === 'printer.approve' || row.action === 'printer.update') {
     const name = [details.title, body.title, details.driver].find((v) => typeof v === 'string' && v);
     return name ? `${base}: ${String(name)}` : base;
@@ -154,6 +163,8 @@ export function actionText(row: SuperAuditRow): string {
 export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
   if (action === 'login.failed' || action === 'login.locked') return 'danger';
   if (action === 'store.owner_password' || action === 'module.revert' || action === 'license.delete') return 'warn';
+  // Every phone left the server at once.
+  if (action === 'lead.export') return 'warn';
   // Somebody else's cabinet was opened — or a PIN a visit gave was used at the
   // till (from the operator's address, it was the operator): rows that stand out.
   if (action === 'support.start' || action === 'support.pin_login') return 'warn';

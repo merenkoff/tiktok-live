@@ -3,6 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Check } from '../../platform/glyphs';
 import { STATUS_LABEL, healthInfo, providerTitle, statusOf } from '../lib/storeList';
 import { superApi, superErrorText, type SuperStoreCard, type SuperStoreRow, type SuperStoreStatus } from '../superApi';
@@ -192,6 +193,15 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
           <p className="text-[14px] text-sq-secondary">
             Із профілю закладу:{' '}
             {[card.contacts.phone, card.contacts.email, card.contacts.address].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        {card.lead && (
+          <p className="text-[14px] text-sq-secondary" data-testid="store-lead">
+            Прийшов із заявки на сайті:{' '}
+            <Link to={`/super/leads?lead=${card.lead.id}`} className="font-semibold text-sq-blue hover:underline">
+              {card.lead.name ?? `лід №${card.lead.id}`}
+            </Link>
+            {card.lead.source ? ` · ${card.lead.source}` : ''}
           </p>
         )}
       </Card>
