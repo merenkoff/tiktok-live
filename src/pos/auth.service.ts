@@ -24,6 +24,7 @@ import { normalizeBlockedSections, readBlockedSections, StaffSectionsError } fro
 import { clearPinMisses, reservePinAttempt, type PinLock } from './pin-attempts.js';
 import { moduleRemotesForTill } from './license/moduleToken.js';
 import { noteClientLaunch, type LicenseNotice } from './license/notice.js';
+import { storeNoticeFor } from './store-notice.js';
 import type { VerticalPublicConfig } from './verticals/types.js';
 import type {
   FiscalPublicConfig,
@@ -142,6 +143,10 @@ export interface AuthResponse {
      * threshold. It is about the installation, not the store; it travels here
      * because the till rebuilds its whole session from the cached answer when
      * it starts without a network.
+     *
+     * Since СА8 the same field carries the operator's own notice to THIS store
+     * (`store-notice.ts`) when the copy has none of its own to show: one line
+     * of text, the same strip, and just as unable to block anything.
      */
     license_notice: LicenseNotice | null;
   };
@@ -186,7 +191,9 @@ async function createSession(storeId: number, staffId: number): Promise<AuthResp
     { bottles: await storeHasBottles(storeId), remoteKitchen: await storeIsRemoteKitchen(storeId) },
     await moduleRemotesForTill(auth.moduleRemotes),
     // A sign-in is a client launch: counted while the copy has no valid key.
-    await noteClientLaunch()
+    // The copy's own notice comes first; otherwise the operator's word to this
+    // store, if there is one (СА8) — the same strip, one line of text.
+    (await noteClientLaunch()) ?? (await storeNoticeFor(storeId, auth.role))
   );
 }
 
@@ -340,7 +347,7 @@ function toAuthResponse(
  * `rows[0]` used to land on, except that a wrong guess no longer fails a
  * password that is right for another of the rows.
  *
- * A row tied to a person of a store group (migration 127,
+ * A row tied to a person of a store group (migration 128,
  * TechDocs/POS_STORE_GROUPS.md) is found by the PERSON's login and checked
  * against the person's password — the row keeps none of its own, so the CASE
  * below never falls back to it: a row whose person is gone or switched off
@@ -492,7 +499,7 @@ export async function me(auth: PosAuthContext): Promise<AuthResponse> {
     await moduleRemotesForTill(auth.moduleRemotes),
     // The app restoring its session when it opens is a client launch too —
     // unless it is the operator's own visit.
-    auth.support ? null : await noteClientLaunch()
+    auth.support ? null : (await noteClientLaunch()) ?? (await storeNoticeFor(auth.storeId, auth.role))
   );
 }
 

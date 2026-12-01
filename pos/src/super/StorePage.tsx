@@ -15,11 +15,12 @@ import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { ModulesForm } from './store/ModulesForm';
+import { StoreBilling } from './store/StoreBilling';
 import { StoreOverview } from './store/StoreOverview';
 import { superApi, type SuperStoreCard, type SuperStoreRow } from './superApi';
 import { Pill } from './ui/Pill';
 
-type Tab = 'overview' | 'modules' | 'kitchen' | 'import';
+type Tab = 'overview' | 'modules' | 'billing' | 'kitchen' | 'import';
 
 /**
  * One store's own page, `/super/stores/:id` (TechDocs/POS_SUPER_ADMIN_V2.md) —
@@ -28,7 +29,8 @@ type Tab = 'overview' | 'modules' | 'kitchen' | 'import';
  *
  * The header says what the list says about the store; the tabs — in the
  * address, `?tab=…` — are «Огляд» (the store's 360 card, СА2), «Модулі», and
- * for a place that cooks «Віддалена кухня» and «Імпорт меню». Every tab stays
+ * «Білінг» (the operator's ledger of this store, СА8), and for a place that
+ * cooks «Віддалена кухня» and «Імпорт меню». Every tab stays
  * mounted while another is shown, so switching never throws away a half-typed
  * draft or a menu preview.
  *
@@ -119,6 +121,7 @@ export function StorePage() {
   const tabs: Array<{ value: Tab; label: string }> = [
     ...(hasOverview ? [{ value: 'overview' as const, label: 'Огляд' }] : []),
     { value: 'modules', label: 'Модулі' },
+    { value: 'billing', label: 'Білінг' },
     ...(cooks
       ? [
           { value: 'kitchen' as const, label: 'Віддалена кухня' },
@@ -159,6 +162,10 @@ export function StorePage() {
       <Panel shown={tab === 'modules'}>
         <ModulesForm key={store.id} store={store} onSaved={onSaved} />
       </Panel>
+      {/* Read when first opened, then kept: the ledger is one request the other tabs do not need. */}
+      <LazyPanel shown={tab === 'billing'}>
+        <StoreBilling key={store.id} store={store} />
+      </LazyPanel>
       {cooks && (
         <>
           <Panel shown={tab === 'kitchen'}>
@@ -184,6 +191,15 @@ export function StorePage() {
 
 function Panel({ shown, children }: { shown: boolean; children: ReactNode }) {
   return <div hidden={!shown}>{children}</div>;
+}
+
+/** A panel that is not mounted until it is first shown, and stays mounted after. */
+function LazyPanel({ shown, children }: { shown: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState(shown);
+  useEffect(() => {
+    if (shown) setOpened(true);
+  }, [shown]);
+  return <div hidden={!shown}>{opened || shown ? children : null}</div>;
 }
 
 /** The store in one line of facts — what the list's row says, plus when it was opened. */

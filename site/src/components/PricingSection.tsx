@@ -1,7 +1,7 @@
 import { Reveal, StaggerGroup, StaggerItem } from './Reveal';
 import { SectionHeading } from './SectionHeading';
 import { ArrowRight, ChevronRight, Coins, Lock, MessageCircle, Sparkles } from './glyphs';
-import { PRICING, COMPETITOR_FACTS, DEBTS_ADDON, addonPriceText, posAddon, priceLockNote, type PosAddon } from '../lib/productFacts';
+import { PRICING, COMPETITOR_FACTS, DEBTS_ADDON, PASS_ADDON, addonPriceText, posAddon, priceLockNote, type PosAddon } from '../lib/productFacts';
 import { CTA } from '../lib/ctaIds';
 
 const { pos } = PRICING;
@@ -105,7 +105,7 @@ export function PricingSection() {
         <Reveal className="mt-16">
           <h3 className="text-2xl font-bold text-ink-strong text-center">Тарифи після запуску</h3>
         </Reveal>
-        {/* Three plans and the two add-ons — five cards: two by two on a tablet, three and two on a desktop. */}
+        {/* Three plans and the three add-ons — six cards: two by two on a tablet, three and three on a desktop. */}
         <div className="mt-8 grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {pos.plans.map((plan) => (
             <Reveal key={plan.id}>
@@ -213,7 +213,11 @@ export function PricingCard({
             </span>
           </p>
           <p className="text-muted text-[15px] mt-1 leading-relaxed">
-            До {pos.perStoreRegisters} кас{addon === 'tables' ? `, столи — ще ${TABLES.price} грн/міс` : ''}. Помісячно, без
+            До {pos.perStoreRegisters} кас
+            {addon === 'tables'
+              ? `, столи — ще ${TABLES.price} грн/міс, роздача для офіціантів — ще ${PASS_ADDON.price} грн/міс і з нею ще до ${PASS_ADDON.devices} кас або планшетів`
+              : ''}
+            . Помісячно, без
             передплати.
             {addon === 'debts' && ` Продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}.`}
             {futureIncluded && ' Усе, що ми додамо далі, входить у вашу ціну.'}

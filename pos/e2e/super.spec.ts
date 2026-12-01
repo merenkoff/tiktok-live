@@ -98,6 +98,7 @@ async function mockSuperApi(
     leads?: boolean;
     devices?: boolean;
     storeGroups?: boolean;
+    billing?: boolean;
   } = {}
 ) {
   lead.status = 'new';
@@ -204,6 +205,51 @@ async function mockSuperApi(
   const member = (id: number, name: string, slug: string) => ({
     id, name, slug, currency: 'UAH', vertical: id === 1 ? 'cafe' : 'clothing', status: 'live',
     owner: { staff_id: id * 10 + 1, display_name: 'Олена', login: 'owner@demo.shop' }, other_owners: 0,
+  });
+
+  // The operator's ledger (СА8): the first store's account, as the server would
+  // judge it after every write. It starts a day overdue with «Столи» off the
+  // account and no notice.
+  const ledger = {
+    paidUntil: '2026-11-30' as string | null,
+    tables: false,
+    notice: null as { text: string; audience: string; created_at: string } | null,
+    payments: [] as Array<Record<string, unknown>>,
+  };
+  const TABLES_PRICE = { module_id: 'tables', title: 'Столи', price_cents: 15000, period: 'month' };
+  const ledgerRow = () => {
+    const overdue = ledger.paidUntil !== null && ledger.paidUntil < '2026-12-01';
+    const issues = [
+      ...(overdue
+        ? [{ kind: 'overdue', text: 'оплату прострочено на 1 день (оплачено до 30.11.2026)', hint: 'оплату прострочено з 01.12.2026' }]
+        : []),
+      ...(ledger.tables
+        ? []
+        : [{ kind: 'addon', module_id: 'tables', text: 'модуль «Столи» підключено, а в тарифі його немає', hint: 'модуль «Столи» не входить у тариф' }]),
+    ];
+    return {
+      store_id: 1, name: 'Demo Store', slug: 'demo', status: 'live', measured: true,
+      account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20000, tills_included: 4, paid_until: ledger.paidUntil, note: null, created_at: '2026-11-01T08:00:00Z' },
+      addons: ledger.tables ? [{ ...TABLES_PRICE, connected: true }] : [],
+      unbilled: ledger.tables ? [] : [TABLES_PRICE],
+      usage: { tills: 2, tablets: 1 },
+      state: overdue ? 'overdue' : 'paid',
+      monthly_cents: ledger.tables ? 35000 : 20000,
+      days_left: overdue ? null : 29,
+      issues,
+      notice: ledger.notice,
+      suggested_notice: issues.length
+        ? `Каса працює понад оплачений тариф: ${issues.map((i) => i.hint).join('; ')}. Будь ласка, зв’яжіться з підтримкою.`
+        : '',
+    };
+  };
+  const PLANS = [
+    { id: 'launch', title: 'Період запуску', price_cents: 0 },
+    { id: 'external-prro', title: 'Каса + Checkbox', price_cents: 20000 },
+    { id: 'custom', title: 'Своя домовленість', price_cents: null },
+  ];
+  const ledgerOf = (extra: Record<string, unknown> = {}) => ({
+    ...ledgerRow(), today: '2026-12-01', payments: ledger.payments, prices: [TABLES_PRICE], plans: PLANS, ...extra,
   });
 
   await page.route('**/api/pos/super/**', async (route) => {
@@ -317,11 +363,63 @@ async function mockSuperApi(
             ...(options.devices
               ? [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'devices', tone: 'warn', text: '1 каса не завантажує «Столи» — потрібно оновити програму на касі' }]
               : []),
+            ...(options.billing && ledgerRow().issues.length > 0
+              ? [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'billing', tone: 'warn', text: ledgerRow().issues.map((i) => i.text).join(' · ') }]
+              : []),
           ],
           onboarding: [],
+          ...(options.billing
+            ? { billing: { mrr_cents: ledgerRow().monthly_cents, tracked: 1, untracked: 1, paying: 1, overdue: ledgerRow().state === 'overdue' ? 1 : 0, due_soon: 0, over: 1, notices: 0, stale_notices: 0 } }
+            : {}),
           inbox: { leads_new: 1, printer_reports: 0 },
         },
       });
+      return;
+    }
+    // The ledger (СА8). Without the option every path of it is the 404 below.
+    if (options.billing && path === '/billing') {
+      const row = ledgerRow();
+      await route.fulfill({
+        json: {
+          today: '2026-12-01',
+          stores: [
+            row,
+            { ...row, store_id: 2, name: 'Second Store', slug: 'second', account: null, addons: [], unbilled: [], state: 'untracked', monthly_cents: 0, days_left: null, issues: [], notice: null, suggested_notice: '' },
+          ],
+          summary: {
+            mrr_cents: row.monthly_cents, tracked: 1, untracked: 1, paying: 1, overdue: row.state === 'overdue' ? 1 : 0, due_soon: 0,
+            over: row.issues.some((i) => i.kind !== 'overdue') ? 1 : 0, notices: ledger.notice ? 1 : 0, stale_notices: 0,
+          },
+          prices: [TABLES_PRICE],
+          plans: PLANS,
+          defaults: { tills_included: 4, due_soon_days: 7, active_days: 30 },
+        },
+      });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing') {
+      await route.fulfill({ json: ledgerOf() });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing/addons/tables' && req.method() === 'PUT') {
+      ledger.tables = true;
+      await route.fulfill({ json: ledgerOf({ notice_lifted: false }) });
+      return;
+    }
+    if (options.billing && path === '/stores/1/notice') {
+      ledger.notice = req.method() === 'PUT' ? { ...(body as { text: string; audience: string }), created_at: '2026-12-01T09:00:00Z' } : null;
+      await route.fulfill({ json: ledgerOf() });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing/payments' && req.method() === 'POST') {
+      const b = body as { amount_cents: number; paid_on: string; paid_until?: string; method: string; note: string | null };
+      const before = ledgerRow().issues.length;
+      ledger.payments.unshift({ id: 900 + ledger.payments.length, amount_cents: b.amount_cents, paid_on: b.paid_on, paid_until: b.paid_until ?? null, method: b.method, note: b.note, created_at: '2026-12-01T09:05:00Z' });
+      if (b.paid_until) ledger.paidUntil = b.paid_until;
+      // The store is over nothing now: the server takes the notice back itself.
+      const lifted = before > 0 && ledgerRow().issues.length === 0 && ledger.notice !== null;
+      if (lifted) ledger.notice = null;
+      await route.fulfill({ status: 201, json: ledgerOf({ notice_lifted: lifted, payment_id: 900 }) });
       return;
     }
     // The registry of tills (СА6). Without the option `/devices` is the 404
@@ -1251,4 +1349,65 @@ test('«Пристрої»: the tills the stores run, the one that does not load
   const tills = page.getByRole('region', { name: 'Каси й планшети' });
   await expect(tills.getByTestId('store-device-72')).toContainText('Не завантажує «Столи» 3.0.0 — потрібна платформа 26');
   await expect(tills.getByTestId('store-device-71')).toContainText('остання версія');
+});
+
+test('«Білінг»: a store over its account is seen, told one line, and the line goes when the payment is written down', async ({ page }) => {
+  const calls = await mockSuperApi(page, { billing: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  // «Огляд»: the ledger's sums, and the store that is over its account.
+  await expect(page.getByTestId('overview-billing')).toContainText('200 ₴ на місяць · прострочено: 1');
+  await expect(page.getByTestId('attention-1-billing')).toContainText('оплату прострочено на 1 день');
+
+  await page.getByRole('link', { name: 'Білінг' }).click();
+  await expect(page).toHaveURL(/\/super\/billing$/);
+  await expect(page.getByTestId('billing-summary')).toContainText('платять: 1 з 1');
+  const row = page.getByTestId('billing-1');
+  await expect(row).toContainText('Каса + Checkbox');
+  await expect(row).toContainText('модуль «Столи» підключено, а в тарифі його немає');
+  // The store whose account is not kept is measured against nothing.
+  await expect(page.getByTestId('billing-2')).toContainText('облік не ведеться');
+  await page.getByRole('button', { name: /^Понад оплачене/ }).click();
+  await expect(page).toHaveURL(/view=attention/);
+  await expect(page.getByTestId(/^billing-\d+$/)).toHaveCount(1);
+
+  // The store's own tab.
+  await row.getByRole('link', { name: 'Demo Store' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1\?tab=billing/);
+  const standing = page.getByRole('region', { name: 'Стан' });
+  await expect(standing.getByTestId('billing-issues').getByRole('listitem')).toHaveCount(2);
+
+  // A connected paid module goes onto the account in one tap.
+  await page.getByTestId('unbilled-tables').getByRole('button', { name: /Додати за 150/ }).click();
+  await expect(page.getByTestId('addon-tables')).toContainText('на місяць');
+  await expect(standing.getByTestId('billing-issues').getByRole('listitem')).toHaveCount(1);
+
+  // The notice: worded from what is left, to the owner alone, shown as the till will draw it.
+  await standing.getByRole('button', { name: 'Натякнути магазину…' }).click();
+  const dialog = page.getByTestId('notice-dialog');
+  await expect(dialog.getByLabel('Текст натяку')).toHaveValue('Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026. Будь ласка, зв’яжіться з підтримкою.');
+  await expect(dialog.getByRole('radio', { name: /Лише власник/ })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Показати магазину' }).click();
+  const told = page.getByRole('region', { name: 'Натяк магазину' });
+  await expect(told.getByTestId('notice-preview')).toContainText('оплату прострочено з 01.12.2026');
+  await expect(told).toContainText('бачить лише власник');
+  expect(calls.find((c) => c.path === '/stores/1/notice')?.body).toEqual({
+    text: 'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026. Будь ласка, зв’яжіться з підтримкою.',
+    audience: 'owner',
+  });
+
+  // The payment written down: the day moves on from the paid one, and the notice goes by itself.
+  await standing.getByRole('button', { name: 'Записати платіж' }).click();
+  const payment = page.getByTestId('payment-dialog');
+  await expect(payment.getByLabel('Сума платежу')).toHaveValue('350');
+  await expect(payment.getByLabel('Оплачено до')).toHaveValue('2026-12-31');
+  await payment.getByRole('button', { name: 'Записати' }).click();
+  await expect(page.getByText('Платіж записано. Перевищень більше немає — натяк магазину знято.')).toBeVisible();
+  await expect(standing).toContainText('Перевищень немає.');
+  await expect(standing).toContainText('оплачено');
+  await expect(told.getByRole('button', { name: 'Написати натяк…' })).toBeVisible();
+  await expect(page.getByTestId('payments')).toContainText('оплачено до 31.12.2026');
+  expect(calls.find((c) => c.path === '/stores/1/billing/payments')?.body).toMatchObject({ amount_cents: 35000, paid_until: '2026-12-31', method: 'transfer' });
 });

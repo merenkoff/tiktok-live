@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SuperAdminApp } from './SuperAdminApp';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useDeviceFleet } from './shell/useDeviceFleet';
+import { overdueIssue, storeBilling, summary } from './testing/billing';
 import { device } from './testing/devices';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
@@ -71,6 +72,9 @@ beforeEach(() => {
   vi.spyOn(superApi, 'devices').mockRejectedValue({ response: { status: 404 } });
   // …and than the store groups (СК1): «Новий магазин» then offers none.
   vi.spyOn(superApi, 'storeGroups').mockRejectedValue({ response: { status: 404 } });
+  // …and than the ledger (СА8): «Білінг» and a store's tab of that name then say so.
+  vi.spyOn(superApi, 'billing').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
+  vi.spyOn(superApi, 'storeBilling').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -125,6 +129,7 @@ describe('SuperAdminApp', () => {
       'Мережі магазинів',
       'Кухні',
       'Ліди',
+      'Білінг',
       'Модулі та релізи',
       'Пристрої',
       'Принтери',
@@ -291,6 +296,38 @@ describe('SuperAdminApp', () => {
     await user.click(screen.getByRole('link', { name: 'Пристрої' }));
     expect(where()).toBe('/super/devices');
     expect(await screen.findByText('Сервер ще не веде реєстру пристроїв — оновіть API.')).toBeInTheDocument();
+  });
+
+  it('puts the ledger on «Огляд», and a store that is over its account opens on its «Білінг» tab (СА8)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.overview).mockResolvedValue({
+      ...OVERVIEW,
+      attention: [{ store_id: 3, name: 'Шабля', slug: 'shablya', kind: 'billing', tone: 'warn', text: 'оплату прострочено на 1 день (оплачено до 30.11.2026)' }],
+      billing: summary({ mrr_cents: 55_000, tracked: 2, paying: 2, overdue: 1 }),
+    });
+    vi.mocked(superApi.storeBilling).mockResolvedValue(storeBilling({ state: 'overdue', days_left: null, issues: [overdueIssue] }));
+    open('/super');
+    expect(await screen.findByTestId('overview-billing')).toHaveTextContent('550 ₴ на місяць · прострочено: 1');
+    const line = screen.getByTestId('attention-3-billing');
+    expect(within(line).getByText('оплата')).toBeInTheDocument();
+    await user.click(line);
+    expect(where()).toBe('/super/stores/3?tab=billing');
+    expect(await screen.findByTestId('billing-issues')).toHaveTextContent('оплату прострочено на 1 день');
+    // The ledger's line leads to the list.
+    await user.click(screen.getByRole('link', { name: 'Білінг' }));
+    expect(where()).toBe('/super/billing');
+    expect(await screen.findByText('Сервер ще не веде обліку оплат — оновіть API.')).toBeInTheDocument();
+  });
+
+  it('reads a store’s ledger only when its «Білінг» tab is first opened, and an older server shows no line on «Огляд»', async () => {
+    const user = userEvent.setup();
+    open('/super/stores/3');
+    const tabs = within(await screen.findByRole('group', { name: 'Розділ магазину' }));
+    expect(superApi.storeBilling).not.toHaveBeenCalled();
+    await user.click(tabs.getByRole('button', { name: 'Білінг' }));
+    expect(where()).toBe('/super/stores/3?tab=billing');
+    await waitFor(() => expect(superApi.storeBilling).toHaveBeenCalledWith(3));
+    expect(await screen.findByText('Сервер ще не веде обліку оплат — оновіть API.')).toBeInTheDocument();
   });
 
   it('a card from a server older than the registry has no tills block', async () => {

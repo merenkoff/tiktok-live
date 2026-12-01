@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/__tests__/pos.store-groups.test.ts — several stores of one owner
-// (TechDocs/POS_STORE_GROUPS.md, СК1, migration 127): the super admin joins
+// (TechDocs/POS_STORE_GROUPS.md, СК1, migration 128): the super admin joins
 // stores into a group whose ONE person holds the password, each store's owner
 // row tied to it and keeping none of its own.
 

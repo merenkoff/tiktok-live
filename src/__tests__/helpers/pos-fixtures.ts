@@ -307,7 +307,7 @@ export async function dropTestStore(storeId: number | undefined): Promise<void> 
 }
 
 /**
- * Take a store group (migration 127) apart: nothing cascades to a person or a
+ * Take a store group (migration 128) apart: nothing cascades to a person or a
  * group, so its stores and rows are untied first, then its people and the
  * group go. Stores themselves are `dropTestStore`'s.
  */

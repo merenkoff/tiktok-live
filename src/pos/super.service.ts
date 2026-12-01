@@ -88,7 +88,7 @@ export interface SuperStoreRow {
   /** ПРРО work that will not resolve itself: what the owner's worklist counts. */
   fiscal_attention: { docs: number; sessions: number; shifts: number };
   health: StoreHealth;
-  /** The group of stores of one owner it is in (СК1, migration 127) — null for a store on its own. */
+  /** The group of stores of one owner it is in (СК1, migration 128) — null for a store on its own. */
   store_group: { id: number; name: string } | null;
 }
 
@@ -804,7 +804,7 @@ export async function resetOwnerPassword(storeId: number, staffId: number, passw
     await client.query('BEGIN');
     let out: OwnerPasswordReset;
     if (row.person_id != null) {
-      // A row tied to a person keeps no password (migration 127): writing one
+      // A row tied to a person keeps no password (migration 128): writing one
       // here would be refused by the CHECK, and nobody would read it. The
       // person's password is the one this owner types, in every store.
       await client.query(`UPDATE pos_people SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [

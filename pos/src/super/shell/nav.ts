@@ -19,6 +19,7 @@ import {
   QrCode,
   ShieldCheck,
   Store,
+  Wallet,
   type Glyph,
 } from '../../platform/glyphs';
 
@@ -47,6 +48,7 @@ export const SUPER_NAV: readonly SuperNavGroup[] = [
       { to: '/super/store-groups', label: 'Мережі магазинів', glyph: Layers },
       { to: '/super/kitchens', label: 'Кухні', glyph: ChefHat },
       { to: '/super/leads', label: 'Ліди', glyph: Megaphone },
+      { to: '/super/billing', label: 'Білінг', glyph: Wallet },
     ],
   },
   {

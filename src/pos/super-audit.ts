@@ -250,6 +250,57 @@ async function storeGroupState(groupId: number | null): Promise<State> {
   return state;
 }
 
+const hryvnias = (cents: unknown): string => (Number(cents) / 100).toFixed(2);
+const addonWords = (cents: unknown, period: unknown): string => `${hryvnias(cents)} ₴ ${period === 'once' ? 'один раз' : 'на місяць'}`;
+
+/**
+ * A store's account in the operator's ledger and the notice it is shown (СА8):
+ * the tariff, its price, the last paid day, the extras, how many payments are
+ * written down and their sum. Read from the tables themselves — the journal
+ * says what the ledger holds, not what a request asked for.
+ */
+async function billingState(storeId: number | null): Promise<State> {
+  if (storeId === null) return {};
+  const state: State = {};
+  const account = (
+    await pool.query(
+      `SELECT plan, price_cents, tills_included, to_char(paid_until, 'YYYY-MM-DD') AS paid_until, note
+         FROM pos_store_billing WHERE store_id = $1`,
+      [storeId]
+    )
+  ).rows[0];
+  if (account) {
+    Object.assign(state, {
+      billing_plan: account.plan,
+      billing_price: `${hryvnias(account.price_cents)} ₴`,
+      billing_tills: Number(account.tills_included),
+      billing_paid_until: account.paid_until ?? null,
+      billing_note: account.note ?? null,
+    });
+  }
+  const addons = await pool.query(`SELECT module_id, price_cents, period FROM pos_store_billing_addons WHERE store_id = $1`, [storeId]);
+  for (const a of addons.rows) state[`addon:${a.module_id}`] = addonWords(a.price_cents, a.period);
+  const payments = (
+    await pool.query(`SELECT count(*)::int AS n, COALESCE(sum(amount_cents), 0)::bigint AS total FROM pos_store_payments WHERE store_id = $1`, [storeId])
+  ).rows[0];
+  state.payments = Number(payments.n);
+  state.payments_total = `${hryvnias(payments.total)} ₴`;
+  const notice = (await pool.query(`SELECT text, audience FROM pos_store_notices WHERE store_id = $1`, [storeId])).rows[0];
+  if (notice) {
+    state.notice = notice.text;
+    state.notice_audience = notice.audience;
+  }
+  return state;
+}
+
+/** The price list of extras: which modules are paid and what one costs. */
+async function addonPriceState(): Promise<State> {
+  const state: State = {};
+  const prices = await pool.query(`SELECT module_id, price_cents, period FROM pos_billing_addon_prices`);
+  for (const p of prices.rows) state[`price:${p.module_id}`] = addonWords(p.price_cents, p.period);
+  return state;
+}
+
 // ── The table: every super route that writes ────────────────────────────────
 
 const storeParam = (ctx: Ctx) => idOf(ctx.params.id);
@@ -393,6 +444,39 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     state: (ctx) => storeGroupState(idOf(ctx.params.id)),
     extra: (ctx) => ({ ...groupOfParams(ctx), login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
   },
+  // The operator's ledger (СА8). Every row diffs the account itself.
+  'PUT /super/stores/:id/billing': { action: 'billing.account', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'DELETE /super/stores/:id/billing': { action: 'billing.stop', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'PUT /super/stores/:id/billing/addons/:moduleId': {
+    action: 'billing.addon',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/billing/addons/:moduleId': {
+    action: 'billing.addon_remove',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'POST /super/stores/:id/billing/payments': {
+    action: 'billing.payment',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/billing/payments/:paymentId': {
+    action: 'billing.payment_delete',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'PUT /super/stores/:id/notice': { action: 'billing.notice', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'DELETE /super/stores/:id/notice': {
+    action: 'billing.notice_clear',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'PUT /super/billing/addons/:moduleId': { action: 'billing.price', module: (ctx) => ctx.params.moduleId, state: () => addonPriceState() },
+  'DELETE /super/billing/addons/:moduleId': { action: 'billing.price_remove', module: (ctx) => ctx.params.moduleId, state: () => addonPriceState() },
   'POST /super/printer-profiles/reports/:id/approve': { action: 'printer.approve', extra: printerName },
   'DELETE /super/printer-profiles/reports/:id': { action: 'printer.report_delete' },
   'PATCH /super/printer-profiles/:id': { action: 'printer.update', extra: printerName },
@@ -813,7 +897,7 @@ export async function journalSupportPinLogin(
 // ── Reading the journal ─────────────────────────────────────────────────────
 
 /** The sections of the journal's filter — a prefix of the action each. */
-export const AUDIT_GROUPS = ['store', 'store_group', 'module', 'kitchen', 'license', 'lead', 'printer', 'support', 'login'] as const;
+export const AUDIT_GROUPS = ['store', 'store_group', 'module', 'kitchen', 'billing', 'license', 'lead', 'printer', 'support', 'login'] as const;
 
 export interface AuditQuery {
   store_id?: unknown;

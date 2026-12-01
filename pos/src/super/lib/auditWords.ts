@@ -30,6 +30,7 @@ export const AUDIT_GROUPS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'store_group', label: 'Мережі' },
   { value: 'module', label: 'Модулі' },
   { value: 'kitchen', label: 'Кухні' },
+  { value: 'billing', label: 'Білінг' },
   { value: 'license', label: 'Ліцензії' },
   { value: 'lead', label: 'Ліди' },
   { value: 'printer', label: 'Принтери' },
@@ -59,6 +60,16 @@ const ACTION: Record<string, string> = {
   'module.repoint': 'Оновлено адресу модуля в магазинах',
   'kitchen.link': 'Зв’язано кухню й точку',
   'kitchen.link_update': 'Змінено зв’язку кухні й точки',
+  'billing.account': 'Змінено тариф магазину',
+  'billing.stop': 'Облік магазину припинено',
+  'billing.addon': 'Доп додано до тарифу',
+  'billing.addon_remove': 'Доп прибрано з тарифу',
+  'billing.payment': 'Записано платіж',
+  'billing.payment_delete': 'Видалено платіж',
+  'billing.notice': 'Магазину показано натяк',
+  'billing.notice_clear': 'Натяк магазину знято',
+  'billing.price': 'Змінено прайс допів',
+  'billing.price_remove': 'Модуль прибрано з прайсу допів',
   'license.delete': 'Прибрано копію зі списку ліцензій',
   'license.notice': 'Змінено попередження для копій без ключа',
   'license.copy_notice': 'Змінено попередження однієї копії',
@@ -184,6 +195,8 @@ export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
   // Somebody else's cabinet was opened — or a PIN a visit gave was used at the
   // till (from the operator's address, it was the operator): rows that stand out.
   if (action === 'support.start' || action === 'support.pin_login') return 'warn';
+  // A store's own screens now say something the operator wrote.
+  if (action === 'billing.notice') return 'warn';
   return 'neutral';
 }
 
@@ -217,6 +230,29 @@ const FIELD: Record<string, string> = {
   store_group: 'Мережа',
   plan: 'Тариф',
   login: 'Логін',
+  billing_plan: 'Тариф',
+  billing_price: 'Ціна на місяць',
+  billing_tills: 'Пристроїв у тарифі',
+  billing_paid_until: 'Оплачено до',
+  billing_note: 'Нотатка про оплату',
+  payments: 'Платежів записано',
+  payments_total: 'Сума платежів',
+  notice: 'Натяк магазину',
+  notice_audience: 'Хто бачить натяк',
+};
+
+/** The ledger's own values in words (СА8): a tariff's code, who a notice is for, a calendar day. */
+const BILLING_PLAN: Record<string, string> = {
+  launch: 'Період запуску',
+  'external-prro': 'Каса + Checkbox',
+  'cashalot-prro': 'Каса + Cashalot',
+  custom: 'Своя домовленість',
+};
+const NOTICE_AUDIENCE: Record<string, string> = { owner: 'лише власник', staff: 'усі співробітники' };
+const BILLING_VALUE: Record<string, (value: string) => string> = {
+  billing_plan: (v) => BILLING_PLAN[v] ?? v,
+  notice_audience: (v) => NOTICE_AUDIENCE[v] ?? v,
+  billing_paid_until: (v) => v.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1'),
 };
 
 /** A store group's tariff mark (СК1). */
@@ -290,7 +326,19 @@ export function changeWords(change: SuperAuditChange, names: AuditNames, action 
     return { label, text: from === null ? 'зареєстровано' : to === null ? 'прибрано з реєстру' : 'адресу змінено' };
   }
 
+  if (kind === 'addon' || kind === 'price') {
+    const label = `${prefix}${kind === 'addon' ? 'Доп' : 'Прайс:'} ${moduleName(key)}`;
+    if (from === null) return { label, text: kind === 'addon' ? `додано до тарифу · ${plain(to)}` : plain(to) };
+    if (to === null) return { label, text: `прибрано (було ${plain(from)})` };
+    return { label, text: `${plain(from)} → ${plain(to)}` };
+  }
+
   const label = `${prefix}${FIELD[field] ?? field}`;
+  const worded = BILLING_VALUE[field];
+  if (worded) {
+    const word = (v: Value) => (typeof v === 'string' && v ? worded(v) : NONE);
+    return { label, text: from === null ? word(to) : `${word(from)} → ${word(to)}` };
+  }
   if (field === 'vertical') return { label, text: `${from ? verticalTitle(String(from)) : NONE} → ${to ? verticalTitle(String(to)) : NONE}` };
   if (field === 'plan') {
     const word = (v: Value) => (typeof v === 'string' && v ? (STORE_GROUP_PLAN[v] ?? v) : NONE);
