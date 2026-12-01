@@ -56,6 +56,23 @@ const TABLES_ENTRY = (url: string) => ({
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
 
+/** The tills of the two stores as the registry (СА6) reports them. */
+const seen = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+const till = (over: Record<string, unknown>) => ({
+  id: 1, store_id: 1, shell: 'cashier', os: 'windows', app_version: '2.11.0', platform_version: 26, api_version: 2,
+  reported_at: seen(1), first_seen_at: seen(900), last_seen_at: seen(1), last_staff: 'Олена', active: true, state: 'current', blocked: [],
+  ...over,
+});
+const DEVICES = [
+  till({ id: 71 }),
+  till({
+    id: 72, app_version: '2.10.0', platform_version: 25, state: 'behind', last_staff: 'Ірина', last_seen_at: seen(3),
+    blocked: [{ module_id: 'tables', title: 'Столи', version: '3.0.0', needs: 26 }],
+  }),
+  till({ id: 73, store_id: 2, app_version: null, platform_version: null, os: null, reported_at: null, state: 'silent', last_staff: null, last_seen_at: seen(50) }),
+  till({ id: 74, store_id: 2, shell: 'tablet', os: 'android', last_seen_at: seen(24 * 45), active: false }),
+];
+
 /** The store session a support visit runs on: the owner's, marked, thirty minutes long. */
 const SUPPORT_AUTH = () => {
   const expires = new Date(Date.now() + 30 * 60_000).toISOString();
@@ -73,7 +90,7 @@ const SUPPORT_AUTH = () => {
 
 async function mockSuperApi(
   page: Page,
-  options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean; leads?: boolean } = {}
+  options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean; leads?: boolean; devices?: boolean } = {}
 ) {
   lead.status = 'new';
   lead.note = '';
@@ -257,9 +274,31 @@ async function mockSuperApi(
       await route.fulfill({
         json: {
           counts: { stores: 2, by_status: { live: 2 }, measured: 2, sold_today: 1, receipts_today: 7, attention: 1 },
-          attention: [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'fiscal', tone: 'danger', text: '2 документи ПРРО не зареєстровано' }],
+          attention: [
+            { store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'fiscal', tone: 'danger', text: '2 документи ПРРО не зареєстровано' },
+            ...(options.devices
+              ? [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'devices', tone: 'warn', text: '1 каса не завантажує «Столи» — потрібно оновити програму на касі' }]
+              : []),
+          ],
           onboarding: [],
           inbox: { leads_new: 1, printer_reports: 0 },
+        },
+      });
+      return;
+    }
+    // The registry of tills (СА6). Without the option `/devices` is the 404
+    // below: a server older than the registry.
+    if (options.devices && path === '/devices') {
+      await route.fulfill({
+        json: {
+          devices: DEVICES,
+          stores: [
+            { id: 1, name: 'Demo Store', slug: 'demo', status: 'live' },
+            { id: 2, name: 'Second Store', slug: 'second', status: 'live' },
+          ],
+          newest: { cashier: { app_version: '2.11.0', platform_version: 26 } },
+          silent_max_platform: 25,
+          active_days: 30,
         },
       });
       return;
@@ -345,6 +384,7 @@ async function mockSuperApi(
           fiscal: { enabled: true, provider: 'checkbox', offline_mode: false, registers: 1, shift: null, stuck: [] },
           guests: null,
           printers: [],
+          ...(options.devices ? { devices: DEVICES.filter((d) => d.store_id === 1) } : {}),
           pin_locked_until: null,
           onboarding: [],
         },
@@ -1075,4 +1115,45 @@ test('«Увійти як власник» opens the cabinet in a tab of its own
   await cabinet.reload();
   await expect(cabinet.getByTestId('support-ended')).toBeVisible();
   await expect(cabinet.getByLabel('Пароль')).toHaveCount(0);
+});
+
+test('«Пристрої»: the tills the stores run, the one that does not load a module, and the same on the store’s card', async ({ page }) => {
+  await mockSuperApi(page, { devices: true, audit: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  // «Огляд» says a store has a till to update.
+  await expect(page.getByTestId('attention-1-devices')).toContainText('1 каса не завантажує «Столи»');
+
+  await page.getByRole('link', { name: 'Пристрої' }).click();
+  await expect(page).toHaveURL(/\/super\/devices$/);
+  const desks = page.getByRole('region', { name: 'Комп’ютерні каси' });
+  await expect(desks).toContainText('Остання версія 2.11.0 (платформа 26)');
+  await expect(desks).toContainText('старіша: 1');
+  await expect(desks).toContainText('версія невідома: 1');
+  // The tablet nobody has seen for a month and a half is not among the working ones.
+  await expect(page.getByTestId('device-74')).toHaveCount(0);
+  await expect(page.getByTestId('device-73')).toContainText('невідома — програма не новіша за платформу 25');
+
+  // The till that misses a module leads the list and has its own view, kept in the address.
+  await expect(page.getByTestId(/^device-\d+$/).first()).toHaveAttribute('data-testid', 'device-72');
+  await page.getByTestId('device-alarm').getByRole('button', { name: 'Показати' }).click();
+  await expect(page).toHaveURL(/view=blocked/);
+  await expect(page.getByTestId(/^device-\d+$/)).toHaveCount(1);
+  const row = page.getByTestId('device-72');
+  await expect(row).toContainText('2.10.0 · платформа 25');
+  await expect(row).toContainText('останній вхід: Ірина');
+  await expect(row).toContainText('«Столи» 3.0.0 — потрібна платформа 26');
+
+  await page.getByRole('button', { name: /Давно не видно/ }).click();
+  await expect(page.getByTestId('device-74')).toContainText('Планшет або телефон · Android');
+
+  // The store's own card lists its tills.
+  await page.getByRole('button', { name: /^Усі/ }).click();
+  await page.getByTestId('device-72').getByRole('link', { name: 'Demo Store' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1/);
+  const tills = page.getByRole('region', { name: 'Каси й планшети' });
+  await expect(tills.getByTestId('store-device-72')).toContainText('Не завантажує «Столи» 3.0.0 — потрібна платформа 26');
+  await expect(tills.getByTestId('store-device-71')).toContainText('остання версія');
 });

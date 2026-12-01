@@ -263,6 +263,8 @@ function startReadsRuntime(): void {
 export function startOfflineRuntime(): void {
   if (started || !isOfflineReadsEnabled()) return;
   started = true;
+  // The desktop and the tablet say which program they run (the registry of tills).
+  void import('./deviceHello').then((mod) => mod.startDeviceHello());
   if (!isOfflinePosEnabled()) {
     startReadsRuntime();
     return;

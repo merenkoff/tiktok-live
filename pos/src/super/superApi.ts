@@ -237,6 +237,45 @@ export interface SuperStoreHealth {
   attention: boolean;
 }
 
+/** A module of a till's store that the till does not load: its release needs a newer platform. */
+export interface SuperDeviceBlock {
+  module_id: string;
+  title: string;
+  version: string;
+  needs: number;
+}
+
+export type SuperDeviceShell = 'cashier' | 'tablet';
+
+/** One till of a store (`GET /super/devices`, a store's card): versions and when it was seen — never its key. */
+export interface SuperDevice {
+  id: number;
+  store_id: number;
+  shell: SuperDeviceShell;
+  os: string | null;
+  /** Null — a desktop that has never said its versions: a program older than the one that reports. */
+  app_version: string | null;
+  platform_version: number | null;
+  api_version: number | null;
+  reported_at: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_staff: string | null;
+  /** Seen within the fleet's `active_days`. */
+  active: boolean;
+  state: 'current' | 'behind' | 'silent';
+  blocked: SuperDeviceBlock[];
+}
+
+export interface SuperDeviceFleet {
+  devices: SuperDevice[];
+  stores: Array<{ id: number; name: string; slug: string; status: SuperStoreStatus }>;
+  newest: Partial<Record<SuperDeviceShell, { app_version: string; platform_version: number }>>;
+  /** A till that never reported is on this platform at most. */
+  silent_max_platform: number;
+  active_days: number;
+}
+
 /** «Огляд»: what needs the operator today (`GET /super/overview`). */
 export interface SuperOverview {
   counts: {
@@ -247,7 +286,15 @@ export interface SuperOverview {
     receipts_today: number;
     attention: number;
   };
-  attention: Array<{ store_id: number; name: string; slug: string; kind: 'health' | 'fiscal' | 'pin'; tone: 'warn' | 'danger'; text: string }>;
+  attention: Array<{
+    store_id: number;
+    name: string;
+    slug: string;
+    /** `devices` — tills that do not load a module the store runs (СА6). */
+    kind: 'health' | 'fiscal' | 'pin' | 'devices';
+    tone: 'warn' | 'danger';
+    text: string;
+  }>;
   onboarding: Array<{ store_id: number; name: string; slug: string; days: number; reason: string }>;
   inbox: { leads_new: number; printer_reports: number };
 }
@@ -279,6 +326,11 @@ export interface SuperStoreCard {
   };
   guests: { menu_enabled: boolean; opens_7d: number; feedback_30d: number; score_30d: number | null; low_unhandled: number } | null;
   printers: Array<{ driver: string; prints: number; last_reported_at: string }>;
+  /**
+   * The store's tills and tablets (СА6). Absent on a server older than the
+   * registry; null — the server could not read it this time.
+   */
+  devices?: SuperDevice[] | null;
   pin_locked_until: string | null;
   onboarding: SuperOnboardingStep[];
 }
@@ -847,6 +899,12 @@ export class SuperApi {
   /** «Огляд»: what needs the operator today. */
   async overview(): Promise<SuperOverview> {
     const { data } = await this.client.get<SuperOverview>('/overview');
+    return data;
+  }
+
+  /** Every till of every store (СА6). A 404 is a server older than the registry. */
+  async devices(): Promise<SuperDeviceFleet> {
+    const { data } = await this.client.get<SuperDeviceFleet>('/devices');
     return data;
   }
 

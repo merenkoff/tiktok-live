@@ -14,6 +14,7 @@ import { Pill, type PillTone } from '../ui/Pill';
 import { toast } from '../ui/toast';
 import { OwnerPasswordDialog } from './OwnerPasswordDialog';
 import { SupportSessionDialog } from './SupportSessionDialog';
+import { StoreDevices } from './StoreDevices';
 import { StoreHistory } from './StoreHistory';
 
 const STATUS_ORDER: readonly SuperStoreStatus[] = ['onboarding', 'live', 'paused', 'left', 'demo'];
@@ -219,6 +220,8 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
           </dl>
         </Card>
       )}
+
+      {card.devices !== undefined && <StoreDevices devices={card.devices} />}
 
       <Card title="Обладнання">
         {card.printers.length === 0 ? (
