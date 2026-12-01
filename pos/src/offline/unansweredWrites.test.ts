@@ -4,8 +4,12 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  UNANSWERED_STORAGE_KEY,
   UNANSWERED_TTL_MS,
   customerScope,
+  dropMemoryForTests,
+  forget,
+  markOtherSalesTold,
   noAnswer,
   refundScope,
   resetUnanswered,
@@ -20,11 +24,11 @@ function dropped(): Error {
   return Object.assign(new Error('Network Error'), { isAxiosError: true, response: undefined });
 }
 
-/** What axios throws for an answer with a status. */
-function answered(status: number, data: unknown): Error {
+/** What axios throws for an answer with a status — from our API, which stamps every answer with its version. */
+function answered(status: number, data: unknown, headers: Record<string, string> = { 'x-pos-api-version': '2' }): Error {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
     isAxiosError: true,
-    response: { status, data },
+    response: { status, data, headers },
   });
 }
 
@@ -37,12 +41,18 @@ describe('noAnswer', () => {
     expect(noAnswer(dropped())).toBe(true);
   });
 
-  it('is a 5xx page from the edge, which may have let the sale through', () => {
-    expect(noAnswer(answered(502, '<html>Bad gateway</html>'))).toBe(true);
-    expect(noAnswer(answered(504, ''))).toBe(true);
+  it('is a 5xx page from the edge, which may have let the sale through — JSON or not', () => {
+    expect(noAnswer(answered(502, '<html>Bad gateway</html>', {}))).toBe(true);
+    expect(noAnswer(answered(504, '', {}))).toBe(true);
+    // The edge's own JSON looks like ours, but carries no API version.
+    expect(noAnswer(answered(502, { status: 'error', message: 'Application failed to respond' }, {}))).toBe(true);
   });
 
-  it('is never an answer the API itself gave, 5xx included', () => {
+  it('is a 500 even from our API: an exception nobody caught may come after the sale was written', () => {
+    expect(noAnswer(answered(500, { statusCode: 500, error: 'Internal Server Error', message: 'boom' }))).toBe(true);
+  });
+
+  it('is never a deliberate answer of the API, its fiscal 502/503 included', () => {
     expect(noAnswer(answered(400, { error: 'Невірний кошик' }))).toBe(false);
     expect(noAnswer(answered(401, ''))).toBe(false);
     expect(noAnswer(answered(502, { error: 'fiscal_failed', sale_voided: true }))).toBe(false);
@@ -143,7 +153,59 @@ describe('writeOnce', () => {
   });
 });
 
+describe('what outlives the page', () => {
+  const lost = async (scope: string) =>
+    writeOnce(scope, null, async () => {
+      throw dropped();
+    }, unknown).catch((e: { key: string }) => e.key);
+
+  it('keeps a key in storage, so a reload — a phone dropping the page in the background — still replays it', async () => {
+    const key = await lost('sale:x');
+    expect(localStorage.getItem(UNANSWERED_STORAGE_KEY)).toContain(key);
+    dropMemoryForTests();
+    expect(unansweredKey('sale:x')).toBe(key);
+    // …and an answer clears it from storage too.
+    await writeOnce('sale:x', null, async () => 'ok', unknown);
+    expect(localStorage.getItem(UNANSWERED_STORAGE_KEY)).toBeNull();
+  });
+
+  it('drops what storage holds past its half hour, and ignores what it cannot read', () => {
+    localStorage.setItem(UNANSWERED_STORAGE_KEY, JSON.stringify({ 'sale:old': { key: 'k-old', at: Date.now() - UNANSWERED_TTL_MS - 1000 } }));
+    dropMemoryForTests();
+    expect(unansweredKey('sale:old')).toBeNull();
+    localStorage.setItem(UNANSWERED_STORAGE_KEY, '{not json');
+    expect(unansweredKey('sale:old')).toBeNull();
+  });
+
+  it('settles every scope the answered key was remembered under', async () => {
+    const key = await lost('sale:first');
+    // The retry's cart moved a little (a re-scanned stamp): a scope of its own, the same key.
+    await writeOnce('sale:moved', key, async () => 'ok', unknown);
+    expect(unansweredKey('sale:first')).toBeNull();
+  });
+
+  it('forgets a scope the cashier says is a new sale', async () => {
+    await lost('sale:coffee');
+    forget('sale:coffee');
+    expect(unansweredKey('sale:coffee')).toBeNull();
+  });
+});
+
 describe('saleAwaitingAnswer', () => {
+  it('warns about another cart once — the key stays for a replay', async () => {
+    const lostCart = saleScope('sale', { items: [{ variant_id: 1, quantity: 1 }] });
+    const next = saleScope('sale', { items: [{ variant_id: 2, quantity: 1 }] });
+    await writeOnce(lostCart, null, async () => {
+      throw dropped();
+    }, unknown).catch(() => undefined);
+    expect(saleAwaitingAnswer(next)).toBe('other');
+    markOtherSalesTold([next]);
+    expect(saleAwaitingAnswer(next)).toBeNull();
+    // The lost cart itself is still recognised, and still replays.
+    expect(saleAwaitingAnswer(lostCart)).toBe('this');
+    expect(unansweredKey(lostCart)).not.toBeNull();
+  });
+
   it('tells the same cart from a changed one, and says nothing once answered', async () => {
     const same = saleScope('sale', { items: [{ variant_id: 1, quantity: 1 }] });
     const changed = saleScope('sale', { items: [{ variant_id: 1, quantity: 2 }] });

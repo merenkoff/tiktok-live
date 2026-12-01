@@ -457,6 +457,43 @@ describe('a write that got no answer, off the till (G5A_PHONE_WRITES.md А1)', (
     expect(cashierApi.saleAwaitingAnswer({ items: cart.items })).toBeNull();
   });
 
+  it('lets the cashier say a same-goods cart is the NEXT customer: a fresh key, not the earlier receipt', async () => {
+    tabletMode();
+    vi.mocked(api.completeSale).mockRejectedValueOnce(dropped()).mockResolvedValueOnce(makeSaleDetail());
+    const first = (await cashierApi.completeSale(cart).catch((e: unknown) => e)) as { clientUuid: string };
+    expect(cashierApi.saleAwaitingAnswer({ items: cart.items })).toBe('this');
+
+    cashierApi.forgetUnansweredSale({ items: cart.items });
+    expect(cashierApi.saleAwaitingAnswer({ items: cart.items })).toBeNull();
+    await cashierApi.completeSale(cart);
+    expect(vi.mocked(api.completeSale).mock.calls[1][0].client_uuid).not.toBe(first.clientUuid);
+  });
+
+  it('warns about a lost sale once, while another cart is rung', async () => {
+    tabletMode();
+    vi.mocked(api.completeSale).mockRejectedValueOnce(dropped());
+    await cashierApi.completeSale(cart).catch(() => undefined);
+    const other = { items: [{ variant_id: 9, quantity: 1 }] };
+    expect(cashierApi.saleAwaitingAnswer(other)).toBe('other');
+    cashierApi.noteLostSalesTold(other);
+    expect(cashierApi.saleAwaitingAnswer(other)).toBeNull();
+    // The lost cart itself still replays its key.
+    expect(cashierApi.saleAwaitingAnswer({ items: cart.items })).toBe('this');
+  });
+
+  it('treats a 500 — even one with our JSON — as no answer: the sale may already be written', async () => {
+    tabletMode();
+    const crash = Object.assign(new Error('Request failed with status code 500'), {
+      isAxiosError: true,
+      response: { status: 500, data: { statusCode: 500, error: 'Internal Server Error' }, headers: { 'x-pos-api-version': '2' } },
+    });
+    vi.mocked(api.completeSale).mockRejectedValueOnce(crash).mockResolvedValueOnce(makeSaleDetail());
+    const first = await cashierApi.completeSale(cart).catch((e: unknown) => e);
+    expect(first).toMatchObject({ name: 'FiscalSaleUnknownError' });
+    await cashierApi.completeSale(cart);
+    expect(vi.mocked(api.completeSale).mock.calls[1][0].client_uuid).toBe((first as { clientUuid: string }).clientUuid);
+  });
+
   it('replays a two-register sale under the same key', async () => {
     tabletMode();
     vi.mocked(api.completeSplitSale)

@@ -7,7 +7,15 @@ import { isOfflinePosEnabled, isOfflineReadsEnabled } from './enabled';
 import { FiscalSaleUnknownError, OfflineWriteError, WriteUnansweredError } from './errors';
 import * as repo from './repository';
 import { useOfflineStatus } from './status';
-import { customerScope, refundScope, saleAwaitingAnswer, saleScope, writeOnce } from './unansweredWrites';
+import {
+  customerScope,
+  forget,
+  markOtherSalesTold,
+  refundScope,
+  saleAwaitingAnswer,
+  saleScope,
+  writeOnce,
+} from './unansweredWrites';
 import type { LocalSaleRow } from './db';
 import type {
   CatalogItem,
@@ -93,6 +101,16 @@ function assertWritable(): void {
  * server otherwise. The split is the whole point of the tablet's mode: it can
  * show yesterday's menu without a network, and it can never invent a sale.
  */
+/** What names a sale for «did it get an answer» — the goods, the discount, the customer, the order it pays. */
+type SaleScopePayload = {
+  items: SaleItemInput[];
+  cart_discount?: { type: 'percent' | 'fixed'; value: number } | null;
+  customer_id?: number | null;
+  parked_cart_id?: number | null;
+  preorder_id?: number | null;
+  remote_order_id?: number | null;
+};
+
 export const cashierApi = {
   /**
    * `searchKeys` only matters offline: the server reads the store's vertical
@@ -197,24 +215,33 @@ export const cashierApi = {
   },
 
   /**
-   * Whether a sale from this page is still waiting for its answer — `'this'`
-   * for the cart described by `payload`, `'other'` for a different one: the
-   * cashier changed the cart after «no answer» (decision Д25), and the payment
-   * screen says so before a second sale is rung. Always null on the desktop,
-   * whose sales go through the repository.
+   * Whether a sale is still waiting for its answer — `'this'` for the cart
+   * described by `payload`, `'other'` for a different one the cashier has not
+   * been warned about yet: the cart changed after «no answer» (decision Д25),
+   * and the payment screen says so before a second sale is rung. Always null
+   * on the desktop, whose sales go through the repository.
    */
-  saleAwaitingAnswer(payload: {
-    items: SaleItemInput[];
-    cart_discount?: { type: 'percent' | 'fixed'; value: number } | null;
-    customer_id?: number | null;
-    parked_cart_id?: number | null;
-    preorder_id?: number | null;
-    remote_order_id?: number | null;
-  }): 'this' | 'other' | null {
+  saleAwaitingAnswer(payload: SaleScopePayload): 'this' | 'other' | null {
     if (isOfflinePosEnabled()) return null;
     const asSale = saleAwaitingAnswer(saleScope('sale', payload));
     if (asSale === 'this') return 'this';
     return saleAwaitingAnswer(saleScope('split', payload)) ?? asSale;
+  },
+
+  /** The payment screen warned about the other waiting sales: once per lost sale, not on every screen after. */
+  noteLostSalesTold(payload: SaleScopePayload): void {
+    if (isOfflinePosEnabled()) return;
+    markOtherSalesTold([saleScope('sale', payload), saleScope('split', payload)]);
+  },
+
+  /**
+   * The cashier says this cart is a NEW sale — the next customer with the same
+   * goods — not the one that got no answer: its key is dropped, and «Оплатити»
+   * goes under a fresh one instead of answering with the earlier receipt.
+   */
+  forgetUnansweredSale(payload: SaleScopePayload): void {
+    forget(saleScope('sale', payload));
+    forget(saleScope('split', payload));
   },
 
   /**

@@ -7,6 +7,7 @@ import { Check, DownloadLine, Printer, Repeat, ShieldCheck } from '../../platfor
 import { api, cashierApi, cartItemCount, useAuthStore, useCartStore, useOfflineStatus, usePosShell } from '@pos/platform';
 import type { CartLine } from '@pos/platform';
 import { formatSignedUah, formatUah } from '../../lib/money';
+import { replayNotice } from '../../lib/saleReplay';
 import { storeCashRounding, type CashRoundingStep } from '../../lib/cashRounding';
 import { cartNeedsSplit, registerCaption } from '../../lib/cartRegisters';
 import { linesNeedingStamps } from '../../lib/excise';
@@ -64,6 +65,17 @@ function paymentLabel(method: PaymentMethod): string {
   return method === 'cash' ? 'Готівка' : method === 'card' ? 'Картка' : 'QR-код';
 }
 
+/** Д25: the cart changed after a sale got no answer — the earlier one may have gone through. Said once per lost sale. */
+const PREVIOUS_SALE_UNANSWERED =
+  'Попередній продаж не отримав відповіді від сервера і міг пройти. Перевірте «Чеки», перш ніж оплачувати цей.';
+/**
+ * The same cart after no answer: paying replays the first attempt rather than
+ * ringing a second — unless it is the NEXT customer with the same goods, which
+ * only the cashier knows, hence the button beside it.
+ */
+const THIS_SALE_UNANSWERED =
+  'Попередня спроба такого самого продажу не отримала відповіді. «Оплатити» перевірить її — двічі не продасть. Якщо це вже інший покупець, натисніть «Це новий продаж».';
+
 /**
  * A cart line as the server takes it — checkout, a parked cart and a pre-order
  * alike: the recipe of a counter-built bouquet, and a café line's answers as
@@ -73,13 +85,6 @@ function paymentLabel(method: PaymentMethod): string {
  * from them, because a line price the till can set freely is a hole no
  * receipt shows.
  */
-/** Д25: the cart changed after a sale got no answer — the earlier one may have gone through. */
-const PREVIOUS_SALE_UNANSWERED =
-  'Попередній продаж не отримав відповіді від сервера і міг пройти. Перевірте «Чеки», перш ніж оплачувати цей.';
-/** The same cart after no answer: paying replays the first attempt rather than ringing a second. */
-const THIS_SALE_UNANSWERED =
-  'Попередня спроба цього продажу не отримала відповіді. «Оплатити» перевірить її — двічі не продасть.';
-
 function wireLine(line: CartLine) {
   return {
     variant_id: line.variant_id,
@@ -313,17 +318,42 @@ export function RegisterPage() {
    * the earlier one may have gone through.
    */
   function openPaymentScreen() {
-    const waiting = cashierApi.saleAwaitingAnswer({
+    const scope = saleScopeOfCart();
+    const waiting = cashierApi.saleAwaitingAnswer(scope);
+    if (waiting === 'other') {
+      setCheckoutError({ message: PREVIOUS_SALE_UNANSWERED });
+      // Once per lost sale: the key stays for a replay, the warning does not repeat.
+      cashierApi.noteLostSalesTold(scope);
+    } else if (waiting === 'this') {
+      setCheckoutError({
+        message: THIS_SALE_UNANSWERED,
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              cashierApi.forgetUnansweredSale(scope);
+              setCheckoutError(null);
+            }}
+            className="mt-2 min-h-11 px-3 rounded-sq bg-sq-sidebar text-sq-text text-sm font-semibold"
+            data-testid="new-sale-not-replay"
+          >
+            Це новий продаж
+          </button>
+        ),
+      });
+    }
+    setCheckoutOpen(true);
+  }
+  /** What names this cart's sale for «did it get an answer» — the same fields `pay` sends. */
+  function saleScopeOfCart() {
+    return {
       items: lines.map(wireLine),
       cart_discount: cartDiscount,
       customer_id: customer?.id ?? null,
       parked_cart_id: fromParkedId,
       preorder_id: preorderId,
       remote_order_id: remoteOrderId,
-    });
-    if (waiting === 'other') setCheckoutError({ message: PREVIOUS_SALE_UNANSWERED });
-    else if (waiting === 'this') setCheckoutError({ message: THIS_SALE_UNANSWERED });
-    setCheckoutOpen(true);
+    };
   }
   // Food and alcohol of two ФОП in one cart (track ДК): two receipts. A
   // pre-order is the server's lines and is never split (it answers 409).
@@ -400,6 +430,13 @@ export function RegisterPage() {
     supportCode?: string | null;
     action?: ReactNode;
   } | null>(null);
+  /**
+   * The sale on the success screen came back for a key a previous attempt had
+   * sent (G5A_PHONE_WRITES.md А1): it is THAT receipt — its number, time and
+   * payment — which the cashier is told, a payment that differs from the one
+   * just chosen above all.
+   */
+  const [replayNoticeText, setReplayNoticeText] = useState<string | null>(null);
   /** Set when the sale went through but its ПРРО receipt did not. */
   const [fiscalNotice, setFiscalNotice] = useState<{
     message: string;
@@ -664,6 +701,10 @@ export function RegisterPage() {
     const cashRounding = opts.cashRounding ?? 0;
     setPaying(true);
     setCheckoutError(null);
+    setReplayNoticeText(null);
+    // A replay: «Перевірити ще раз», or «Оплатити» on a cart whose earlier
+    // attempt got no answer — the answer is then that attempt's receipt.
+    const replaying = Boolean(opts.clientUuid) || cashierApi.saleAwaitingAnswer(saleScopeOfCart()) === 'this';
     try {
       if (splitMode && (remoteOrderId != null || remotePhone != null)) {
         // One receipt pays the kitchen's order; a two-ФОП cart would be two.
@@ -671,7 +712,7 @@ export function RegisterPage() {
         return;
       }
       if (splitMode) {
-        await paySplit(payments, cashRounding, opts.clientUuid);
+        await paySplit(payments, cashRounding, opts.clientUuid, replaying);
         return;
       }
       const sale = await cashierApi.completeSale(
@@ -701,6 +742,9 @@ export function RegisterPage() {
       setCheckoutOpen(false);
       setMobileCartOpen(false);
       setSuccess(sale);
+      setReplayNoticeText(
+        replaying ? replayNotice(sale, payments, (m) => paymentLabel(m as PaymentMethod), { checked: Boolean(opts.clientUuid) }).message : null
+      );
       setFiscalNotice(null);
       setPrintStatus(null);
       setStockEpoch((n) => n + 1);
@@ -717,7 +761,12 @@ export function RegisterPage() {
    * the same key after a timeout continues where the server stopped. Failures
    * go to `pay`'s own handler, which knows a partly rung split.
    */
-  async function paySplit(payments: SalePaymentInput[], cashRounding: CashRoundingStep, clientUuid?: string) {
+  async function paySplit(
+    payments: SalePaymentInput[],
+    cashRounding: CashRoundingStep,
+    clientUuid?: string,
+    replaying = false
+  ) {
     const result = await cashierApi.completeSplitSale(
       {
         items: lines.map(wireLine),
@@ -740,6 +789,12 @@ export function RegisterPage() {
     setSplitParts(parts);
     setSplitNotice(null);
     setSuccess(parts[0] ?? null);
+    // Two receipts, two payments of their own: only the first one's number and time are said.
+    setReplayNoticeText(
+      replaying && parts[0]
+        ? replayNotice({ ...parts[0], payments: [] }, [], (m) => paymentLabel(m as PaymentMethod), { checked: Boolean(clientUuid) }).message
+        : null
+    );
     // A receipt paid but not yet registered: the retry finishes it, the cashier is told.
     setFiscalNotice(result.warning ? { message: result.warning, supportCode: null } : null);
     setPrintStatus(null);
@@ -1360,6 +1415,15 @@ export function RegisterPage() {
                   : 'Видатковий чек не зареєстровано в ПРРО — реєстрація повториться автоматично'}
               </div>
             )}
+            {replayNoticeText && (
+              <div
+                role="status"
+                className="mt-5 w-full rounded-sq bg-amber-50 text-amber-900 px-3 py-2 text-sm text-left"
+                data-testid="replay-notice"
+              >
+                {replayNoticeText}
+              </div>
+            )}
             {fiscalNotice && (
               <div
                 role="alert"
@@ -1493,6 +1557,7 @@ export function RegisterPage() {
                   setSplitNotice(null);
                   setExchangeDone(null);
                   setFiscalNotice(null);
+                  setReplayNoticeText(null);
                   setKitchenStatus(null);
                   cancelRung.reset();
                 }}

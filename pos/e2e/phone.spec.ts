@@ -99,7 +99,79 @@ test('a sale whose answer was lost is checked again under the same key, never ru
   expect(sent).toHaveLength(2);
   expect(typeof sent[0].client_uuid).toBe('string');
   expect(sent[1].client_uuid).toBe(sent[0].client_uuid);
+  // The receipt on screen is the one that key wrote, and the screen says which.
+  await expect(page.getByTestId('replay-notice')).toContainText('Перевірено: це чек № R-00007');
   await expect(page.getByRole('button', { name: 'Новий продаж' })).toBeInViewport({ ratio: 1 });
+});
+
+test('a key outlives the page: after a reload the same cart is still checked, not rung again', async ({ page }) => {
+  await mockPosApi(page);
+  const sent = await salesThatDrop(page, 1);
+  await signInOnPhone(page);
+
+  await page.getByText(catalog[0].product_name).first().click();
+  const dialog = await payCash(page);
+  await expect(dialog.getByText(/стан чека невідомий/)).toBeVisible();
+
+  // The phone dropped the page in the background; the cashier opens it again and rings the same goods.
+  await page.reload();
+  await page.waitForURL(/\/tablet\/register$/);
+  await page.getByText(catalog[0].product_name).first().click();
+  await page.getByRole('button', { name: 'Сплатити' }).click();
+  const again = page.getByRole('dialog', { name: 'Оплата' });
+  await expect(again.getByText(/Попередня спроба такого самого продажу/)).toBeVisible();
+  await again.getByRole('button', { name: 'Готівка' }).click();
+  await again.getByRole('button', { name: /^Прийняти/ }).click();
+
+  await expect(page.getByTestId('sale-success')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].client_uuid).toBe(sent[0].client_uuid);
+});
+
+test('a retry paid otherwise than the attempt that landed says how it was really recorded', async ({ page }) => {
+  await mockPosApi(page);
+  const sent = await salesThatDrop(page, 1);
+  await signInOnPhone(page);
+
+  await page.getByText(catalog[0].product_name).first().click();
+  const dialog = await payCash(page);
+  await expect(dialog.getByText(/стан чека невідомий/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Закрити' }).first().click();
+
+  // «Then by card»: the same cart, the same key — and the server answers with the cash sale it wrote.
+  await page.getByRole('button', { name: 'Сплатити' }).click();
+  const again = page.getByRole('dialog', { name: 'Оплата' });
+  await again.getByRole('button', { name: 'Картка' }).click();
+  await again.getByRole('button', { name: /^Оплата карткою пройшла/ }).click();
+
+  await expect(page.getByTestId('sale-success')).toBeVisible();
+  expect(sent[1].client_uuid).toBe(sent[0].client_uuid);
+  await expect(page.getByTestId('replay-notice')).toContainText('Оплату записано як: Готівка');
+  await expect(page.getByTestId('replay-notice')).toContainText('не так, як обрано зараз (Картка)');
+});
+
+test('the same goods for the next customer: «Це новий продаж» rings it under a new key', async ({ page }) => {
+  await mockPosApi(page);
+  const sent = await salesThatDrop(page, 1);
+  await signInOnPhone(page);
+
+  await page.getByText(catalog[0].product_name).first().click();
+  const dialog = await payCash(page);
+  await expect(dialog.getByText(/стан чека невідомий/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Закрити' }).first().click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Сплатити' }).click();
+  const again = page.getByRole('dialog', { name: 'Оплата' });
+  await expect(again.getByText(/Якщо це вже інший покупець/)).toBeVisible();
+  await again.getByTestId('new-sale-not-replay').click();
+  await again.getByRole('button', { name: 'Готівка' }).click();
+  await again.getByRole('button', { name: /^Прийняти/ }).click();
+
+  await expect(page.getByTestId('sale-success')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].client_uuid).not.toBe(sent[0].client_uuid);
+  await expect(page.getByTestId('replay-notice')).toHaveCount(0);
 });
 
 test('a tap without a network between the two attempts does not lose the key', async ({ page, context }) => {
