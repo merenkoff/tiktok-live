@@ -52,6 +52,7 @@ import { loginUser } from '../../core/auth.js';
 import * as usersService from '../../users/users.service.js';
 import { toSettingsView } from '../../users/settings.controller.js';
 import { errorMessage } from './_shared.js';
+import { mirrorLiveNovaPoshta } from '../delivery/settings.service.js';
 
 /** Mirrors `TOKEN_TTL_MS` in `src/core/auth.ts` — advisory, for the client's pre-emptive re-mint. */
 const LIVE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -141,6 +142,9 @@ export function registerLiveRoutes(fastify: FastifyInstance): void {
 
       const body = request.body as usersService.UserSettingsPatch;
       const saved = await usersService.saveUserSettings(userId, body ?? {});
+      // Until ДС2 moves these fields to «Доставка», an edit here is also the
+      // store's own copy — the broadcast reads the store's key first.
+      await mirrorLiveNovaPoshta(userId, auth.storeId, body ?? {});
       return toSettingsView(saved);
     } catch (error) {
       const message = errorMessage(error);

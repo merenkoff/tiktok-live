@@ -18,6 +18,7 @@ const KIND_LABEL: Record<SuperOverview['attention'][number]['kind'], string> = {
   pin: 'вхід',
   devices: 'каси',
   billing: 'оплата',
+  tiktok: 'TikTok',
 };
 
 /**

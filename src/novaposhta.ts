@@ -13,6 +13,74 @@ import axios from 'axios';
 import { logger } from './logger.js';
 
 const NOVAPOSHTA_API_URL = 'https://api.novaposhta.ua/v2.0/json/';
+/** A read — the address book, the account's senders: a carrier that does not answer must not hold a till's request open. */
+const NOVAPOSHTA_TIMEOUT_MS = 10_000;
+/**
+ * A write that makes a paid document (`InternetDocument.save`): a save that
+ * Nova Poshta finishes after OUR timeout is still a waybill, and a retry would
+ * make a second one — so it gets much longer than a read.
+ */
+const NOVAPOSHTA_WRITE_TIMEOUT_MS = 60_000;
+/** Pages of the city's warehouses read when only one kind is wanted — a big city lists thousands. */
+const WAREHOUSE_PAGE = 500;
+const WAREHOUSE_MAX_PAGES = 10;
+
+/**
+ * A failed request as this module reports it — to a log and to its caller.
+ * Never the request itself: axios's own error carries `config.data`, the JSON
+ * body with `apiKey`, and a logger that serialises it writes the store's key
+ * in clear.
+ */
+export class NovaPoshtaRequestError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly status?: number
+  ) {
+    super(message);
+    this.name = 'NovaPoshtaRequestError';
+  }
+}
+
+function requestFailure(error: unknown): NovaPoshtaRequestError {
+  if (error instanceof NovaPoshtaRequestError) return error;
+  if (axios.isAxiosError(error)) return new NovaPoshtaRequestError(error.message, error.code, error.response?.status);
+  return new NovaPoshtaRequestError(error instanceof Error ? error.message : String(error));
+}
+
+/** A settlement Nova Poshta delivers to, as the address search returns it. */
+export interface NovaPoshtaCity {
+  /** `DeliveryCity` — the city reference `getWarehouses` takes. */
+  ref: string;
+  /** «м. Малин, Коростенський р-н, Житомирська обл.» — the search's own wording. */
+  name: string;
+  warehouses: number;
+}
+
+/** Where a parcel is picked up: a branch, a parcel locker or a shop counter. */
+export interface NovaPoshtaWarehouse {
+  ref: string;
+  number: string;
+  name: string;
+  kind: 'branch' | 'postomat' | 'store';
+}
+
+/** A sender of the account, with the people who may send in its name. */
+export interface NovaPoshtaSender {
+  ref: string;
+  name: string;
+  contacts: Array<{ ref: string; name: string; phone: string }>;
+}
+
+function warehouseKind(category: unknown): NovaPoshtaWarehouse['kind'] {
+  if (category === 'Postomat') return 'postomat';
+  if (category === 'Store') return 'store';
+  return 'branch';
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
 
 /** The slice of `UserSettings` this client needs. */
 export interface NovaPoshtaCredentials {
@@ -50,7 +118,8 @@ export class NovaPoshtaClient {
   private async request(
     modelName: string,
     calledMethod: string,
-    methodProperties: Record<string, any>
+    methodProperties: Record<string, any>,
+    opts: { timeoutMs?: number } = {}
   ): Promise<any> {
     const payload: NovaPoshtaRequest = {
       apiKey: this.apiKey,
@@ -63,7 +132,8 @@ export class NovaPoshtaClient {
     try {
       const response = await axios.post<NovaPoshtaResponse>(
         NOVAPOSHTA_API_URL,
-        payload
+        payload,
+        { timeout: opts.timeoutMs ?? NOVAPOSHTA_TIMEOUT_MS }
       );
 
       if (!response.data.success) {
@@ -76,8 +146,16 @@ export class NovaPoshtaClient {
 
       return response.data.data;
     } catch (error) {
-      logger.error('Nova Poshta request failed', { error, modelName, calledMethod });
-      throw error;
+      // What failed, never the request: its body is where the key is.
+      const failure = requestFailure(error);
+      logger.error('Nova Poshta request failed', {
+        modelName,
+        calledMethod,
+        message: failure.message,
+        code: failure.code,
+        status: failure.status,
+      });
+      throw failure;
     }
   }
 
@@ -150,7 +228,7 @@ export class NovaPoshtaClient {
         Cost: options.cost || 100, // Default cost
         Description: options.description,
         OptionsSMS: 1, // Send SMS to recipient
-      });
+      }, { timeoutMs: NOVAPOSHTA_WRITE_TIMEOUT_MS });
 
       if (!result || result.length === 0) {
         throw new Error('No document reference returned');
@@ -231,6 +309,96 @@ export class NovaPoshtaClient {
       logger.error('Failed to get print form', { error, documentRef });
       return null;
     }
+  }
+
+  /**
+   * Settlements whose name starts with `query` (`Address.searchSettlements`).
+   * Only those Nova Poshta actually delivers to — a settlement without a
+   * `DeliveryCity` has no warehouse to send to.
+   */
+  async searchCities(query: string, limit = 20): Promise<NovaPoshtaCity[]> {
+    const result = await this.request('Address', 'searchSettlements', {
+      CityName: query,
+      Limit: String(limit),
+      Page: '1',
+    });
+    const addresses = Array.isArray(result?.[0]?.Addresses) ? result[0].Addresses : [];
+    return addresses
+      .map((a: any) => ({
+        ref: text(a.DeliveryCity),
+        name: text(a.Present) || text(a.MainDescription),
+        warehouses: Number(a.Warehouses) || 0,
+      }))
+      .filter((c: NovaPoshtaCity) => c.ref && c.name);
+  }
+
+  /**
+   * Warehouses of one city (`Address.getWarehouses`), optionally narrowed by
+   * the words or the number the buyer typed and by kind.
+   */
+  async findWarehouses(
+    cityRef: string,
+    query = '',
+    kind?: NovaPoshtaWarehouse['kind'],
+    limit = 50
+  ): Promise<NovaPoshtaWarehouse[]> {
+    // One kind only is filtered HERE, so a page of `limit` would come back
+    // mostly of the other kinds — the first fifty of Kyiv are branches. Read
+    // whole pages until enough of the kind are found or the city runs out.
+    const pageSize = kind ? WAREHOUSE_PAGE : limit;
+    const pages = kind ? WAREHOUSE_MAX_PAGES : 1;
+    const found: NovaPoshtaWarehouse[] = [];
+    for (let page = 1; page <= pages && found.length < limit; page += 1) {
+      const result = await this.request('Address', 'getWarehouses', {
+        CityRef: cityRef,
+        FindByString: query,
+        Limit: String(pageSize),
+        Page: String(page),
+      });
+      const raw: any[] = Array.isArray(result) ? result : [];
+      for (const w of raw) {
+        const row: NovaPoshtaWarehouse = {
+          ref: text(w.Ref),
+          number: text(w.Number),
+          name: text(w.Description),
+          kind: warehouseKind(w.CategoryOfWarehouse),
+        };
+        if (row.ref && row.name && (!kind || row.kind === kind)) found.push(row);
+      }
+      if (raw.length < pageSize) break;
+    }
+    return found.slice(0, limit);
+  }
+
+  /**
+   * The account's senders and their contact people
+   * (`Counterparty.getCounterparties` / `getCounterpartyContactPersons`) —
+   * what the owner picks themselves from, so a waybill names a reference Nova
+   * Poshta knows rather than a typed name. Also the cheapest proof that a key
+   * works: a wrong key is refused here.
+   */
+  async getSenders(): Promise<NovaPoshtaSender[]> {
+    const result = await this.request('Counterparty', 'getCounterparties', {
+      CounterpartyProperty: 'Sender',
+      Page: '1',
+    });
+    const senders: NovaPoshtaSender[] = [];
+    for (const c of Array.isArray(result) ? result : []) {
+      const ref = text(c?.Ref);
+      if (!ref) continue;
+      const people = await this.request('Counterparty', 'getCounterpartyContactPersons', {
+        Ref: ref,
+        Page: '1',
+      });
+      senders.push({
+        ref,
+        name: text(c.Description) || text(c.FirstName),
+        contacts: (Array.isArray(people) ? people : [])
+          .map((p: any) => ({ ref: text(p.Ref), name: text(p.Description), phone: text(p.Phones) }))
+          .filter((p: { ref: string }) => p.ref),
+      });
+    }
+    return senders;
   }
 
   /**

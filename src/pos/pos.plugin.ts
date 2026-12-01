@@ -13,6 +13,7 @@ import { registerPosVersioning } from './pos.versioning.js';
 import { registerPublicMenuPages } from './public-menu/pages.routes.js';
 import { backfillThumbs, ensureUploadsDir, POS_UPLOADS_DIR, POS_UPLOADS_PREFIX } from './uploads.service.js';
 import { logger } from '../logger.js';
+import { copyLiveNovaPoshtaKeys } from './delivery/settings.service.js';
 
 export async function registerPosPlugin(fastify: FastifyInstance): Promise<void> {
   await ensureUploadsDir();
@@ -23,6 +24,10 @@ export async function registerPosPlugin(fastify: FastifyInstance): Promise<void>
     void backfillThumbs()
       .then((r) => logger.info('Upload thumbnails ready', r))
       .catch((error) => logger.error('Upload thumbnails backfill failed', { error }));
+    // A broadcast's Nova Poshta key onto its store, once (track ДС, ДС1).
+    void copyLiveNovaPoshtaKeys().catch((error) =>
+      logger.error('Delivery: moving Nova Poshta keys onto stores failed', { error })
+    );
   }
 
   await fastify.register(multipart, {

@@ -9,6 +9,7 @@ import { logger } from '../logger.js';
 import type { User, UserSettings, Session, SessionLog } from '../core/types.js';
 import * as sessionsService from './sessions.service.js';
 import * as usersService from '../users/users.service.js';
+import { liveNovaPoshtaCredentials } from '../pos/delivery/settings.service.js';
 
 export interface ActiveSession {
   user: User;
@@ -49,6 +50,13 @@ export class SessionManager extends EventEmitter {
       if (!settings.tiktok_username) {
         settings.tiktok_username = user.tiktok_username;
       }
+
+      // The store's own Nova Poshta key wins over the one kept on this LIVE
+      // user (track ДС); it is snapshotted like every other setting, so one
+      // broadcast runs on one key.
+      const np = await liveNovaPoshtaCredentials(user_id, settings);
+      settings.novaposhta_api_key = np.novaposhta_api_key ?? undefined;
+      settings.novaposhta_merchant_name = np.novaposhta_merchant_name ?? undefined;
 
       // Create session in DB
       const session = await sessionsService.createSession(user_id);
