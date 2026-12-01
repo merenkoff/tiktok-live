@@ -10,6 +10,8 @@ import {
   STATE_TONE,
   STATE_WORD,
   addonPriceText,
+  devicesIncluded,
+  extraDevicesText,
   methodWord,
   noticeIsStale,
   paidUntilText,
@@ -146,7 +148,7 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
           <>
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Fact label="На місяць" value={uah(billing.monthly_cents)} />
-              <Fact label="Пристроїв у роботі" value={`${billing.usage.tills + billing.usage.tablets} з ${account.tills_included}`} />
+              <Fact label="Пристроїв у роботі" value={`${billing.usage.tills + billing.usage.tablets} з ${devicesIncluded(billing)}`} />
               <Fact label="Кас" value={String(billing.usage.tills)} />
               <Fact label="Планшетів" value={String(billing.usage.tablets)} />
             </dl>
@@ -201,8 +203,9 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
                   <span className="min-w-0 flex-1">
                     <span className="font-semibold text-sq-text">{addon.title}</span>
                     <span className="block text-[13px] text-sq-muted">
-                      {addonPriceText(addon)}
-                      {addon.connected ? '' : ' · модуль зараз не підключено'}
+                      {[addonPriceText(addon), extraDevicesText(addon), addon.connected ? null : 'модуль зараз не підключено']
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </span>
                   <Button
@@ -219,7 +222,9 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
                 <li key={addon.module_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 first:pt-0 last:pb-0" data-testid={`unbilled-${addon.module_id}`}>
                   <span className="min-w-0 flex-1">
                     <span className="font-semibold text-sq-text">{addon.title}</span>
-                    <span className="block text-[13px] text-sq-danger">підключено, а в тарифі немає</span>
+                    <span className="block text-[13px] text-sq-danger">
+                      підключено, а в тарифі немає{extraDevicesText(addon) ? ` · з ним ${extraDevicesText(addon)}` : ''}
+                    </span>
                   </span>
                   <Button
                     size="sm"
@@ -380,7 +385,7 @@ function AccountForm({
           <Field label="Ціна на місяць, ₴" hint="Зафіксована за цим магазином.">
             <input aria-label="Ціна тарифу" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} className={INPUT} />
           </Field>
-          <Field label="Пристроїв у тарифі" hint="Каси, планшети й телефони разом.">
+          <Field label="Пристроїв у тарифі" hint={devicesHint(billing)}>
             <input aria-label="Пристроїв у тарифі" inputMode="numeric" value={tills} onChange={(e) => setTills(e.target.value)} className={INPUT} />
           </Field>
           <Field label="Оплачено до" hint="Останній оплачений день.">
@@ -408,6 +413,14 @@ function AccountForm({
       </form>
     </Card>
   );
+}
+
+/** The tariff field's hint: what counts, and what the account's extras add on top. */
+function devicesHint(billing: SuperStoreBilling): string {
+  const adding = billing.addons.filter((a) => (a.extra_devices ?? 0) > 0);
+  const base = 'Каси, планшети й телефони разом.';
+  if (adding.length === 0) return base;
+  return `${base} ${adding.map((a) => `«${a.title}» додає ще ${a.extra_devices}`).join(', ')} — разом ${devicesIncluded(billing)}.`;
 }
 
 function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {

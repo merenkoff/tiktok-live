@@ -17,6 +17,7 @@ import { pool } from '../db.js';
 import { DEVICE_ACTIVE_DAYS } from './devices.service.js';
 import { clearStoreNotice, listStoreNotices, type StoreNotice } from './store-notice.js';
 import {
+  ADDON_EXTRA_DEVICES,
   ADDON_PERIODS,
   BILLING_PLANS,
   DEFAULT_TILLS_INCLUDED,
@@ -55,6 +56,8 @@ export interface AddonPrice {
   title: string;
   price_cents: number;
   period: AddonPeriod;
+  /** Devices the extra adds to the tariff while it is on the account (`pass`: 4, Д20). */
+  extra_devices: number;
 }
 
 export interface BillingAddon extends AddonPrice {
@@ -92,6 +95,8 @@ export interface BillingRow {
   /** Paid modules the store has connected that are not on its account. */
   unbilled: AddonPrice[];
   usage: { tills: number; tablets: number };
+  /** Devices the account covers: the tariff's and what its extras add (Д20); 0 with no account. */
+  devices_included: number;
   state: BillingState;
   monthly_cents: number;
   days_left: number | null;
@@ -157,6 +162,7 @@ export async function listAddonPrices(): Promise<AddonPrice[]> {
     title: titles.get(String(r.module_id)) ?? String(r.module_id),
     price_cents: Number(r.price_cents),
     period: periodOf(r.period),
+    extra_devices: ADDON_EXTRA_DEVICES[String(r.module_id)] ?? 0,
   }));
 }
 
@@ -230,7 +236,7 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
       : null;
     const standing = standingOf({
       account,
-      addons: own,
+      addons: own.map((a) => ({ ...a, title: titleOf(a.module_id) })),
       connected: connected.map((p) => ({ module_id: p.module_id, title: p.title })),
       tills: usage.tills,
       tablets: usage.tablets,
@@ -244,12 +250,18 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
       status,
       measured: status === 'live' || status === 'onboarding',
       account,
-      addons: own.map((a) => ({ ...a, title: titleOf(a.module_id), connected: connectedIds.has(a.module_id) })),
+      addons: own.map((a) => ({
+        ...a,
+        title: titleOf(a.module_id),
+        extra_devices: ADDON_EXTRA_DEVICES[a.module_id] ?? 0,
+        connected: connectedIds.has(a.module_id),
+      })),
       unbilled: account ? connected.filter((p) => !onAccount.has(p.module_id)) : [],
       usage,
       state: standing.state,
       monthly_cents: standing.monthly_cents,
       days_left: standing.days_left,
+      devices_included: standing.devices_included,
       issues: standing.issues,
       notice: notices.get(id) ?? null,
       suggested_notice: suggestedNotice(standing.issues),

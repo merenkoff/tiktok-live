@@ -318,6 +318,8 @@ export interface SuperAddonPrice {
   title: string;
   price_cents: number;
   period: SuperAddonPeriod;
+  /** Devices the extra adds to the tariff while it is on an account («Роздача»: 4); absent on an older server. */
+  extra_devices?: number;
 }
 
 export interface SuperBillingPlan {
@@ -364,6 +366,8 @@ export interface SuperBillingRow {
   addons: Array<SuperAddonPrice & { connected: boolean }>;
   unbilled: SuperAddonPrice[];
   usage: { tills: number; tablets: number };
+  /** Devices the account covers: the tariff's and what its extras add; absent on an older server. */
+  devices_included?: number;
   state: SuperBillingState;
   monthly_cents: number;
   days_left: number | null;

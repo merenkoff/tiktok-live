@@ -21,6 +21,7 @@ import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
 import { noticeVisibleTo } from '../pos/store-notice.js';
 import {
+  ADDON_EXTRA_DEVICES,
   BILLING_PLANS,
   DEFAULT_TILLS_INCLUDED,
   DUE_SOON_DAYS,
@@ -57,7 +58,7 @@ const account = (over: Partial<NonNullable<StandingInput['account']>>) => ({
 describe('where a store stands with its tariff (pure)', () => {
   it('a store with no account is measured against nothing', () => {
     const s = standingOf(input({ account: null, tills: 40, connected: [{ module_id: 'tables', title: 'Столи' }] }));
-    expect(s).toEqual({ state: 'untracked', monthly_cents: 0, days_left: null, issues: [] });
+    expect(s).toEqual({ state: 'untracked', monthly_cents: 0, days_left: null, devices_included: 0, issues: [] });
   });
 
   it('adds the monthly extras to the tariff and leaves out the ones paid once', () => {
@@ -132,6 +133,26 @@ describe('where a store stands with its tariff (pure)', () => {
     );
   });
 
+  it('«Роздача» on the account adds four devices to the tariff — and nothing while it is only connected (Д20)', () => {
+    const pass = { module_id: 'pass', price_cents: 10_000, period: 'month', title: 'Роздача' };
+    // One till and seven waiters' phones: eight devices, the tariff's four and «Роздача»'s four.
+    const covered = standingOf(input({ tills: 1, tablets: 7, addons: [pass], connected: [{ module_id: 'pass', title: 'Роздача' }] }));
+    expect(covered).toMatchObject({ devices_included: 8, monthly_cents: 30_000, issues: [] });
+    // One more is over, and the sentence says where the eight come from.
+    const over = standingOf(input({ tills: 1, tablets: 8, addons: [pass] })).issues[0];
+    expect(over).toMatchObject({
+      kind: 'tills',
+      text: 'пристроїв у роботі 9 (1 каса, 8 планшетів), у тарифі 8 (4 + 4 з «Роздача»)',
+      hint: 'у роботі 9 пристроїв (1 каса, 8 планшетів), а тариф розрахований на 8',
+    });
+    // Connected without being on the account: the module is the issue, and the tariff stays at four.
+    const unpaid = standingOf(input({ tills: 1, tablets: 7, connected: [{ module_id: 'pass', title: 'Роздача' }] }));
+    expect(unpaid.devices_included).toBe(4);
+    expect(unpaid.issues.map((i) => i.kind)).toEqual(['tills', 'addon']);
+    // An extra that adds no devices adds none.
+    expect(standingOf(input({ addons: [{ module_id: 'tables', price_cents: 15_000, period: 'month' }] })).devices_included).toBe(4);
+  });
+
   it('suggests a notice that says only what the issues say, and nothing with no issues', () => {
     expect(suggestedNotice([])).toBe('');
     const s = standingOf(input({ tills: 5, account: account({ paid_until: '2026-11-30' }), connected: [{ module_id: 'tables', title: 'Столи' }] }));
@@ -200,8 +221,15 @@ describe('where a store stands with its tariff (pure)', () => {
     ).toEqual({ mrr_cents: 60_000, tracked: 4, untracked: 1, paying: 3, overdue: 1, due_soon: 1, over: 1, notices: 3, stale_notices: 1 });
   });
 
-  it('keeps the tariffs’ prices equal to the ones the site prints', () => {
+  it('keeps the tariffs’ prices, the extras’ prices and «Роздача»’s devices equal to what the site prints', () => {
     const facts = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/productFacts.ts'), 'utf8');
+    // The site's add-ons — id, price, period — against the price list migration 127 seeds.
+    const site = [...facts.matchAll(/id: '(\w+)',\s*name: [^\n]+\n\s*price: (\d+),\s*period: '(month|once)'/g)].map((m) => [m[1], Number(m[2]) * 100, m[3]]);
+    expect(site.map(([id]) => id)).toEqual(['tables', 'debts', 'pass']);
+    const seed = fs.readFileSync(path.resolve(__dirname, '../../migrations/127_pos_store_billing.sql'), 'utf8');
+    const seeded = [...seed.matchAll(/\('(\w+)', (\d+), '(month|once)'\)/g)].map((m) => [m[1], Number(m[2]), m[3]]);
+    expect(seeded).toEqual(site);
+    expect(ADDON_EXTRA_DEVICES).toEqual({ pass: Number(/const PASS_EXTRA_DEVICES = (\d+);/.exec(facts)?.[1]) });
     const base = Number(/const BASE_PLAN_PRICE = (\d+);/.exec(facts)?.[1]);
     expect(base).toBeGreaterThan(0);
     for (const id of ['external-prro', 'cashalot-prro'] as const) {
@@ -278,10 +306,11 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     }
   });
 
-  it('seeds the two extras the site prices, once', async () => {
-    const prices = (await call('GET', '/billing')).json().prices as Array<{ module_id: string; price_cents: number; period: string }>;
-    expect(prices.find((p) => p.module_id === 'tables')).toMatchObject({ period: 'month' });
-    expect(prices.find((p) => p.module_id === 'debts')).toMatchObject({ period: 'once' });
+  it('seeds the extras the site prices, once — «Роздача» with its four devices', async () => {
+    const prices = (await call('GET', '/billing')).json().prices as Array<{ module_id: string; price_cents: number; period: string; extra_devices: number }>;
+    expect(prices.find((p) => p.module_id === 'tables')).toMatchObject({ period: 'month', extra_devices: 0 });
+    expect(prices.find((p) => p.module_id === 'debts')).toMatchObject({ period: 'once', extra_devices: 0 });
+    expect(prices.find((p) => p.module_id === 'pass')).toMatchObject({ period: 'month', extra_devices: 4 });
   });
 
   it('measures nothing for a store whose account is not kept', async () => {
@@ -303,7 +332,7 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     expect(b.state).toBe('undated');
     expect(b.monthly_cents).toBe(20_000);
     expect(b.issues.map((i: { kind: string }) => i.kind)).toEqual(['tills', 'addon']);
-    expect(b.unbilled).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month' }]);
+    expect(b.unbilled).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', extra_devices: 0 }]);
     expect(b.suggested_notice).toContain(`модуль «${TITLE}» не входить у тариф`);
     expect(b.notice_lifted).toBe(false);
   });
@@ -331,7 +360,7 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
   it('puts an extra on the account at the list’s price — and a later price change does not move it', async () => {
     const res = await call('PUT', `/stores/${store.storeId}/billing/addons/${ID}`, {});
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json().addons).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', connected: true }]);
+    expect(res.json().addons).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', extra_devices: 0, connected: true }]);
     expect(res.json().monthly_cents).toBe(32_300);
     expect(res.json().issues.map((i: { kind: string }) => i.kind)).toEqual(['tills']);
 
@@ -357,6 +386,41 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     expect(b.usage).toEqual({ tills: 1, tablets: 3 });
     // One till and three tablets are the four the tariff includes.
     expect(b.issues).toEqual([]);
+  });
+
+  it('«Роздача» on the account widens the tariff by four devices, and taking it off narrows it again', async () => {
+    const passTitle = String((await pool.query(`SELECT title FROM pos_module_catalog WHERE id = 'pass'`)).rows[0]?.title ?? 'pass');
+    await addTills(store.storeId, 5, 'tablet');
+    let b = await billingOf(store.storeId);
+    expect(b).toMatchObject({ usage: { tills: 1, tablets: 8 }, devices_included: 4 });
+    expect(b.issues.map((i: { kind: string }) => i.kind)).toEqual(['tills']);
+
+    const added = await call('PUT', `/stores/${store.storeId}/billing/addons/pass`, {});
+    expect(added.statusCode, added.body).toBe(200);
+    b = added.json();
+    expect(b.devices_included).toBe(8);
+    expect(b.addons.find((a: { module_id: string }) => a.module_id === 'pass')).toMatchObject({ price_cents: 10_000, period: 'month', extra_devices: 4 });
+    expect(b.issues).toEqual([
+      expect.objectContaining({ kind: 'tills', text: `пристроїв у роботі 9 (1 каса, 8 планшетів), у тарифі 8 (4 + 4 з «${passTitle}»)` }),
+    ]);
+    // A phone nobody has seen for a month: eight devices, the eight the account covers.
+    await pool.query(
+      `UPDATE pos_devices SET last_seen_at = NOW() - INTERVAL '40 days'
+        WHERE id IN (SELECT id FROM pos_devices WHERE store_id = $1 AND shell = 'tablet' AND last_seen_at > NOW() - INTERVAL '1 day' ORDER BY id LIMIT 1)`,
+      [store.storeId]
+    );
+    expect((await billingOf(store.storeId)).issues).toEqual([]);
+
+    // Off the account, and back to four — the four extra phones are put away for the cases below.
+    b = (await call('DELETE', `/stores/${store.storeId}/billing/addons/pass`)).json();
+    expect(b.devices_included).toBe(4);
+    expect(b.issues.map((i: { kind: string }) => i.kind)).toEqual(['tills']);
+    await pool.query(
+      `UPDATE pos_devices SET last_seen_at = NOW() - INTERVAL '40 days'
+        WHERE id IN (SELECT id FROM pos_devices WHERE store_id = $1 AND shell = 'tablet' AND last_seen_at > NOW() - INTERVAL '1 day' ORDER BY id DESC LIMIT 4)`,
+      [store.storeId]
+    );
+    expect((await billingOf(store.storeId))).toMatchObject({ usage: { tills: 1, tablets: 3 }, issues: [] });
   });
 
   it('writes a payment down and moves «paid until» with it', async () => {

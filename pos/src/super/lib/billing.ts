@@ -121,6 +121,17 @@ export const PERIOD_WORD: Record<SuperAddonPeriod, string> = { month: 'на мі
 export const addonPriceText = (addon: { price_cents: number; period: SuperAddonPeriod }): string =>
   `${uah(addon.price_cents)} ${PERIOD_WORD[addon.period]}`;
 
+/** «+4 пристрої до тарифу» for an extra that widens the tariff («Роздача»), else nothing. */
+export function extraDevicesText(addon: { extra_devices?: number }): string | null {
+  const n = addon.extra_devices ?? 0;
+  return n > 0 ? `+${n} ${plural(n, 'пристрій', 'пристрої', 'пристроїв')} до тарифу` : null;
+}
+
+/** The devices an account covers: what the server says, or the tariff's own on an older server. */
+export function devicesIncluded(row: Pick<SuperBillingRow, 'account' | 'devices_included'>): number {
+  return row.devices_included ?? row.account?.tills_included ?? 0;
+}
+
 export const AUDIENCE_WORD: Record<SuperNoticeAudience, string> = {
   owner: 'бачить лише власник',
   staff: 'бачать усі співробітники',

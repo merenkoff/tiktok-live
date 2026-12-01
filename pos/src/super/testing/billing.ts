@@ -15,8 +15,9 @@ export const PLANS = [
 ];
 
 export const PRICES = [
-  { module_id: 'debts', title: 'Борги', price_cents: 40_000, period: 'once' as const },
-  { module_id: 'tables', title: 'Столи', price_cents: 15_000, period: 'month' as const },
+  { module_id: 'debts', title: 'Борги', price_cents: 40_000, period: 'once' as const, extra_devices: 0 },
+  { module_id: 'pass', title: 'Роздача', price_cents: 10_000, period: 'month' as const, extra_devices: 4 },
+  { module_id: 'tables', title: 'Столи', price_cents: 15_000, period: 'month' as const, extra_devices: 0 },
 ];
 
 export function billingRow(over: Partial<SuperBillingRow> = {}): SuperBillingRow {
@@ -38,6 +39,7 @@ export function billingRow(over: Partial<SuperBillingRow> = {}): SuperBillingRow
     addons: [],
     unbilled: [],
     usage: { tills: 2, tablets: 1 },
+    devices_included: 4,
     state: 'paid',
     monthly_cents: 20_000,
     days_left: 30,

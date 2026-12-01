@@ -15,6 +15,7 @@ import {
   STATE_WORD,
   addonPriceText,
   billingLines,
+  extraDevicesText,
   isBillingView,
   noticeIsStale,
   paidUntilText,
@@ -304,7 +305,10 @@ function PriceList({ prices, onChanged }: { prices: SuperAddonPrice[]; onChanged
                 <span className="font-semibold text-sq-text">{price.title}</span>
                 <span className="block font-mono text-[13px] text-sq-muted">{price.module_id}</span>
               </span>
-              <span className="tabular-nums text-sq-text">{addonPriceText(price)}</span>
+              <span className="text-right tabular-nums text-sq-text">
+                {addonPriceText(price)}
+                {extraDevicesText(price) && <span className="block text-[13px] text-sq-muted">{extraDevicesText(price)}</span>}
+              </span>
               <Button variant="link" size="sm" onClick={() => setEditing(price)}>
                 Змінити
               </Button>

@@ -44,11 +44,13 @@ BEGIN
       updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
-    -- The two extras the site prices today, seeded ONCE on the boot that
-    -- creates the table: every file here is re-applied on every boot, and a
-    -- price the operator changed must not come back.
+    -- The extras the site prices (`POS_ADDONS` in site/src/lib/productFacts.ts),
+    -- seeded ONCE on the boot that creates the table: every file here is
+    -- re-applied on every boot, and a price the operator changed must not come
+    -- back. «Роздача» (`pass`) also adds four devices to the tariff while it
+    -- is on an account — that number lives in code (`ADDON_EXTRA_DEVICES`).
     INSERT INTO pos_billing_addon_prices (module_id, price_cents, period)
-    VALUES ('tables', 15000, 'month'), ('debts', 40000, 'once');
+    VALUES ('tables', 15000, 'month'), ('debts', 40000, 'once'), ('pass', 10000, 'month');
   END IF;
 END
 $prices$;

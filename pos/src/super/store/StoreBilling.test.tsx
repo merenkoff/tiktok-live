@@ -23,7 +23,7 @@ const OVER = storeBilling({
   state: 'overdue',
   days_left: null,
   issues: [overdueIssue, tablesIssue],
-  unbilled: [PRICES[1]],
+  unbilled: [PRICES[2]],
   suggested_notice: SUGGESTED,
 });
 
@@ -87,7 +87,7 @@ describe('a store’s «Білінг» tab', () => {
 
   it('says what the store is over, and puts a connected paid module on its account in one tap', async () => {
     const user = userEvent.setup();
-    const added = { ...OVER, issues: [overdueIssue], unbilled: [], addons: [{ ...PRICES[1], connected: true }], monthly_cents: 35_000 };
+    const added = { ...OVER, issues: [overdueIssue], unbilled: [], addons: [{ ...PRICES[2], connected: true }], monthly_cents: 35_000 };
     const add = vi.spyOn(superApi, 'setStoreAddon').mockResolvedValue(added);
     open(OVER);
 
@@ -104,6 +104,36 @@ describe('a store’s «Білінг» tab', () => {
     expect(await screen.findByText('«Столи» додано до тарифу.')).toBeInTheDocument();
     expect(card('Платні допи').getByTestId('addon-tables')).toBeInTheDocument();
     expect(card('Стан').getByText(money(35_000))).toBeInTheDocument();
+  });
+
+  it('«Роздача» on the account widens the tariff by four devices, and says so where the tariff is', async () => {
+    const user = userEvent.setup();
+    const widened = storeBilling({
+      addons: [{ ...PRICES[1], connected: true }],
+      usage: { tills: 1, tablets: 6 },
+      devices_included: 8,
+      monthly_cents: 30_000,
+    });
+    const add = vi.spyOn(superApi, 'setStoreAddon').mockResolvedValue(widened);
+    open(
+      storeBilling({
+        usage: { tills: 1, tablets: 6 },
+        unbilled: [PRICES[1]],
+        issues: [
+          { kind: 'tills', text: 'пристроїв у роботі 7 (1 каса, 6 планшетів), у тарифі 4', hint: '' },
+          { kind: 'addon', module_id: 'pass', text: 'модуль «Роздача» підключено, а в тарифі його немає', hint: '' },
+        ],
+      })
+    );
+    const extras = within(await screen.findByRole('region', { name: 'Платні допи' }));
+    expect(within(extras.getByTestId('unbilled-pass')).getByText(/з ним \+4 пристрої до тарифу/)).toBeInTheDocument();
+    expect(card('Стан').getByText('7 з 4')).toBeInTheDocument();
+
+    await user.click(extras.getByRole('button', { name: /^Додати за 100\s₴ на місяць$/ }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith(3, 'pass'));
+    expect(await within(card('Платні допи').getByTestId('addon-pass')).findByText(/\+4 пристрої до тарифу/)).toBeInTheDocument();
+    expect(card('Стан').getByText('7 з 8')).toBeInTheDocument();
+    expect(card('Тариф').getByText('Каси, планшети й телефони разом. «Роздача» додає ще 4 — разом 8.')).toBeInTheDocument();
   });
 
   it('writes a payment down with the day it pays until proposed from the paid day', async () => {

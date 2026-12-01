@@ -61,7 +61,7 @@ export interface PosPlan {
  * single payment (decision Д6, 2026-10-25: «Борги» — 400 грн один раз).
  */
 export interface PosAddon {
-  id: 'tables' | 'debts';
+  id: 'tables' | 'debts' | 'pass';
   name: string;
   /** UAH — a month for `month`, the whole price for `once`. */
   price: number;
@@ -70,6 +70,13 @@ export interface PosAddon {
   note: string;
   /** Who it is for, under the card. */
   forWhom: string;
+  /**
+   * Devices — tills, tablets or phones — the add-on adds to the plan's «до N
+   * кас» while a store has it. The super admin's ledger counts the same number
+   * (`ADDON_EXTRA_DEVICES` in src/pos/super-billing.ts; a test holds the two
+   * together).
+   */
+  devices?: number;
 }
 
 /** «+150 грн/міс» or «400 грн один раз» — an add-on's price in a sentence. */
@@ -78,9 +85,17 @@ export function addonPriceText(addon: Pick<PosAddon, 'price' | 'period'>): strin
 }
 
 /**
+ * What «Роздача» adds to the plan's «до N кас»: four more tills, tablets or
+ * waiters' phones (the owner's decision of 2026-12-01).
+ */
+const PASS_EXTRA_DEVICES = 4;
+
+/**
  * The paid extras, ahead of `PRICING` so that its `detail` sentence names their
  * prices from here instead of typing them a second time. Tables are 150 грн a
- * month since 2026-10-25 (50 before — the owner's word that day).
+ * month since 2026-10-25 (50 before — the owner's word that day); «Роздача»,
+ * the waiters' dish runner, 100 грн a month since 2026-12-01, with four more
+ * devices in the plan.
  */
 const POS_ADDONS = [
   {
@@ -99,6 +114,15 @@ const POS_ADDONS = [
     note: 'Борги покупців у журналі каси замість зошита: ліміт від власника, погашення частинами — будь-якою сумою — з фіскальним чеком.',
     forWhom: 'Для будь-якого магазину, де беруть «до зарплати».',
   },
+  {
+    id: 'pass',
+    name: 'Роздача для офіціантів',
+    price: 100,
+    period: 'month',
+    note: `Екран «Роздача»: офіціанти відмічають, які страви раунду вже винесли на стіл, а кухня бачить «Винесено 3 з 5». І ще до ${PASS_EXTRA_DEVICES} кас або планшетів понад тариф — для телефонів офіціантів.`,
+    forWhom: 'Для ресторану з офіціантами — поверх «Столів».',
+    devices: PASS_EXTRA_DEVICES,
+  },
 ] satisfies PosAddon[];
 
 /** One add-on by id — the copy that names an add-on's price reads it from here, never a typed figure. */
@@ -113,6 +137,9 @@ export const TABLES_ADDON = posAddon('tables');
 
 /** «Борги» — sales «під запис» for any vertical, paid once (decision Д6). */
 export const DEBTS_ADDON = posAddon('debts');
+
+/** «Роздача» — the waiters' dish runner over «Столи», with more devices in the plan. */
+export const PASS_ADDON = posAddon('pass');
 
 /** The footnote behind the «*» on a locked price: what is actually fixed is its euro equivalent. */
 export function priceLockNote(plan: PosPlan): string | null {
@@ -182,10 +209,10 @@ export const PRICING = {
      * The day a price here last changed: an article or a landing that prints
      * our prices says it was updated no earlier than this (`latestDay`).
      */
-    changedAt: '2026-10-25',
+    changedAt: '2026-12-01',
     billing: 'Помісячно, без передплати за рік.',
     label: `Безкоштовно на період запуску, далі від ${BASE_PLAN_PRICE} грн/міс за магазин`,
-    detail: `Зараз каса безкоштовна — на період запуску, без обмежень за кількістю продажів. Далі — ${BASE_PLAN_PRICE} грн/міс за магазин (до 4 кас) з фіскалізацією через Checkbox або Cashalot чи ${OWN_PRRO_PLAN_PRICE} грн/міс із власним ПРРО, коли він вийде; столи для ресторану — ще ${TABLES_ADDON.price} грн/міс, а продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}. Оплата помісячно, без передплати за рік, і ціна закріплюється за тими, хто підключився на період запуску.`,
+    detail: `Зараз каса безкоштовна — на період запуску, без обмежень за кількістю продажів. Далі — ${BASE_PLAN_PRICE} грн/міс за магазин (до 4 кас) з фіскалізацією через Checkbox або Cashalot чи ${OWN_PRRO_PLAN_PRICE} грн/міс із власним ПРРО, коли він вийде; столи для ресторану — ще ${TABLES_ADDON.price} грн/міс, роздача для офіціантів — ще ${PASS_ADDON.price} грн/міс і з нею ще до ${PASS_EXTRA_DEVICES} кас або планшетів, а продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}. Оплата помісячно, без передплати за рік, і ціна закріплюється за тими, хто підключився на період запуску.`,
   },
   live: {
     trialMonths: 6,

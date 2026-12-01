@@ -14,7 +14,8 @@
 //   * `overdue` — the last paid day has passed;
 //   * `tills`   — more devices at work than the tariff includes: desktop
 //                 tills AND tablets or phones (the owner's decision Д19 of
-//                 2026-12-01 — a waiter's tablet is a till of the store too);
+//                 2026-12-01 — a waiter's tablet is a till of the store too),
+//                 the tariff's own plus what its extras add (`pass`, Д20);
 //   * `addon`   — a paid module is connected that is not on the account.
 // None of it blocks, limits or slows anything (decision Д2). It is what the
 // operator sees, and what a «натяк» to the store may be worded from.
@@ -45,6 +46,19 @@ export type AddonPeriod = (typeof ADDON_PERIODS)[number];
  * «до 4 кас»): desktop tills and tablets or phones together (Д19).
  */
 export const DEFAULT_TILLS_INCLUDED = 4;
+/**
+ * Devices an extra on the account adds to the tariff (Д20, 2026-12-01): the
+ * waiters' «Роздача» (`pass`) brings up to four more tills or tablets. A fact
+ * about the product, like the tariffs — the site's `POS_ADDONS` says the same
+ * number (`devices`), and a test holds the two together.
+ */
+export const ADDON_EXTRA_DEVICES: Readonly<Record<string, number>> = { pass: 4 };
+
+/** What the extras on an account add to its devices. */
+export function extraDevicesOf(addons: ReadonlyArray<{ module_id: string }>): number {
+  return addons.reduce((sum, a) => sum + (ADDON_EXTRA_DEVICES[a.module_id] ?? 0), 0);
+}
+
 /** «Paid until» this close is worth a line on the overview. */
 export const DUE_SOON_DAYS = 7;
 
@@ -74,8 +88,8 @@ export interface BillingAccount {
 
 export interface StandingInput {
   account: BillingAccount | null;
-  /** The extras on the account. */
-  addons: ReadonlyArray<{ module_id: string; price_cents: number; period: string }>;
+  /** The extras on the account; `title` names one that adds devices in the operator's sentence. */
+  addons: ReadonlyArray<{ module_id: string; price_cents: number; period: string; title?: string }>;
   /** Paid modules the store has connected: id and name. */
   connected: ReadonlyArray<{ module_id: string; title: string }>;
   /** Desktop tills seen at work lately. */
@@ -92,6 +106,8 @@ export interface Standing {
   monthly_cents: number;
   /** Days of paid time left (0 — the last paid day is today); null — no date, or overdue. */
   days_left: number | null;
+  /** Devices the account covers: the tariff's and what its extras add (Д20); 0 with no account. */
+  devices_included: number;
   issues: BillingIssue[];
 }
 
@@ -143,7 +159,7 @@ const plural = (n: number, one: string, few: string, many: string) => {
  */
 export function standingOf(input: StandingInput): Standing {
   const { account } = input;
-  if (!account) return { state: 'untracked', monthly_cents: 0, days_left: null, issues: [] };
+  if (!account) return { state: 'untracked', monthly_cents: 0, days_left: null, devices_included: 0, issues: [] };
 
   const monthly =
     account.price_cents + input.addons.filter((a) => a.period === 'month').reduce((sum, a) => sum + a.price_cents, 0);
@@ -170,15 +186,24 @@ export function standingOf(input: StandingInput): Standing {
   }
 
   const devices = input.tills + input.tablets;
-  if (devices > account.tills_included) {
+  // The extras that add devices — «Роздача» brings four more (Д20) — widen
+  // the tariff only while they are ON the account: a connected «Роздача» that
+  // is not is its own issue below, and adds nothing.
+  const adding = input.addons.filter((a) => (ADDON_EXTRA_DEVICES[a.module_id] ?? 0) > 0);
+  const included = account.tills_included + extraDevicesOf(adding);
+  const includedText =
+    adding.length === 0
+      ? String(included)
+      : `${included} (${[String(account.tills_included), ...adding.map((a) => `${ADDON_EXTRA_DEVICES[a.module_id]} з «${a.title ?? a.module_id}»`)].join(' + ')})`;
+  if (devices > included) {
     const parts = [
       input.tills > 0 ? `${input.tills} ${plural(input.tills, 'каса', 'каси', 'кас')}` : null,
       input.tablets > 0 ? `${input.tablets} ${plural(input.tablets, 'планшет', 'планшети', 'планшетів')}` : null,
     ].filter(Boolean).join(', ');
     issues.push({
       kind: 'tills',
-      text: `пристроїв у роботі ${devices} (${parts}), у тарифі ${account.tills_included}`,
-      hint: `у роботі ${devices} ${plural(devices, 'пристрій', 'пристрої', 'пристроїв')} (${parts}), а тариф розрахований на ${account.tills_included}`,
+      text: `пристроїв у роботі ${devices} (${parts}), у тарифі ${includedText}`,
+      hint: `у роботі ${devices} ${plural(devices, 'пристрій', 'пристрої', 'пристроїв')} (${parts}), а тариф розрахований на ${included}`,
     });
   }
 
@@ -193,7 +218,7 @@ export function standingOf(input: StandingInput): Standing {
     });
   }
 
-  return { state, monthly_cents: monthly, days_left: daysLeft, issues };
+  return { state, monthly_cents: monthly, days_left: daysLeft, devices_included: included, issues };
 }
 
 /** The longest text a store may be shown (the strip is one line of a till). */

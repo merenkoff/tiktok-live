@@ -21,7 +21,7 @@ import { clearToasts } from './ui/toast';
 const notice = { text: 'Оплату прострочено з 01.12.2026.', audience: 'owner' as const, created_at: '2026-12-01T08:00:00Z' };
 const PAGE = billingOverview(
   [
-    billingRow({ store_id: 1, name: 'Шабля', slug: 'shablya', addons: [{ ...PRICES[1], connected: true }], monthly_cents: 35_000 }),
+    billingRow({ store_id: 1, name: 'Шабля', slug: 'shablya', addons: [{ ...PRICES[2], connected: true }], monthly_cents: 35_000 }),
     billingRow({ store_id: 2, name: 'Евелін', slug: 'evelin', state: 'overdue', days_left: null, issues: [overdueIssue, tablesIssue], notice }),
     untracked({ store_id: 3, name: 'Пульчинелла', slug: 'pulcinella' }),
     untracked({ store_id: 4, name: 'Демо-кафе', slug: 'demo-cafe', status: 'demo', measured: false }),
@@ -62,7 +62,7 @@ const rowIds = () => screen.getAllByTestId(/^billing-\d+$/).map((r) => r.getAttr
 beforeEach(() => {
   vi.spyOn(superApi, 'billing').mockResolvedValue(PAGE);
   vi.spyOn(superApi, 'modules').mockResolvedValue({
-    modules: [catalogModule('tables', '3.0.0', { title: 'Столи' }), catalogModule('debts', '3.0.0', { title: 'Борги' }), catalogModule('pass', '3.0.0', { title: 'Роздача' })],
+    modules: [catalogModule('tables', '3.0.0', { title: 'Столи' }), catalogModule('debts', '3.0.0', { title: 'Борги' }), catalogModule('pass', '3.0.0', { title: 'Роздача' }), catalogModule('stocktake', '3.0.0', { title: 'Інвентаризація' })],
     unlisted: [],
   });
 });
@@ -129,17 +129,19 @@ describe('«Білінг»', () => {
     const setPrice = vi.spyOn(superApi, 'setAddonPrice').mockResolvedValue(PRICES);
     open();
     const list = within(await screen.findByRole('region', { name: 'Прайс допів' }));
-    expect(within(list.getByTestId('addon-prices')).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list.getByTestId('addon-prices')).getAllByRole('listitem')).toHaveLength(3);
+    // «Роздача» says what it adds to the tariff.
+    expect(list.getByText('+4 пристрої до тарифу')).toBeInTheDocument();
     expect(list.getByText(`${money(15_000)} на місяць`)).toBeInTheDocument();
     expect(list.getByText(`${money(40_000)} один раз`)).toBeInTheDocument();
 
     await user.click(list.getByRole('button', { name: 'Додати платний модуль' }));
     const dialog = within(screen.getByTestId('price-dialog'));
-    // «Столи» and «Борги» are priced already.
-    expect(within(dialog.getByLabelText('Модуль')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Роздача']);
+    // «Столи», «Борги» and «Роздача» are priced already.
+    expect(within(dialog.getByLabelText('Модуль')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Інвентаризація']);
     await user.type(dialog.getByLabelText('Ціна допу'), '99,50');
     await user.click(dialog.getByRole('button', { name: 'Зберегти' }));
-    await waitFor(() => expect(setPrice).toHaveBeenCalledWith('pass', { price_cents: 9950, period: 'month' }));
+    await waitFor(() => expect(setPrice).toHaveBeenCalledWith('stocktake', { price_cents: 9950, period: 'month' }));
     // The page reads the ledger again: a new price changes who is over.
     await waitFor(() => expect(superApi.billing).toHaveBeenCalledTimes(2));
   });
