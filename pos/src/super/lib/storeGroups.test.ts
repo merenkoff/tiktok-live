@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { netStore } from '../testing/kitchens';
 import { storeRow } from '../testing/storeRow';
 import { groupWarning } from './kitchenLink';
-import { currencyClash, freeStores, passwordConsequence, storesText } from './storeGroups';
+import { currencyClash, freeStores, handoverPasswordText, passwordConsequence, storesText } from './storeGroups';
 
 describe('store groups', () => {
   it('offers only stores that are in no group and still on the platform', () => {
@@ -60,5 +60,14 @@ describe('store groups', () => {
     expect(groupWarning(a, netStore({ store_group: null }))).toBeNull();
     expect(groupWarning(netStore(), netStore())).toBeNull();
     expect(groupWarning(null, b)).toBeNull();
+  });
+
+  it('tells the handover note whose password opens a new store', () => {
+    expect(handoverPasswordText(storeRow({ store_group: { id: 5, name: 'Пульчинелла' } }))).toBe(
+      'Пароль — пароль мережі «Пульчинелла»: той самий, яким власник уже входить в інші її магазини.'
+    );
+    expect(handoverPasswordText(storeRow({ store_group: null }))).toBe('Пароль — той, що ви ввели: тут він не показується.');
+    // An older server sends no `store_group`: the store is on its own.
+    expect(handoverPasswordText(storeRow())).toBe('Пароль — той, що ви ввели: тут він не показується.');
   });
 });

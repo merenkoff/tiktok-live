@@ -54,6 +54,8 @@ export function StoreGroupPage() {
   const [newStore, setNewStore] = useState(false);
   const [password, setPassword] = useState(false);
   const [removing, setRemoving] = useState<SuperStoreGroupMember | null>(null);
+  // A store just taken out: the group's password still opens it until its card gives it another.
+  const [removed, setRemoved] = useState<{ id: number; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -119,6 +121,22 @@ export function StoreGroupPage() {
           </span>
         }
       />
+
+      {removed && (
+        <div className="rounded-sq bg-amber-50 px-4 py-3 text-[15px] text-amber-900" role="status" data-testid="removed-store-note">
+          <p>
+            «{removed.name}» прибрано з мережі. Пароль мережі його й далі відкриває — власник входить ним із кодом магазину.
+            Якщо магазин продали чи передали іншому власникові, одразу дайте йому новий пароль власника:{' '}
+            <Link to={`${SUPER_STORES}/${removed.id}`} className="font-semibold underline">
+              картка магазину → «Люди» → «Новий пароль»
+            </Link>
+            .
+          </p>
+          <Button variant="link" size="sm" onClick={() => setRemoved(null)}>
+            Зрозуміло
+          </Button>
+        </div>
+      )}
 
       <GroupForm group={group} onSaved={changed} />
 
@@ -222,7 +240,7 @@ export function StoreGroupPage() {
           storeId={0}
           storeName={group.name}
           person={{ id: group.person.id, name: group.person.display_name, login: group.person.login }}
-          groupNote={`Це пароль усієї мережі: він зміниться в ${storesText(group.stores.length)}.`}
+          groupNote={`Це пароль усієї мережі: він зміниться в усіх її магазинах (${group.stores.length}).`}
           send={async (body) =>
             (await superApi.resetStoreGroupPassword(group.id, { new_password: body.password, reason: body.reason })).sessions_ended
           }
@@ -233,13 +251,14 @@ export function StoreGroupPage() {
       {removing && (
         <ReasonDialog
           title={`Прибрати «${removing.name}» з мережі?`}
-          message={`Власник далі входитиме в «${removing.name}» тим самим логіном і паролем, що зараз, із кодом магазину. Пароль мережі потім можна змінити — цей магазин це вже не зачепить.`}
+          message={`Власник далі входитиме в «${removing.name}» тим самим логіном і паролем, що зараз, із кодом магазину: пароль мережі цей магазин відкриває й після виходу, а нові паролі мережі його вже не зачеплять. Якщо магазин продали чи передали іншому власникові — одразу після цього дайте йому новий пароль власника на картці магазину.`}
           confirmLabel="Прибрати"
           onClose={() => setRemoving(null)}
           onConfirm={async (reason) => {
             try {
               const next = await superApi.removeStoreFromGroup(group.id, removing.id, reason);
               setRemoving(null);
+              setRemoved({ id: removing.id, name: removing.name });
               changed(next);
               toast(`«${removing.name}» прибрано з мережі`);
               return null;
@@ -262,12 +281,15 @@ function GroupForm({ group, onSaved }: { group: SuperStoreGroup; onSaved: (group
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Follow the stored fields when THEY change (this form's save, another tab).
+  // Another act on the page — a store added or taken out — replaces the group
+  // object but not these, and must not throw away what is being typed.
   useEffect(() => {
     setName(group.name);
     setPlan(group.plan ?? '');
     setNote(group.note ?? '');
     setReason('');
-  }, [group]);
+  }, [group.name, group.plan, group.note]);
 
   const dirty = name.trim() !== group.name || (plan || null) !== group.plan || (note.trim() || null) !== group.note;
   const ready = dirty && name.trim() !== '' && reason.trim().length >= 3;

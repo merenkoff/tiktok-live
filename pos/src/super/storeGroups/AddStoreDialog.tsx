@@ -11,7 +11,7 @@ import { superApi, superErrorText, type SuperStoreGroup } from '../superApi';
 import { Button } from '../ui/Button';
 import { INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
-import { useOwners } from './useOwners';
+import { ownersKnown, useOwners } from './useOwners';
 
 /**
  * «Додати магазин» to a group (СК1): its owner row is tied to the group's
@@ -40,7 +40,9 @@ export function AddStoreDialog({
   const owners = useOwners(storeId === null ? [] : [storeId]);
   const storeOwners = storeId === null ? [] : (owners[storeId] ?? []);
   const store = free.find((s) => s.id === storeId) ?? null;
-  const ready = storeId !== null && reason.trim().length >= 3 && (storeOwners.length <= 1 || staffId !== null);
+  // Until the store's owners are read a two-owner store looks like a one-owner one.
+  const reading = storeId !== null && !ownersKnown(owners, [storeId]);
+  const ready = storeId !== null && !reading && reason.trim().length >= 3 && (storeOwners.length <= 1 || staffId !== null);
 
   async function save() {
     if (!ready || busy) return;
@@ -100,6 +102,7 @@ export function AddStoreDialog({
             ))}
           </select>
         </Field>
+        {reading && <p className="text-[14px] text-sq-muted">Читаю власників магазину…</p>}
         {storeOwners.length > 1 && (
           <Field label="Власник" hint="У магазині кілька власників — оберіть того, хто володіє мережею.">
             <select

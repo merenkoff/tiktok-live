@@ -12,7 +12,7 @@ import { superApi, superErrorText, type SuperStoreCard, type SuperStoreGroup } f
 import { Button } from '../ui/Button';
 import { INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
-import { useOwners } from './useOwners';
+import { ownersKnown, useOwners } from './useOwners';
 
 type Owner = SuperStoreCard['staff'][number];
 
@@ -57,9 +57,26 @@ export function NewStoreGroupDialog({
   });
   const sourceOwner: Owner | undefined =
     source === null ? undefined : (owners[source] ?? []).find((o) => o.id === (staffOf[source] ?? owners[source]?.[0]?.id));
+  // Until every chosen store's owners are read, a two-owner store looks like a one-owner one.
+  const reading = !ownersKnown(owners, chosen);
+  // «Як у власника магазину X» needs an owner there who signs in with a login —
+  // said here, not by the server's refusal after the click.
+  const sourceOwners = source === null ? undefined : owners[source];
+  const sourceName = picked.find((s) => s.id === source)?.name ?? '…';
+  const sourceProblem =
+    mode === 'store' && Array.isArray(sourceOwners)
+      ? sourceOwners.length === 0
+        ? `У магазині «${sourceName}» немає активного власника — оберіть інший магазин або «Новий логін і пароль».`
+        : // With two owners, only once the one to tie is chosen.
+          sourceOwner && (sourceOwners.length === 1 || Boolean(staffOf[source!])) && !sourceOwner.login
+          ? `Власник магазину «${sourceName}» входить без логіна — оберіть інший магазин або «Новий логін і пароль».`
+          : null
+      : null;
   const ready =
     name.trim() !== '' &&
     chosen.length > 0 &&
+    !reading &&
+    !sourceProblem &&
     !clash &&
     unnamed.length === 0 &&
     reason.trim().length >= 3 &&
@@ -264,10 +281,17 @@ export function NewStoreGroupDialog({
           )}
         </fieldset>
 
-        {picked.length > 0 && (
-          <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="password-consequence">
-            {passwordConsequence(picked, source, sourceOwner?.login ?? login.trim())}
+        {reading && chosen.length > 0 && <p className="text-[14px] text-sq-muted">Читаю власників обраних магазинів…</p>}
+        {sourceProblem ? (
+          <p role="alert" className="text-[14px] text-sq-danger" data-testid="source-problem">
+            {sourceProblem}
           </p>
+        ) : (
+          picked.length > 0 && (
+            <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="password-consequence">
+              {passwordConsequence(picked, source, sourceOwner?.login ?? login.trim())}
+            </p>
+          )
         )}
 
         <Field label="Причина" hint="Хто попросив об’єднати магазини. Потрапить у журнал.">

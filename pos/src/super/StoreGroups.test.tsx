@@ -16,7 +16,7 @@ import { StoreGroupsPage } from './StoreGroupsPage';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { superApi, type SuperStoreCard } from './superApi';
-import { storeGroup } from './testing/storeGroups';
+import { groupMember, storeGroup } from './testing/storeGroups';
 import { storeRow } from './testing/storeRow';
 import { ToastHost } from './ui/ToastHost';
 import { clearToasts } from './ui/toast';
@@ -152,8 +152,58 @@ describe('«Мережі магазинів»', () => {
   });
 });
 
+describe('«Нова мережа» checks before the click what the server would refuse', () => {
+  it('waits until every chosen store’s owners are read', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(superApi, 'storeGroups').mockResolvedValue([]);
+    let release: (c: SuperStoreCard) => void = () => undefined;
+    vi.mocked(superApi.storeCard).mockImplementation(
+      (id) =>
+        id === 3
+          ? new Promise<SuperStoreCard>((resolve) => {
+              release = resolve;
+            })
+          : Promise.resolve(card([owner(id * 10, `owner${id}@p.test`)]))
+    );
+    open('/super/store-groups');
+    await user.click(await screen.findByRole('button', { name: /Нова мережа/ }));
+    const dialog = within(screen.getByTestId('new-store-group-dialog'));
+    await user.type(dialog.getByLabelText('Назва мережі'), 'Молл');
+    await user.click(dialog.getByLabelText('Пульчинелла Молл'));
+    await user.type(dialog.getByLabelText('Причина'), 'нова мережа');
+    // Still reading: the store may well have two owners.
+    expect(dialog.getByText('Читаю власників обраних магазинів…')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Створити мережу' })).toBeDisabled();
+    release(card([owner(31, 'mall@p.test'), owner(32, 'second@p.test')]));
+    // It has: the choice appears, and the button waits for it.
+    expect(await dialog.findByLabelText('Власник у «Пульчинелла Молл»')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Створити мережу' })).toBeDisabled();
+    await user.selectOptions(dialog.getByLabelText('Власник у «Пульчинелла Молл»'), '31');
+    expect(dialog.getByRole('button', { name: 'Створити мережу' })).toBeEnabled();
+  });
+
+  it('says an owner who signs in without a login cannot lend the group a password', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(superApi, 'storeGroups').mockResolvedValue([]);
+    vi.mocked(superApi.storeCard).mockImplementation(async (id) =>
+      id === 1 ? card([{ ...owner(10, ''), login: null }]) : card([owner(id * 10, `owner${id}@p.test`)])
+    );
+    open('/super/store-groups');
+    await user.click(await screen.findByRole('button', { name: /Нова мережа/ }));
+    const dialog = within(screen.getByTestId('new-store-group-dialog'));
+    await user.type(dialog.getByLabelText('Назва мережі'), 'Пульчинелла');
+    await user.click(dialog.getByLabelText('Пульчинелла Парк'));
+    await user.type(dialog.getByLabelText('Причина'), 'власник попросив');
+    expect(await dialog.findByTestId('source-problem')).toHaveTextContent('Власник магазину «Пульчинелла Парк» входить без логіна');
+    expect(dialog.getByRole('button', { name: 'Створити мережу' })).toBeDisabled();
+    // A new login and password is the way out.
+    await user.click(dialog.getByLabelText('Новий логін і пароль'));
+    expect(dialog.queryByTestId('source-problem')).not.toBeInTheDocument();
+  });
+});
+
 describe('a group’s page', () => {
-  it('takes a store out with a reason, and says the owner keeps the password', async () => {
+  it('takes a store out with a reason, says the owner keeps the password — and that a sold store needs a new one', async () => {
     const user = userEvent.setup();
     vi.spyOn(superApi, 'storeGroup').mockResolvedValue(storeGroup());
     const remove = vi
@@ -164,10 +214,19 @@ describe('a group’s page', () => {
     await user.click(row.getByRole('button', { name: 'Прибрати' }));
     const dialog = within(screen.getByTestId('reason-dialog'));
     expect(dialog.getByText(/тим самим логіном і паролем, що зараз/)).toBeInTheDocument();
+    // The group's password goes on opening it: a store that was sold must be told so before the tap.
+    expect(dialog.getByText(/пароль мережі цей магазин відкриває й після виходу/)).toBeInTheDocument();
+    expect(dialog.getByText(/продали чи передали іншому власникові — одразу після цього дайте йому новий пароль власника/)).toBeInTheDocument();
     await user.type(dialog.getByLabelText('Причина'), 'продали кухню');
     await user.click(dialog.getByRole('button', { name: 'Прибрати' }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith(5, 2, 'продали кухню'));
     await waitFor(() => expect(screen.queryByTestId('group-store-2')).not.toBeInTheDocument());
+    // …and after it, until the operator says they read it: the way to the store's new password.
+    const note = within(screen.getByTestId('removed-store-note'));
+    expect(note.getByText(/«Пульчинелла Кухня» прибрано з мережі/)).toBeInTheDocument();
+    expect(note.getByRole('link', { name: /Новий пароль/ })).toHaveAttribute('href', '/super/stores/2');
+    await user.click(note.getByRole('button', { name: 'Зрозуміло' }));
+    expect(screen.queryByTestId('removed-store-note')).not.toBeInTheDocument();
   });
 
   it('gives the group a new password through the group’s own request', async () => {
@@ -178,7 +237,7 @@ describe('a group’s page', () => {
     open('/super/store-groups/5');
     await user.click(await screen.findByRole('button', { name: 'Новий пароль мережі' }));
     const dialog = within(screen.getByTestId('owner-password-dialog'));
-    expect(dialog.getByText(/Це пароль усієї мережі: він зміниться в 2 магазини/)).toBeInTheDocument();
+    expect(dialog.getByText(/Це пароль усієї мережі: він зміниться в усіх її магазинах \(2\)/)).toBeInTheDocument();
     await user.type(dialog.getByLabelText('Новий пароль'), 'group-pass-0001');
     await user.type(dialog.getByLabelText('Причина'), 'забула пароль');
     await user.click(dialog.getByRole('button', { name: 'Змінити пароль' }));
@@ -203,6 +262,29 @@ describe('a group’s page', () => {
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith(5, { name: 'Пульчинелла Груп', plan: 'pilot', note: null, reason: 'пілот погоджено' })
     );
+  });
+
+  it('keeps what is typed in the group’s form when another act changes the group', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(superApi, 'storeGroup').mockResolvedValue(storeGroup());
+    vi.spyOn(superApi, 'addStoreToGroup').mockResolvedValue(
+      storeGroup({ stores: [...storeGroup().stores, groupMember({ id: 3, name: 'Третя точка' })] })
+    );
+    open('/super/store-groups/5');
+    const form = within(await screen.findByRole('form', { name: 'Мережа' }));
+    await user.type(form.getByLabelText('Примітка'), 'пілот до березня');
+    await user.type(form.getByLabelText('Причина'), 'домовились');
+
+    await user.click(screen.getByRole('button', { name: /Додати магазин/ }));
+    const dialog = within(screen.getByTestId('add-store-dialog'));
+    await user.selectOptions(dialog.getByLabelText('Магазин'), '1');
+    await user.type(dialog.getByLabelText('Причина'), 'третій заклад');
+    await user.click(dialog.getByRole('button', { name: 'Додати' }));
+    expect(await screen.findByTestId('group-store-3')).toBeInTheDocument();
+
+    // The group object changed; its name, mark and note did not — so the typing stays.
+    expect(form.getByLabelText('Примітка')).toHaveValue('пілот до березня');
+    expect(form.getByLabelText('Причина')).toHaveValue('домовились');
   });
 
   it('opens a new store straight into the group, with no login or password to type', async () => {

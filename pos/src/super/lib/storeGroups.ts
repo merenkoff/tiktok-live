@@ -53,3 +53,14 @@ export function passwordConsequence(
 
 /** The group's owner, for the list: «owner@cafe.ua». */
 export const groupLogin = (group: Pick<SuperStoreGroup, 'person'>): string => group.person?.login ?? '—';
+
+/**
+ * The handover note's last sentence after «Новий магазин»: a store opened into
+ * a group has no password of its own — its owner signs in with the group's —
+ * while any other store's is the one the operator typed (and is never shown).
+ */
+export function handoverPasswordText(store: Pick<SuperStoreRow, 'store_group'>): string {
+  return store.store_group
+    ? `Пароль — пароль мережі «${store.store_group.name}»: той самий, яким власник уже входить в інші її магазини.`
+    : 'Пароль — той, що ви ввели: тут він не показується.';
+}
