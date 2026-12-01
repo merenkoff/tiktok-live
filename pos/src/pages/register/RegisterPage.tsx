@@ -73,6 +73,13 @@ function paymentLabel(method: PaymentMethod): string {
  * from them, because a line price the till can set freely is a hole no
  * receipt shows.
  */
+/** Д25: the cart changed after a sale got no answer — the earlier one may have gone through. */
+const PREVIOUS_SALE_UNANSWERED =
+  'Попередній продаж не отримав відповіді від сервера і міг пройти. Перевірте «Чеки», перш ніж оплачувати цей.';
+/** The same cart after no answer: paying replays the first attempt rather than ringing a second. */
+const THIS_SALE_UNANSWERED =
+  'Попередня спроба цього продажу не отримала відповіді. «Оплатити» перевірить її — двічі не продасть.';
+
 function wireLine(line: CartLine) {
   return {
     variant_id: line.variant_id,
@@ -277,7 +284,7 @@ export function RegisterPage() {
    */
   async function toPayment(): Promise<void> {
     if (!pours || !online || preorderId != null || lines.length === 0) {
-      setCheckoutOpen(true);
+      openPaymentScreen();
       return;
     }
     if (checkingBottles.current) return;
@@ -297,6 +304,25 @@ export function RegisterPage() {
     } finally {
       checkingBottles.current = false;
     }
+    openPaymentScreen();
+  }
+  /**
+   * The payment screen, told first when a sale from this page is still
+   * waiting for its answer (TechDocs/grocery/G5A_PHONE_WRITES.md, А1, Д25):
+   * the same cart replays it under its key; a changed cart is a new sale, and
+   * the earlier one may have gone through.
+   */
+  function openPaymentScreen() {
+    const waiting = cashierApi.saleAwaitingAnswer({
+      items: lines.map(wireLine),
+      cart_discount: cartDiscount,
+      customer_id: customer?.id ?? null,
+      parked_cart_id: fromParkedId,
+      preorder_id: preorderId,
+      remote_order_id: remoteOrderId,
+    });
+    if (waiting === 'other') setCheckoutError({ message: PREVIOUS_SALE_UNANSWERED });
+    else if (waiting === 'this') setCheckoutError({ message: THIS_SALE_UNANSWERED });
     setCheckoutOpen(true);
   }
   // Food and alcohol of two ФОП in one cart (track ДК): two receipts. A

@@ -4,9 +4,10 @@
 
 import { api } from '../services/api';
 import { isOfflinePosEnabled, isOfflineReadsEnabled } from './enabled';
-import { OfflineWriteError } from './errors';
+import { FiscalSaleUnknownError, OfflineWriteError, WriteUnansweredError } from './errors';
 import * as repo from './repository';
 import { useOfflineStatus } from './status';
+import { customerScope, refundScope, saleAwaitingAnswer, saleScope, writeOnce } from './unansweredWrites';
 import type { LocalSaleRow } from './db';
 import type {
   CatalogItem,
@@ -181,10 +182,39 @@ export const cashierApi = {
   ): Promise<SaleDetail> {
     if (isOfflinePosEnabled()) return repo.completeSale(payload, opts);
     assertWritable();
-    // Every till but the computer — a phone, a tablet, a browser — has no
-    // receipt printer of its own: its receipt prints on the computer if it is
-    // on (TechDocs/POS_PHONE_TILL.md Т2, the owner's word of 2026-11-23).
-    return api.completeSale({ ...payload, client_uuid: opts.clientUuid, print_on_till: true });
+    // Always under a key, and the same key until the server answers
+    // (G5A_PHONE_WRITES.md А1): a sale whose answer was lost on the way back
+    // is replayed, not rung twice. Every till but the computer — a phone, a
+    // tablet, a browser — has no receipt printer of its own: its receipt
+    // prints on the computer if it is on (TechDocs/POS_PHONE_TILL.md Т2, the
+    // owner's word of 2026-11-23); a replay is not queued for print again.
+    return writeOnce(
+      saleScope('sale', payload),
+      opts.clientUuid,
+      (key) => api.completeSale({ ...payload, client_uuid: key, print_on_till: true }),
+      (key) => new FiscalSaleUnknownError(key)
+    );
+  },
+
+  /**
+   * Whether a sale from this page is still waiting for its answer — `'this'`
+   * for the cart described by `payload`, `'other'` for a different one: the
+   * cashier changed the cart after «no answer» (decision Д25), and the payment
+   * screen says so before a second sale is rung. Always null on the desktop,
+   * whose sales go through the repository.
+   */
+  saleAwaitingAnswer(payload: {
+    items: SaleItemInput[];
+    cart_discount?: { type: 'percent' | 'fixed'; value: number } | null;
+    customer_id?: number | null;
+    parked_cart_id?: number | null;
+    preorder_id?: number | null;
+    remote_order_id?: number | null;
+  }): 'this' | 'other' | null {
+    if (isOfflinePosEnabled()) return null;
+    const asSale = saleAwaitingAnswer(saleScope('sale', payload));
+    if (asSale === 'this') return 'this';
+    return saleAwaitingAnswer(saleScope('split', payload)) ?? asSale;
   },
 
   /**
@@ -210,11 +240,14 @@ export const cashierApi = {
   ): Promise<SplitSaleResult> {
     if (isOfflinePosEnabled()) return repo.completeSplitSale(payload, opts);
     assertWritable();
-    return api.completeSplitSale({
-      ...payload,
-      client_uuid: opts.clientUuid ?? crypto.randomUUID(),
-      print_on_till: true,
-    });
+    // The same key after no answer: the server goes on from the first receipt
+    // it has not written (`registerPartUuidFor`), never rings the first twice.
+    return writeOnce(
+      saleScope('split', payload),
+      opts.clientUuid,
+      (key) => api.completeSplitSale({ ...payload, client_uuid: key, print_on_till: true }),
+      (key) => new FiscalSaleUnknownError(key)
+    );
   },
 
   /** What each receipt of a two-register cart will come to (the card amount per terminal). */
@@ -245,7 +278,15 @@ export const cashierApi = {
   }): Promise<PosCustomer> {
     if (isOfflinePosEnabled()) return repo.createCustomer(payload);
     assertWritable();
-    return api.createCustomer(payload);
+    // The server makes one card per key; the same phone after no answer
+    // replays the first attempt instead of making a second card.
+    return writeOnce(
+      customerScope(payload.phone),
+      payload.client_uuid,
+      (key) => api.createCustomer({ ...payload, client_uuid: key }),
+      (key) =>
+        new WriteUnansweredError(key, 'Сервер не відповів. Натисніть ще раз — другого клієнта не буде.')
+    );
   },
 
   async updateCustomer(
@@ -282,10 +323,16 @@ export const cashierApi = {
     if (isOfflinePosEnabled()) return repo.refundSale(row, items, opts);
     if (!row.server_id) throw new Error('Sale has no server id');
     assertWritable();
-    const detail = await api.refundSale(row.server_id, items, {
-      ...opts,
-      client_uuid: crypto.randomUUID(),
-    });
+    const saleId = row.server_id;
+    // One key per «what comes back from which receipt» until the server
+    // answers: a refund whose answer was lost is replayed, never paid twice.
+    const detail = await writeOnce(
+      refundScope(saleId, items),
+      null,
+      (key) => api.refundSale(saleId, items, { ...opts, client_uuid: key }),
+      (key) =>
+        new WriteUnansweredError(key, 'Сервер не відповів. Натисніть ще раз — двічі гроші не повернуться.')
+    );
     // Keep the refund's fiscal result off the stored sale — see RefundedSaleRow.
     const { refund_fiscal: refundFiscal, ...saleShape } = detail;
     return {
