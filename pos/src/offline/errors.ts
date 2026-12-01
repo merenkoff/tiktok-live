@@ -73,18 +73,38 @@ export class OfflineFiscalError extends Error {
 }
 
 /**
- * The request went out and no answer came back, in a fiscalising store.
+ * The request went out and no answer came back: in a fiscalising store on the
+ * desktop, and for ANY sale on a shell without a queue — the phone, the
+ * tablet, the browser (TechDocs/grocery/G5A_PHONE_WRITES.md, А1).
  *
  * The sale may not exist, may exist un-fiscalised, or may exist fully
  * fiscalised — a timeout cannot tell us. Queueing it (what a non-fiscal store
- * does) would decrement stock, mint a synthetic `OFF-` receipt and show a
- * success screen for a sale we cannot vouch for. So the uuid is handed back
- * instead: re-sending it is idempotent, and the server's answer resolves every
- * branch at once — 200 with the sale, 409 if it was voided, or a fresh sale.
+ * does on the desktop) would decrement stock, mint a synthetic `OFF-` receipt
+ * and show a success screen for a sale we cannot vouch for; and on a phone a
+ * plain «помилка» made the cashier ring it again under a new key. So the uuid
+ * is handed back instead: re-sending it is idempotent, and the server's answer
+ * resolves every branch at once — 200 with the sale, 409 if it was voided, or
+ * a fresh sale. The name is kept for every shell: the screen matches it.
  */
 export class FiscalSaleUnknownError extends Error {
   constructor(readonly clientUuid: string) {
     super('Сервер не відповів — стан чека невідомий. Не пробивайте чек повторно.');
     this.name = 'FiscalSaleUnknownError';
+  }
+}
+
+/**
+ * A refund or a new customer sent from a shell without a queue got no answer.
+ * The key is remembered (`offline/unansweredWrites.ts`), so pressing the same
+ * button again replays it — the server never refunds twice or makes a second
+ * card for one key. The message is what the dialog shows.
+ */
+export class WriteUnansweredError extends Error {
+  constructor(
+    readonly clientUuid: string,
+    message = 'Сервер не відповів. Натисніть ще раз — повторне натискання двічі не запише.'
+  ) {
+    super(message);
+    this.name = 'WriteUnansweredError';
   }
 }
