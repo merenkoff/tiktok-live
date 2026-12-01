@@ -15,6 +15,7 @@ const KIND_LABEL: Record<SuperOverview['attention'][number]['kind'], string> = {
   health: 'продажі',
   fiscal: 'ПРРО',
   pin: 'вхід',
+  devices: 'каси',
 };
 
 /**

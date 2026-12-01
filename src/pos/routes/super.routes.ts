@@ -31,6 +31,7 @@ import * as superService from '../super.service.js';
 import * as superCard from '../super-card.service.js';
 import * as moduleCatalog from '../module-catalog.service.js';
 import * as moduleRollout from '../module-rollout.service.js';
+import * as superDevices from '../super-devices.service.js';
 import * as menuImport from '../import/menu-import.service.js';
 import { MenuImportError } from '../import/choiceqr.js';
 import * as leads from '../../crm/leads.service.js';
@@ -102,6 +103,13 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
   fastify.get('/super/overview', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     return superCard.getOverview();
+  });
+
+  // The tills the stores really run (СА6): versions, when each was seen and
+  // which modules of its store it does not load. Read-only.
+  fastify.get('/super/devices', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    return superDevices.getDeviceFleet();
   });
 
   // One store's 360 card: the row of the list plus its staff, its last

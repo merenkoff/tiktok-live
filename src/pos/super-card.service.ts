@@ -12,10 +12,12 @@
 // the two screens need.
 
 import { pool } from '../db.js';
+import { logger } from '../logger.js';
 import { attentionDocSql } from './fiscal/ledger.js';
 import { listStores, getStore, type SuperStoreRow } from './super.service.js';
 import { leadOfStore } from '../crm/leads.service.js';
 import { verticalOrDefault } from './verticals/index.js';
+import { getDeviceAttention, getStoreDevices, type SuperDevice } from './super-devices.service.js';
 
 /** One line of the overview's «потребують уваги». */
 export interface AttentionItem {
@@ -23,7 +25,7 @@ export interface AttentionItem {
   name: string;
   slug: string;
   /** `health` — the store's own band; `fiscal` — ПРРО work stuck; `pin` — the till's PIN login is locked. */
-  kind: 'health' | 'fiscal' | 'pin';
+  kind: 'health' | 'fiscal' | 'pin' | 'devices';
   tone: 'warn' | 'danger';
   text: string;
 }
@@ -71,7 +73,13 @@ const TONE_RANK = { danger: 0, warn: 1 } as const;
  */
 export function buildOverview(
   stores: readonly SuperStoreRow[],
-  extra: { pinLocked?: ReadonlySet<number>; leadsNew?: number; printerReports?: number } = {}
+  extra: {
+    pinLocked?: ReadonlySet<number>;
+    leadsNew?: number;
+    printerReports?: number;
+    /** Per store: tills it works on that do not load a module it runs (СА6). */
+    devices?: ReadonlyMap<number, string>;
+  } = {}
 ): SuperOverview {
   const by_status: Record<string, number> = {};
   const attention: AttentionItem[] = [];
@@ -103,6 +111,8 @@ export function buildOverview(
     if (extra.pinLocked?.has(s.id)) {
       attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'pin', tone: 'warn', text: 'вхід за PIN заблоковано після невдалих спроб' });
     }
+    const tills = extra.devices?.get(s.id);
+    if (tills) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'devices', tone: 'warn', text: tills });
   }
 
   attention.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || a.name.localeCompare(b.name, 'uk'));
@@ -127,7 +137,7 @@ export function buildOverview(
 }
 
 export async function getOverview(): Promise<SuperOverview> {
-  const [stores, locked, leads, printers] = await Promise.all([
+  const [stores, locked, leads, printers, devices] = await Promise.all([
     listStores(),
     pool.query(`SELECT id FROM pos_stores WHERE pin_locked_until IS NOT NULL AND pin_locked_until > NOW()`),
     pool.query(`SELECT count(*)::int AS n FROM crm_leads WHERE status = 'new'`),
@@ -136,11 +146,13 @@ export async function getOverview(): Promise<SuperOverview> {
       `SELECT count(*)::int AS n FROM pos_printer_profile_reports r
         WHERE NOT EXISTS (SELECT 1 FROM pos_printer_profiles p WHERE p.driver = r.driver)`
     ),
+    getDeviceAttention(),
   ]);
   return buildOverview(stores, {
     pinLocked: new Set(locked.rows.map((r) => Number(r.id))),
     leadsNew: Number(leads.rows[0]?.n ?? 0),
     printerReports: Number(printers.rows[0]?.n ?? 0),
+    devices,
   });
 }
 
@@ -193,6 +205,8 @@ export interface SuperStoreCard {
     low_unhandled: number;
   } | null;
   printers: Array<{ driver: string; prints: number; last_reported_at: string }>;
+  /** The store's tills and tablets, the one seen last first (СА6); null — the registry could not be read. */
+  devices: SuperDevice[] | null;
   pin_locked_until: string | null;
   onboarding: OnboardingStep[];
 }
@@ -369,6 +383,12 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
   return {
     store,
     lead: await leadOfStore(storeId),
+    // The card is the operator's first screen on a call: a registry that cannot
+    // be read leaves this block out, never the card.
+    devices: await getStoreDevices(storeId).catch((error) => {
+      logger.warn('Super store card: the tills registry could not be read', { storeId, error: String(error) });
+      return null;
+    }),
     timezone: String(row.timezone ?? 'Europe/Kyiv'),
     contacts: {
       phone: (row.public_phone as string | null) ?? null,
