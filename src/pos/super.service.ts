@@ -88,6 +88,8 @@ export interface SuperStoreRow {
   /** ПРРО work that will not resolve itself: what the owner's worklist counts. */
   fiscal_attention: { docs: number; sessions: number; shifts: number };
   health: StoreHealth;
+  /** The group of stores of one owner it is in (СК1, migration 127) — null for a store on its own. */
+  store_group: { id: number; name: string } | null;
 }
 
 /** A request the super admin made that the validation rules reject → 400. */
@@ -120,6 +122,7 @@ const STORE_SELECT = `
   SELECT s.id, s.name, s.slug, s.currency, s.created_at, s.vertical, s.timezone,
          s.enabled_modules, s.module_remotes, s.live_tiktok_username, s.attribution,
          fs.enabled AS fiscal_enabled, fs.provider AS fiscal_provider,
+         s.store_group_id, sg.name AS store_group_name,
          (SELECT count(*)::int FROM pos_staff st WHERE st.store_id = s.id AND st.is_active) AS staff_count,
          (SELECT max(sa.created_at) FROM pos_sales sa WHERE sa.store_id = s.id) AS last_sale_at,
          COALESCE(card.status, 'live') AS card_status, card.contact AS card_contact, card.note AS card_note,
@@ -146,6 +149,7 @@ const STORE_SELECT = `
   FROM pos_stores s
   LEFT JOIN pos_fiscal_settings fs ON fs.store_id = s.id
   LEFT JOIN pos_super_store_cards card ON card.store_id = s.id
+  LEFT JOIN pos_store_groups sg ON sg.id = s.store_group_id
   LEFT JOIN LATERAL (
     SELECT count(*) FILTER (
              WHERE (sa.created_at AT TIME ZONE s.timezone)::date = (NOW() AT TIME ZONE s.timezone)::date
@@ -228,6 +232,8 @@ function mapRow(row: Record<string, unknown>): SuperStoreRow {
       receipts7d,
       receiptsPrev28d,
     }),
+    store_group:
+      row.store_group_id == null ? null : { id: Number(row.store_group_id), name: String(row.store_group_name) },
   };
 }
 
@@ -601,6 +607,12 @@ export interface CreateStoreInput {
   owner_login?: unknown;
   owner_password?: unknown;
   owner_name?: unknown;
+  /**
+   * A store group to open the store in (СК1): its owner is then the group's
+   * person — the row is tied to it and the login and password above are not
+   * asked for; the person's password opens the new store too.
+   */
+  store_group_id?: unknown;
 }
 
 function text(value: unknown): string {
@@ -629,13 +641,20 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
       'Код магазину — від 3 до 41 символу: латинські малі літери, цифри й дефіс, на початку літера чи цифра'
     );
   }
-  const login = text(input.owner_login);
-  if (login.length < 3 || login.length > 120 || /\s/.test(login)) {
-    throw new SuperValidationError('Логін власника — email або слово без пробілів, від 3 до 120 символів');
+  let groupId: number | null = null;
+  if (input.store_group_id != null && input.store_group_id !== '') {
+    groupId = Number(input.store_group_id);
+    if (!Number.isInteger(groupId) || groupId <= 0) throw new SuperValidationError('Мережа — це id');
   }
+  const login = text(input.owner_login);
   const password = typeof input.owner_password === 'string' ? input.owner_password : '';
-  if (password.length < MIN_OWNER_PASSWORD || password.length > 200) {
-    throw new SuperValidationError(`Пароль власника — щонайменше ${MIN_OWNER_PASSWORD} символів`);
+  if (groupId === null) {
+    if (login.length < 3 || login.length > 120 || /\s/.test(login)) {
+      throw new SuperValidationError('Логін власника — email або слово без пробілів, від 3 до 120 символів');
+    }
+    if (password.length < MIN_OWNER_PASSWORD || password.length > 200) {
+      throw new SuperValidationError(`Пароль власника — щонайменше ${MIN_OWNER_PASSWORD} символів`);
+    }
   }
   const ownerName = text(input.owner_name).slice(0, 80) || 'Власник';
   let templateId: number | null = null;
@@ -645,7 +664,7 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
       throw new SuperValidationError('Шаблон — це id магазину');
     }
   }
-  const passwordHash = await hashPassword(password);
+  const passwordHash = groupId === null ? await hashPassword(password) : null;
 
   const client = await pool.connect();
   let storeId: number;
@@ -653,6 +672,26 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
     await client.query('BEGIN');
     const taken = await client.query(`SELECT 1 FROM pos_stores WHERE lower(slug) = $1`, [slug]);
     if (taken.rows.length) throw new SuperConflictError(`Код «${slug}» уже зайнятий`);
+
+    // The group's person, locked with the group so it cannot be emptied meanwhile.
+    let person: { id: number; login: string; display_name: string; currency: string | null } | null = null;
+    if (groupId !== null) {
+      const group = await client.query(`SELECT id FROM pos_store_groups WHERE id = $1 FOR UPDATE`, [groupId]);
+      if (!group.rows.length) throw new SuperValidationError('Мережу не знайдено');
+      const found = await client.query(
+        `SELECT p.id, p.login, p.display_name,
+                (SELECT s.currency FROM pos_stores s WHERE s.store_group_id = p.store_group_id LIMIT 1) AS currency
+           FROM pos_people p WHERE p.store_group_id = $1 AND p.is_group_owner`,
+        [groupId]
+      );
+      if (!found.rows.length) throw new SuperValidationError('У мережі немає власника');
+      person = {
+        id: Number(found.rows[0].id),
+        login: String(found.rows[0].login),
+        display_name: String(found.rows[0].display_name),
+        currency: (found.rows[0].currency as string | null) ?? null,
+      };
+    }
 
     let inserted;
     if (templateId != null) {
@@ -672,11 +711,26 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
     }
     storeId = Number(inserted.rows[0].id);
 
-    await client.query(
-      `INSERT INTO pos_staff (store_id, role, display_name, login, password_hash)
-       VALUES ($1, 'owner', $2, $3, $4)`,
-      [storeId, ownerName, login, passwordHash]
-    );
+    if (person) {
+      const currency = await client.query(`SELECT currency FROM pos_stores WHERE id = $1`, [storeId]);
+      if (person.currency && currency.rows[0].currency !== person.currency) {
+        throw new SuperValidationError(
+          `У мережі валюта ${person.currency}, а шаблон дає ${currency.rows[0].currency} — оберіть інший шаблон`
+        );
+      }
+      // Tied from the start: the person's login, no password of its own.
+      await client.query(
+        `INSERT INTO pos_staff (store_id, role, display_name, login, person_id) VALUES ($1, 'owner', $2, $3, $4)`,
+        [storeId, text(input.owner_name).slice(0, 80) || person.display_name, person.login, person.id]
+      );
+      await client.query(`UPDATE pos_stores SET store_group_id = $2 WHERE id = $1`, [storeId, groupId]);
+    } else {
+      await client.query(
+        `INSERT INTO pos_staff (store_id, role, display_name, login, password_hash)
+         VALUES ($1, 'owner', $2, $3, $4)`,
+        [storeId, ownerName, login, passwordHash]
+      );
+    }
 
     // The restaurant switch is the `tables` module's presence (POS_TABLES.md):
     // give it the one hall the floor-plan editor needs, with no tables in it —
@@ -700,7 +754,7 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
     client.release();
   }
 
-  logger.info('pos super: store created', { storeId, slug, templateId });
+  logger.info('pos super: store created', { storeId, slug, templateId, storeGroupId: groupId });
   const row = await getStore(storeId);
   if (!row) throw new Error(`store ${storeId} vanished after creation`);
   return row;
@@ -711,6 +765,12 @@ export interface OwnerPasswordReset {
   login: string | null;
   /** Sessions of that owner that were ended — every device signs in again. */
   sessions_ended: number;
+  /**
+   * The owner's row is tied to a store group's person (СК1): the password
+   * changed is the person's, it opens every store of the group, and the
+   * sessions ended are those of every store. Absent for a store's own owner.
+   */
+  store_group?: { id: number; name: string; stores: number };
 }
 
 /**
@@ -729,19 +789,45 @@ export async function resetOwnerPassword(storeId: number, staffId: number, passw
     throw new SuperValidationError(`Пароль власника — щонайменше ${MIN_OWNER_PASSWORD} символів`);
   }
   const found = await pool.query(
-    `SELECT id, login FROM pos_staff WHERE id = $1 AND store_id = $2 AND role = 'owner' AND is_active`,
+    `SELECT st.id, st.login, st.person_id, p.login AS person_login, g.id AS group_id, g.name AS group_name
+       FROM pos_staff st
+       LEFT JOIN pos_people p ON p.id = st.person_id
+       LEFT JOIN pos_store_groups g ON g.id = p.store_group_id
+      WHERE st.id = $1 AND st.store_id = $2 AND st.role = 'owner' AND st.is_active`,
     [staffId, storeId]
   );
   if (found.rows.length === 0) return null;
+  const row = found.rows[0];
   const hash = await hashPassword(value);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`UPDATE pos_staff SET password_hash = $2 WHERE id = $1`, [staffId, hash]);
-    const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
+    let out: OwnerPasswordReset;
+    if (row.person_id != null) {
+      // A row tied to a person keeps no password (migration 127): writing one
+      // here would be refused by the CHECK, and nobody would read it. The
+      // person's password is the one this owner types, in every store.
+      await client.query(`UPDATE pos_people SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [
+        row.person_id,
+        hash,
+      ]);
+      const rows = await client.query(`SELECT id FROM pos_staff WHERE person_id = $1`, [row.person_id]);
+      const ids = rows.rows.map((r) => Number(r.id));
+      const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = ANY($1::bigint[])`, [ids]);
+      out = {
+        staff_id: staffId,
+        login: (row.person_login as string | null) ?? null,
+        sessions_ended: ended.rowCount ?? 0,
+        store_group: { id: Number(row.group_id), name: String(row.group_name), stores: ids.length },
+      };
+    } else {
+      await client.query(`UPDATE pos_staff SET password_hash = $2 WHERE id = $1`, [staffId, hash]);
+      const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
+      out = { staff_id: staffId, login: (row.login as string | null) ?? null, sessions_ended: ended.rowCount ?? 0 };
+    }
     await client.query('COMMIT');
-    logger.info('pos super: owner password reset', { storeId, staffId });
-    return { staff_id: staffId, login: (found.rows[0].login as string | null) ?? null, sessions_ended: ended.rowCount ?? 0 };
+    logger.info('pos super: owner password reset', { storeId, staffId, storeGroup: out.store_group?.id ?? null });
+    return out;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

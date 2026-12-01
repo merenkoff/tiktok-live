@@ -306,6 +306,22 @@ export async function dropTestStore(storeId: number | undefined): Promise<void> 
   }
 }
 
+/**
+ * Take a store group (migration 127) apart: nothing cascades to a person or a
+ * group, so its stores and rows are untied first, then its people and the
+ * group go. Stores themselves are `dropTestStore`'s.
+ */
+export async function dropTestStoreGroup(groupId: number | undefined | null): Promise<void> {
+  if (!groupId) return;
+  await pool.query(
+    `UPDATE pos_staff SET person_id = NULL WHERE person_id IN (SELECT id FROM pos_people WHERE store_group_id = $1)`,
+    [groupId]
+  );
+  await pool.query(`UPDATE pos_stores SET store_group_id = NULL WHERE store_group_id = $1`, [groupId]);
+  await pool.query(`DELETE FROM pos_people WHERE store_group_id = $1`, [groupId]);
+  await pool.query(`DELETE FROM pos_store_groups WHERE id = $1`, [groupId]);
+}
+
 /** Overwrite the store's toggleable module set (null = fall back to defaults). */
 export async function setEnabledModules(
   storeId: number,

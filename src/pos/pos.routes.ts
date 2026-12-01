@@ -30,6 +30,7 @@ import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.j
 import { registerTablesRoutes } from './routes/tables.routes.js';
 import { registerFiscalRoutes } from './routes/fiscal.routes.js';
 import { registerSuperRoutes } from './routes/super.routes.js';
+import { registerStoreGroupRoutes } from './routes/store-groups.routes.js';
 import { registerPublicMenuRoutes } from './routes/public-menu.routes.js';
 import { registerGuestFeedbackRoutes } from './routes/guest-feedback.routes.js';
 import { registerGuestOrdersRoutes } from './routes/guest-orders.routes.js';
@@ -121,6 +122,9 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   // Core and store-less: the cross-store admin behind `POS_SUPER_PASSWORD`
   // (TechDocs/POS_SUPER_ADMIN.md). Its gate is `ensureSuper`, not a session.
   { moduleId: null, register: registerSuperRoutes },
+  // Several stores of one owner (TechDocs/POS_STORE_GROUPS.md, СК1): the super
+  // admin's side, behind `ensureSuper` like the group above.
+  { moduleId: null, register: registerStoreGroupRoutes },
   { moduleId: 'returns', register: registerReturnsRoutes },
   { moduleId: 'customers', register: registerCustomersRoutes },
   { moduleId: 'products', register: registerProductsRoutes },

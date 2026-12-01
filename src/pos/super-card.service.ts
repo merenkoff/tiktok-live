@@ -182,6 +182,11 @@ export interface SuperStoreCard {
     login: string | null;
     is_active: boolean;
     last_login_at: string | null;
+    /**
+     * The row is tied to its store group's person (СК1): its password is the
+     * group's, so a new one opens every store of the group.
+     */
+    store_group_password: boolean;
   }>;
   /** The last 14 days on the store's calendar, oldest first, every day present. */
   days: Array<{ day: string; receipts: number; turnover_cents: number }>;
@@ -280,7 +285,7 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
       [storeId]
     ),
     pool.query(
-      `SELECT st.id, st.display_name, st.role, st.login, st.is_active,
+      `SELECT st.id, st.display_name, st.role, st.login, st.is_active, st.person_id,
               (SELECT max(se.created_at) FROM pos_sessions se
                 WHERE se.staff_id = st.id AND se.support_session_id IS NULL) AS last_login_at
          FROM pos_staff st
@@ -372,6 +377,7 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
     login: r.role === 'owner' ? ((r.login as string | null) ?? null) : null,
     is_active: r.is_active === true,
     last_login_at: iso(r.last_login_at),
+    store_group_password: r.person_id != null,
   }));
   const dayRows = days.rows.map((r) => ({
     day: String(r.day),

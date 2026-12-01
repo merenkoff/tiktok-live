@@ -339,6 +339,13 @@ function toAuthResponse(
  * with that login is tried oldest first, which is the store the bare
  * `rows[0]` used to land on, except that a wrong guess no longer fails a
  * password that is right for another of the rows.
+ *
+ * A row tied to a person of a store group (migration 127,
+ * TechDocs/POS_STORE_GROUPS.md) is found by the PERSON's login and checked
+ * against the person's password — the row keeps none of its own, so the CASE
+ * below never falls back to it: a row whose person is gone or switched off
+ * lets nobody in. Without a store code such a person lands in the store they
+ * last entered.
  */
 export async function loginOwner(
   login: string,
@@ -348,24 +355,32 @@ export async function loginOwner(
   const normalized = login.trim().toLowerCase();
   const slug = storeSlug?.trim().toLowerCase() || null;
   const result = await pool.query(
-    `SELECT st.id, st.store_id, st.password_hash
+    `SELECT st.id, st.store_id, st.person_id,
+            CASE WHEN st.person_id IS NULL THEN st.password_hash
+                 WHEN p.is_active THEN p.password_hash
+            END AS hash
      FROM pos_staff st
      JOIN pos_stores store ON store.id = st.store_id
+     LEFT JOIN pos_people p ON p.id = st.person_id
      WHERE st.role = 'owner'
        AND st.is_active = TRUE
-       AND lower(st.login) = $1
+       AND lower(CASE WHEN st.person_id IS NULL THEN st.login ELSE p.login END) = $1
        AND ($2::text IS NULL OR lower(store.slug) = $2)
-     ORDER BY st.id`,
+     ORDER BY (p.last_store_id IS NOT NULL AND p.last_store_id = st.store_id) DESC, st.id`,
     [normalized, slug]
   );
 
   for (const staff of result.rows) {
-    if (!staff.password_hash) continue;
-    if (!(await verifyPassword(password, staff.password_hash))) continue;
+    if (!staff.hash) continue;
+    if (!(await verifyPassword(password, staff.hash))) continue;
+    if (staff.person_id != null) {
+      await pool.query(`UPDATE pos_people SET last_store_id = $2 WHERE id = $1`, [staff.person_id, staff.store_id]);
+    }
     logger.info('POS owner login', {
       staffId: staff.id,
       storeId: staff.store_id,
       byStoreCode: slug !== null,
+      storeGroup: staff.person_id != null,
     });
     return createSession(Number(staff.store_id), Number(staff.id));
   }
