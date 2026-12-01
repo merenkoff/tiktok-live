@@ -123,6 +123,8 @@ export const SUPPORT_WRITES: ReadonlySet<string> = new Set([
   // The store's delivery account (track ДС) — a key, like the ПРРО's, is a support visit's to fix.
   'PUT /delivery/novaposhta',
   'POST /delivery/novaposhta/check',
+  // The storefront's words and switch (track ІМ). Its orders are money — closed.
+  'PATCH /online-store/settings',
   'PATCH /remote-kitchen/link',
   'POST /remote-kitchen/link/import',
   'PUT /remote-kitchen/link/items/:variantId',

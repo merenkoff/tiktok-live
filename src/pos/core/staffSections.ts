@@ -44,6 +44,16 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /live/settings/test-telegram',
   ],
   stocktake: ['POST /stock/counts'],
+  // The website's orders (track ІМ); the storefront's settings are the owner's.
+  'online-store': [
+    'GET /online-orders',
+    'GET /online-orders/reserved',
+    'GET /online-orders/:id',
+    'PATCH /online-orders/:id',
+    'POST /online-orders/:id/cancel',
+    'POST /online-orders/:id/release',
+    'POST /online-orders/:id/reserve',
+  ],
   debts: [
     'GET /debts',
     'GET /debts/summary',

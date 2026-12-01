@@ -984,6 +984,8 @@ export interface Product {
   sellable?: boolean;
   /** Sold at the till but never listed in the guest QR menu (migration 083): a cork fee, a bag. Absent on an older payload → false. */
   menu_hidden?: boolean;
+  /** «Не показувати на сайті» (migration 131, the online store). Absent on an older payload → false. */
+  online_hidden?: boolean;
   /** On the till's home screen (migration 112). Absent on an older payload → false. */
   till_home?: boolean;
   /**
