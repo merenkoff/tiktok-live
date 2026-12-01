@@ -1,0 +1,157 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// Every word the module says about an order, in one place, pure — so the
+// list, the card and the till's strip say the same thing, and a test can
+// read them.
+
+import type { DeliveryMethod, OnlineOrder, OrderStatus, PaymentMethod } from './types';
+
+export const STATUS_WORDS: Record<OrderStatus, string> = {
+  new: 'Нове',
+  confirmed: 'Підтверджене',
+  packed: 'Зібране',
+  shipped: 'Відправлене',
+  done: 'Виконане',
+  cancelled: 'Скасоване',
+  expired: 'Протерміноване',
+};
+
+export const PAYMENT_WORDS: Record<PaymentMethod, string> = {
+  cod_np: 'Накладений платіж (Нова Пошта)',
+  iban_bank: 'Переказ на рахунок',
+  card_or_payment_account: 'Переказ на картку',
+};
+
+/** What the payment means for the receipt (§7.2 of the plan, the ДПС's own answers). */
+export const PAYMENT_RECEIPT_HINT: Record<PaymentMethod, string> = {
+  cod_np: 'Чек пробивається до відправлення посилки — продайте замовлення перед тим, як віддати його Новій Пошті.',
+  iban_bank: 'Переказ на банківський рахунок — чек ПРРО не потрібен; продаж усе одно списує товар.',
+  card_or_payment_account: 'Переказ на картку — потрібен чек ПРРО: продайте замовлення, щойно гроші надійшли.',
+};
+
+export const DELIVERY_WORDS: Record<DeliveryMethod, string> = {
+  np_warehouse: 'Нова Пошта, відділення',
+  np_postomat: 'Нова Пошта, поштомат',
+  pickup: 'Самовивіз із магазину',
+};
+
+/** Where the parcel goes, in one line. */
+export function deliveryLine(order: Pick<OnlineOrder, 'delivery'>): string {
+  const d = order.delivery;
+  if (d.method === 'pickup') return DELIVERY_WORDS.pickup;
+  const place = [d.city_name, d.warehouse_name].filter(Boolean).join(', ');
+  return place ? `${DELIVERY_WORDS[d.method]}: ${place}` : DELIVERY_WORDS[d.method];
+}
+
+/** «+380 67 123 45 67» for a Ukrainian number; anything else as stored. */
+export function phoneText(digits: string): string {
+  const m = /^380(\d{2})(\d{3})(\d{2})(\d{2})$/.exec(digits);
+  return m ? `+380 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : `+${digits}`;
+}
+
+/** «ще 5 год 20 хв» / «ще 40 хв» / «менше хвилини» until `until`. */
+export function timeLeft(until: string, now: number = Date.now()): string {
+  const ms = new Date(until).getTime() - now;
+  if (!(ms > 60_000)) return 'менше хвилини';
+  const minutes = Math.floor(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `ще ${minutes} хв`;
+  return rest === 0 ? `ще ${hours} год` : `ще ${hours} год ${rest} хв`;
+}
+
+/**
+ * The reserve in words (Д16): what the shop is told about the goods this
+ * order holds — or why it holds none.
+ */
+export function reserveText(order: Pick<OnlineOrder, 'reserve' | 'status' | 'sale_id'>, now: number = Date.now()): string {
+  if (order.sale_id != null) return 'Продано — товар списано зі складу';
+  if (order.status === 'cancelled') return 'Скасовано — товар у продажу';
+  if (order.status === 'shipped' || order.status === 'done') return 'Товар відправлено';
+  if (order.reserve.held) {
+    return order.reserve.until ? `Товар зарезервовано: ${timeLeft(order.reserve.until, now)}` : 'Товар зарезервовано до відправлення';
+  }
+  if (order.reserve.released_at) return 'Резерв знято — товар у продажу';
+  return 'Резерв минув — товар у продажу';
+}
+
+/** The next step forward the shop can take, with its button's words; null when there is none. */
+export function nextStep(order: Pick<OnlineOrder, 'status' | 'sale_id' | 'delivery'>): { status: OrderStatus; label: string } | null {
+  switch (order.status) {
+    case 'new':
+      return { status: 'confirmed', label: 'Підтвердити' };
+    case 'confirmed':
+      return { status: 'packed', label: 'Зібрано' };
+    case 'packed':
+      if (order.sale_id == null) return null;
+      return order.delivery.method === 'pickup'
+        ? { status: 'done', label: 'Видано покупцю' }
+        : { status: 'shipped', label: 'Відправлено' };
+    case 'shipped':
+      return { status: 'done', label: 'Виконано' };
+    default:
+      return null;
+  }
+}
+
+/** Whether the shop can still sell the order (the server's own rule). */
+export function canSell(order: Pick<OnlineOrder, 'status' | 'sale_id' | 'items'>): boolean {
+  return (
+    order.sale_id == null &&
+    (order.status === 'new' || order.status === 'confirmed' || order.status === 'packed') &&
+    order.items.every((item) => item.variant_id != null)
+  );
+}
+
+/** Whether «Скасувати» is offered (the server refuses a sold or finished order). */
+export function canCancel(order: Pick<OnlineOrder, 'status' | 'sale_id'>): boolean {
+  return order.sale_id == null && ['new', 'confirmed', 'packed', 'expired'].includes(order.status);
+}
+
+/** Whether the reserve can be lifted now. */
+export function canRelease(order: Pick<OnlineOrder, 'reserve'>): boolean {
+  return order.reserve.held;
+}
+
+/** Whether the reserve can be asked back (the server still checks the goods are free). */
+export function canRestore(order: Pick<OnlineOrder, 'reserve' | 'status' | 'sale_id'>): boolean {
+  return (
+    !order.reserve.held &&
+    order.sale_id == null &&
+    ['new', 'confirmed', 'packed', 'expired'].includes(order.status)
+  );
+}
+
+const EVENT_WORDS: Record<string, string> = {
+  created: 'Замовлення з сайту',
+  confirmed: 'Підтверджено',
+  packed: 'Зібрано',
+  shipped: 'Відправлено',
+  done: 'Виконано',
+  cancelled: 'Скасовано',
+  expired: 'Резерв минув — замовлення протерміноване',
+  reserve_released: 'Резерв знято',
+  reserved: 'Резерв повернуто',
+  paid: 'Продано на касі',
+  sale_voided: 'Чек анульовано — замовлення знову не продане',
+  ttn: 'Записано ТТН',
+};
+
+/** One line of the order's history. */
+export function eventText(kind: string, details: Record<string, unknown>): string {
+  const base = EVENT_WORDS[kind] ?? kind;
+  if (kind === 'cancelled' && typeof details.reason === 'string') return `${base}: ${details.reason}`;
+  if (kind === 'ttn') return typeof details.ttn === 'string' ? `${base} ${details.ttn}` : 'ТТН стерто';
+  return base;
+}
+
+/** «Олена Коваль · 2 позиції · 1 500,00 ₴»-style item count. */
+export function itemsCount(order: Pick<OnlineOrder, 'items'>): string {
+  const units = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const tail = units % 10;
+  const teen = units % 100 >= 11 && units % 100 <= 14;
+  const word = teen ? 'речей' : tail === 1 ? 'річ' : tail >= 2 && tail <= 4 ? 'речі' : 'речей';
+  return `${units} ${word}`;
+}

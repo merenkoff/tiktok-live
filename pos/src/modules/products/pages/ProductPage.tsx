@@ -107,6 +107,11 @@ function ProductCard({ id }: { id: string | undefined }) {
   const location = useLocation();
   const vertical = useVertical();
   const fiscal = useAuthStore((s) => s.auth?.store.fiscal);
+  // «Не показувати на сайті» only where the store sells online: the key of the
+  // `online-store` module in the map the login carries (track ІМ).
+  const sellsOnline = useAuthStore((s) =>
+    Object.prototype.hasOwnProperty.call(s.auth?.store.module_remotes ?? {}, 'online-store')
+  );
   // The café's marketer keeps the menu half of the card (track МР): no shape,
   // recipe, register, excise, cost or stock — the server refuses those to it.
   const menuOnly = useMenuOnly();
@@ -658,6 +663,7 @@ function ProductCard({ id }: { id: string | undefined }) {
                 techCards={techCards}
                 variants={draft.variants}
                 askMenuHidden={scope.askDishFacts}
+                askOnlineHidden={sellsOnline}
                 askTillHome={offersTillHome(vertical.id)}
                 registers={registers}
                 askExcise={!menuOnly}

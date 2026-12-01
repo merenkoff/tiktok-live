@@ -10,7 +10,8 @@
     "tables",
     "debts",
     "pass",
-    "remote-kitchen"
+    "remote-kitchen",
+    "online-store"
   ],
   "libraries": ["fiscal-core"]
 }
