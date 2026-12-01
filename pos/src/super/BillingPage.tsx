@@ -17,9 +17,11 @@ import {
   billingLines,
   extraDevicesText,
   isBillingView,
+  launchEndsSoon,
   noticeIsStale,
   paidUntilText,
   parseUah,
+  recurringOf,
   uah,
   uahInput,
   viewCounts,
@@ -117,8 +119,18 @@ export function BillingPage() {
 
           {data && (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" data-testid="billing-summary">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-6" data-testid="billing-summary">
                 <Tile label="На місяць (MRR)" value={uah(data.summary.mrr_cents)} note={`платять: ${data.summary.paying} з ${data.summary.tracked}`} />
+                <Tile
+                  label="Безкоштовний запуск"
+                  value={String(data.summary.launch ?? 0)}
+                  onClick={() => patch({ view: 'launch' })}
+                  note={
+                    data.summary.launch_recurring_cents
+                      ? `після — ще ${uah(data.summary.launch_recurring_cents)} на місяць`
+                      : undefined
+                  }
+                />
                 <Tile label="Прострочено" value={String(data.summary.overdue)} alarm={data.summary.overdue > 0} onClick={() => patch({ view: 'overdue' })} />
                 <Tile label="Спливає за тиждень" value={String(data.summary.due_soon)} onClick={() => patch({ view: 'due_soon' })} />
                 <Tile label="Понад тариф" value={String(data.summary.over)} alarm={data.summary.over > 0} onClick={() => patch({ view: 'attention' })} note="пристрої або модулі" />
@@ -188,10 +200,28 @@ export function BillingPage() {
                             <span className="text-sq-muted">облік не ведеться</span>
                           )}
                         </td>
-                        <td className={`${CELL} text-right tabular-nums`}>{row.account ? uah(row.monthly_cents) : '—'}</td>
+                        <td className={`${CELL} text-right tabular-nums`}>
+                          {!row.account ? (
+                            '—'
+                          ) : row.state === 'launch' ? (
+                            <>
+                              <div>{uah(0)}</div>
+                              <div className="text-[13px] text-sq-muted">далі {uah(recurringOf(row))}</div>
+                            </>
+                          ) : (
+                            uah(row.monthly_cents)
+                          )}
+                        </td>
                         <td className={CELL}>
-                          <Pill tone={STATE_TONE[row.state]}>{STATE_WORD[row.state]}</Pill>
-                          {row.account?.paid_until && <div className="mt-1 text-[13px] text-sq-muted">{paidUntilText(row)}</div>}
+                          <Pill tone={launchEndsSoon(row) ? 'warn' : STATE_TONE[row.state]}>{STATE_WORD[row.state]}</Pill>
+                          {(row.account?.paid_until || row.state === 'launch') && (
+                            <div className="mt-1 text-[13px] text-sq-muted">{paidUntilText(row)}</div>
+                          )}
+                          {(row.launch_once ?? []).length > 0 && (
+                            <div className="mt-1 text-[13px] text-sq-text">
+                              на рішення: {(row.launch_once ?? []).map((o) => `«${o.title}» ${uah(o.price_cents)}`).join(', ')}
+                            </div>
+                          )}
                         </td>
                         <td className={CELL}>
                           {row.issues.length === 0 ? (

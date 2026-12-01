@@ -99,6 +99,7 @@ export const daysWord = (n: number): string => `${n} ${plural(n, 'день', 'д
 
 export const STATE_WORD: Record<SuperBillingState, string> = {
   untracked: 'облік не ведеться',
+  launch: 'безкоштовний запуск',
   free: 'безкоштовно',
   undated: 'дату не вказано',
   paid: 'оплачено',
@@ -108,6 +109,7 @@ export const STATE_WORD: Record<SuperBillingState, string> = {
 
 export const STATE_TONE: Record<SuperBillingState, PillTone> = {
   untracked: 'neutral',
+  launch: 'info',
   free: 'neutral',
   undated: 'info',
   paid: 'ok',
@@ -115,20 +117,46 @@ export const STATE_TONE: Record<SuperBillingState, PillTone> = {
   overdue: 'danger',
 };
 
-/** «до 31.12.2026 · ще 30 днів», «до 30.11.2026», «сьогодні останній день», «—». */
-export function paidUntilText(row: Pick<SuperBillingRow, 'account' | 'days_left'>): string {
-  const day = row.account?.paid_until;
-  if (!day) return '—';
+/**
+ * The day the account runs to, in words: «до 31.12.2026 · ще 30 днів», «до
+ * 30.11.2026», «сьогодні останній день», «—». During the free launch it is the
+ * launch's last day, and «без дати кінця» while that is not known.
+ */
+export function paidUntilText(row: Pick<SuperBillingRow, 'account' | 'days_left' | 'state'>): string {
+  const launch = row.state === 'launch';
+  const day = launch ? row.account?.launch_until : row.account?.paid_until;
+  if (!day) return launch ? 'без дати кінця' : '—';
   if (row.days_left === null) return `до ${uaDay(day)}`;
   if (row.days_left === 0) return `до ${uaDay(day)} · сьогодні останній день`;
   return `до ${uaDay(day)} · ще ${daysWord(row.days_left)}`;
 }
 
+/** The free launch ends within a week: worth a word with the client about money (Д21). */
+export const launchEndsSoon = (row: Pick<SuperBillingRow, 'state' | 'days_left'>): boolean =>
+  row.state === 'launch' && row.days_left !== null && row.days_left <= 7;
+
+/** A month of the account once it is paid for; an older server says only what is charged now. */
+export const recurringOf = (row: Pick<SuperBillingRow, 'monthly_cents' | 'recurring_cents'>): number =>
+  row.recurring_cents ?? row.monthly_cents;
+
+/**
+ * The last day the account is paid through: «paid until», or the free launch's
+ * last day when that is later — a store is late from the day after its launch,
+ * and its first paid month starts then (Д21).
+ */
+export function paidThroughOf(account: SuperBillingRow['account']): string | null {
+  if (!account) return null;
+  const launchUntil = account.launch_free ? (account.launch_until ?? null) : null;
+  const paid = account.paid_until ?? null;
+  if (!launchUntil) return paid;
+  return !paid || launchUntil > paid ? launchUntil : paid;
+}
+
 export const PERIOD_WORD: Record<SuperAddonPeriod, string> = { month: 'на місяць', once: 'один раз' };
 
-/** «150 ₴ на місяць», «400 ₴ один раз». */
+/** «150 ₴ на місяць», «400 ₴ один раз», «безкоштовно» for an extra priced at nothing for this store. */
 export const addonPriceText = (addon: { price_cents: number; period: SuperAddonPeriod }): string =>
-  `${uah(addon.price_cents)} ${PERIOD_WORD[addon.period]}`;
+  addon.price_cents === 0 ? 'безкоштовно' : `${uah(addon.price_cents)} ${PERIOD_WORD[addon.period]}`;
 
 /** «+4 пристрої до тарифу» for an extra that widens the tariff («Роздача»), else nothing. */
 export function extraDevicesText(addon: { extra_devices?: number }): string | null {
@@ -163,6 +191,7 @@ export const BILLING_VIEWS = [
   { value: 'attention', label: 'Понад оплачене' },
   { value: 'overdue', label: 'Прострочено' },
   { value: 'due_soon', label: 'Спливає' },
+  { value: 'launch', label: 'Запуск' },
   { value: 'notices', label: 'З натяком' },
   { value: 'untracked', label: 'Без обліку' },
   { value: 'all', label: 'Усі магазини' },
@@ -191,7 +220,10 @@ export function inView(row: SuperBillingRow, view: BillingView): boolean {
     case 'overdue':
       return row.state === 'overdue';
     case 'due_soon':
-      return row.state === 'due_soon';
+      // A free launch about to end is a talk about money too (Д21).
+      return row.state === 'due_soon' || launchEndsSoon(row);
+    case 'launch':
+      return row.state === 'launch';
     case 'notices':
       return row.notice !== null;
     case 'untracked':
@@ -205,7 +237,7 @@ export function viewCounts(rows: readonly SuperBillingRow[]): Record<BillingView
   return counts;
 }
 
-const RANK: Record<SuperBillingState, number> = { overdue: 0, due_soon: 1, undated: 2, paid: 3, free: 4, untracked: 5 };
+const RANK: Record<SuperBillingState, number> = { overdue: 0, due_soon: 1, undated: 2, launch: 3, paid: 4, free: 5, untracked: 6 };
 
 /** The view's rows: what needs the operator first, then by name; `query` — a name, a code or `#id`. */
 export function billingLines(rows: readonly SuperBillingRow[], view: BillingView, query: string): SuperBillingRow[] {
@@ -231,6 +263,12 @@ export function summaryLine(summary: SuperBillingSummary): string {
   const parts = [`${uah(summary.mrr_cents)} на місяць`];
   if (summary.overdue > 0) parts.push(`прострочено: ${summary.overdue}`);
   if (summary.due_soon > 0) parts.push(`спливає за тиждень: ${summary.due_soon}`);
+  if (summary.launch) {
+    const after = summary.launch_recurring_cents ? ` (після — ще ${uah(summary.launch_recurring_cents)} на місяць)` : '';
+    parts.push(`на запуску: ${summary.launch}${after}`);
+  }
+  if (summary.launch_ending) parts.push(`запуск закінчується за тиждень: ${summary.launch_ending}`);
+  if (summary.launch_once) parts.push(`разові допи на рішення: ${summary.launch_once}`);
   if (summary.over > 0) parts.push(`понад тариф: ${summary.over}`);
   if (summary.notices > 0) parts.push(`з натяком: ${summary.notices}`);
   return parts.join(' · ');
@@ -247,6 +285,10 @@ export interface AccountDraft {
   price: string;
   tills: string;
   paidUntil: string;
+  /** The free launch (Д21): 'yes' or ''. Text like the rest, so the draft's rules stay one rule. */
+  launchFree: string;
+  /** Its last free day, `YYYY-MM-DD`; '' — not known yet. */
+  launchUntil: string;
   note: string;
 }
 
@@ -255,18 +297,29 @@ export const ACCOUNT_FIELD_WORD: Record<keyof AccountDraft, string> = {
   price: 'Ціна',
   tills: 'Пристроїв у тарифі',
   paidUntil: 'Оплачено до',
+  launchFree: 'Безкоштовний запуск',
+  launchUntil: 'Безкоштовно до',
   note: 'Нотатка',
 };
 
 const ACCOUNT_FIELDS = Object.keys(ACCOUNT_FIELD_WORD) as Array<keyof AccountDraft>;
 
-/** The form as the stored account fills it; a store with no account starts on the free tariff. */
-export function accountDraftOf(account: SuperBillingRow['account'], tillsDefault = 4): AccountDraft {
+/**
+ * The form as the stored account fills it. A store with no account starts in
+ * a free launch with no end date, on the tariff it goes on to — `plan` and its
+ * price, chosen by the caller from the store's own ПРРО (Д21).
+ */
+export function accountDraftOf(
+  account: SuperBillingRow['account'],
+  start: { plan: string; price_cents: number; tills: number } = { plan: 'external-prro', price_cents: 20_000, tills: 4 }
+): AccountDraft {
   return {
-    plan: account?.plan ?? 'launch',
-    price: uahInput(account?.price_cents ?? 0),
-    tills: String(account?.tills_included ?? tillsDefault),
+    plan: account?.plan ?? start.plan,
+    price: uahInput(account?.price_cents ?? start.price_cents),
+    tills: String(account?.tills_included ?? start.tills),
     paidUntil: account?.paid_until ?? '',
+    launchFree: (account ? account.launch_free === true : true) ? 'yes' : '',
+    launchUntil: account?.launch_until ?? '',
     note: account?.note ?? '',
   };
 }

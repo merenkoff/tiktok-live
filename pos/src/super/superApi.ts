@@ -354,7 +354,8 @@ export interface SuperOverview {
 }
 
 /** `super-billing.ts` on the server is the source of these shapes (СА8). */
-export type SuperBillingState = 'untracked' | 'free' | 'undated' | 'paid' | 'due_soon' | 'overdue';
+/** `launch` — the free launch runs (Д21); an older server never says it. */
+export type SuperBillingState = 'untracked' | 'launch' | 'free' | 'undated' | 'paid' | 'due_soon' | 'overdue';
 export type SuperAddonPeriod = 'month' | 'once';
 export type SuperNoticeAudience = 'owner' | 'staff';
 
@@ -396,9 +397,27 @@ export interface SuperBillingSummary {
   paying: number;
   overdue: number;
   due_soon: number;
+  /** Measured stores in their free launch (Д21); absent on an older server. */
+  launch?: number;
+  /** Of them, the ones whose launch ends within a week. */
+  launch_ending?: number;
+  /** A month of those stores' accounts once their launch is over. */
+  launch_recurring_cents?: number;
+  /** One-time extras taken during a launch that wait for the owner's decision (Д22). */
+  launch_once?: number;
   over: number;
   notices: number;
   stale_notices: number;
+}
+
+/** A one-time extra's single payment as written down: the owner pays, or not (Д22). */
+export type SuperSettledOutcome = 'paid' | 'waived';
+
+/** A one-time extra taken during the free launch, waiting for the owner's decision. */
+export interface SuperLaunchOnce {
+  module_id: string;
+  title: string;
+  price_cents: number;
 }
 
 /** One store in the operator's ledger: its account, where it stands, what it is told. */
@@ -414,17 +433,36 @@ export interface SuperBillingRow {
     price_cents: number;
     tills_included: number;
     paid_until: string | null;
+    /** The account began with a free launch (Д21); absent on an older server. */
+    launch_free?: boolean;
+    /** The launch's last free day; null — its end is not known yet. */
+    launch_until?: string | null;
     note: string | null;
     created_at: string;
   } | null;
-  addons: Array<SuperAddonPrice & { connected: boolean }>;
+  addons: Array<
+    SuperAddonPrice & {
+      connected: boolean;
+      /** The day it went onto the account; absent on an older server. */
+      added_on?: string;
+      /** A one-time extra's decision (Д22); null — not decided. */
+      settled?: SuperSettledOutcome | null;
+    }
+  >;
   unbilled: SuperAddonPrice[];
   usage: { tills: number; tablets: number };
   /** Devices the account covers: the tariff's and what its extras add; absent on an older server. */
   devices_included?: number;
   state: SuperBillingState;
+  /** What a month is charged now: 0 while the free launch runs. */
   monthly_cents: number;
+  /** A month of the account once it is paid for — what follows the launch; absent on an older server. */
+  recurring_cents?: number;
   days_left: number | null;
+  /** The free launch has ended; absent on an older server. */
+  launch_over?: boolean;
+  /** One-time extras taken during the launch that wait for the owner's decision (Д22). */
+  launch_once?: SuperLaunchOnce[];
   issues: SuperBillingIssue[];
   notice: SuperStoreNotice | null;
   suggested_notice: string;
@@ -469,6 +507,17 @@ export interface SuperAccountInput {
   price_cents?: number;
   tills_included?: number;
   paid_until?: string | null;
+  /** The free launch (Д21): on or off, and its last free day — null, its end is not known yet. */
+  launch_free?: boolean;
+  launch_until?: string | null;
+  note?: string | null;
+}
+
+export interface SuperSettleInput {
+  /** null — take the decision back. */
+  outcome: SuperSettledOutcome | null;
+  paid_on?: string;
+  method?: string;
   note?: string | null;
 }
 
@@ -1179,6 +1228,12 @@ export class SuperApi {
 
   async setStoreAddon(storeId: number, moduleId: string, input: { price_cents?: number; period?: SuperAddonPeriod } = {}): Promise<SuperStoreBilling> {
     const { data } = await this.client.put<SuperStoreBilling>(`/stores/${storeId}/billing/addons/${moduleId}`, input);
+    return data;
+  }
+
+  /** The owner's decision on a one-time extra (Д22): 'paid' writes its payment down too. */
+  async settleStoreAddon(storeId: number, moduleId: string, input: SuperSettleInput): Promise<SuperStoreBilling> {
+    const { data } = await this.client.post<SuperStoreBilling>(`/stores/${storeId}/billing/addons/${moduleId}/settle`, input);
     return data;
   }
 

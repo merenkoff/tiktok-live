@@ -19,10 +19,23 @@
 //   * `addon`   — a paid module is connected that is not on the account.
 // None of it blocks, limits or slows anything (decision Д2). It is what the
 // operator sees, and what a «натяк» to the store may be worded from.
+//
+// A free launch (Д21, 2026-12-01) is a flag on the account, not a tariff: the
+// account carries the tariff the store goes on to, with its extras at their
+// agreed prices, and while the launch runs nothing of it is charged — the
+// extras are free like the till (Д22). `launch_until` is the last free day;
+// none — its end is not known yet. When it passes the account is an ordinary
+// one whose paid time ran to that day. A one-time extra taken during the
+// launch is not charged then either: on the day the paid tariff starts the
+// owner decides whether to pay for it once (Д22), and the ledger keeps it
+// waiting for that decision until the operator writes it down (`settled`).
 
-/** The tariffs an account may be on. Prices are a month, in kopecks; `null` — typed by the operator. */
+/**
+ * The tariffs an account may be on. Prices are a month, in kopecks; `null` —
+ * typed by the operator. The free launch is not one of them (Д21): it is a
+ * flag on the account, whose tariff is what the store pays after it.
+ */
 export const BILLING_PLANS = [
-  { id: 'launch', title: 'Період запуску', price_cents: 0 },
   { id: 'external-prro', title: 'Каса + Checkbox', price_cents: 20_000 },
   { id: 'cashalot-prro', title: 'Каса + Cashalot', price_cents: 20_000 },
   { id: 'custom', title: 'Своя домовленість', price_cents: null },
@@ -34,8 +47,11 @@ export function isBillingPlan(value: unknown): value is BillingPlanId {
   return typeof value === 'string' && BILLING_PLANS.some((p) => p.id === value);
 }
 
+/** Tariffs no account is put on any more, by the words they had: a journal row of the past still reads. */
+const RETIRED_PLAN_TITLES: Readonly<Record<string, string>> = { launch: 'Період запуску' };
+
 export function planTitle(id: string): string {
-  return BILLING_PLANS.find((p) => p.id === id)?.title ?? id;
+  return BILLING_PLANS.find((p) => p.id === id)?.title ?? RETIRED_PLAN_TITLES[id] ?? id;
 }
 
 export const ADDON_PERIODS = ['month', 'once'] as const;
@@ -63,11 +79,12 @@ export function extraDevicesOf(addons: ReadonlyArray<{ module_id: string }>): nu
 export const DUE_SOON_DAYS = 7;
 
 /**
- * `untracked` no account is kept · `free` nothing to pay by the month ·
- * `undated` a price with no «paid until» · `paid` · `due_soon` paid, the day is
- * within a week · `overdue` the day has passed.
+ * `untracked` no account is kept · `launch` the free launch runs (Д21) ·
+ * `free` nothing to pay by the month · `undated` a price with no «paid until»
+ * · `paid` · `due_soon` paid, the day is within a week · `overdue` the day has
+ * passed.
  */
-export type BillingState = 'untracked' | 'free' | 'undated' | 'paid' | 'due_soon' | 'overdue';
+export type BillingState = 'untracked' | 'launch' | 'free' | 'undated' | 'paid' | 'due_soon' | 'overdue';
 
 export interface BillingIssue {
   kind: 'overdue' | 'tills' | 'addon';
@@ -84,12 +101,34 @@ export interface BillingAccount {
   tills_included: number;
   /** `YYYY-MM-DD`, the last paid day; null — no date is kept. */
   paid_until: string | null;
+  /** The account began with a free launch (Д21). */
+  launch_free?: boolean;
+  /** `YYYY-MM-DD`, the launch's last free day; null — its end is not known yet. */
+  launch_until?: string | null;
+}
+
+/** A one-time extra taken during the free launch, waiting for the owner's decision (Д22). */
+export interface LaunchOnce {
+  module_id: string;
+  title: string;
+  price_cents: number;
 }
 
 export interface StandingInput {
   account: BillingAccount | null;
-  /** The extras on the account; `title` names one that adds devices in the operator's sentence. */
-  addons: ReadonlyArray<{ module_id: string; price_cents: number; period: string; title?: string }>;
+  /**
+   * The extras on the account; `title` names one in the operator's sentence.
+   * `added_on` (`YYYY-MM-DD`) and `settled` tell a one-time extra taken during
+   * the free launch, and whether the owner's decision on it is written down.
+   */
+  addons: ReadonlyArray<{
+    module_id: string;
+    price_cents: number;
+    period: string;
+    title?: string;
+    added_on?: string | null;
+    settled?: string | null;
+  }>;
   /** Paid modules the store has connected: id and name. */
   connected: ReadonlyArray<{ module_id: string; title: string }>;
   /** Desktop tills seen at work lately. */
@@ -102,10 +141,19 @@ export interface StandingInput {
 
 export interface Standing {
   state: BillingState;
-  /** A month of this account: the tariff and the extras billed by the month. */
+  /** What a month of this account is charged now: 0 while the free launch runs. */
   monthly_cents: number;
-  /** Days of paid time left (0 — the last paid day is today); null — no date, or overdue. */
+  /** A month of the account once it is paid for: the tariff and the extras billed by the month. */
+  recurring_cents: number;
+  /**
+   * Days of paid time left (0 — the last paid day is today); during the free
+   * launch, days of it left; null — no date, or overdue.
+   */
   days_left: number | null;
+  /** The free launch has ended — its last free day is behind. */
+  launch_over: boolean;
+  /** One-time extras taken during the free launch with no decision written down (Д22). */
+  launch_once: LaunchOnce[];
   /** Devices the account covers: the tariff's and what its extras add (Д20); 0 with no account. */
   devices_included: number;
   issues: BillingIssue[];
@@ -159,25 +207,52 @@ const plural = (n: number, one: string, few: string, many: string) => {
  */
 export function standingOf(input: StandingInput): Standing {
   const { account } = input;
-  if (!account) return { state: 'untracked', monthly_cents: 0, days_left: null, devices_included: 0, issues: [] };
+  if (!account) {
+    return {
+      state: 'untracked',
+      monthly_cents: 0,
+      recurring_cents: 0,
+      days_left: null,
+      launch_over: false,
+      devices_included: 0,
+      launch_once: [],
+      issues: [],
+    };
+  }
 
-  const monthly =
+  const recurring =
     account.price_cents + input.addons.filter((a) => a.period === 'month').reduce((sum, a) => sum + a.price_cents, 0);
   const issues: BillingIssue[] = [];
   let state: BillingState;
   let daysLeft: number | null = null;
+  let monthly = recurring;
 
-  if (!account.paid_until) {
-    state = monthly > 0 ? 'undated' : 'free';
+  const launchUntil = account.launch_free ? (account.launch_until ?? null) : null;
+  const launchRuns = Boolean(account.launch_free) && (launchUntil === null || daysBetween(input.today, launchUntil) >= 0);
+  const launchOver = Boolean(account.launch_free) && !launchRuns;
+  // After the launch the paid time ran to its last day: a store that has paid
+  // nothing since is late from the day after it, never «undated».
+  const paidThrough =
+    launchOver && launchUntil && (!account.paid_until || daysBetween(account.paid_until, launchUntil) > 0)
+      ? launchUntil
+      : account.paid_until;
+
+  if (launchRuns) {
+    state = 'launch';
+    monthly = 0;
+    daysLeft = launchUntil === null ? null : daysBetween(input.today, launchUntil);
+  } else if (!paidThrough) {
+    state = recurring > 0 ? 'undated' : 'free';
   } else {
-    const left = daysBetween(input.today, account.paid_until);
+    const left = daysBetween(input.today, paidThrough);
     if (left < 0) {
       state = 'overdue';
       const days = -left;
+      const since = paidThrough === account.paid_until ? `оплачено до ${uaDay(paidThrough)}` : `безкоштовний запуск до ${uaDay(paidThrough)}`;
       issues.push({
         kind: 'overdue',
-        text: `оплату прострочено на ${days} ${plural(days, 'день', 'дні', 'днів')} (оплачено до ${uaDay(account.paid_until)})`,
-        hint: `оплату прострочено з ${uaDay(shiftDay(account.paid_until, 1))}`,
+        text: `оплату прострочено на ${days} ${plural(days, 'день', 'дні', 'днів')} (${since})`,
+        hint: `оплату прострочено з ${uaDay(shiftDay(paidThrough, 1))}`,
       });
     } else {
       daysLeft = left;
@@ -218,7 +293,32 @@ export function standingOf(input: StandingInput): Standing {
     });
   }
 
-  return { state, monthly_cents: monthly, days_left: daysLeft, devices_included: included, issues };
+  // A one-time extra taken while the launch ran (before its last day, or with
+  // no last day yet) was free then; the owner decides on the paid tariff's day
+  // whether to pay for it once (Д22). One the operator priced at nothing needs
+  // no decision; one whose decision is written down is settled.
+  const launchOnce: LaunchOnce[] = account.launch_free
+    ? input.addons
+        .filter(
+          (a) =>
+            a.period === 'once' &&
+            a.price_cents > 0 &&
+            !a.settled &&
+            (launchUntil === null || !a.added_on || daysBetween(a.added_on, launchUntil) >= 0)
+        )
+        .map((a) => ({ module_id: a.module_id, title: a.title ?? a.module_id, price_cents: a.price_cents }))
+    : [];
+
+  return {
+    state,
+    monthly_cents: monthly,
+    recurring_cents: recurring,
+    days_left: daysLeft,
+    launch_over: launchOver,
+    devices_included: included,
+    launch_once: launchOnce,
+    issues,
+  };
 }
 
 /** The longest text a store may be shown (the strip is one line of a till). */

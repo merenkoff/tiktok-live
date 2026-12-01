@@ -64,6 +64,7 @@ const ACTION: Record<string, string> = {
   'billing.stop': 'Облік магазину припинено',
   'billing.addon': 'Доп додано до тарифу',
   'billing.addon_remove': 'Доп прибрано з тарифу',
+  'billing.addon_settle': 'Рішення про разовий доп',
   'billing.payment': 'Записано платіж',
   'billing.payment_delete': 'Видалено платіж',
   'billing.notice': 'Магазину показано натяк',
@@ -234,6 +235,7 @@ const FIELD: Record<string, string> = {
   billing_price: 'Ціна на місяць',
   billing_tills: 'Пристроїв у тарифі',
   billing_paid_until: 'Оплачено до',
+  billing_launch: 'Безкоштовний запуск до',
   billing_note: 'Нотатка про оплату',
   payments: 'Платежів записано',
   payments_total: 'Сума платежів',
@@ -253,7 +255,12 @@ const BILLING_VALUE: Record<string, (value: string) => string> = {
   billing_plan: (v) => BILLING_PLAN[v] ?? v,
   notice_audience: (v) => NOTICE_AUDIENCE[v] ?? v,
   billing_paid_until: (v) => v.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1'),
+  // A day, or «без дати кінця» as the server writes an open launch.
+  billing_launch: (v) => v.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1'),
 };
+
+/** A one-time extra's decision (Д22). */
+const SETTLED: Record<string, string> = { paid: 'власник платить — оплату записано', waived: 'власник не платить' };
 
 /** A store group's tariff mark (СК1). */
 export const STORE_GROUP_PLAN: Record<string, string> = { pilot: 'Пілот', network: 'Тариф мережі' };
@@ -324,6 +331,11 @@ export function changeWords(change: SuperAuditChange, names: AuditNames, action 
   if (kind === 'release') {
     const label = `Реліз ${key}`;
     return { label, text: from === null ? 'зареєстровано' : to === null ? 'прибрано з реєстру' : 'адресу змінено' };
+  }
+
+  if (kind === 'addon_settled') {
+    const word = (v: Value) => (typeof v === 'string' && v ? (SETTLED[v] ?? v) : 'не вирішено');
+    return { label: `${prefix}Разовий доп ${moduleName(key)}`, text: from === null ? word(to) : `${word(from)} → ${word(to)}` };
   }
 
   if (kind === 'addon' || kind === 'price') {

@@ -60,7 +60,16 @@ const account = (over: Partial<NonNullable<StandingInput['account']>>) => ({
 describe('where a store stands with its tariff (pure)', () => {
   it('a store with no account is measured against nothing', () => {
     const s = standingOf(input({ account: null, tills: 40, connected: [{ module_id: 'tables', title: 'Столи' }] }));
-    expect(s).toEqual({ state: 'untracked', monthly_cents: 0, days_left: null, devices_included: 0, issues: [] });
+    expect(s).toEqual({
+      state: 'untracked',
+      monthly_cents: 0,
+      recurring_cents: 0,
+      days_left: null,
+      launch_over: false,
+      devices_included: 0,
+      launch_once: [],
+      issues: [],
+    });
   });
 
   it('adds the monthly extras to the tariff and leaves out the ones paid once', () => {
@@ -78,7 +87,7 @@ describe('where a store stands with its tariff (pure)', () => {
   });
 
   it('tells free from «a price with no date», and a week left from plenty', () => {
-    expect(standingOf(input({ account: account({ plan: 'launch', price_cents: 0, paid_until: null }) })).state).toBe('free');
+    expect(standingOf(input({ account: account({ plan: 'custom', price_cents: 0, paid_until: null }) })).state).toBe('free');
     expect(standingOf(input({ account: account({ paid_until: null }) })).state).toBe('undated');
     // A free tariff with a monthly extra is not free.
     expect(
@@ -100,6 +109,69 @@ describe('where a store stands with its tariff (pure)', () => {
     ]);
     expect(standingOf(input({ account: account({ paid_until: '2026-11-26' }) })).issues[0].text).toMatch(/на 5 днів/);
     expect(standingOf(input({ account: account({ paid_until: '2026-11-28' }) })).issues[0].text).toMatch(/на 3 дні /);
+  });
+
+  it('charges nothing while the free launch runs, extras included, and says what follows it (Д21, Д22)', () => {
+    const tables = { module_id: 'tables', price_cents: 15_000, period: 'month' };
+    const open = standingOf(input({ account: account({ paid_until: null, launch_free: true, launch_until: null }), addons: [tables] }));
+    expect(open).toMatchObject({ state: 'launch', monthly_cents: 0, recurring_cents: 35_000, days_left: null, launch_over: false, issues: [] });
+    const dated = standingOf(input({ account: account({ paid_until: null, launch_free: true, launch_until: '2026-12-31' }), addons: [tables] }));
+    expect(dated).toMatchObject({ state: 'launch', monthly_cents: 0, recurring_cents: 35_000, days_left: 30 });
+    // The launch's last day is still free.
+    expect(standingOf(input({ account: account({ paid_until: null, launch_free: true, launch_until: TODAY }) }))).toMatchObject({ state: 'launch', days_left: 0 });
+    // What the store is over is still counted while it runs — the account must be right before it starts paying.
+    const over = standingOf(
+      input({ account: account({ launch_free: true, launch_until: null }), tills: 6, connected: [{ module_id: 'debts', title: 'Борги' }] })
+    );
+    expect(over.state).toBe('launch');
+    expect(over.issues.map((i) => i.kind)).toEqual(['tills', 'addon']);
+  });
+
+  it('after the launch the paid time ran to its last day: late from the day after, never «undated»', () => {
+    const ended = standingOf(input({ account: account({ paid_until: null, launch_free: true, launch_until: '2026-11-28' }) }));
+    expect(ended).toMatchObject({ state: 'overdue', monthly_cents: 20_000, recurring_cents: 20_000, launch_over: true });
+    expect(ended.issues).toEqual([
+      { kind: 'overdue', text: 'оплату прострочено на 3 дні (безкоштовний запуск до 28.11.2026)', hint: 'оплату прострочено з 29.11.2026' },
+    ]);
+    // A payment written down since moves the day as for anyone.
+    expect(
+      standingOf(input({ account: account({ paid_until: '2026-12-28', launch_free: true, launch_until: '2026-11-28' }) }))
+    ).toMatchObject({ state: 'paid', days_left: 27, launch_over: true });
+    // A «paid until» from before the launch's end never shortens it.
+    expect(
+      standingOf(input({ account: account({ paid_until: '2026-10-31', launch_free: true, launch_until: '2026-12-05' }) }))
+    ).toMatchObject({ state: 'launch', days_left: 4 });
+    // An account with no launch is untouched by a stale `launch_until`.
+    expect(standingOf(input({ account: account({ paid_until: null, launch_free: false, launch_until: '2026-11-28' }) })).state).toBe('undated');
+  });
+
+  it('keeps a one-time extra taken during the launch waiting for the owner’s decision until it is written down (Д22)', () => {
+    const debts = (over: Record<string, unknown> = {}) => ({
+      module_id: 'debts',
+      title: 'Борги',
+      price_cents: 40_000,
+      period: 'once',
+      added_on: '2026-11-20',
+      settled: null,
+      ...over,
+    });
+    const launch = account({ paid_until: null, launch_free: true, launch_until: '2026-11-30' });
+    expect(standingOf(input({ account: launch, addons: [debts()] })).launch_once).toEqual([{ module_id: 'debts', title: 'Борги', price_cents: 40_000 }]);
+    // Decided either way, priced at nothing, taken after the launch, monthly, or on an account with no launch: nothing waits.
+    for (const addon of [
+      debts({ settled: 'paid' }),
+      debts({ settled: 'waived' }),
+      debts({ price_cents: 0 }),
+      debts({ added_on: '2026-12-01' }),
+      debts({ period: 'month' }),
+    ]) {
+      expect(standingOf(input({ account: launch, addons: [addon] })).launch_once).toEqual([]);
+    }
+    expect(standingOf(input({ account: account({ launch_free: false }), addons: [debts()] })).launch_once).toEqual([]);
+    // A launch with no end yet: everything taken so far was taken during it.
+    expect(
+      standingOf(input({ account: account({ launch_free: true, launch_until: null }), addons: [debts({ added_on: '2026-12-01' })] })).launch_once
+    ).toHaveLength(1);
   });
 
   it('counts every device against the tariff — tills and tablets alike — and paid modules against the account', () => {
@@ -213,13 +285,26 @@ describe('where a store stands with its tariff (pure)', () => {
       slug: 'a',
       status: 'live',
       measured: true,
-      account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: null, created_at: '' },
+      account: {
+        plan: 'external-prro',
+        plan_title: 'Каса + Checkbox',
+        price_cents: 20_000,
+        tills_included: 4,
+        paid_until: null,
+        launch_free: false,
+        launch_until: null,
+        note: null,
+        created_at: '',
+      },
       addons: [],
       unbilled: [],
       usage: { tills: 1, tablets: 0 },
       state: 'paid',
       monthly_cents: 20_000,
+      recurring_cents: 20_000,
       days_left: 20,
+      launch_over: false,
+      launch_once: [],
       issues: [],
       notice: null,
       suggested_notice: '',
@@ -234,10 +319,33 @@ describe('where a store stands with its tariff (pure)', () => {
         row({ state: 'due_soon', issues: [issue('tills')] }),
         row({ account: null, state: 'untracked', monthly_cents: 0 }),
         row({ state: 'free', monthly_cents: 0, notice }),
+        // In the free launch: nothing charged now, what follows it summed apart, its end within a week.
+        row({
+          state: 'launch',
+          monthly_cents: 0,
+          recurring_cents: 35_000,
+          days_left: 3,
+          launch_once: [{ module_id: 'debts', title: 'Борги', price_cents: 40_000 }],
+        }),
+        row({ state: 'launch', monthly_cents: 0, recurring_cents: 20_000, days_left: null }),
         // A demo is in no sum — but a notice hung on it is still a notice.
         row({ measured: false, status: 'demo', state: 'overdue', issues: [issue('overdue')], notice }),
       ])
-    ).toEqual({ mrr_cents: 60_000, tracked: 4, untracked: 1, paying: 3, overdue: 1, due_soon: 1, over: 1, notices: 3, stale_notices: 1 });
+    ).toEqual({
+      mrr_cents: 60_000,
+      tracked: 6,
+      untracked: 1,
+      paying: 3,
+      overdue: 1,
+      due_soon: 1,
+      launch: 2,
+      launch_ending: 1,
+      launch_recurring_cents: 55_000,
+      launch_once: 1,
+      over: 1,
+      notices: 3,
+      stale_notices: 1,
+    });
   });
 
   it('keeps the tariffs’ prices, the extras’ prices and «Роздача»’s devices equal to what the site prints', () => {
@@ -344,10 +452,20 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
   });
 
   it('starts an account at the tariff’s own price and counts what the store is over', async () => {
-    const res = await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'external-prro', note: NOTE });
+    // An account that pays from the first day: no free launch (a new account has one unless told otherwise).
+    const res = await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'external-prro', note: NOTE, launch_free: false });
     expect(res.statusCode, res.body).toBe(200);
     const b = res.json();
-    expect(b.account).toMatchObject({ plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: NOTE });
+    expect(b.account).toMatchObject({
+      plan: 'external-prro',
+      plan_title: 'Каса + Checkbox',
+      price_cents: 20_000,
+      tills_included: 4,
+      paid_until: null,
+      launch_free: false,
+      launch_until: null,
+      note: NOTE,
+    });
     expect(b.state).toBe('undated');
     expect(b.monthly_cents).toBe(20_000);
     expect(b.issues.map((i: { kind: string }) => i.kind)).toEqual(['tills', 'addon']);
@@ -359,13 +477,24 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
   });
 
   it('refuses a tariff, a price or a day it cannot read, changing nothing', async () => {
-    for (const bad of [{ plan: 'gold' }, { price_cents: -1 }, { price_cents: 12.5 }, { tills_included: 0 }, { paid_until: '2026-02-30' }, { note: 5 }]) {
+    for (const bad of [
+      { plan: 'gold' },
+      // «Період запуску» is no tariff any more: the launch is a flag on the account (Д21).
+      { plan: 'launch' },
+      { price_cents: -1 },
+      { price_cents: 12.5 },
+      { tills_included: 0 },
+      { paid_until: '2026-02-30' },
+      { launch_free: 'yes' },
+      { launch_until: '2026-13-01' },
+      { note: 5 },
+    ]) {
       const res = await call('PUT', `/stores/${store.storeId}/billing`, bad);
       expect(res.statusCode, JSON.stringify(bad)).toBe(400);
       expect(res.json().error).toMatch(/[а-яіїє]/i);
     }
     expect((await billingOf(store.storeId)).account).toMatchObject({ plan: 'external-prro', price_cents: 20_000, tills_included: 4 });
-    expect((await call('PUT', '/stores/999999999/billing', { plan: 'launch' })).statusCode).toBe(404);
+    expect((await call('PUT', '/stores/999999999/billing', { plan: 'external-prro' })).statusCode).toBe(404);
     expect((await call('GET', '/stores/999999999/billing')).statusCode).toBe(404);
   });
 
@@ -383,7 +512,9 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
   it('puts an extra on the account at the list’s price — and a later price change does not move it', async () => {
     const res = await call('PUT', `/stores/${store.storeId}/billing/addons/${ID}`, {});
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json().addons).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', extra_devices: 0, connected: true }]);
+    expect(res.json().addons).toEqual([
+      { module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', extra_devices: 0, connected: true, added_on: expect.any(String), settled: null },
+    ]);
     expect(res.json().monthly_cents).toBe(32_300);
     expect(res.json().issues.map((i: { kind: string }) => i.kind)).toEqual(['tills']);
 
@@ -613,7 +744,7 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     expect(page.summary.overdue).toBeGreaterThanOrEqual(1);
     expect(page.summary.mrr_cents).toBeGreaterThanOrEqual(32_300);
     expect(page.summary.untracked).toBeGreaterThanOrEqual(1);
-    expect(page.plans.map((p: { id: string }) => p.id)).toEqual(['launch', 'external-prro', 'cashalot-prro', 'custom']);
+    expect(page.plans.map((p: { id: string }) => p.id)).toEqual(['external-prro', 'cashalot-prro', 'custom']);
     expect(page.licence_notice).toBe(false);
     expect(page.defaults).toMatchObject({ tills_included: 4, due_soon_days: 7 });
 
@@ -654,10 +785,77 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     expect(res.json().payments).toHaveLength(before.payments.length);
     await call('DELETE', `/stores/${store.storeId}/notice`);
     // A module that is no longer a paid extra makes nobody «over».
-    await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'launch' });
+    await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'custom', price_cents: 0, launch_free: false });
     expect((await billingOf(store.storeId)).unbilled).toHaveLength(1);
     const prices = (await call('DELETE', `/billing/addons/${ID}`)).json().prices as Array<{ module_id: string }>;
     expect(prices.some((p) => p.module_id === ID)).toBe(false);
     expect((await billingOf(store.storeId))).toMatchObject({ unbilled: [], issues: [], state: 'free' });
+  });
+
+  it('opens a new account in a free launch on the tariff of the store’s own ПРРО, and charges nothing while it runs (Д21, Д22)', async () => {
+    await pool.query(`INSERT INTO pos_fiscal_settings (store_id, enabled, provider) VALUES ($1, TRUE, 'cashalot')`, [other.storeId]);
+    const opened = (await call('PUT', `/stores/${other.storeId}/billing`, {})).json();
+    expect(opened.account).toMatchObject({ plan: 'cashalot-prro', price_cents: 20_000, launch_free: true, launch_until: null });
+    expect(opened).toMatchObject({ state: 'launch', monthly_cents: 0, recurring_cents: 20_000, days_left: null });
+
+    const until = await dayFrom(10);
+    expect((await call('PUT', `/stores/${other.storeId}/billing`, { launch_until: until })).json()).toMatchObject({
+      account: { launch_free: true, launch_until: until },
+      state: 'launch',
+      days_left: 10,
+    });
+    // «Роздача» at a price of this store's own: nothing — and still its four devices.
+    const pass = (await call('PUT', `/stores/${other.storeId}/billing/addons/pass`, { price_cents: 0 })).json();
+    expect(pass.addons.find((a: { module_id: string }) => a.module_id === 'pass')).toMatchObject({ price_cents: 0, period: 'month', settled: null });
+    expect(pass).toMatchObject({ recurring_cents: 20_000, devices_included: 8 });
+    // «Борги» paid once: free during the launch, waiting for the owner's decision.
+    const debts = (await call('PUT', `/stores/${other.storeId}/billing/addons/debts`, {})).json();
+    expect(debts.launch_once).toEqual([expect.objectContaining({ module_id: 'debts', price_cents: 40_000 })]);
+
+    const page = (await call('GET', '/billing')).json();
+    expect(page.summary.launch).toBeGreaterThanOrEqual(1);
+    expect(page.summary.launch_recurring_cents).toBeGreaterThanOrEqual(20_000);
+    expect(page.summary.launch_once).toBeGreaterThanOrEqual(1);
+  });
+
+  it('writes the owner’s decision on a one-time extra down, with its money when they pay', async () => {
+    for (const [moduleId, body, status] of [
+      ['debts', { outcome: 'maybe' }, 400],
+      ['debts', { outcome: 'paid', method: 'barter' }, 400],
+      // A monthly extra is paid with the tariff: there is nothing to decide on it.
+      ['pass', { outcome: 'paid' }, 400],
+      ['tables', { outcome: 'paid' }, 404],
+    ] as const) {
+      expect((await call('POST', `/stores/${other.storeId}/billing/addons/${moduleId}/settle`, body)).statusCode, `${moduleId} ${JSON.stringify(body)}`).toBe(status);
+    }
+    const paid = (await call('POST', `/stores/${other.storeId}/billing/addons/debts/settle`, { outcome: 'paid', method: 'cash' })).json();
+    expect(paid.addons.find((a: { module_id: string }) => a.module_id === 'debts').settled).toBe('paid');
+    expect(paid.launch_once).toEqual([]);
+    expect(paid.payments[0]).toMatchObject({ amount_cents: 40_000, paid_until: null, method: 'cash', note: expect.stringContaining('разово') });
+    // A payment for a one-time extra moves no «paid until».
+    expect(paid.account.paid_until).toBeNull();
+    expect((await call('POST', `/stores/${other.storeId}/billing/addons/debts/settle`, { outcome: 'waived' })).statusCode).toBe(409);
+    // Taking the decision back leaves the money where it is.
+    const undone = (await call('POST', `/stores/${other.storeId}/billing/addons/debts/settle`, { outcome: null })).json();
+    expect(undone.addons.find((a: { module_id: string }) => a.module_id === 'debts').settled).toBeNull();
+    expect(undone.payments).toHaveLength(paid.payments.length);
+    expect(undone.launch_once).toHaveLength(1);
+    const waived = (await call('POST', `/stores/${other.storeId}/billing/addons/debts/settle`, { outcome: 'waived' })).json();
+    expect(waived.addons.find((a: { module_id: string }) => a.module_id === 'debts').settled).toBe('waived');
+    expect(waived.payments).toHaveLength(paid.payments.length);
+
+    const journal = (await call('GET', `/audit?group=billing&store_id=${other.storeId}&limit=100`)).json();
+    const settle = journal.items.find((i: { action: string }) => i.action === 'billing.addon_settle');
+    expect(settle.changes.map((c: { field: string }) => c.field)).toContain('addon_settled:debts');
+    expect(journal.items.find((i: { action: string }) => i.action === 'billing.account').changes.map((c: { field: string }) => c.field)).toContain('billing_launch');
+  });
+
+  it('after the launch the store is late from the day after it, and turning the launch off forgets its day', async () => {
+    const over = (await call('PUT', `/stores/${other.storeId}/billing`, { launch_until: await dayFrom(-3) })).json();
+    expect(over).toMatchObject({ state: 'overdue', monthly_cents: 20_000, launch_over: true });
+    expect(over.issues[0].text).toMatch(/оплату прострочено на 3 дні \(безкоштовний запуск до /);
+    const off = (await call('PUT', `/stores/${other.storeId}/billing`, { launch_free: false, launch_until: await dayFrom(30) })).json();
+    expect(off.account).toMatchObject({ launch_free: false, launch_until: null });
+    expect(off.state).toBe('undated');
   });
 });

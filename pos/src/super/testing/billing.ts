@@ -8,7 +8,6 @@
 import type { SuperBillingOverview, SuperBillingRow, SuperBillingSummary, SuperStoreBilling } from '../superApi';
 
 export const PLANS = [
-  { id: 'launch', title: 'Період запуску', price_cents: 0 },
   { id: 'external-prro', title: 'Каса + Checkbox', price_cents: 20_000 },
   { id: 'cashalot-prro', title: 'Каса + Cashalot', price_cents: 20_000 },
   { id: 'custom', title: 'Своя домовленість', price_cents: null },
@@ -33,6 +32,8 @@ export function billingRow(over: Partial<SuperBillingRow> = {}): SuperBillingRow
       price_cents: 20_000,
       tills_included: 4,
       paid_until: '2026-12-31',
+      launch_free: false,
+      launch_until: null,
       note: null,
       created_at: '2026-11-01T08:00:00Z',
     },
@@ -42,13 +43,27 @@ export function billingRow(over: Partial<SuperBillingRow> = {}): SuperBillingRow
     devices_included: 4,
     state: 'paid',
     monthly_cents: 20_000,
+    recurring_cents: 20_000,
     days_left: 30,
+    launch_over: false,
+    launch_once: [],
     issues: [],
     notice: null,
     suggested_notice: '',
     ...over,
   };
 }
+
+/** A row in its free launch (Д21): nothing charged now, `recurring` a month after it. */
+export const inLaunch = (until: string | null, over: Partial<SuperBillingRow> = {}): SuperBillingRow =>
+  billingRow({
+    account: { ...billingRow().account!, paid_until: null, launch_free: true, launch_until: until },
+    state: 'launch',
+    monthly_cents: 0,
+    recurring_cents: 20_000,
+    days_left: until ? 30 : null,
+    ...over,
+  });
 
 /** A row with no account: «облік не ведеться». */
 export const untracked = (over: Partial<SuperBillingRow> = {}): SuperBillingRow =>

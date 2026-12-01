@@ -264,7 +264,8 @@ async function billingState(storeId: number | null): Promise<State> {
   const state: State = {};
   const account = (
     await pool.query(
-      `SELECT plan, price_cents, tills_included, to_char(paid_until, 'YYYY-MM-DD') AS paid_until, note
+      `SELECT plan, price_cents, tills_included, to_char(paid_until, 'YYYY-MM-DD') AS paid_until,
+              launch_free, to_char(launch_until, 'YYYY-MM-DD') AS launch_until, note
          FROM pos_store_billing WHERE store_id = $1`,
       [storeId]
     )
@@ -275,11 +276,20 @@ async function billingState(storeId: number | null): Promise<State> {
       billing_price: `${hryvnias(account.price_cents)} ₴`,
       billing_tills: Number(account.tills_included),
       billing_paid_until: account.paid_until ?? null,
+      // The free launch (Д21): «до 31.12.2026», «без дати кінця», or nothing.
+      billing_launch: account.launch_free ? (account.launch_until ?? 'без дати кінця') : null,
       billing_note: account.note ?? null,
     });
   }
-  const addons = await pool.query(`SELECT module_id, price_cents, period FROM pos_store_billing_addons WHERE store_id = $1`, [storeId]);
-  for (const a of addons.rows) state[`addon:${a.module_id}`] = addonWords(a.price_cents, a.period);
+  const addons = await pool.query(
+    `SELECT module_id, price_cents, period, settled FROM pos_store_billing_addons WHERE store_id = $1`,
+    [storeId]
+  );
+  for (const a of addons.rows) {
+    state[`addon:${a.module_id}`] = addonWords(a.price_cents, a.period);
+    // A one-time extra taken during the launch: the owner's decision (Д22).
+    if (a.settled) state[`addon_settled:${a.module_id}`] = a.settled;
+  }
   const payments = (
     await pool.query(`SELECT count(*)::int AS n, COALESCE(sum(amount_cents), 0)::bigint AS total FROM pos_store_payments WHERE store_id = $1`, [storeId])
   ).rows[0];
@@ -459,6 +469,12 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   'DELETE /super/stores/:id/billing': { action: 'billing.stop', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
   'PUT /super/stores/:id/billing/addons/:moduleId': {
     action: 'billing.addon',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'POST /super/stores/:id/billing/addons/:moduleId/settle': {
+    action: 'billing.addon_settle',
     stores: (ctx) => [storeParam(ctx)],
     module: (ctx) => ctx.params.moduleId,
     state: (ctx) => billingState(storeParam(ctx)),

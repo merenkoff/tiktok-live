@@ -6,7 +6,7 @@
 // payment pays until, and which stores a view of «Білінг» shows.
 
 import { describe, expect, it } from 'vitest';
-import { billingRow, overdueIssue, summary, tablesIssue, untracked } from '../testing/billing';
+import { billingRow, inLaunch, overdueIssue, summary, tablesIssue, untracked } from '../testing/billing';
 import {
   accountDraftOf,
   addMonths,
@@ -14,11 +14,14 @@ import {
   billingLines,
   daysWord,
   inView,
+  launchEndsSoon,
   nextPaidUntil,
   noticeIsStale,
+  paidThroughOf,
   paidUntilText,
   parseUah,
   rebaseAccountDraft,
+  recurringOf,
   summaryLine,
   uaDay,
   uah,
@@ -107,7 +110,38 @@ describe('the views of «Білінг»', () => {
 
   it('«Клієнти» are the stores that work, plus any other the ledger holds something about', () => {
     expect(rows.filter((r) => inView(r, 'clients')).map((r) => r.store_id)).toEqual([1, 2, 3, 4, 5, 7]);
-    expect(viewCounts(rows)).toEqual({ clients: 6, attention: 2, overdue: 1, due_soon: 1, notices: 2, untracked: 1, all: 7 });
+    expect(viewCounts(rows)).toEqual({ clients: 6, attention: 2, overdue: 1, due_soon: 1, launch: 0, notices: 2, untracked: 1, all: 7 });
+  });
+
+  it('shows the free launch as its own view, and one that ends within a week among «Спливає» (Д21)', () => {
+    const open = inLaunch(null, { store_id: 11 });
+    const soon = inLaunch('2026-12-05', { store_id: 12, days_left: 4 });
+    const later = inLaunch('2027-01-31', { store_id: 13, days_left: 61 });
+    expect([open, soon, later].filter((r) => inView(r, 'launch')).map((r) => r.store_id)).toEqual([11, 12, 13]);
+    expect([open, soon, later].filter((r) => inView(r, 'due_soon')).map((r) => r.store_id)).toEqual([12]);
+    expect(launchEndsSoon(soon)).toBe(true);
+    expect(launchEndsSoon(later)).toBe(false);
+    expect(paidUntilText(open)).toBe('без дати кінця');
+    expect(paidUntilText(soon)).toBe('до 05.12.2026 · ще 4 дні');
+    expect(recurringOf(open)).toBe(20_000);
+    // An older server sends no `recurring_cents`: what is charged now is all it says.
+    expect(recurringOf({ monthly_cents: 15_000 })).toBe(15_000);
+  });
+
+  it('starts the first paid month after the launch, never before it (Д21)', () => {
+    const acc = billingRow().account!;
+    expect(paidThroughOf({ ...acc, paid_until: null, launch_free: true, launch_until: '2026-12-31' })).toBe('2026-12-31');
+    expect(paidThroughOf({ ...acc, paid_until: '2027-01-31', launch_free: true, launch_until: '2026-12-31' })).toBe('2027-01-31');
+    expect(paidThroughOf({ ...acc, paid_until: '2026-10-31', launch_free: true, launch_until: '2026-12-31' })).toBe('2026-12-31');
+    // A launch that is off says nothing, whatever day it kept.
+    expect(paidThroughOf({ ...acc, paid_until: null, launch_free: false, launch_until: '2026-12-31' })).toBeNull();
+    expect(paidThroughOf(null)).toBeNull();
+    expect(nextPaidUntil(paidThroughOf({ ...acc, paid_until: null, launch_free: true, launch_until: '2026-12-31' }), '2026-12-01', 1)).toBe('2027-01-31');
+  });
+
+  it('calls an extra priced at nothing for this store «безкоштовно»', () => {
+    expect(addonPriceText({ price_cents: 0, period: 'month' })).toBe('безкоштовно');
+    expect(addonPriceText({ price_cents: 10_000, period: 'month' })).toBe(`${uah(10_000)} на місяць`);
   });
 
   it('puts a store that is over its account first, then by how soon it needs a look, then by name', () => {
@@ -135,9 +169,11 @@ describe('the tariff form', () => {
   const account = { plan: 'external-prro', plan_title: '', price_cents: 20_000, tills_included: 4, paid_until: '2026-11-30', note: null, created_at: '' };
   const base = accountDraftOf(account);
 
-  it('fills itself from the account, and from the free tariff with none', () => {
-    expect(base).toEqual({ plan: 'external-prro', price: '200', tills: '4', paidUntil: '2026-11-30', note: '' });
-    expect(accountDraftOf(null)).toEqual({ plan: 'launch', price: '0', tills: '4', paidUntil: '', note: '' });
+  it('fills itself from the account, and with none starts a free launch on the tariff it goes on to (Д21)', () => {
+    expect(base).toEqual({ plan: 'external-prro', price: '200', tills: '4', paidUntil: '2026-11-30', launchFree: '', launchUntil: '', note: '' });
+    expect(accountDraftOf(null)).toEqual({ plan: 'external-prro', price: '200', tills: '4', paidUntil: '', launchFree: 'yes', launchUntil: '', note: '' });
+    expect(accountDraftOf(null, { plan: 'cashalot-prro', price_cents: 20_000, tills: 4 }).plan).toBe('cashalot-prro');
+    expect(accountDraftOf({ ...account, launch_free: true, launch_until: '2027-01-31' })).toMatchObject({ launchFree: 'yes', launchUntil: '2027-01-31' });
   });
 
   it('lets an untouched field follow the account, and keeps what the operator typed', () => {

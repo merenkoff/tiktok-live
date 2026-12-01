@@ -47,9 +47,25 @@ afterEach(() => {
 });
 
 describe('a store’s «Білінг» tab', () => {
-  it('starts an account from a tariff, whose price comes with it', async () => {
+  it('starts an account in a free launch on the tariff the store goes on to, and says what follows it (Д21)', async () => {
     const user = userEvent.setup();
-    const started = storeBilling({ account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: null, created_at: '' }, state: 'undated' });
+    const started = storeBilling({
+      account: {
+        plan: 'external-prro',
+        plan_title: 'Каса + Checkbox',
+        price_cents: 20_000,
+        tills_included: 4,
+        paid_until: null,
+        launch_free: true,
+        launch_until: '2027-01-31',
+        note: 'домовились на рік',
+        created_at: '',
+      },
+      state: 'launch',
+      monthly_cents: 0,
+      recurring_cents: 35_000,
+      days_left: 61,
+    });
     const save = vi.spyOn(superApi, 'saveAccount').mockResolvedValue(started);
     open(storeBilling({ account: null, state: 'untracked', monthly_cents: 0, days_left: null }));
 
@@ -59,18 +75,118 @@ describe('a store’s «Білінг» tab', () => {
     expect(screen.queryByRole('region', { name: 'Платні допи' })).not.toBeInTheDocument();
 
     const tariff = card('Тариф');
-    expect(tariff.getByLabelText('Ціна тарифу')).toHaveValue('0');
-    await user.selectOptions(tariff.getByLabelText('Тариф'), 'external-prro');
+    // The tariff after the launch, with its own price; the launch is on and has no end date yet.
+    expect(tariff.getByLabelText('Тариф')).toHaveValue('external-prro');
     expect(tariff.getByLabelText('Ціна тарифу')).toHaveValue('200');
+    expect(tariff.getByLabelText('Безкоштовний запуск')).toBeChecked();
+    expect(tariff.queryByRole('option', { name: /Період запуску/ })).not.toBeInTheDocument();
+    await user.type(tariff.getByLabelText('Безкоштовно до'), '2027-01-31');
     await user.type(tariff.getByLabelText('Нотатка про оплату'), 'домовились на рік');
     await user.click(tariff.getByRole('button', { name: 'Почати облік' }));
 
     await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(3, { plan: 'external-prro', price_cents: 20_000, tills_included: 4, paid_until: null, note: 'домовились на рік' })
+      expect(save).toHaveBeenCalledWith(3, {
+        plan: 'external-prro',
+        price_cents: 20_000,
+        tills_included: 4,
+        paid_until: null,
+        launch_free: true,
+        launch_until: '2027-01-31',
+        note: 'домовились на рік',
+      })
     );
     expect(await screen.findByText('Облік розпочато.')).toBeInTheDocument();
-    expect(card('Стан').getByText('дату не вказано')).toBeInTheDocument();
-    expect(card('Тариф').getByRole('button', { name: 'Зберегти тариф' })).toBeInTheDocument();
+    const state = card('Стан');
+    expect(state.getByText('безкоштовний запуск')).toBeInTheDocument();
+    expect(state.getByText('до 31.01.2027 · ще 61 день')).toBeInTheDocument();
+    expect(state.getByText(`${money(35_000)} / міс`)).toBeInTheDocument();
+    expect(state.getByTestId('launch-note')).toHaveTextContent('Поки триває безкоштовний запуск, нічого не нараховується');
+  });
+
+  it('starts a Cashalot store on «Каса + Cashalot», and turning the launch off saves no launch day', async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(superApi, 'saveAccount').mockResolvedValue(storeBilling());
+    vi.spyOn(superApi, 'storeBilling').mockResolvedValue(storeBilling({ account: null, state: 'untracked', monthly_cents: 0, days_left: null }));
+    render(<StoreBilling store={{ ...STORE, fiscal: { enabled: true, provider: 'cashalot' } }} />);
+    const tariff = within(await screen.findByRole('region', { name: 'Тариф' }));
+    expect(tariff.getByLabelText('Тариф')).toHaveValue('cashalot-prro');
+    await user.type(tariff.getByLabelText('Безкоштовно до'), '2027-01-31');
+    await user.click(tariff.getByLabelText('Безкоштовний запуск'));
+    expect(tariff.queryByLabelText('Безкоштовно до')).not.toBeInTheDocument();
+    await user.click(tariff.getByRole('button', { name: 'Почати облік' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(3, expect.objectContaining({ plan: 'cashalot-prro', launch_free: false, launch_until: null })));
+  });
+
+  it('puts an extra on the account at a price of this store’s own — nothing at all included — and changes it later', async () => {
+    const user = userEvent.setup();
+    const pass = PRICES[1];
+    const added = storeBilling({ addons: [{ ...pass, price_cents: 0, connected: true, settled: null }], devices_included: 8 });
+    const set = vi.spyOn(superApi, 'setStoreAddon').mockResolvedValue(added);
+    open(storeBilling({ unbilled: [pass] }));
+
+    const extras = within(await screen.findByRole('region', { name: 'Платні допи' }));
+    await user.click(extras.getByRole('button', { name: 'Інша ціна…' }));
+    const dialog = within(screen.getByTestId('addon-price-dialog'));
+    expect(dialog.getByText(/За прайсом — 100/)).toBeInTheDocument();
+    expect(dialog.getByLabelText('Ціна допу')).toHaveValue('100');
+    await user.clear(dialog.getByLabelText('Ціна допу'));
+    await user.type(dialog.getByLabelText('Ціна допу'), '0');
+    await user.click(dialog.getByRole('button', { name: 'Додати до тарифу' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(3, 'pass', { price_cents: 0, period: 'month' }));
+    expect(await screen.findByText('«Роздача» додано до тарифу.')).toBeInTheDocument();
+
+    // On the account it reads «безкоштовно», next to what the price list says, and keeps its four devices.
+    const row = within(card('Платні допи').getByTestId('addon-pass'));
+    expect(row.getByText(/безкоштовно · за прайсом .* на місяць · \+4 пристрої до тарифу/)).toBeInTheDocument();
+    set.mockResolvedValue(storeBilling({ addons: [{ ...pass, price_cents: 5_000, period: 'month', connected: true, settled: null }] }));
+    await user.click(row.getByRole('button', { name: 'Змінити ціну' }));
+    const again = within(screen.getByTestId('addon-price-dialog'));
+    expect(again.getByLabelText('Ціна допу')).toHaveValue('0');
+    await user.clear(again.getByLabelText('Ціна допу'));
+    await user.type(again.getByLabelText('Ціна допу'), '50');
+    await user.click(again.getByRole('button', { name: 'Зберегти ціну' }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith(3, 'pass', { price_cents: 5_000, period: 'month' }));
+    expect(await screen.findByText('«Роздача»: ціну змінено.')).toBeInTheDocument();
+  });
+
+  it('asks for the owner’s decision on a one-time extra taken during the launch, and writes it down (Д22)', async () => {
+    const user = userEvent.setup();
+    const debts = PRICES[0];
+    const launch = storeBilling({
+      account: { ...storeBilling().account!, paid_until: null, launch_free: true, launch_until: '2026-11-30' },
+      state: 'overdue',
+      monthly_cents: 20_000,
+      launch_over: true,
+      addons: [{ ...debts, connected: true, settled: null }],
+      launch_once: [{ module_id: 'debts', title: 'Борги', price_cents: 40_000 }],
+    });
+    const paid = storeBilling({ addons: [{ ...debts, connected: true, settled: 'paid' }] });
+    const settle = vi.spyOn(superApi, 'settleStoreAddon').mockResolvedValue(paid);
+    open(launch);
+
+    const decision = within(await screen.findByTestId('launch-once'));
+    expect(decision.getByText('Разові допи, узяті в запуск: власник вирішує, чи платити.')).toBeInTheDocument();
+    expect(decision.getByText(`«Борги» — ${money(40_000)} разово`)).toBeInTheDocument();
+    await user.click(decision.getByRole('button', { name: 'Заплатить' }));
+    const dialog = within(screen.getByTestId('settle-dialog'));
+    await user.selectOptions(dialog.getByLabelText('Спосіб оплати'), 'cash');
+    // A button's accessible name keeps the non-breaking space the page prints.
+    await user.click(dialog.getByRole('button', { name: /^Записати 400\s₴$/ }));
+    await waitFor(() => expect(settle).toHaveBeenCalledWith(3, 'debts', { outcome: 'paid', paid_on: '2026-12-01', method: 'cash' }));
+    expect(await screen.findByText('«Борги»: разову оплату записано.')).toBeInTheDocument();
+    expect(screen.queryByTestId('launch-once')).not.toBeInTheDocument();
+
+    // A decision on the row can be taken back.
+    const row = within(card('Платні допи').getByTestId('addon-debts'));
+    expect(row.getByText(/оплачено разово/)).toBeInTheDocument();
+    settle.mockResolvedValue(launch);
+    await user.click(row.getByRole('button', { name: 'Скасувати рішення' }));
+    await waitFor(() => expect(settle).toHaveBeenLastCalledWith(3, 'debts', { outcome: null }));
+    // «Не платить» is one tap.
+    settle.mockResolvedValue(storeBilling({ addons: [{ ...debts, connected: true, settled: 'waived' }] }));
+    await user.click(within(await screen.findByTestId('launch-once')).getByRole('button', { name: 'Не платить' }));
+    await waitFor(() => expect(settle).toHaveBeenLastCalledWith(3, 'debts', { outcome: 'waived' }));
+    expect(await screen.findByText('«Борги»: записано, що власник не платить.')).toBeInTheDocument();
   });
 
   it('refuses a price or a number of tills it cannot read', async () => {
@@ -187,7 +303,15 @@ describe('a store’s «Білінг» tab', () => {
     expect(tariff.queryByTestId('account-conflict')).not.toBeInTheDocument();
     await user.click(tariff.getByRole('button', { name: 'Зберегти тариф' }));
     await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(3, { plan: 'external-prro', price_cents: 17_500, tills_included: 4, paid_until: '2026-12-31', note: null })
+      expect(save).toHaveBeenCalledWith(3, {
+        plan: 'external-prro',
+        price_cents: 17_500,
+        tills_included: 4,
+        paid_until: '2026-12-31',
+        launch_free: false,
+        launch_until: null,
+        note: null,
+      })
     );
   });
 
