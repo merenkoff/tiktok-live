@@ -19,17 +19,27 @@ import { Field } from '../ui/Field';
  * the dialog stays open after the save, with the password to copy — closing it
  * is the last time it can be read. A reason is required: this opens somebody's
  * cabinet, and the journal should say who asked.
+ *
+ * An owner tied to a group of stores (СК1) has one password for every store of
+ * the group: `groupNote` says so before the save, and from the group's own page
+ * `send` replaces the store's request with the group's.
  */
 export function OwnerPasswordDialog({
   storeId,
   storeName,
   person,
+  groupNote,
+  send,
   onDone,
   onClose,
 }: {
   storeId: number;
   storeName: string;
   person: { id: number; name: string; login: string | null };
+  /** One more sentence before the save: whose password this really is. */
+  groupNote?: string;
+  /** The request that changes the password; answers how many sessions ended. Default — the store owner's. */
+  send?: (body: { password: string; reason: string }) => Promise<number>;
   /** After the password was changed — the page re-reads the store's history. */
   onDone: () => void;
   onClose: () => void;
@@ -48,8 +58,11 @@ export function OwnerPasswordDialog({
     setBusy(true);
     setError(null);
     try {
-      const res = await superApi.resetOwnerPassword(storeId, person.id, { password, reason: reason.trim() });
-      setDone({ sessions: res.sessions_ended });
+      const body = { password, reason: reason.trim() };
+      const sessions = send
+        ? await send(body)
+        : (await superApi.resetOwnerPassword(storeId, person.id, body)).sessions_ended;
+      setDone({ sessions });
       onDone();
     } catch (err) {
       setError(superErrorText(err));
@@ -115,7 +128,7 @@ export function OwnerPasswordDialog({
   return (
     <Dialog
       title={`Новий пароль: ${person.name}`}
-      description={`«${storeName}»${person.login ? ` · ${person.login}` : ''}. Старий пароль перестане діяти, а власника виведе з кабінету на всіх пристроях.`}
+      description={`«${storeName}»${person.login ? ` · ${person.login}` : ''}. ${groupNote ? `${groupNote} ` : ''}Старий пароль перестане діяти, а власника виведе з кабінету на всіх пристроях.`}
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();

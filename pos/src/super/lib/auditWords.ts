@@ -27,6 +27,7 @@ export interface AuditNames {
 export const AUDIT_GROUPS: ReadonlyArray<{ value: string; label: string }> = [
   { value: '', label: 'Усе' },
   { value: 'store', label: 'Магазини' },
+  { value: 'store_group', label: 'Мережі' },
   { value: 'module', label: 'Модулі' },
   { value: 'kitchen', label: 'Кухні' },
   { value: 'billing', label: 'Білінг' },
@@ -44,6 +45,11 @@ const ACTION: Record<string, string> = {
   'store.owner_password': 'Новий пароль власника',
   'store.pin': 'Закріплено версію модуля',
   'store.unpin': 'Знято закріплення версії модуля',
+  'store_group.create': 'Створено мережу магазинів',
+  'store_group.update': 'Змінено мережу магазинів',
+  'store_group.store_add': 'Магазин додано в мережу',
+  'store_group.store_remove': 'Магазин прибрано з мережі',
+  'store_group.owner_password': 'Новий пароль мережі',
   'module.create': 'Нова картка модуля',
   'module.card_created': 'Модуль потрапив у каталог сам',
   'module.update': 'Змінено картку модуля',
@@ -147,7 +153,13 @@ export function actionText(row: SuperAuditRow): string {
   const params = obj(details.params);
   if (row.action === 'module.rollout') return `${base}: ${body.scope === 'all' ? 'на всіх' : 'на пробу'}`;
   if (row.action === 'module.card_created' && typeof details.version === 'string') return `${base}: картку приніс реліз ${details.version}`;
+  // A tied owner's password is the group's (СК1): the row says so, with how many stores it opens.
+  if (row.action === 'store.owner_password' && typeof details.store_group_id === 'number') {
+    const stores = typeof details.stores === 'number' ? ` (магазинів: ${details.stores})` : '';
+    return `Новий пароль мережі${typeof details.login === 'string' ? `: ${details.login}` : ''}${stores}`;
+  }
   if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
+  if (row.action === 'store_group.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
   if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
   if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;
   // The number is the LEAD's; the store is the row's own store chip. Put after
@@ -176,6 +188,8 @@ export function actionText(row: SuperAuditRow): string {
 export function actionTone(action: string): 'danger' | 'warn' | 'neutral' {
   if (action === 'login.failed' || action === 'login.locked') return 'danger';
   if (action === 'store.owner_password' || action === 'module.revert' || action === 'license.delete') return 'warn';
+  // One password opens several stores, and a group's password changing signs every one out.
+  if (action === 'store_group.create' || action === 'store_group.owner_password') return 'warn';
   // Every phone left the server at once.
   if (action === 'lead.export') return 'warn';
   // Somebody else's cabinet was opened — or a PIN a visit gave was used at the
@@ -213,6 +227,9 @@ const FIELD: Record<string, string> = {
   auto_confirm_max_min: 'Автопідтвердження до, хв',
   cafe_store_id: 'Точка',
   kitchen_store_id: 'Кухня',
+  store_group: 'Мережа',
+  plan: 'Тариф',
+  login: 'Логін',
   billing_plan: 'Тариф',
   billing_price: 'Ціна на місяць',
   billing_tills: 'Пристроїв у тарифі',
@@ -237,6 +254,9 @@ const BILLING_VALUE: Record<string, (value: string) => string> = {
   notice_audience: (v) => NOTICE_AUDIENCE[v] ?? v,
   billing_paid_until: (v) => v.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1'),
 };
+
+/** A store group's tariff mark (СК1). */
+export const STORE_GROUP_PLAN: Record<string, string> = { pilot: 'Пілот', network: 'Тариф мережі' };
 
 type Value = SuperAuditChange['from'];
 
@@ -292,6 +312,11 @@ export function changeWords(change: SuperAuditChange, names: AuditNames, action 
     if (to === null) return { label, text: 'закріплення знято' };
     return { label, text: to === 'закріплено' ? 'закріплено' : `закріплено: ${String(to)}` };
   }
+  // A store came into a store group or left it (СК1): its field is «member».
+  if (kind === 'store' && action.startsWith('store_group.')) {
+    const id = Number(key);
+    return { label: names.store(id) ?? `магазин #${key}`, text: to === 'member' ? 'у мережі' : 'вийшов із мережі' };
+  }
   if (kind === 'store') {
     const id = Number(key);
     return { label: names.store(id) ?? `магазин #${key}`, text: `${versionOf(from)} → ${versionOf(to)}` };
@@ -315,6 +340,10 @@ export function changeWords(change: SuperAuditChange, names: AuditNames, action 
     return { label, text: from === null ? word(to) : `${word(from)} → ${word(to)}` };
   }
   if (field === 'vertical') return { label, text: `${from ? verticalTitle(String(from)) : NONE} → ${to ? verticalTitle(String(to)) : NONE}` };
+  if (field === 'plan') {
+    const word = (v: Value) => (typeof v === 'string' && v ? (STORE_GROUP_PLAN[v] ?? v) : NONE);
+    return { label, text: from === null ? word(to) : `${word(from)} → ${word(to)}` };
+  }
   if (field === 'status') {
     return { label, text: from === null ? statusWord(to, action) : `${statusWord(from, action)} → ${statusWord(to, action)}` };
   }

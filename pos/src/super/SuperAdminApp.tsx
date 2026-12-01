@@ -10,6 +10,8 @@ import { getSuperToken, superApi, superErrorText } from './superApi';
 import { OverviewPage } from './OverviewPage';
 import { StoresPage } from './StoresPage';
 import { StorePage } from './StorePage';
+import { StoreGroupPage } from './StoreGroupPage';
+import { StoreGroupsPage } from './StoreGroupsPage';
 import { AuditPage } from './AuditPage';
 import { KitchensPage } from './KitchensPage';
 import { ModulePage } from './ModulePage';
@@ -70,6 +72,8 @@ export function SuperAdminApp() {
         <Route index element={<OverviewPage />} />
         <Route path="stores" element={<StoresPage />} />
         <Route path="stores/:id" element={<StorePage />} />
+        <Route path="store-groups" element={<StoreGroupsPage />} />
+        <Route path="store-groups/:id" element={<StoreGroupPage />} />
         <Route path="kitchens" element={<KitchensPage />} />
         <Route path="modules" element={<ModulesPage />} />
         <Route path="modules/:id" element={<ModulePage />} />

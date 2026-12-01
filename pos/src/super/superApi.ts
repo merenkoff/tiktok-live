@@ -64,6 +64,58 @@ export interface SuperStoreRow {
   };
   fiscal_attention?: { docs: number; sessions: number; shifts: number };
   health?: SuperStoreHealth;
+  /** The group of stores of one owner it is in (СК1). Absent on an older server; null — on its own. */
+  store_group?: SuperStoreGroupRef | null;
+}
+
+/** A store group as other pages name it. */
+export interface SuperStoreGroupRef {
+  id: number;
+  name: string;
+}
+
+/** The operator's mark of a group's tariff (Д4) — read by nothing that switches anything. */
+export type SuperStoreGroupPlan = 'pilot' | 'network';
+
+export interface SuperStoreGroupMember {
+  id: number;
+  name: string;
+  slug: string;
+  currency: string;
+  vertical: string;
+  status: string;
+  /** The store's owner row tied to the group's person. */
+  owner: { staff_id: number; display_name: string; login: string | null } | null;
+  /** Active owners of the store not tied to the person — they keep their own password. */
+  other_owners: number;
+}
+
+/**
+ * Several stores of one owner (TechDocs/POS_STORE_GROUPS.md, СК1): one person
+ * holds the password, and every store's owner row is tied to it.
+ */
+export interface SuperStoreGroup {
+  id: number;
+  name: string;
+  plan: SuperStoreGroupPlan | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  person: { id: number; display_name: string; login: string; last_store_id: number | null } | null;
+  currency: string | null;
+  stores: SuperStoreGroupMember[];
+}
+
+export interface SuperStoreGroupCreate {
+  name: string;
+  plan?: SuperStoreGroupPlan | null;
+  note?: string | null;
+  members: Array<{ store_id: number; staff_id?: number }>;
+  /** The store whose owner's login and password become the group's (Д7); absent — `login` + `new_password`. */
+  source_store_id?: number;
+  login?: string;
+  new_password?: string;
+  reason: string;
 }
 
 /**
@@ -443,7 +495,16 @@ export interface SuperStoreCard {
   lead?: { id: number; name: string | null; source: string } | null;
   timezone: string;
   contacts: { phone: string | null; email: string | null; address: string | null };
-  staff: Array<{ id: number; name: string; role: string; login: string | null; is_active: boolean; last_login_at: string | null }>;
+  staff: Array<{
+    id: number;
+    name: string;
+    role: string;
+    login: string | null;
+    is_active: boolean;
+    last_login_at: string | null;
+    /** The row is tied to its store group's person (СК1): a new password is the group's. Absent on an older server. */
+    store_group_password?: boolean;
+  }>;
   days: Array<{ day: string; receipts: number; turnover_cents: number }>;
   fiscal: {
     enabled: boolean;
@@ -785,6 +846,8 @@ export interface SuperNetworkStore {
   accepting: boolean;
   paused_until: string | null;
   load_minutes: number;
+  /** The group of stores of one owner it is in (СК1). Absent on an older server. */
+  store_group?: SuperStoreGroupRef | null;
 }
 
 export interface SuperNetworkLink {
@@ -871,11 +934,13 @@ export class SuperApi {
     name: string;
     slug: string;
     template_store_id: number | null;
-    owner_login: string;
-    owner_password: string;
+    owner_login?: string;
+    owner_password?: string;
     owner_name?: string;
     /** «Відкрити магазин» on a lead's card: the store is linked to that lead as it is made. */
     lead_id?: number;
+    /** A store group to open the store in (СК1): its person is the owner, and no login or password is sent. */
+    store_group_id?: number;
   }): Promise<SuperStoreRow & { lead_linked?: boolean }> {
     // `lead_linked` comes only with `lead_id`: false — the store was opened, the link was not made.
     const { data } = await this.client.post<SuperStoreRow & { lead_linked?: boolean }>('/stores', body);
@@ -988,7 +1053,9 @@ export class SuperApi {
   }
 
   /** The journal, newest first; throws a 404 on a server older than СА5. */
-  async audit(query: { store_id?: number; module_id?: string; group?: string; limit?: number; offset?: number } = {}): Promise<SuperAuditPage> {
+  async audit(
+    query: { store_id?: number; module_id?: string; store_group_id?: number; group?: string; limit?: number; offset?: number } = {}
+  ): Promise<SuperAuditPage> {
     const { data } = await this.client.get<SuperAuditPage>('/audit', { params: query });
     return {
       items: Array.isArray(data?.items) ? data.items : [],
@@ -1006,8 +1073,58 @@ export class SuperApi {
     storeId: number,
     staffId: number,
     body: { password: string; reason: string }
-  ): Promise<{ staff_id: number; login: string | null; sessions_ended: number }> {
+  ): Promise<{
+    staff_id: number;
+    login: string | null;
+    sessions_ended: number;
+    /** The owner's row is tied to a store group (СК1): the password changed is the group's. */
+    store_group?: SuperStoreGroupRef & { stores: number };
+  }> {
     const { data } = await this.client.post(`/stores/${storeId}/staff/${staffId}/password`, body);
+    return data;
+  }
+
+  // ── Store groups (СК1) ────────────────────────────────────────────────────
+
+  async storeGroups(): Promise<SuperStoreGroup[]> {
+    const { data } = await this.client.get<{ groups?: SuperStoreGroup[] }>('/store-groups');
+    return Array.isArray(data?.groups) ? data.groups : [];
+  }
+
+  async storeGroup(id: number): Promise<SuperStoreGroup> {
+    const { data } = await this.client.get<SuperStoreGroup>(`/store-groups/${id}`);
+    return data;
+  }
+
+  /** A new group. A new password travels once, in this body; the answer never carries it back. */
+  async createStoreGroup(body: SuperStoreGroupCreate): Promise<SuperStoreGroup & { sessions_ended: number }> {
+    const { data } = await this.client.post<SuperStoreGroup & { sessions_ended: number }>('/store-groups', body);
+    return data;
+  }
+
+  async patchStoreGroup(
+    id: number,
+    body: { name?: string; plan?: SuperStoreGroupPlan | null; note?: string | null; reason: string }
+  ): Promise<SuperStoreGroup> {
+    const { data } = await this.client.patch<SuperStoreGroup>(`/store-groups/${id}`, body);
+    return data;
+  }
+
+  async addStoreToGroup(id: number, body: { store_id: number; staff_id?: number; reason: string }): Promise<SuperStoreGroup> {
+    const { data } = await this.client.post<SuperStoreGroup>(`/store-groups/${id}/stores`, body);
+    return data;
+  }
+
+  async removeStoreFromGroup(id: number, storeId: number, reason: string): Promise<SuperStoreGroup> {
+    const { data } = await this.client.delete<SuperStoreGroup>(`/store-groups/${id}/stores/${storeId}`, { data: { reason } });
+    return data;
+  }
+
+  async resetStoreGroupPassword(
+    id: number,
+    body: { new_password: string; reason: string }
+  ): Promise<{ login: string; sessions_ended: number; stores: number }> {
+    const { data } = await this.client.post(`/store-groups/${id}/owner/password`, body);
     return data;
   }
 

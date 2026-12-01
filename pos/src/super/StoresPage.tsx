@@ -24,6 +24,7 @@ import {
   writeStoreParams,
   type StoreListParams,
 } from './lib/storeList';
+import { handoverPasswordText } from './lib/storeGroups';
 import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
@@ -97,7 +98,7 @@ export function StoresPage() {
             <p className="text-sq-secondary">
               Передайте власнику: адреса <span className="font-mono text-sq-text">{window.location.host}</span>, код магазину{' '}
               <span className="font-mono text-sq-text">{handover.store.slug}</span>, логін{' '}
-              <span className="font-mono text-sq-text">{handover.login}</span>. Пароль — той, що ви ввели: тут він не показується.
+              <span className="font-mono text-sq-text">{handover.login}</span>. {handoverPasswordText(handover.store)}
             </p>
             <Link to={`${SUPER_STORES}/${handover.store.id}`} className="inline-block font-semibold text-sq-blue hover:underline">
               Відкрити магазин

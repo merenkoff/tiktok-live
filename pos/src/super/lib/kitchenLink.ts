@@ -260,3 +260,18 @@ export function transitOf(text: string): number | null {
   const n = Number(text.trim());
   return text.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 240 ? n : null;
 }
+
+/**
+ * Two stores of different groups of one owner (СК1): a link between them is
+ * allowed — a kitchen may cook for another owner's cafe — so the wizard only
+ * says it (Д22). Null when either is on its own or both are in one group.
+ */
+export function groupWarning(
+  cafe: Pick<SuperNetworkStore, 'store_group'> | null | undefined,
+  kitchen: Pick<SuperNetworkStore, 'store_group'> | null | undefined
+): string | null {
+  const a = cafe?.store_group;
+  const b = kitchen?.store_group;
+  if (!a || !b || a.id === b.id) return null;
+  return `Точка в мережі «${a.name}», а кухня — у мережі «${b.name}»: це різні власники. Зв’язати можна, якщо вони про це домовилися.`;
+}

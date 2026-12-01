@@ -90,7 +90,16 @@ const SUPPORT_AUTH = () => {
 
 async function mockSuperApi(
   page: Page,
-  options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean; leads?: boolean; devices?: boolean; billing?: boolean } = {}
+  options: {
+    catalog?: boolean;
+    kitchens?: boolean;
+    rollouts?: boolean;
+    audit?: boolean;
+    leads?: boolean;
+    devices?: boolean;
+    storeGroups?: boolean;
+    billing?: boolean;
+  } = {}
 ) {
   lead.status = 'new';
   lead.note = '';
@@ -191,6 +200,13 @@ async function mockSuperApi(
     },
   ];
 
+  // Store groups (СК1): none until the operator makes one of the two stores.
+  let storeGroup: Record<string, unknown> | null = null;
+  const member = (id: number, name: string, slug: string) => ({
+    id, name, slug, currency: 'UAH', vertical: id === 1 ? 'cafe' : 'clothing', status: 'live',
+    owner: { staff_id: id * 10 + 1, display_name: 'Олена', login: 'owner@demo.shop' }, other_owners: 0,
+  });
+
   // The operator's ledger (СА8): the first store's account, as the server would
   // judge it after every write. It starts a day overdue with «Столи» off the
   // account and no notice.
@@ -242,6 +258,29 @@ async function mockSuperApi(
     const token = req.headers()['x-pos-super-token'];
     const body = req.method() === 'GET' ? null : req.postDataJSON();
     calls.push({ path, body, token });
+
+    if (options.storeGroups && path === '/store-groups' && req.method() === 'GET') {
+      await route.fulfill({ json: { groups: storeGroup ? [storeGroup] : [] } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups' && req.method() === 'POST') {
+      storeGroup = {
+        id: 5, name: (body as { name: string }).name, plan: null, note: null,
+        created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-01T09:00:00Z',
+        person: { id: 9, display_name: 'Олена', login: 'owner@demo.shop', last_store_id: 1 },
+        currency: 'UAH', stores: [member(1, 'Demo Store', 'demo'), member(2, 'Second Store', 'second')],
+      };
+      await route.fulfill({ status: 201, json: { ...storeGroup, sessions_ended: 0 } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups/5' && req.method() === 'GET') {
+      await route.fulfill(storeGroup ? { json: storeGroup } : { status: 404, json: { error: 'Мережу не знайдено' } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups/5/owner/password') {
+      await route.fulfill({ json: { login: 'owner@demo.shop', sessions_ended: 2, stores: 2 } });
+      return;
+    }
 
     if (path === '/login') {
       if ((body as { password?: string }).password !== PASSWORD) {
@@ -888,6 +927,63 @@ test('«Новий магазин» opens a store from a template and never show
       owner_password: 'typed-by-the-super-admin',
     },
   });
+});
+
+test('«Мережі магазинів»: two stores of one owner become one group with one password, and a new one is shown once', async ({ page }) => {
+  const calls = await mockSuperApi(page, { storeGroups: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  await page.getByRole('link', { name: 'Мережі магазинів' }).click();
+  await expect(page).toHaveURL(/\/super\/store-groups$/);
+  await expect(page.getByText('Мереж ще немає.', { exact: false })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Нова мережа' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Нова мережа магазинів' });
+  await dialog.getByLabel('Назва мережі').fill('Демо');
+  await dialog.getByLabel('Demo Store').check();
+  await dialog.getByLabel('Second Store').check();
+  // What happens to the second store's password is said before the save.
+  await expect(dialog.getByTestId('password-consequence')).toContainText('Старі логін і пароль «Second Store» перестануть діяти');
+  const create = dialog.getByRole('button', { name: 'Створити мережу' });
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel('Причина').fill('власник просить один вхід');
+  await create.click();
+
+  await expect(page).toHaveURL(/\/super\/store-groups\/5$/);
+  await expect(page.getByRole('heading', { name: 'Демо' })).toBeVisible();
+  await expect(page.getByTestId('group-store-1')).toContainText('Demo Store');
+  await expect(page.getByTestId('group-store-2')).toContainText('Second Store');
+  expect(calls.find((c) => c.path === '/store-groups' && c.body)?.body).toEqual({
+    name: 'Демо',
+    members: [{ store_id: 1 }, { store_id: 2 }],
+    source_store_id: 1,
+    reason: 'власник просить один вхід',
+  });
+
+  // A new password for the whole group: the group's own request, shown once.
+  await page.getByRole('button', { name: 'Новий пароль мережі' }).click();
+  const reset = page.getByRole('dialog', { name: 'Новий пароль: Олена' });
+  await expect(reset).toContainText('Це пароль усієї мережі');
+  await reset.getByRole('button', { name: 'Згенерувати' }).click();
+  const typed = await reset.getByLabel('Новий пароль').inputValue();
+  await reset.getByLabel('Причина').fill('Олена забула пароль');
+  await reset.getByRole('button', { name: 'Змінити пароль' }).click();
+  await expect(page.getByRole('status', { name: 'Новий пароль власника' }).getByTestId('new-password')).toHaveText(typed);
+  expect(calls.find((c) => c.path === '/store-groups/5/owner/password')?.body).toEqual({
+    new_password: typed,
+    reason: 'Олена забула пароль',
+  });
+  expect(calls.some((c) => /\/staff\/\d+\/password$/.test(c.path))).toBe(false);
+});
+
+test('«Мережі магазинів» on a server that has none yet says to update it', async ({ page }) => {
+  await mockSuperApi(page);
+  await page.goto('/super/store-groups');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await expect(page.getByText('Сервер ще не вміє мережі магазинів — оновіть API.')).toBeVisible();
 });
 
 test('a store’s own page saves its modules in one request and asks before unsaved changes are left', async ({ page }) => {

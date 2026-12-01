@@ -10,6 +10,7 @@ import { Store } from '../platform/glyphs';
 import { ChoiceQrImport } from './ChoiceQrImport';
 import { RemoteKitchenLinks } from './RemoteKitchenLinks';
 import { fiscalInfo, healthInfo } from './lib/storeList';
+import { storeGroupPath } from './lib/storeGroups';
 import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
@@ -216,6 +217,11 @@ function StoreFacts({ store }: { store: SuperStoreRow }) {
       {fiscal ? <Pill tone={fiscal.tone}>ПРРО: {fiscal.text}</Pill> : <Pill>без ПРРО</Pill>}
       <Pill>персонал: {store.staff_count}</Pill>
       {store.live_tiktok_username && <Pill>TikTok: @{store.live_tiktok_username}</Pill>}
+      {store.store_group && (
+        <Link to={storeGroupPath(store.store_group.id)} className="hover:underline" data-testid="store-group">
+          <Pill tone="info">мережа «{store.store_group.name}»</Pill>
+        </Link>
+      )}
       <span className="text-[14px] text-sq-muted">відкрито {created}</span>
     </div>
   );

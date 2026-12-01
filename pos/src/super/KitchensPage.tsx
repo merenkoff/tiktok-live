@@ -10,6 +10,7 @@ import { LinkRow, ReadyPills } from './kitchens/LinkRow';
 import { LinkWizard } from './kitchens/LinkWizard';
 import { useLinkActions } from './kitchens/useLinkActions';
 import { groupNetwork, readiness } from './lib/kitchenLink';
+import { storeGroupPath } from './lib/storeGroups';
 import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
@@ -102,6 +103,11 @@ export function KitchensPage() {
             {store.accepting ? (
               <Pill tone="ok">приймає замовлення{store.load_minutes > 0 ? ` · черга +${store.load_minutes} хв` : ''}</Pill>
             ) : null}
+            {store.store_group && (
+              <Link to={storeGroupPath(store.store_group.id)} className="hover:underline">
+                <Pill tone="info">мережа «{store.store_group.name}»</Pill>
+              </Link>
+            )}
             <ReadyPills items={readiness(store, 'kitchen')} busy={actions.busy} onConnect={(modules) => actions.connect(store.id, modules)} />
           </p>
           <ul className="space-y-2">

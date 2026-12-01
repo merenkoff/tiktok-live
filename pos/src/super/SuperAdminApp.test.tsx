@@ -70,6 +70,8 @@ beforeEach(() => {
   vi.spyOn(superApi, 'audit').mockRejectedValue({ response: { status: 404 } });
   // …and than the registry of tills (СА6): «Пристрої» then says so.
   vi.spyOn(superApi, 'devices').mockRejectedValue({ response: { status: 404 } });
+  // …and than the store groups (СК1): «Новий магазин» then offers none.
+  vi.spyOn(superApi, 'storeGroups').mockRejectedValue({ response: { status: 404 } });
   // …and than the ledger (СА8): «Білінг» and a store's tab of that name then say so.
   vi.spyOn(superApi, 'billing').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
   vi.spyOn(superApi, 'storeBilling').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
@@ -124,6 +126,7 @@ describe('SuperAdminApp', () => {
     expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Огляд',
       'Магазини',
+      'Мережі магазинів',
       'Кухні',
       'Ліди',
       'Білінг',
