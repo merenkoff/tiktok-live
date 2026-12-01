@@ -19,6 +19,7 @@ import {
   paidUntilText,
   parseUah,
   rebaseAccountDraft,
+  recurringOf,
   uaDay,
   uah,
   uahInput,
@@ -31,8 +32,12 @@ import { Field } from '../ui/Field';
 import { Pill } from '../ui/Pill';
 import { toast } from '../ui/toast';
 import { useConfirm } from '../ui/useConfirm';
+import { AddonPriceDialog, SettlePaidDialog, type AddonChoice } from './AddonDialogs';
 import { NoticeDialog, NoticePreview } from './NoticeDialog';
 import { PaymentDialog } from './PaymentDialog';
+
+/** What a one-time extra's decision is said as on its row (Д22). */
+const SETTLED_WORD = { paid: 'оплачено разово', waived: 'власник не платить' } as const;
 
 /**
  * A store's «Білінг» tab (TechDocs/POS_SUPER_ADMIN_V2.md, СА8): the operator's
@@ -54,6 +59,8 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<'payment' | 'notice' | null>(null);
+  const [priced, setPriced] = useState<AddonChoice | null>(null);
+  const [paying, setPaying] = useState<{ module_id: string; title: string; price_cents: number } | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const request = useRef(0);
 
@@ -151,11 +158,59 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
         {account ? (
           <>
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Fact label="На місяць" value={uah(billing.monthly_cents)} />
+              {billing.state === 'launch' ? (
+                <>
+                  <Fact label="Зараз" value={uah(0)} />
+                  <Fact label="Після запуску" value={`${uah(recurringOf(billing))} / міс`} />
+                </>
+              ) : (
+                <Fact label="На місяць" value={uah(billing.monthly_cents)} />
+              )}
               <Fact label="Пристроїв у роботі" value={`${billing.usage.tills + billing.usage.tablets} з ${devicesIncluded(billing)}`} />
               <Fact label="Кас" value={String(billing.usage.tills)} />
               <Fact label="Планшетів" value={String(billing.usage.tablets)} />
             </dl>
+            {billing.state === 'launch' && (
+              <p className="text-[14px] text-sq-secondary" data-testid="launch-note">
+                Поки триває безкоштовний запуск, нічого не нараховується — ні тариф, ні допи. Після{' '}
+                {account.launch_until ? uaDay(account.launch_until) : 'кінця запуску (дату ще не вказано)'} — {uah(recurringOf(billing))} на місяць
+                за тарифом і допами нижче.
+              </p>
+            )}
+            {(billing.launch_once ?? []).length > 0 && (
+              <div className="rounded-sq bg-sq-selected px-3 py-2 text-[14px] text-sq-text" data-testid="launch-once">
+                <p className="font-semibold">
+                  {billing.state === 'launch'
+                    ? 'Разові допи, узяті в запуск: у день платного тарифу власник вирішить, чи платити.'
+                    : 'Разові допи, узяті в запуск: власник вирішує, чи платити.'}
+                </p>
+                <ul className="mt-1 space-y-1">
+                  {(billing.launch_once ?? []).map((once) => (
+                    <li key={once.module_id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="min-w-0 flex-1">
+                        «{once.title}» — {uah(once.price_cents)} разово
+                      </span>
+                      <Button size="sm" disabled={busy} onClick={() => setPaying(once)}>
+                        Заплатить
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(
+                            () => superApi.settleStoreAddon(store.id, once.module_id, { outcome: 'waived' }),
+                            `«${once.title}»: записано, що власник не платить.`
+                          )
+                        }
+                      >
+                        Не платить
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {billing.issues.length > 0 ? (
               <div className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="billing-issues">
                 <p className="font-semibold">Магазин використовує більше, ніж оплачено:</p>
@@ -190,6 +245,7 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
       {/* Follows the account after every write, keeping what the operator typed. */}
       <AccountForm
         billing={billing}
+        startPlan={store.fiscal.provider === 'cashalot' ? 'cashalot-prro' : 'external-prro'}
         busy={busy}
         onSave={(input) => run(() => superApi.saveAccount(store.id, input), account ? 'Тариф збережено.' : 'Облік розпочато.')}
         onStop={() => void stop()}
@@ -206,11 +262,32 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
                   <span className="min-w-0 flex-1">
                     <span className="font-semibold text-sq-text">{addon.title}</span>
                     <span className="block text-[13px] text-sq-muted">
-                      {[addonPriceText(addon), extraDevicesText(addon), addon.connected ? null : 'модуль зараз не підключено']
+                      {[
+                        addonPriceText(addon),
+                        listedDiffers(billing, addon) ? `за прайсом ${listedText(billing, addon.module_id)}` : null,
+                        extraDevicesText(addon),
+                        addon.settled ? SETTLED_WORD[addon.settled] : null,
+                        addon.connected ? null : 'модуль зараз не підключено',
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
                   </span>
+                  {addon.settled && (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() => superApi.settleStoreAddon(store.id, addon.module_id, { outcome: null }), `«${addon.title}»: рішення скасовано.`)
+                      }
+                    >
+                      Скасувати рішення
+                    </Button>
+                  )}
+                  <Button variant="link" size="sm" disabled={busy} onClick={() => setPriced(choiceOf(billing, addon, true))}>
+                    Змінити ціну
+                  </Button>
                   <Button
                     variant="dangerLink"
                     size="sm"
@@ -236,12 +313,16 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
                   >
                     Додати за {addonPriceText(addon)}
                   </Button>
+                  <Button variant="link" size="sm" disabled={busy} onClick={() => setPriced(choiceOf(billing, addon, false))}>
+                    Інша ціна…
+                  </Button>
                 </li>
               ))}
             </ul>
           )}
           <p className="text-[13px] text-sq-muted">
-            Ціна допу фіксується за магазином у день, коли його додано: зміна прайсу її не рухає. Сам модуль підключається на вкладці «Модулі».
+            Ціна допу фіксується за магазином у день, коли його додано: зміна прайсу її не рухає. «Інша ціна…» і «Змінити ціну» — ціна лише для
+            цього магазину, 0 ₴ — безкоштовно. Під час безкоштовного запуску допи не нараховуються. Сам модуль підключається на вкладці «Модулі».
           </p>
         </Card>
       )}
@@ -314,6 +395,22 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
         )}
       </Card>
 
+      {priced && (
+        <AddonPriceDialog
+          billing={billing}
+          addon={priced}
+          onDone={(next) => applied(next, priced.onAccount ? `«${priced.title}»: ціну змінено.` : `«${priced.title}» додано до тарифу.`)}
+          onClose={() => setPriced(null)}
+        />
+      )}
+      {paying && (
+        <SettlePaidDialog
+          billing={billing}
+          addon={paying}
+          onDone={(next) => applied(next, `«${paying.title}»: разову оплату записано.`)}
+          onClose={() => setPaying(null)}
+        />
+      )}
       {dialog === 'payment' && (
         <PaymentDialog billing={billing} onDone={(next) => applied(next, 'Платіж записано.')} onClose={() => setDialog(null)} />
       )}
@@ -340,17 +437,21 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
  */
 function AccountForm({
   billing,
+  startPlan,
   busy,
   onSave,
   onStop,
 }: {
   billing: SuperStoreBilling;
+  /** The tariff a new account starts on: the one for the store's own ПРРО. */
+  startPlan: string;
   busy: boolean;
   onSave: (input: SuperAccountInput) => void;
   onStop: () => void;
 }) {
   const account = billing.account;
-  const stored = accountDraftOf(account);
+  const startPrice = billing.plans.find((p) => p.id === startPlan)?.price_cents ?? 0;
+  const stored = accountDraftOf(account, { plan: startPlan, price_cents: startPrice, tills: 4 });
   const storedKey = JSON.stringify(stored);
   const [draft, setDraft] = useState(stored);
   const [base, setBase] = useState(stored);
@@ -369,7 +470,10 @@ function AccountForm({
   }
 
   const set = (field: keyof AccountDraft) => (value: string) => setDraft((d) => ({ ...d, [field]: value }));
-  const { plan, price, tills, paidUntil, note } = draft;
+  const { plan, price, tills, paidUntil, launchFree, launchUntil, note } = draft;
+  const inLaunch = launchFree === 'yes';
+  // A tariff no account is put on any more («Період запуску», Д21) still shows what it is.
+  const retired = account && !billing.plans.some((p) => p.id === account.plan) ? account : null;
 
   function pickPlan(next: string) {
     // A tariff with a listed price brings it; «своя домовленість» keeps what is typed.
@@ -390,7 +494,15 @@ function AccountForm({
     }
     setError(null);
     setConflicts([]);
-    onSave({ plan, price_cents: cents, tills_included: count, paid_until: paidUntil || null, note: note.trim() || null });
+    onSave({
+      plan,
+      price_cents: cents,
+      tills_included: count,
+      paid_until: paidUntil || null,
+      launch_free: inLaunch,
+      launch_until: inLaunch ? launchUntil || null : null,
+      note: note.trim() || null,
+    });
   }
 
   return (
@@ -403,8 +515,9 @@ function AccountForm({
           save();
         }}
       >
-        <Field label="Тариф">
+        <Field label="Тариф" hint={inLaunch ? 'Той, на який магазин перейде після безкоштовного запуску.' : undefined}>
           <select aria-label="Тариф" value={plan} onChange={(e) => pickPlan(e.target.value)} className={INPUT}>
+            {retired && retired.plan === plan && <option value={retired.plan}>{retired.plan_title} — оберіть тариф</option>}
             {billing.plans.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
@@ -413,14 +526,36 @@ function AccountForm({
             ))}
           </select>
         </Field>
+        <div className="space-y-2 rounded-sq bg-sq-bg px-3 py-2">
+          <label className="flex items-center gap-2 text-[15px] text-sq-text">
+            <input
+              type="checkbox"
+              aria-label="Безкоштовний запуск"
+              checked={inLaunch}
+              onChange={(e) => set('launchFree')(e.target.checked ? 'yes' : '')}
+            />
+            Безкоштовний запуск — поки триває, не нараховується нічого, допи теж
+          </label>
+          {inLaunch && (
+            <Field label="Безкоштовно до" hint="Останній безкоштовний день. Порожньо — дату ще не домовлено; запуск триває, доки її не вкажете.">
+              <input
+                aria-label="Безкоштовно до"
+                type="date"
+                value={launchUntil}
+                onChange={(e) => set('launchUntil')(e.target.value)}
+                className={INPUT}
+              />
+            </Field>
+          )}
+        </div>
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Ціна на місяць, ₴" hint="Зафіксована за цим магазином.">
+          <Field label="Ціна на місяць, ₴" hint={inLaunch ? 'Після запуску. Зафіксована за цим магазином.' : 'Зафіксована за цим магазином.'}>
             <input aria-label="Ціна тарифу" inputMode="decimal" value={price} onChange={(e) => set('price')(e.target.value)} className={INPUT} />
           </Field>
           <Field label="Пристроїв у тарифі" hint={devicesHint(billing)}>
             <input aria-label="Пристроїв у тарифі" inputMode="numeric" value={tills} onChange={(e) => set('tills')(e.target.value)} className={INPUT} />
           </Field>
-          <Field label="Оплачено до" hint="Останній оплачений день.">
+          <Field label="Оплачено до" hint={inLaunch ? 'Останній оплачений день після запуску; поки порожньо.' : 'Останній оплачений день.'}>
             <input aria-label="Оплачено до" type="date" value={paidUntil} onChange={(e) => set('paidUntil')(e.target.value)} className={INPUT} />
           </Field>
         </div>
@@ -471,9 +606,10 @@ function LicenceNoticeFirst() {
 /** A stored value as the conflict line says it. */
 function storedWord(field: keyof AccountDraft, stored: AccountDraft, plans: SuperStoreBilling['plans']): string {
   const value = stored[field];
-  if (!value.trim()) return '—';
+  if (!value.trim()) return field === 'launchFree' ? 'ні' : '—';
   if (field === 'plan') return plans.find((p) => p.id === value)?.title ?? value;
-  if (field === 'paidUntil') return uaDay(value);
+  if (field === 'paidUntil' || field === 'launchUntil') return uaDay(value);
+  if (field === 'launchFree') return value === 'yes' ? 'так' : 'ні';
   if (field === 'price') return `${value} ₴`;
   return value;
 }
@@ -505,4 +641,33 @@ function Fact({ label, value }: { label: string; value: string }) {
       <dd className="text-[17px] font-semibold tabular-nums text-sq-heading">{value}</dd>
     </div>
   );
+}
+
+/** The price list's own price of an extra, in words; '' when the list does not price it. */
+function listedText(billing: SuperStoreBilling, moduleId: string): string {
+  const listed = billing.prices.find((p) => p.module_id === moduleId);
+  return listed ? addonPriceText(listed) : '';
+}
+
+/** The store pays for this extra otherwise than the price list says. */
+function listedDiffers(billing: SuperStoreBilling, addon: { module_id: string; price_cents: number; period: string }): boolean {
+  const listed = billing.prices.find((p) => p.module_id === addon.module_id);
+  return Boolean(listed) && (listed!.price_cents !== addon.price_cents || listed!.period !== addon.period);
+}
+
+/** What the price dialog opens with: the store's own price on the account, else the list's. */
+function choiceOf(
+  billing: SuperStoreBilling,
+  addon: { module_id: string; title: string; price_cents: number; period: AddonChoice['period'] },
+  onAccount: boolean
+): AddonChoice {
+  const listed = billing.prices.find((p) => p.module_id === addon.module_id);
+  return {
+    module_id: addon.module_id,
+    title: addon.title,
+    price_cents: addon.price_cents,
+    period: addon.period,
+    listed: listed ? { price_cents: listed.price_cents, period: listed.period } : null,
+    onAccount,
+  };
 }

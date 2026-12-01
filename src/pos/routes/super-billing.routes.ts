@@ -105,6 +105,18 @@ export function registerSuperBillingRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  // The owner's decision on a one-time extra taken during the free launch (Д22).
+  fastify.post('/super/stores/:id/billing/addons/:moduleId/settle', async (request, reply) => {
+    if (!(await ensureSuper(request, reply))) return;
+    const storeId = storeIdOf(request, reply);
+    if (storeId === null) return;
+    try {
+      return await billing.settleStoreAddon(storeId, (request.params as { moduleId?: string }).moduleId, bodyOf(request));
+    } catch (error) {
+      return fail(error, reply);
+    }
+  });
+
   fastify.delete('/super/stores/:id/billing/addons/:moduleId', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     const storeId = storeIdOf(request, reply);
