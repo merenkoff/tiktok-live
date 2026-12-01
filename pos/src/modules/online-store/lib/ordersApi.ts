@@ -8,7 +8,7 @@
 
 import type { SaleDetail } from '@pos/platform';
 import { posRequest } from './hostPlatform';
-import type { ListFilter, OnlineOrder, OnlineStoreSettings, OrdersPage, ReservedVariant } from './types';
+import type { ListFilter, OnlineOrder, OnlineStoreSettings, OrdersPage, ReservedVariant, WaybillRequest } from './types';
 
 export function listOrders(query: { status?: ListFilter; q?: string; limit?: number; offset?: number }): Promise<OrdersPage> {
   const params = new URLSearchParams();
@@ -40,6 +40,24 @@ export function releaseReserve(id: number): Promise<OnlineOrder> {
 /** «Повернути резерв»: only while every line is still free. */
 export function restoreReserve(id: number): Promise<OnlineOrder> {
   return posRequest<OnlineOrder>('post', `/online-orders/${id}/reserve`);
+}
+
+/** Past the server's 60 s wait for Nova Poshta, so the server's answer arrives rather than ours. */
+const WAYBILL_TIMEOUT_MS = 90_000;
+
+/** «Створити ТТН»: a Nova Poshta waybill on the store's sender (ІМ3-Б). */
+export function createWaybill(id: number, request: WaybillRequest): Promise<OnlineOrder> {
+  return posRequest<OnlineOrder>('post', `/online-orders/${id}/waybill`, request, { timeout: WAYBILL_TIMEOUT_MS });
+}
+
+/** «Видалити ТТН» — only a waybill made here, before the parcel left. */
+export function deleteWaybill(id: number): Promise<OnlineOrder> {
+  return posRequest<OnlineOrder>('delete', `/online-orders/${id}/waybill`);
+}
+
+/** The waybill's sticker, 100×100 mm, as base64 PDF. */
+export function waybillLabel(id: number): Promise<{ ttn: string; pdf_base64: string }> {
+  return posRequest<{ ttn: string; pdf_base64: string }>('get', `/online-orders/${id}/waybill/label`);
 }
 
 export function listReserved(): Promise<{ variants: ReservedVariant[] }> {

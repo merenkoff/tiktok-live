@@ -6,7 +6,9 @@
 // words with its two buttons (Д16: «Зняти резерв» puts the goods back on sale
 // and keeps the order; «Повернути резерв» takes them again only while they are
 // free). The next step forward is one button; «Продати» is the order's sale;
-// «Відправлено» needs the sale first, as the server says.
+// «Відправлено» needs the sale first, as the server says. «Створити ТТН» (ІМ3-Б)
+// makes the Nova Poshta waybill through the API; its sticker and «Видалити ТТН»
+// follow; a number made in Nova Poshta's own app is still typed by hand.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
@@ -17,8 +19,11 @@ import { Frame, type OrdersFrame } from '../components/Frame';
 import { framedBase } from '../lib/paths';
 import { PaySheet } from '../components/PaySheet';
 import { CancelSheet } from '../components/CancelSheet';
+import { WaybillSheet } from '../components/WaybillSheet';
+import { Sheet } from '../components/Sheet';
 import { StatusPill } from '../components/StatusPill';
-import { getOrder, getSale, patchOrder, releaseReserve, restoreReserve } from '../lib/ordersApi';
+import { deleteWaybill, getOrder, getSale, patchOrder, releaseReserve, restoreReserve, waybillLabel } from '../lib/ordersApi';
+import { openPdf } from '../lib/pdf';
 import { serverMessage } from '../lib/hostPlatform';
 import { useReceiptPrint } from '../lib/useReceiptPrint';
 import {
@@ -48,6 +53,8 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [makingWaybill, setMakingWaybill] = useState(false);
+  const [deletingWaybill, setDeletingWaybill] = useState(false);
   const [ttn, setTtn] = useState('');
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const receipt = useReceiptPrint();
@@ -91,6 +98,20 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
     await load();
   }
 
+  async function sticker() {
+    if (!order) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const label = await waybillLabel(order.id);
+      openPdf(label.pdf_base64, `ТТН-${label.ttn}.pdf`);
+    } catch (e) {
+      setError(serverMessage(e, 'Не вдалося отримати наклейку.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function printAgain() {
     if (!order?.sale_id) return;
     const found = sale ?? (await getSale(order.sale_id).catch(() => null));
@@ -114,6 +135,8 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
 
   const step = nextStep(order);
   const shipsByPost = order.delivery.method !== 'pickup';
+  const live = ['new', 'confirmed', 'packed'].includes(order.status);
+  const waybillPending = order.waybill?.pending === true;
 
   return (
     <Frame frame={frame}>
@@ -217,7 +240,45 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
       )}
       {receipt.status && <p className="mb-4 text-[14px] text-sq-muted">{receipt.status}</p>}
 
-      {shipsByPost && !['cancelled', 'expired'].includes(order.status) && (
+      {shipsByPost && order.ttn && (
+        <section className="sq-card p-4 mb-4" data-testid="online-order-ttn">
+          <p className="font-semibold text-sq-heading">ТТН {order.ttn}</p>
+          <p className="text-[13px] text-sq-muted">
+            {order.waybill?.api ? 'Створено тут через Нову Пошту' : 'Вписано вручну'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="sq-btn-quiet min-h-[44px]" disabled={busy} onClick={() => void sticker()}>
+              <Printer size={18} />
+              Наклейка
+            </button>
+            {order.waybill?.api && live && (
+              <button type="button" className="sq-btn-quiet min-h-[44px] text-sq-danger" disabled={busy} onClick={() => setDeletingWaybill(true)}>
+                Видалити ТТН
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+      {shipsByPost && live && !order.ttn && (
+        <section className="sq-card p-4 mb-4" data-testid="online-order-make-ttn">
+          {waybillPending ? (
+            <p className="text-[14px]">Накладну саме створюють у Новій Пошті — оновіть сторінку за хвилину.</p>
+          ) : (
+            <>
+              {order.waybill?.uncertain_at && (
+                <p className="mb-3 rounded-xl bg-[rgba(255,159,10,.12)] px-3 py-2 text-[14px]">
+                  Минулого разу Нова Пошта не відповіла — накладна могла створитися. Перевірте в кабінеті Нової Пошти:
+                  якщо вона там є, впишіть її номер нижче.
+                </p>
+              )}
+              <button type="button" className="pos-btn-primary min-h-[48px] rounded-xl px-5" disabled={busy} onClick={() => setMakingWaybill(true)}>
+                Створити ТТН
+              </button>
+            </>
+          )}
+        </section>
+      )}
+      {shipsByPost && !['cancelled', 'expired'].includes(order.status) && !waybillPending && (
         <form
           className="sq-card p-4 mb-4 flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
@@ -226,7 +287,9 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
           }}
         >
           <label className="flex-1 min-w-[200px]">
-            <span className="block text-[13px] text-sq-muted mb-1">Номер ТТН Нової Пошти</span>
+            <span className="block text-[13px] text-sq-muted mb-1">
+              {order.ttn ? 'Змінити номер ТТН вручну' : 'Або впишіть номер ТТН, створеної в застосунку Нової Пошти'}
+            </span>
             <input
               className="sq-input w-full"
               inputMode="numeric"
@@ -269,6 +332,40 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
             setNotice('Замовлення скасовано, товар знову в продажу.');
           }}
         />
+      )}
+      {makingWaybill && (
+        <WaybillSheet
+          order={order}
+          onClose={() => setMakingWaybill(false)}
+          onMade={(next) => {
+            setMakingWaybill(false);
+            setOrder(next);
+            setTtn(next.ttn ?? '');
+            setNotice(`ТТН ${next.ttn} створено. Надрукуйте наклейку й передайте посилку.`);
+          }}
+        />
+      )}
+      {deletingWaybill && (
+        <Sheet title={`Видалити ТТН ${order.ttn}?`} onClose={busy ? () => undefined : () => setDeletingWaybill(false)} testId="online-order-waybill-delete">
+          <p className="text-[14px] text-sq-secondary mb-4">
+            Накладну буде видалено в Новій Пошті. Так можна лише до передачі посилки.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className="sq-btn-quiet flex-1 justify-center min-h-[48px]" disabled={busy} onClick={() => setDeletingWaybill(false)}>
+              Не видаляти
+            </button>
+            <button
+              type="button"
+              className="pos-btn-primary flex-1 min-h-[48px] rounded-xl"
+              disabled={busy}
+              onClick={() =>
+                void act(() => deleteWaybill(order.id), 'ТТН видалено.').then(() => setDeletingWaybill(false))
+              }
+            >
+              Видалити
+            </button>
+          </div>
+        </Sheet>
       )}
       {receipt.printablePortal}
     </Frame>

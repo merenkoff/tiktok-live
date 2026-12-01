@@ -13,7 +13,9 @@
 //                           same 404.
 //   /online-store/settings — the owner's switch and words.
 //   /online-orders…        — the orders, for the owner and the till (Д9),
-//                           with the reserve shown and lifted by hand (Д16).
+//                           with the reserve shown and lifted by hand (Д16),
+//                           and the Nova Poshta waybill made from the card
+//                           (ІМ3-Б: `…/:id/waybill`, its sticker and delete).
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
@@ -39,6 +41,7 @@ import {
   restoreReserve,
   updateOnlineOrder,
 } from '../online-store/orders.service.js';
+import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
 import type { NovaPoshtaWarehouse } from '../../novaposhta.js';
@@ -252,6 +255,42 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     try {
       const settings = await getOnlineStoreSettings(auth.storeId);
       return await restoreReserve(auth.storeId, idOf(request), auth.staffId, settings.hold_minutes);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  // ── the Nova Poshta waybill (ІМ3-Б) ──────────────────────────────
+
+  fastify.post('/online-orders/:id/waybill', { bodyLimit: 2048 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await createOrderWaybill(auth.storeId, idOf(request), auth.staffId, request.body);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.delete('/online-orders/:id/waybill', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await deleteOrderWaybill(auth.storeId, idOf(request), auth.staffId);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  // The sticker as base64 in JSON: the till's one request helper reads JSON,
+  // and Nova Poshta's address for it carries the store's key.
+  fastify.get('/online-orders/:id/waybill/label', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const { ttn, pdf } = await orderWaybillLabel(auth.storeId, idOf(request));
+      reply.header('Cache-Control', 'no-store');
+      return { ttn, pdf_base64: pdf.toString('base64') };
     } catch (error) {
       return sendOrderError(reply, error);
     }

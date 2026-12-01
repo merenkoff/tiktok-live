@@ -39,20 +39,25 @@ export function missingHostApi(): string[] {
   return REQUIRED_HOST_API.filter((name) => typeof member(name) !== 'function');
 }
 
-export type Method = 'get' | 'post' | 'patch';
+export type Method = 'get' | 'post' | 'patch' | 'delete';
 
 /**
  * `host.api.posRequest`, checked per call and called as a METHOD of
  * `host.api` — it reaches its axios client through `this` (К3c).
  */
-export function posRequest<T>(method: Method, path: string, body?: unknown): Promise<T> {
+export function posRequest<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  // A waybill waits for Nova Poshta up to a minute; the client's default is 15 s.
+  options?: { timeout?: number }
+): Promise<T> {
   const missing = missingHostApi();
   if (missing.length > 0) return Promise.reject(new HostTooOldError(missing));
-  return (host.api as unknown as { posRequest: (m: string, p: string, b?: unknown) => Promise<T> }).posRequest(
-    method,
-    path,
-    body
-  );
+  const api = host.api as unknown as {
+    posRequest: (m: string, p: string, b?: unknown, o?: { timeout?: number }) => Promise<T>;
+  };
+  return options ? api.posRequest(method, path, body, options) : api.posRequest(method, path, body);
 }
 
 interface ErrorBody {

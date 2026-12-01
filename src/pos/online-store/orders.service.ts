@@ -38,7 +38,7 @@ import {
   type ShopStore,
 } from './settings.service.js';
 
-type DbClient = { query: typeof pool.query };
+export type DbClient = { query: typeof pool.query };
 
 // ── limits ──────────────────────────────────────────────────────────
 
@@ -54,6 +54,13 @@ const STORE_WINDOW_MS = 10 * 60 * 1000;
 /** Orders one phone may place in `PHONE_WINDOW_MS`. */
 export const MAX_PER_PHONE_WINDOW = 5;
 const PHONE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * How long a request to Nova Poshta counts as under way: past its own 60 s
+ * plus the recipient's lookup. An older mark is a request that never came
+ * back (a restart mid-call), which is in doubt, not in progress.
+ */
+export const WAYBILL_PENDING_MS = 3 * 60 * 1000;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REF_RE = UUID_RE;
@@ -112,7 +119,7 @@ export class OnlineOrderNotFound extends OnlineOrderError {
   }
 }
 
-function conflict(message: string, code: string, details?: Record<string, unknown>): OnlineOrderError {
+export function conflict(message: string, code: string, details?: Record<string, unknown>): OnlineOrderError {
   return new OnlineOrderError(message, 409, code, details);
 }
 
@@ -122,7 +129,7 @@ export function orderNumberText(number: number): string {
   return `І-${number}`;
 }
 
-const STATUS_WORDS: Record<OrderStatus, string> = {
+export const STATUS_WORDS: Record<OrderStatus, string> = {
   new: 'нове',
   confirmed: 'підтверджене',
   packed: 'зібране',
@@ -202,6 +209,12 @@ export interface OnlineOrder {
   sale_id: number | null;
   paid_at: string | null;
   ttn: string | null;
+  /**
+   * What only a waybill made through the API has (ІМ3-Б, migration 132):
+   * whether `ttn` is such a waybill (its sticker and «Видалити ТТН»), whether a
+   * request to Nova Poshta is under way, and when the last one got no answer.
+   */
+  waybill: { api: boolean; pending: boolean; uncertain_at: string | null };
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
@@ -282,6 +295,11 @@ function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): Onlin
     sale_id: row.sale_id == null ? null : Number(row.sale_id),
     paid_at: iso(row.paid_at),
     ttn: (row.ttn as string | null) ?? null,
+    waybill: {
+      api: typeof row.np_document_ref === 'string' && row.np_document_ref !== '',
+      pending: row.np_pending_at != null && Date.now() - new Date(String(row.np_pending_at)).getTime() < WAYBILL_PENDING_MS,
+      uncertain_at: iso(row.np_uncertain_at),
+    },
     confirmed_at: iso(row.confirmed_at),
     cancelled_at: iso(row.cancelled_at),
     cancel_reason: (row.cancel_reason as string | null) ?? null,
@@ -305,7 +323,7 @@ async function itemsOf(client: DbClient, orderIds: number[]): Promise<Map<number
   return out;
 }
 
-async function addEvent(
+export async function addEvent(
   client: DbClient,
   storeId: number,
   orderId: number,
@@ -643,7 +661,7 @@ export async function createOnlineOrder(
 
 // ── the shop's side ─────────────────────────────────────────────────
 
-async function readOrder(client: DbClient, storeId: number, orderId: number, lock = false) {
+export async function readOrder(client: DbClient, storeId: number, orderId: number, lock = false) {
   if (!Number.isInteger(orderId) || orderId <= 0) throw new OnlineOrderNotFound();
   const rows = await client.query(
     `SELECT ${ORDER_COLUMNS} FROM pos_online_orders o WHERE o.id = $1 AND o.store_id = $2${lock ? ' FOR UPDATE' : ''}`,
@@ -774,7 +792,7 @@ export async function listReservedByVariant(storeId: number): Promise<ReservedVa
   return [...out.values()];
 }
 
-async function inTransaction<T>(work: (client: DbClient) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(work: (client: DbClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -919,8 +937,18 @@ export async function updateOnlineOrder(
       if (from === 'cancelled' || from === 'expired') {
         throw conflict(`Замовлення ${STATUS_WORDS[from]} — ТТН не записується.`, 'closed');
       }
+      if (row.np_pending_at != null && Date.now() - new Date(String(row.np_pending_at)).getTime() < WAYBILL_PENDING_MS) {
+        throw conflict('Накладну саме створюють у Новій Пошті — зачекайте хвилину.', 'waybill_in_progress');
+      }
       if ((row.ttn ?? null) !== ttn) {
-        await client.query(`UPDATE pos_online_orders SET ttn = $2, updated_at = NOW() WHERE id = $1`, [orderId, ttn]);
+        // A number typed by hand is not the document the API made: the
+        // reference goes with the old number, and the doubt is settled.
+        await client.query(
+          `UPDATE pos_online_orders
+           SET ttn = $2, np_document_ref = NULL, np_uncertain_at = NULL, np_pending_at = NULL, updated_at = NOW()
+           WHERE id = $1`,
+          [orderId, ttn]
+        );
         await addEvent(client, storeId, orderId, 'ttn', staffId, { ttn });
       }
     }

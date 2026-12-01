@@ -137,6 +137,9 @@ const EVENT_WORDS: Record<string, string> = {
   paid: 'Продано на касі',
   sale_voided: 'Чек анульовано — замовлення знову не продане',
   ttn: 'Записано ТТН',
+  waybill: 'Створено ТТН Нової Пошти',
+  waybill_unknown: 'Нова Пошта не відповіла — накладна могла створитися',
+  waybill_deleted: 'ТТН видалено',
 };
 
 /** One line of the order's history. */
@@ -144,6 +147,13 @@ export function eventText(kind: string, details: Record<string, unknown>): strin
   const base = EVENT_WORDS[kind] ?? kind;
   if (kind === 'cancelled' && typeof details.reason === 'string') return `${base}: ${details.reason}`;
   if (kind === 'ttn') return typeof details.ttn === 'string' ? `${base} ${details.ttn}` : 'ТТН стерто';
+  if (kind === 'waybill' && typeof details.ttn === 'string') {
+    const parts = [`${base} ${details.ttn}`];
+    if (typeof details.cod_uah === 'string') parts.push(`накладений платіж ${details.cod_uah} грн`);
+    if (typeof details.cost_uah === 'number') parts.push(`доставка ≈ ${details.cost_uah} грн`);
+    return parts.join(' · ');
+  }
+  if (kind === 'waybill_deleted' && typeof details.ttn === 'string') return `${base} ${details.ttn}`;
   return base;
 }
 
@@ -154,4 +164,18 @@ export function itemsCount(order: Pick<OnlineOrder, 'items'>): string {
   const teen = units % 100 >= 11 && units % 100 <= 14;
   const word = teen ? 'речей' : tail === 1 ? 'річ' : tail >= 2 && tail <= 4 ? 'речі' : 'речей';
   return `${units} ${word}`;
+}
+
+/**
+ * The buyer's name split for Nova Poshta, which wants a first and a last name
+ * apart: «Олена Коваль» → first «Олена», last «Коваль». The clerk sees both
+ * and swaps them where the buyer wrote the surname first.
+ */
+export function splitBuyerName(full: string): { first: string; last: string; middle: string } {
+  const words = full.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return { first: '', last: '', middle: '' };
+  if (words.length === 1) return { first: words[0], last: '', middle: '' };
+  if (words.length === 2) return { first: words[0], last: words[1], middle: '' };
+  // «Коваль Олена Петрівна» — three words read as the documents write them.
+  return { last: words[0], first: words[1], middle: words.slice(2).join(' ') };
 }
