@@ -269,6 +269,16 @@ export async function createOrderWaybill(
     throw bad(`Оголошена вартість не може бути меншою за накладений платіж (${uahText(codCents)} грн).`);
   }
 
+  // The hand-in day is read before Nova Poshta is asked: a database hiccup
+  // here must not mark the order «могла створитися» when nothing was sent.
+  let date: string;
+  try {
+    date = await handInDay(storeId);
+  } catch (error) {
+    await clear(`UPDATE pos_online_orders SET np_pending_at = NULL WHERE id = $1`, [orderId]);
+    throw error;
+  }
+
   // 2. Nova Poshta — no transaction open.
   let saving = false;
   try {
@@ -301,11 +311,13 @@ export async function createOrderWaybill(
       description: req.description,
       declaredUah: declared,
       cod: codCents > 0 ? { kind: req.cod as 'money_transfer' | 'payment_control', amount: uahText(codCents) } : undefined,
-      date: await handInDay(storeId),
+      date,
       clientNumber: orderNumberText(prepared.number),
     });
 
-    // 3. The number on the order.
+    // 3. The number on the order. Should this write fail, the waybill exists
+    // and is paid for: its number goes to the log, so it can be found and
+    // typed in by hand rather than made a second time.
     await inTransaction(async (client) => {
       await client.query(
         `UPDATE pos_online_orders
@@ -320,6 +332,15 @@ export async function createOrderWaybill(
         cod_uah: codCents > 0 ? uahText(codCents) : null,
         cod_kind: codCents > 0 ? req.cod : null,
       });
+    }).catch((error) => {
+      logger.error('Online order: Nova Poshta made a waybill the order could not record', {
+        storeId,
+        orderId,
+        ttn: made.number,
+        ref: made.ref,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
     });
     return getOnlineOrder(storeId, orderId);
   } catch (error) {
