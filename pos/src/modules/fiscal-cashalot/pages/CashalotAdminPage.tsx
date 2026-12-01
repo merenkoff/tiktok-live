@@ -11,7 +11,8 @@
 //               reach even when this bundle fails to load)
 //   this page:  the three credentials, the tax table + test mode (Cashalot's
 //               `config`) with the default rate chosen FROM that table,
-//               «Перевірити з'єднання», «Потребують уваги»
+//               «Перевірити з'єднання», «Скинути стан ПРРО» (Cashalot's
+//               `Cleanup`), «Потребують уваги»
 //
 // No print-source switch (Cashalot renders no receipt text, so the host card
 // hides it) and no offline or register panels (the adapter has no `offline`).
@@ -34,6 +35,7 @@ import { SecretsForm } from '../../fiscal-core/components/SecretsForm';
 import { FiscalErrorCard } from '../../fiscal-core/components/FiscalErrorCard';
 import { AttentionList } from '../../fiscal-core/components/AttentionList';
 import { ProbeSection } from '../../fiscal-core/components/ProbeSection';
+import { ResetRegisterSection } from '../components/ResetRegisterSection';
 import { TaxTableForm } from '../components/TaxTableForm';
 import { CASHALOT_SECRET_SPECS } from '../secretSpecs';
 import { registerTitle } from '../lib/registerTitle';
@@ -90,6 +92,8 @@ function RegisterSettings({
   onSaved: (view: FiscalSettingsView) => void;
 }) {
   const [settings, setSettings] = useState<FiscalSettingsView | null>(initial ?? null);
+  // Bumped after «Скинути стан ПРРО», so «Потребують уваги» reads its list again.
+  const [attentionRead, setAttentionRead] = useState(0);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [savingSecrets, setSavingSecrets] = useState(false);
   const [secretsError, setSecretsError] = useState<unknown>(null);
@@ -186,9 +190,12 @@ function RegisterSettings({
 
       <ProbeSection registerNo={registerNo} />
 
+      <ResetRegisterSection registerNo={registerNo} onDone={() => setAttentionRead((n) => n + 1)} />
+
       <section>
         <SectionHead title="Потребують уваги" />
-        <AttentionList registerNo={registerNo} />
+        {/* Read again after a reset: it sweeps receipts onto this list. */}
+        <AttentionList key={attentionRead} registerNo={registerNo} />
       </section>
     </div>
   );

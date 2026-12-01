@@ -18,7 +18,14 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
 import { isSecretsKeyConfigured } from '../core/secrets.js';
 import { SUPPORT_FISCAL_FORBIDDEN, supportFiscalSwitch } from '../core/support.js';
-import { asFiscalError, cashierMessage, FiscalError, isOfflineGate, supportCode } from '../fiscal/errors.js';
+import {
+  asFiscalError,
+  cashierMessage,
+  FiscalError,
+  isOfflineGate,
+  isRegisterStateDrift,
+  supportCode,
+} from '../fiscal/errors.js';
 import { leaseCodes } from '../fiscal/offline/lease.js';
 import { offlineMonthUsage } from '../fiscal/offline/limits.js';
 import { getLiveSession, listStuckSessions } from '../fiscal/offline/session.js';
@@ -34,6 +41,18 @@ import * as shifts from '../fiscal/shifts.service.js';
 import type { FiscalSettingsPatch } from '../fiscal/types.js';
 import { errorMessage, readDeviceId } from './_shared.js';
 
+/** The reset met the drift itself: the register still works somewhere else. */
+const RESET_DID_NOT_HELP =
+  'Скидання не допомогло: ПРРО досі працює ще десь — у застосунку Cashalot, у касі в кабінеті Cashalot чи в іншій програмі. Закрийте його там і спробуйте ще раз; якщо не минає — напишіть у підтримку Cashalot із кодом нижче';
+
+/** «1 чек», «3 чеки», «5 чеків», «21 чек». */
+function receiptsWord(n: number): string {
+  const d = n % 10;
+  const t = n % 100;
+  const word = d === 1 && t !== 11 ? 'чек' : d >= 2 && d <= 4 && (t < 12 || t > 14) ? 'чеки' : 'чеків';
+  return `${n} ${word}`;
+}
+
 /** Shift calls are interactive; keep them inside the till's own patience. */
 const SHIFT_TIMEOUT_MS = 12_000;
 
@@ -44,7 +63,12 @@ const SHIFT_TIMEOUT_MS = 12_000;
  * 502 for "the provider is unhappy", which is not the caller's fault. Both
  * carry the support code, which is what a cashier reads down the phone.
  */
-function replyFiscalError(reply: FastifyReply, error: unknown, fallback: string) {
+function replyFiscalError(
+  reply: FastifyReply,
+  error: unknown,
+  fallback: string,
+  opts: { message?: string } = {}
+) {
   const fiscal = asFiscalError(error, fallback);
   // The offline-session gates are "wait for the replay / fix the limit" —
   // the caller's situation, not the provider's mood.
@@ -57,7 +81,7 @@ function replyFiscalError(reply: FastifyReply, error: unknown, fallback: string)
       : 502;
   return reply.code(status).send({
     error: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: opts.message ?? cashierMessage(fiscal.kind, fiscal.providerCode),
     detail: fiscal.message,
     support_code: supportCode(fiscal),
     ...(fiscal.kind === 'register_held' ? { holder: holder.holderFromError(fiscal) } : {}),
@@ -238,6 +262,65 @@ export function registerFiscalRoutes(fastify: FastifyInstance): void {
       return probe;
     } catch (error) {
       return replyFiscalError(reply, error, 'Не вдалося перевірити з\'єднання з ПРРО');
+    }
+  });
+
+  /**
+   * «Скинути стан ПРРО» — owner only, and only on an explicit `confirm: true`:
+   * the provider deletes its unsent offline documents and closes an open shift
+   * with a Z-report (`shifts.resetRegisterState`). Like the connection test it
+   * does not require the store to fiscalise yet. Closed to a support visit by
+   * default (`core/support.ts`): it closes a shift at the tax office.
+   *
+   * Receipts the provider registered in ITS offline session are `done` in our
+   * ledger, and the reset may delete them before they reach the tax office: with
+   * any in reach the answer is 409 `provider_offline_documents` listing them,
+   * until the owner sends `confirm_offline: true` too.
+   */
+  fastify.post('/fiscal/register-state/reset', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth) return;
+    const registerNo = readRegister(request, reply);
+    if (registerNo === null) return;
+    const body = (request.body ?? {}) as { confirm?: unknown; confirm_offline?: unknown };
+    if (body.confirm !== true) {
+      return reply.code(400).send({ error: 'confirm_required', message: 'Підтвердьте скидання стану ПРРО' });
+    }
+    try {
+      const reset = await shifts.resetRegisterState(
+        auth.storeId,
+        registerNo,
+        AbortSignal.timeout(shifts.REGISTER_RESET_TIMEOUT_MS),
+        { confirmOffline: body.confirm_offline === true, staffId: auth.staffId }
+      );
+      return {
+        shift_closed: reset.shiftClosed,
+        z_report: reset.zReport,
+        z_report_text: reset.zReportText,
+        offline_documents_marked: reset.offlineDocumentsMarked,
+      };
+    } catch (error) {
+      if (error instanceof shifts.RegisterResetNeedsOfflineConfirm) {
+        const count = error.documents.length;
+        return reply.code(409).send({
+          error: 'provider_offline_documents',
+          message: `Провайдер зберіг в офлайні ${receiptsWord(count)} цієї каси. Якщо вони ще не дійшли до податкової, після скидання їх там не буде`,
+          count,
+          documents: error.documents.slice(0, 20).map(({ receipt_number, fiscal_code, total_cents, created_at }) => ({
+            receipt_number,
+            fiscal_code,
+            total_cents,
+            created_at,
+          })),
+        });
+      }
+      // The reset itself met the drift it is meant to cure: the register is
+      // still in use somewhere — telling the owner to press the same button
+      // again would send them round in circles.
+      const fiscal = asFiscalError(error, 'Не вдалося скинути стан ПРРО');
+      return replyFiscalError(reply, fiscal, 'Не вдалося скинути стан ПРРО', {
+        message: isRegisterStateDrift(fiscal.providerCode) ? RESET_DID_NOT_HELP : undefined,
+      });
     }
   });
 

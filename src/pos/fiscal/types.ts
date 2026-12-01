@@ -520,6 +520,18 @@ export interface FiscalReport {
   raw: unknown;
 }
 
+/**
+ * What resetting the provider's own copy of the register's state did
+ * (`FiscalProvider.resetRegister`). A shift that was open at the tax office is
+ * closed by it, with a Z-report when one was due.
+ */
+export interface FiscalRegisterReset {
+  shiftClosed: boolean;
+  zReport: unknown;
+  zReportText: string | null;
+  raw: unknown;
+}
+
 /** Cheap credential check for the settings screen's "Перевірити зʼєднання". */
 export interface FiscalProbe {
   ok: boolean;
@@ -634,6 +646,17 @@ export interface FiscalProvider {
     next: Readonly<Record<string, unknown>>,
     ctx: FiscalConfigContext
   ): Record<string, unknown>;
+
+  /**
+   * Optional: throw away the provider's OWN copy of the register's state and
+   * read it again from the tax office — Cashalot's `Cleanup`, the cure its
+   * spec gives for `InconsistentRegistrarState` (the same register used on a
+   * second device). Destructive at the provider: its unsent offline documents
+   * are deleted and an open shift is closed. Takes the credentials like
+   * `probe`, because a register that drifted may be one not switched on yet;
+   * the owner calls it, never the orchestrator.
+   */
+  resetRegister?(creds: FiscalCredentials, signal: AbortSignal): Promise<FiscalRegisterReset>;
 
   /**
    * Optional: only some providers render receipts for us.

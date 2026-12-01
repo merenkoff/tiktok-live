@@ -248,6 +248,39 @@ describe('cashalotProvider — documents', () => {
   });
 });
 
+describe('cashalotProvider — resetting the register state (Cleanup)', () => {
+  it('sends Cleanup with Remove: false and reports the shift it closed', async () => {
+    await cashalotProvider.openShift(ctx());
+    fake.drifted = true;
+    await expect(cashalotProvider.probe(creds(), AbortSignal.timeout(5000))).rejects.toMatchObject({
+      kind: 'unknown',
+      providerCode: 'InconsistentRegistrarState',
+    });
+
+    const reset = await cashalotProvider.resetRegister!(creds(), AbortSignal.timeout(5000));
+    expect(reset.shiftClosed).toBe(true);
+    expect(reset.zReportText).toBe('Z-ЗВІТ (Cleanup)');
+    const [call] = fake.commands('Cleanup');
+    expect(call.body).toMatchObject({ Remove: false, Visualization: true, NumFiscal: Number(fake.numFiscal) });
+    // The register answers again, with no shift open.
+    expect(await cashalotProvider.probe(creds(), AbortSignal.timeout(5000))).toMatchObject({ ok: true, shiftOpen: false });
+  });
+
+  it('says no shift was closed when none was open', async () => {
+    fake.drifted = true;
+    const reset = await cashalotProvider.resetRegister!(creds(), AbortSignal.timeout(5000));
+    expect(reset).toMatchObject({ shiftClosed: false, zReport: null, zReportText: null });
+  });
+
+  it('refuses before sending anything without the three credentials', async () => {
+    const c = creds();
+    await expect(
+      cashalotProvider.resetRegister!({ ...c, secrets: { ...c.secrets, keyPin: '' } }, AbortSignal.timeout(5000))
+    ).rejects.toMatchObject({ kind: 'auth_rejected' });
+    expect(fake.calls).toHaveLength(0);
+  });
+});
+
 describe('cashalotProvider — the config hook', () => {
   const taxes = [{ letter: 'А', name: 'ПДВ', rate: 20 }];
   const normalize = (next: Record<string, unknown>, ctx: Partial<Parameters<NonNullable<typeof cashalotProvider.normalizeConfig>>[1]>) =>

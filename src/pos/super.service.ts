@@ -28,6 +28,7 @@ import {
 } from './core/modules.js';
 import { hashPassword } from './core/crypto.js';
 import { getFiscalSettings } from './fiscal/settings.service.js';
+import { attentionDocSql } from './fiscal/ledger.js';
 import { isFiscalProviderId } from './fiscal/types.js';
 import { invalidatePublicMenu } from './public-menu/menu.service.js';
 import { getVertical, hasVertical, verticalOrDefault } from './verticals/index.js';
@@ -137,7 +138,7 @@ const STORE_SELECT = `
            WHERE se.store_id = s.id AND se.support_session_id IS NULL) AS last_login_at,
          (SELECT count(*)::int FROM pos_fiscal_receipts r
            WHERE r.store_id = s.id
-             AND (r.status = 'abandoned' OR (r.status = 'failed' AND r.next_attempt_at IS NULL))) AS fiscal_docs,
+             AND ${attentionDocSql('r')}) AS fiscal_docs,
          (SELECT count(*)::int FROM pos_fiscal_offline_sessions o
            WHERE o.store_id = s.id AND o.status = 'stuck') AS fiscal_sessions,
          (SELECT count(*)::int FROM pos_fiscal_shifts sh

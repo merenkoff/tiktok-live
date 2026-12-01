@@ -23,6 +23,7 @@ import type {
   HandoverConfirmResponse,
   HolderResponse,
   OfflineSessionView,
+  RegisterResetResponse,
   ServiceReceiptRequest,
   ShiftCloseResponse,
   ShiftOpenResponse,
@@ -117,6 +118,28 @@ function postFor<T>(path: string, registerNo: number): Promise<T> {
 
 export function testFiscalConnection(registerNo = 1): Promise<FiscalProbe> {
   return postFor('/fiscal/test-connection', registerNo);
+}
+
+/**
+ * «Скинути стан ПРРО» — the provider forgets its own copy of the register and
+ * reads it again from the tax office (Cashalot's `Cleanup`). Owner only, and
+ * the server refuses it without `confirm: true`; with receipts the provider
+ * still holds in its own offline session it answers 409
+ * `provider_offline_documents` until `confirmOffline` is sent too.
+ *
+ * Its own timeout: the server gives `Cleanup` 30 s and then reads the register
+ * again, longer than the host's default 15 s.
+ */
+export function resetFiscalRegisterState(
+  registerNo = 1,
+  opts: { confirmOffline?: boolean } = {}
+): Promise<RegisterResetResponse> {
+  return posRequest(
+    'post',
+    '/fiscal/register-state/reset',
+    { confirm: true, ...(opts.confirmOffline ? { confirm_offline: true } : {}), ...registerBody(registerNo) },
+    { timeout: 45_000 }
+  );
 }
 
 export function openFiscalShift(registerNo = 1): Promise<ShiftOpenResponse> {
