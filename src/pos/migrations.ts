@@ -263,7 +263,10 @@ export const POS_MIGRATIONS = [
   '124_crm_lead_stores.sql',
   '125_pos_module_release_presentation.sql',
   '126_pos_devices.sql',
-  '127_pos_store_groups.sql',
+  // The operator's ledger of a store's tariff, extras and payments, and the
+  // notice a store may be shown about it (TechDocs/POS_SUPER_ADMIN_V2.md, СА8).
+  '127_pos_store_billing.sql',
+  '128_pos_store_groups.sql',
 ] as const;
 
 export function readMigration(file: string): string {

@@ -1,5 +1,5 @@
 import type { VerticalContent } from './types';
-import { COMPETITOR_FACTS, PRODUCT, PRICING, TABLES_ADDON } from '../../lib/productFacts';
+import { COMPETITOR_FACTS, PASS_ADDON, PRODUCT, PRICING, TABLES_ADDON } from '../../lib/productFacts';
 import { latestDay } from '../../lib/formatDate';
 import {
   Bell,
@@ -33,6 +33,7 @@ import restaurantQrMenuRules from '../../assets/screenshots/restaurant-qr-menu-r
 import restaurantPass from '../../assets/screenshots/restaurant-pass.png';
 
 const tables = TABLES_ADDON;
+const pass = PASS_ADDON;
 const restoapp = COMPETITOR_FACTS.restoapp;
 const posterqr = COMPETITOR_FACTS.posterqr;
 
@@ -114,7 +115,7 @@ export const restoran: VerticalContent = {
         'Двоє тапнули ту саму страву — каса скаже, хто вже виніс і о котрій, і не запише вдруге',
         '«Повернути» — 5 секунд одразу, 10 хвилин у списку «Винесено»',
         'Столи з готовими стравами — першими, той, що чекає найдовше, — на початку',
-        'Окремий модуль поверх «Столів»: підключається на запит',
+        `Окремий модуль поверх «Столів»: підключається на запит, ${pass.price} грн/міс — і з ним ще до ${pass.devices} кас або планшетів понад тариф, для телефонів офіціантів`,
       ],
       shot: {
         src: restaurantPass,
@@ -468,7 +469,7 @@ export const restoran: VerticalContent = {
     },
     {
       q: `Скільки коштує ${PRODUCT.pos.name} для ресторану?`,
-      a: `${PRICING.pos.detail} Модуль «${tables.name}» — ще ${tables.price} грн/міс.`,
+      a: `${PRICING.pos.detail} Модуль «${tables.name}» — ще ${tables.price} грн/міс. Модуль «${pass.name}» — ще ${pass.price} грн/міс, і з ним у тарифі ще до ${pass.devices} кас або планшетів.`,
     },
     {
       q: 'Чи можна дати людині змінювати меню, але не показувати їй виторг?',

@@ -3,14 +3,14 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/pos/store-groups.service.ts — several stores of one owner
-// (TechDocs/POS_STORE_GROUPS.md, СК1, migration 127).
+// (TechDocs/POS_STORE_GROUPS.md, СК1, migration 128).
 //
 // The super admin joins stores into a group whose ONE person holds the
 // password; each store's owner row is tied to that person by `person_id` and
 // keeps no password of its own. Every route, journal and guard goes on working
 // on the store's own row — only where the password lives changes:
 //
-//   * tying a row empties its `password_hash` (the CHECK of 127 insists), so a
+//   * tying a row empties its `password_hash` (the CHECK of 128 insists), so a
 //     reader that forgets the person reads NULL and lets nobody in;
 //   * untying it — taking a store out of the group — copies the person's hash
 //     back, so its owner signs in with the password they already use;

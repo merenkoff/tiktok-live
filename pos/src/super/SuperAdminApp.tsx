@@ -18,6 +18,7 @@ import { LeadsPage } from './LeadsPage';
 import { LicensesPage } from './LicensesPage';
 import { MenuScansPage } from './MenuScansPage';
 import { PrintersPage } from './PrintersPage';
+import { BillingPage } from './BillingPage';
 import { DevicesPage } from './DevicesPage';
 import { useDeviceFleet } from './shell/useDeviceFleet';
 import { SuperLayout } from './shell/SuperLayout';
@@ -77,6 +78,7 @@ export function SuperAdminApp() {
         <Route path="menu-scans" element={<MenuScansPage />} />
         <Route path="printers" element={<PrintersPage />} />
         <Route path="devices" element={<DevicesPage />} />
+        <Route path="billing" element={<BillingPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/super" replace />} />
       </Routes>

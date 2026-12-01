@@ -5,7 +5,7 @@
 // src/__tests__/pos.credential-readers.test.ts — who may touch a password or a
 // PIN hash (TechDocs/POS_STORE_GROUPS.md, СК1).
 //
-// Since migration 127 a store owner's row tied to a group's person keeps no
+// Since migration 128 a store owner's row tied to a group's person keeps no
 // password: the person's is the one that counts. A reader that forgets that
 // reads NULL and lets nobody in — the safe way to be wrong — but a WRITER that
 // forgets it would hand a tied row a password of its own (the CHECK refuses),

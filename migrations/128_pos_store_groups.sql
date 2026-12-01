@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 127_pos_store_groups.sql — several stores of one owner (TechDocs/POS_STORE_GROUPS.md, СК1).
+-- 128_pos_store_groups.sql — several stores of one owner (TechDocs/POS_STORE_GROUPS.md, СК1).
 --
 --   pos_store_groups — stores the super admin joined because one owner runs
 --     them. `plan` is only the operator's mark of the tariff (the owner's
