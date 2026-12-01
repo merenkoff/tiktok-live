@@ -159,3 +159,26 @@ describe('changeWords', () => {
     expect([1, 2, 5, 11, 21, 22].map(moreChanges)).toEqual(['ще 1 зміна', 'ще 2 зміни', 'ще 5 змін', 'ще 11 змін', 'ще 21 зміна', 'ще 22 зміни']);
   });
 });
+
+describe('store groups in the journal (СК1)', () => {
+  it('says what was done to a group, and that a tied owner’s new password is the group’s', () => {
+    expect(actionText(row('store_group.create'))).toBe('Створено мережу магазинів');
+    expect(actionText(row('store_group.store_remove'))).toBe('Магазин прибрано з мережі');
+    expect(actionText(row('store_group.owner_password', { login: 'olena@p.test' }))).toBe('Новий пароль мережі: olena@p.test');
+    expect(actionText(row('store.owner_password', { login: 'olena@p.test', store_group_id: 5, stores: 2 }))).toBe(
+      'Новий пароль мережі: olena@p.test (магазинів: 2)'
+    );
+    expect(actionText(row('store.owner_password', { login: 'olena@p.test' }))).toBe('Новий пароль власника: olena@p.test');
+    expect(actionTone('store_group.owner_password')).toBe('warn');
+    expect(actionTone('store_group.update')).toBe('neutral');
+  });
+
+  it('reads a store coming into a group and leaving it, the tariff mark, the login and a store’s group', () => {
+    expect(words('store:3', null, 'member', 'store_group.store_add')).toBe('Шабля: у мережі');
+    expect(words('store:9', 'member', null, 'store_group.store_remove')).toBe('магазин #9: вийшов із мережі');
+    expect(words('plan', null, 'pilot', 'store_group.update')).toBe('Тариф: Пілот');
+    expect(words('plan', 'pilot', 'network', 'store_group.update')).toBe('Тариф: Пілот → Тариф мережі');
+    expect(words('login', null, 'olena@p.test', 'store_group.create')).toBe('Логін: olena@p.test');
+    expect(words('store_group', null, 'Пульчинелла', 'store.create')).toBe('Мережа: Пульчинелла');
+  });
+});

@@ -45,6 +45,8 @@ vi.mock('./superApi', async () => {
       linkLeadStore: (leadId: number, storeId: number) => linkLeadStore(leadId, storeId),
       unlinkLeadStore: (leadId: number, storeId: number) => unlinkLeadStore(leadId, storeId),
       createStore: (body: Record<string, unknown>) => createStore(body),
+      // «Новий магазин» offers the store groups (СК1); none here.
+      storeGroups: () => Promise.resolve([]),
     },
   };
 });

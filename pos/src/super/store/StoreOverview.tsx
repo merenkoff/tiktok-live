@@ -174,6 +174,11 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
                   {person.name} <span className="text-sq-muted">· {ROLE[person.role] ?? person.role}{person.is_active ? '' : ' · вимкнено'}</span>
                 </span>
                 {person.login && <span className="block truncate font-mono text-[13px] text-sq-secondary">{person.login}</span>}
+                {person.store_group_password && store.store_group && (
+                  <span className="block text-[13px] text-sq-secondary" data-testid={`group-password-${person.id}`}>
+                    пароль мережі «{store.store_group.name}»
+                  </span>
+                )}
               </span>
               <span className="shrink-0 text-right text-[13px] tabular-nums text-sq-muted">{when(person.last_login_at)}</span>
               {person.role === 'owner' && person.is_active && (
@@ -261,6 +266,11 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
           storeId={store.id}
           storeName={store.name}
           person={passwordFor}
+          groupNote={
+            passwordFor.store_group_password && store.store_group
+              ? `Це пароль мережі «${store.store_group.name}»: він зміниться в усіх її магазинах.`
+              : undefined
+          }
           onDone={() => setHistoryVersion((v) => v + 1)}
           onClose={() => setPasswordFor(null)}
         />

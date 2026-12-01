@@ -9,6 +9,7 @@ import {
   cafeChoices,
   connectPlan,
   defaultKitchenTitle,
+  groupWarning,
   kitchenChoices,
   transitOf,
   type ConnectStep,
@@ -294,6 +295,11 @@ export function LinkWizard({
                     Спробувати ще раз
                   </Button>
                 )}
+              </p>
+            )}
+            {groupWarning(cafe, kitchen) && (
+              <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="group-warning">
+                {groupWarning(cafe, kitchen)}
               </p>
             )}
             {blocked.length > 0 && (
