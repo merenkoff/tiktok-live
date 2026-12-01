@@ -1,0 +1,508 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/__tests__/pos.super-billing.test.ts — the operator's ledger
+// (TechDocs/POS_SUPER_ADMIN_V2.md, СА8): a store's tariff, extras and payments
+// kept by hand; what the server counts by itself (overdue, more tills than the
+// tariff, a paid module off the account); and the notice a store may be shown.
+//
+// The rule every case rests on: the ledger is the operator's — a store's own
+// session never reads it and nothing in it blocks a store. The one thing that
+// reaches a store is the line of text the operator chose to send.
+//
+// The price list of extras is one table for every suite, so this file prices a
+// module of its own (`zz-bill-…`) and removes it afterwards.
+
+import fs from 'fs';
+import path from 'path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { pool } from '../db.js';
+import { noticeVisibleTo } from '../pos/store-notice.js';
+import {
+  BILLING_PLANS,
+  DEFAULT_TILLS_INCLUDED,
+  DUE_SOON_DAYS,
+  STORE_NOTICE_MAX,
+  dayOf,
+  daysBetween,
+  issuesLine,
+  standingOf,
+  suggestedNotice,
+  uaDay,
+  type StandingInput,
+} from '../pos/super-billing.js';
+import { summarize, type BillingRow } from '../pos/super-billing.service.js';
+import { applyPosMigrations, auth, buildPosTestApp, createTestStore, dropTestStore, hasDb, type TestStore } from './helpers/pos-fixtures.js';
+
+const TODAY = '2026-12-01';
+const input = (over: Partial<StandingInput> = {}): StandingInput => ({
+  account: { plan: 'external-prro', price_cents: 20_000, tills_included: 4, paid_until: '2026-12-31' },
+  addons: [],
+  connected: [],
+  tills: 1,
+  today: TODAY,
+  ...over,
+});
+const account = (over: Partial<NonNullable<StandingInput['account']>>) => ({
+  plan: 'external-prro',
+  price_cents: 20_000,
+  tills_included: 4,
+  paid_until: '2026-12-31' as string | null,
+  ...over,
+});
+
+describe('where a store stands with its tariff (pure)', () => {
+  it('a store with no account is measured against nothing', () => {
+    const s = standingOf(input({ account: null, tills: 40, connected: [{ module_id: 'tables', title: 'Столи' }] }));
+    expect(s).toEqual({ state: 'untracked', monthly_cents: 0, days_left: null, issues: [] });
+  });
+
+  it('adds the monthly extras to the tariff and leaves out the ones paid once', () => {
+    const s = standingOf(
+      input({
+        addons: [
+          { module_id: 'tables', price_cents: 15_000, period: 'month' },
+          { module_id: 'debts', price_cents: 40_000, period: 'once' },
+        ],
+      })
+    );
+    expect(s.monthly_cents).toBe(35_000);
+    expect(s.state).toBe('paid');
+    expect(s.days_left).toBe(30);
+  });
+
+  it('tells free from «a price with no date», and a week left from plenty', () => {
+    expect(standingOf(input({ account: account({ plan: 'launch', price_cents: 0, paid_until: null }) })).state).toBe('free');
+    expect(standingOf(input({ account: account({ paid_until: null }) })).state).toBe('undated');
+    // A free tariff with a monthly extra is not free.
+    expect(
+      standingOf(input({ account: account({ price_cents: 0, paid_until: null }), addons: [{ module_id: 'tables', price_cents: 15_000, period: 'month' }] })).state
+    ).toBe('undated');
+    const left = (day: string) => standingOf(input({ account: account({ paid_until: day }) }));
+    expect(left('2026-12-09')).toMatchObject({ state: 'paid', days_left: 8 });
+    expect(left('2026-12-08')).toMatchObject({ state: 'due_soon', days_left: DUE_SOON_DAYS });
+    // The last paid day is still paid.
+    expect(left(TODAY)).toMatchObject({ state: 'due_soon', days_left: 0, issues: [] });
+  });
+
+  it('is overdue from the day after, and says for how long in the operator’s and the store’s words', () => {
+    const s = standingOf(input({ account: account({ paid_until: '2026-11-30' }) }));
+    expect(s.state).toBe('overdue');
+    expect(s.days_left).toBeNull();
+    expect(s.issues).toEqual([
+      { kind: 'overdue', text: 'оплату прострочено на 1 день (оплачено до 30.11.2026)', hint: 'оплату прострочено з 01.12.2026' },
+    ]);
+    expect(standingOf(input({ account: account({ paid_until: '2026-11-26' }) })).issues[0].text).toMatch(/на 5 днів/);
+    expect(standingOf(input({ account: account({ paid_until: '2026-11-28' }) })).issues[0].text).toMatch(/на 3 дні /);
+  });
+
+  it('counts tills against the tariff and paid modules against the account', () => {
+    const s = standingOf(
+      input({
+        tills: 6,
+        addons: [{ module_id: 'tables', price_cents: 15_000, period: 'month' }],
+        connected: [
+          { module_id: 'tables', title: 'Столи' },
+          { module_id: 'debts', title: 'Борги' },
+        ],
+      })
+    );
+    expect(s.state).toBe('paid');
+    expect(s.issues.map((i) => [i.kind, i.text])).toEqual([
+      ['tills', 'кас у роботі 6, у тарифі 4'],
+      ['addon', 'модуль «Борги» підключено, а в тарифі його немає'],
+    ]);
+    expect(s.issues[1].module_id).toBe('debts');
+    // Exactly as many tills as the tariff includes is not over it.
+    expect(standingOf(input({ tills: 4 })).issues).toEqual([]);
+  });
+
+  it('suggests a notice that says only what the issues say, and nothing with no issues', () => {
+    expect(suggestedNotice([])).toBe('');
+    const s = standingOf(input({ tills: 5, account: account({ paid_until: '2026-11-30' }), connected: [{ module_id: 'tables', title: 'Столи' }] }));
+    expect(suggestedNotice(s.issues)).toBe(
+      'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026; у роботі 5 кас, а тариф розрахований на 4; модуль «Столи» не входить у тариф. Будь ласка, зв’яжіться з підтримкою.'
+    );
+    // Too many facts for one line of a till: the first ones whole, never half a sentence.
+    const many = standingOf(
+      input({ connected: Array.from({ length: 12 }, (_, i) => ({ module_id: `m${i}`, title: `Дуже довга назва модуля номер ${i}` })) })
+    );
+    const text = suggestedNotice(many.issues);
+    expect(text.length).toBeLessThanOrEqual(STORE_NOTICE_MAX);
+    expect(text.endsWith('Будь ласка, зв’яжіться з підтримкою.')).toBe(true);
+    expect(issuesLine(many.issues)).toMatch(/ · і ще 9$/);
+  });
+
+  it('reads a calendar day, refusing one that does not exist', () => {
+    expect(dayOf(' 2026-02-28 ')).toBe('2026-02-28');
+    for (const bad of ['2026-02-30', '2026-13-01', '01.12.2026', '2026-1-1', '', null, 20261201]) expect(dayOf(bad)).toBeNull();
+    expect(daysBetween('2026-12-01', '2026-12-31')).toBe(30);
+    expect(daysBetween('2026-12-31', '2026-12-01')).toBe(-30);
+    // The night the clocks go back has 25 hours; a day is still a day.
+    expect(daysBetween('2026-10-24', '2026-10-26')).toBe(2);
+    expect(uaDay('2026-11-30')).toBe('30.11.2026');
+  });
+
+  it('shows the owner every notice and the staff only one meant for them', () => {
+    expect(noticeVisibleTo('owner', 'owner')).toBe(true);
+    expect(noticeVisibleTo('owner', 'seller')).toBe(false);
+    expect(noticeVisibleTo('owner', 'marketer')).toBe(false);
+    expect(noticeVisibleTo('staff', 'seller')).toBe(true);
+    expect(noticeVisibleTo('staff', 'marketer')).toBe(true);
+  });
+
+  it('sums only clients that work, and counts a notice wherever it hangs', () => {
+    const row = (over: Partial<BillingRow>): BillingRow => ({
+      store_id: 1,
+      name: 'A',
+      slug: 'a',
+      status: 'live',
+      measured: true,
+      account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: null, created_at: '' },
+      addons: [],
+      unbilled: [],
+      usage: { tills: 1, tablets: 0 },
+      state: 'paid',
+      monthly_cents: 20_000,
+      days_left: 20,
+      issues: [],
+      notice: null,
+      suggested_notice: '',
+      ...over,
+    });
+    const issue = (kind: 'overdue' | 'tills') => ({ kind, text: '', hint: '' });
+    const notice = { text: 'x', audience: 'owner' as const, created_at: '' };
+    expect(
+      summarize([
+        row({}),
+        row({ state: 'overdue', issues: [issue('overdue')], notice }),
+        row({ state: 'due_soon', issues: [issue('tills')] }),
+        row({ account: null, state: 'untracked', monthly_cents: 0 }),
+        row({ state: 'free', monthly_cents: 0, notice }),
+        // A demo is in no sum — but a notice hung on it is still a notice.
+        row({ measured: false, status: 'demo', state: 'overdue', issues: [issue('overdue')], notice }),
+      ])
+    ).toEqual({ mrr_cents: 60_000, tracked: 4, untracked: 1, paying: 3, overdue: 1, due_soon: 1, over: 1, notices: 3, stale_notices: 1 });
+  });
+
+  it('keeps the tariffs’ prices equal to the ones the site prints', () => {
+    const facts = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/productFacts.ts'), 'utf8');
+    const base = Number(/const BASE_PLAN_PRICE = (\d+);/.exec(facts)?.[1]);
+    expect(base).toBeGreaterThan(0);
+    for (const id of ['external-prro', 'cashalot-prro'] as const) {
+      expect(BILLING_PLANS.find((p) => p.id === id)?.price_cents).toBe(base * 100);
+    }
+    expect(DEFAULT_TILLS_INCLUDED).toBe(Number(/perStoreRegisters: (\d+),/.exec(facts)?.[1]));
+  });
+});
+
+describe.skipIf(!hasDb)('the operator’s ledger', () => {
+  const PASSWORD = 'correct-horse-battery-staple';
+  const ID = `zz-bill-${Date.now().toString(36)}`;
+  const TITLE = 'Проба Білінгу';
+  const IP = '203.0.113.127';
+  const NOTE = 'СЕКРЕТНА-НОТАТКА-БІЛІНГУ';
+
+  let app: FastifyInstance;
+  let store: TestStore;
+  let other: TestStore;
+  let token = '';
+
+  const call = (method: 'GET' | 'PUT' | 'POST' | 'DELETE', url: string, payload?: object) =>
+    app.inject({ method, url: `/api/pos/super${url}`, headers: { 'x-pos-super-token': token, 'x-real-ip': IP }, ...(payload ? { payload } : {}) });
+  const billingOf = async (storeId: number) => (await call('GET', `/stores/${storeId}/billing`)).json();
+  const me = async (who: string) => (await app.inject({ method: 'GET', url: '/api/pos/me', headers: auth(who) })).json();
+  const dayFrom = async (shift: number): Promise<string> =>
+    String(
+      (await pool.query(`SELECT to_char((NOW() AT TIME ZONE 'Europe/Kyiv')::date + $1::int, 'YYYY-MM-DD') AS d`, [shift])).rows[0].d
+    );
+  const addTills = async (storeId: number, n: number, shell = 'cashier') => {
+    for (let i = 0; i < n; i += 1) {
+      await pool.query(`INSERT INTO pos_devices (store_id, device_key, shell) VALUES ($1, $2, $3)`, [storeId, `bill-${shell}-${Date.now()}-${i}`, shell]);
+    }
+  };
+
+  beforeAll(async () => {
+    process.env.POS_SUPER_PASSWORD = PASSWORD;
+    await applyPosMigrations();
+    app = await buildPosTestApp();
+    store = await createTestStore('bill_a');
+    other = await createTestStore('bill_b');
+    const login = await app.inject({ method: 'POST', url: '/api/pos/super/login', headers: { 'x-real-ip': IP }, payload: { password: PASSWORD } });
+    token = login.json().token;
+    await pool.query(
+      `INSERT INTO pos_module_catalog (id, title, route_path, nav) VALUES ($1, $2, '/zz-bill', '[]'::jsonb)`,
+      [ID, TITLE]
+    );
+    await pool.query(`UPDATE pos_stores SET module_remotes = $2::jsonb WHERE id = $1`, [
+      store.storeId,
+      JSON.stringify({ [ID]: { url: `https://the-live.shop/api/modules/${ID}/94.0.1/remote-entry.js`, title: TITLE, routePath: '/zz-bill', nav: [] } }),
+    ]);
+  }, 120000);
+
+  afterAll(async () => {
+    await pool.query(`DELETE FROM pos_billing_addon_prices WHERE module_id = $1`, [ID]);
+    await pool.query(`DELETE FROM pos_module_catalog WHERE id = $1`, [ID]);
+    await pool.query(`DELETE FROM pos_super_audit WHERE ip = $1`, [IP]);
+    await pool.query(`DELETE FROM pos_super_login_attempts WHERE ip = $1`, [IP]);
+    await app?.close();
+    for (const s of [store, other]) await dropTestStore(s?.storeId);
+    delete process.env.POS_SUPER_PASSWORD;
+    await pool.end();
+  });
+
+  it('is the super admin’s alone', async () => {
+    for (const [method, url] of [
+      ['GET', '/billing'],
+      ['GET', `/stores/${store.storeId}/billing`],
+      ['PUT', `/stores/${store.storeId}/billing`],
+      ['PUT', `/stores/${store.storeId}/notice`],
+    ] as const) {
+      const res = await app.inject({ method, url: `/api/pos/super${url}`, headers: auth(store.ownerToken), payload: {} });
+      expect(res.statusCode, `${method} ${url}`).toBe(401);
+    }
+  });
+
+  it('seeds the two extras the site prices, once', async () => {
+    const prices = (await call('GET', '/billing')).json().prices as Array<{ module_id: string; price_cents: number; period: string }>;
+    expect(prices.find((p) => p.module_id === 'tables')).toMatchObject({ period: 'month' });
+    expect(prices.find((p) => p.module_id === 'debts')).toMatchObject({ period: 'once' });
+  });
+
+  it('measures nothing for a store whose account is not kept', async () => {
+    await call('PUT', `/billing/addons/${ID}`, { price_cents: 12_300, period: 'month' });
+    await addTills(store.storeId, 6);
+    const b = await billingOf(store.storeId);
+    expect(b).toMatchObject({ store_id: store.storeId, account: null, state: 'untracked', issues: [], unbilled: [], usage: { tills: 6, tablets: 0 } });
+    expect(b.suggested_notice).toBe('');
+    // …and an extra or a payment has no account to go to.
+    expect((await call('PUT', `/stores/${store.storeId}/billing/addons/${ID}`, {})).statusCode).toBe(409);
+    expect((await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 100 })).statusCode).toBe(409);
+  });
+
+  it('starts an account at the tariff’s own price and counts what the store is over', async () => {
+    const res = await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'external-prro', note: NOTE });
+    expect(res.statusCode, res.body).toBe(200);
+    const b = res.json();
+    expect(b.account).toMatchObject({ plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: NOTE });
+    expect(b.state).toBe('undated');
+    expect(b.monthly_cents).toBe(20_000);
+    expect(b.issues.map((i: { kind: string }) => i.kind)).toEqual(['tills', 'addon']);
+    expect(b.unbilled).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month' }]);
+    expect(b.suggested_notice).toContain(`модуль «${TITLE}» не входить у тариф`);
+    expect(b.notice_lifted).toBe(false);
+  });
+
+  it('refuses a tariff, a price or a day it cannot read, changing nothing', async () => {
+    for (const bad of [{ plan: 'gold' }, { price_cents: -1 }, { price_cents: 12.5 }, { tills_included: 0 }, { paid_until: '2026-02-30' }, { note: 5 }]) {
+      const res = await call('PUT', `/stores/${store.storeId}/billing`, bad);
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      expect(res.json().error).toMatch(/[а-яіїє]/i);
+    }
+    expect((await billingOf(store.storeId)).account).toMatchObject({ plan: 'external-prro', price_cents: 20_000, tills_included: 4 });
+    expect((await call('PUT', '/stores/999999999/billing', { plan: 'launch' })).statusCode).toBe(404);
+    expect((await call('GET', '/stores/999999999/billing')).statusCode).toBe(404);
+  });
+
+  it('keeps an agreed price when only another field changes, and takes the new tariff’s price with a new tariff', async () => {
+    await call('PUT', `/stores/${store.storeId}/billing`, { price_cents: 17_500 });
+    expect((await call('PUT', `/stores/${store.storeId}/billing`, { tills_included: 4 })).json().account.price_cents).toBe(17_500);
+    expect((await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'cashalot-prro' })).json().account.price_cents).toBe(20_000);
+    // «Своя домовленість» has no listed price: the one on the account stays.
+    expect((await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'custom' })).json().account.price_cents).toBe(20_000);
+    await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'external-prro' });
+  });
+
+  it('puts an extra on the account at the list’s price — and a later price change does not move it', async () => {
+    const res = await call('PUT', `/stores/${store.storeId}/billing/addons/${ID}`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().addons).toEqual([{ module_id: ID, title: TITLE, price_cents: 12_300, period: 'month', connected: true }]);
+    expect(res.json().monthly_cents).toBe(32_300);
+    expect(res.json().issues.map((i: { kind: string }) => i.kind)).toEqual(['tills']);
+
+    await call('PUT', `/billing/addons/${ID}`, { price_cents: 99_900, period: 'month' });
+    expect((await billingOf(store.storeId)).addons[0].price_cents).toBe(12_300);
+    // A module the list does not price needs a price of its own.
+    expect((await call('PUT', `/stores/${store.storeId}/billing/addons/no-such-module`, {})).statusCode).toBe(400);
+    expect((await call('PUT', '/billing/addons/no-such-module', { price_cents: 100 })).statusCode).toBe(404);
+  });
+
+  it('counts desktop tills only, against what the account includes', async () => {
+    await addTills(store.storeId, 3, 'tablet');
+    let b = await billingOf(store.storeId);
+    expect(b.usage).toEqual({ tills: 6, tablets: 3 });
+    expect(b.issues).toEqual([expect.objectContaining({ kind: 'tills', text: 'кас у роботі 6, у тарифі 4' })]);
+    // A till nobody has seen for over a month is not at work.
+    await pool.query(
+      `UPDATE pos_devices SET last_seen_at = NOW() - INTERVAL '40 days'
+        WHERE id IN (SELECT id FROM pos_devices WHERE store_id = $1 AND shell = 'cashier' ORDER BY id LIMIT 2)`,
+      [store.storeId]
+    );
+    b = await billingOf(store.storeId);
+    expect(b.usage.tills).toBe(4);
+    expect(b.issues).toEqual([]);
+  });
+
+  it('writes a payment down and moves «paid until» with it', async () => {
+    const [today, tomorrow, monthOn] = [await dayFrom(0), await dayFrom(1), await dayFrom(30)];
+    for (const bad of [{ amount_cents: 0 }, { amount_cents: 100, paid_on: tomorrow }, { amount_cents: 100, method: 'barter' }, { amount_cents: 100, paid_until: 'soon' }]) {
+      expect((await call('POST', `/stores/${store.storeId}/billing/payments`, bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    const res = await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 32_300, paid_until: monthOn, method: 'transfer', note: 'рахунок 14' });
+    expect(res.statusCode, res.body).toBe(201);
+    const b = res.json();
+    expect(b.account.paid_until).toBe(monthOn);
+    expect(b.state).toBe('paid');
+    expect(b.days_left).toBe(30);
+    expect(b.payments).toEqual([
+      expect.objectContaining({ id: b.payment_id, amount_cents: 32_300, paid_on: today, paid_until: monthOn, method: 'transfer', note: 'рахунок 14' }),
+    ]);
+  });
+
+  it('deleting a payment puts the old day back only while the account still shows the day it gave', async () => {
+    const [monthOn, twoMonths, threeMonths] = [await dayFrom(30), await dayFrom(60), await dayFrom(90)];
+    const second = (await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 100, paid_until: twoMonths })).json();
+    const undone = await call('DELETE', `/stores/${store.storeId}/billing/payments/${second.payment_id}`);
+    expect(undone.statusCode, undone.body).toBe(200);
+    expect(undone.json()).toMatchObject({ paid_until_change: 'restored', account: { paid_until: monthOn } });
+    expect(undone.json().payments).toHaveLength(1);
+
+    // The operator set another day since: a deleted payment does not take it away.
+    const third = (await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 100, paid_until: twoMonths })).json();
+    await call('PUT', `/stores/${store.storeId}/billing`, { paid_until: threeMonths });
+    const kept = (await call('DELETE', `/stores/${store.storeId}/billing/payments/${third.payment_id}`)).json();
+    expect(kept).toMatchObject({ paid_until_change: 'kept', account: { paid_until: threeMonths } });
+    // A payment for something paid once moves no day.
+    const once = (await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 40_000 })).json();
+    expect(once.account.paid_until).toBe(threeMonths);
+    expect((await call('DELETE', `/stores/${store.storeId}/billing/payments/${once.payment_id}`)).json().paid_until_change).toBe('none');
+    // Another store's payment is not this store's to delete.
+    expect((await call('DELETE', `/stores/${other.storeId}/billing/payments/${undone.json().payments[0].id}`)).statusCode).toBe(404);
+    await call('PUT', `/stores/${store.storeId}/billing`, { paid_until: monthOn });
+  });
+
+  it('shows the store the operator’s notice — the owner alone, or everybody — and nothing else changes', async () => {
+    expect((await me(store.ownerToken)).store.license_notice).toBeNull();
+
+    for (const bad of [{}, { text: '   ' }, { text: 'x'.repeat(STORE_NOTICE_MAX + 1) }, { text: 'ок', audience: 'guests' }]) {
+      const res = await call('PUT', `/stores/${store.storeId}/notice`, bad);
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    expect((await call('PUT', '/stores/999999999/notice', { text: 'ок' })).statusCode).toBe(404);
+
+    const set = await call('PUT', `/stores/${store.storeId}/notice`, { text: '  Оплату прострочено.\nЗверніться до підтримки.  ' });
+    expect(set.statusCode, set.body).toBe(200);
+    // One paragraph of plain text, whatever was typed.
+    expect(set.json().notice).toMatchObject({ text: 'Оплату прострочено. Зверніться до підтримки.', audience: 'owner' });
+    expect((await me(store.ownerToken)).store.license_notice).toEqual({ text: 'Оплату прострочено. Зверніться до підтримки.' });
+    expect((await me(store.sellerToken)).store.license_notice).toBeNull();
+    // Another store is told nothing.
+    expect((await me(other.ownerToken)).store.license_notice).toBeNull();
+
+    await call('PUT', `/stores/${store.storeId}/notice`, { text: 'Оплату прострочено.', audience: 'staff' });
+    expect((await me(store.sellerToken)).store.license_notice).toEqual({ text: 'Оплату прострочено.' });
+    // A sign-in carries it too: a till that starts without a network shows what its login brought.
+    const login = await app.inject({ method: 'POST', url: '/api/pos/auth/staff/pin', payload: { store_slug: store.slug, pin: store.sellerPin } });
+    expect(login.statusCode, login.body).toBe(200);
+    expect(login.json().store.license_notice).toEqual({ text: 'Оплату прострочено.' });
+
+    // The notice is text: the store with it sells and reads exactly as before.
+    const catalog = await app.inject({ method: 'GET', url: '/api/pos/catalog', headers: auth(store.sellerToken) });
+    expect(catalog.statusCode).toBe(200);
+
+    const cleared = await call('DELETE', `/stores/${store.storeId}/notice`);
+    expect(cleared.json().notice).toBeNull();
+    expect((await me(store.sellerToken)).store.license_notice).toBeNull();
+  });
+
+  it('takes the notice back by itself when a write leaves the store over nothing', async () => {
+    const [yesterday, monthOn] = [await dayFrom(-1), await dayFrom(30)];
+    await call('PUT', `/stores/${store.storeId}/billing`, { paid_until: yesterday });
+    const overdue = await billingOf(store.storeId);
+    expect(overdue.state).toBe('overdue');
+    await call('PUT', `/stores/${store.storeId}/notice`, { text: overdue.suggested_notice });
+    expect((await me(store.ownerToken)).store.license_notice?.text).toContain('оплату прострочено з');
+
+    const paid = (await call('POST', `/stores/${store.storeId}/billing/payments`, { amount_cents: 32_300, paid_until: monthOn })).json();
+    expect(paid).toMatchObject({ state: 'paid', issues: [], notice: null, notice_lifted: true });
+    expect((await me(store.ownerToken)).store.license_notice).toBeNull();
+
+    // A notice sent to a store that is over nothing is the operator's own word: a write does not take it.
+    await call('PUT', `/stores/${store.storeId}/notice`, { text: 'Подзвоніть нам, будь ласка.' });
+    const after = (await call('PUT', `/stores/${store.storeId}/billing`, { tills_included: 4 })).json();
+    expect(after.notice_lifted).toBe(false);
+    expect(after.notice?.text).toBe('Подзвоніть нам, будь ласка.');
+    await call('DELETE', `/stores/${store.storeId}/notice`);
+  });
+
+  it('never shows the ledger to the store it is about', async () => {
+    for (const url of ['/api/pos/me', '/api/pos/store']) {
+      const res = await app.inject({ method: 'GET', url, headers: auth(store.ownerToken) });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).not.toContain(NOTE);
+      expect(res.body).not.toContain('paid_until');
+      expect(res.body).not.toContain('price_cents');
+    }
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/pos/auth/owner/login',
+      payload: { login: store.ownerLogin, password: store.ownerPassword },
+    });
+    expect(login.statusCode).toBe(200);
+    expect(login.body).not.toContain(NOTE);
+  });
+
+  it('lists every store with its standing, and puts a store that is over its account on the overview', async () => {
+    const yesterday = await dayFrom(-1);
+    await call('PUT', `/stores/${store.storeId}/billing`, { paid_until: yesterday });
+    const page = (await call('GET', '/billing')).json();
+    const mine = page.stores.find((s: { store_id: number }) => s.store_id === store.storeId);
+    expect(mine).toMatchObject({ slug: store.slug, status: 'live', measured: true, state: 'overdue', monthly_cents: 32_300 });
+    expect(page.stores.find((s: { store_id: number }) => s.store_id === other.storeId)).toMatchObject({ account: null, state: 'untracked' });
+    expect(page.summary.overdue).toBeGreaterThanOrEqual(1);
+    expect(page.summary.mrr_cents).toBeGreaterThanOrEqual(32_300);
+    expect(page.summary.untracked).toBeGreaterThanOrEqual(1);
+    expect(page.plans.map((p: { id: string }) => p.id)).toEqual(['launch', 'external-prro', 'cashalot-prro', 'custom']);
+    expect(page.defaults).toMatchObject({ tills_included: 4, due_soon_days: 7 });
+
+    const overview = (await call('GET', '/overview')).json();
+    expect(overview.billing).toMatchObject({ overdue: page.summary.overdue, mrr_cents: page.summary.mrr_cents });
+    expect(overview.attention.find((a: { store_id: number; kind: string }) => a.store_id === store.storeId && a.kind === 'billing')).toMatchObject({
+      tone: 'warn',
+      text: expect.stringContaining('оплату прострочено на 1 день'),
+    });
+    // A store whose account is not kept is on nobody's list.
+    expect(overview.attention.some((a: { store_id: number; kind: string }) => a.store_id === other.storeId && a.kind === 'billing')).toBe(false);
+  });
+
+  it('journals what a write changed in the ledger, and no route of it is missing from the journal', async () => {
+    const journal = (await call('GET', `/audit?group=billing&store_id=${store.storeId}&limit=100`)).json();
+    const actions = new Set(journal.items.map((i: { action: string }) => i.action));
+    for (const action of ['billing.account', 'billing.addon', 'billing.payment', 'billing.payment_delete', 'billing.notice', 'billing.notice_clear']) {
+      expect(actions.has(action), action).toBe(true);
+    }
+    const payment = journal.items.find((i: { action: string; changes: Array<{ field: string }> }) => i.action === 'billing.payment' && i.changes.some((c) => c.field === 'notice'));
+    // The payment that left the store over nothing: the day moved, a payment was added, the notice went.
+    expect(payment.changes.map((c: { field: string }) => c.field).sort()).toEqual(['billing_paid_until', 'notice', 'notice_audience', 'payments', 'payments_total']);
+    expect(payment.changes.find((c: { field: string }) => c.field === 'notice').to).toBeNull();
+    const priced = (await call('GET', `/audit?group=billing&module_id=${ID}&limit=100`)).json();
+    expect(priced.items.some((i: { action: string }) => i.action === 'billing.price')).toBe(true);
+  });
+
+  it('stops keeping an account without forgetting the money that was taken', async () => {
+    const before = await billingOf(store.storeId);
+    expect(before.payments.length).toBeGreaterThan(0);
+    const res = await call('DELETE', `/stores/${store.storeId}/billing`);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ account: null, state: 'untracked', addons: [], issues: [] });
+    expect(res.json().payments).toHaveLength(before.payments.length);
+    // A module that is no longer a paid extra makes nobody «over».
+    await call('PUT', `/stores/${store.storeId}/billing`, { plan: 'launch' });
+    expect((await billingOf(store.storeId)).unbilled).toHaveLength(1);
+    const prices = (await call('DELETE', `/billing/addons/${ID}`)).json().prices as Array<{ module_id: string }>;
+    expect(prices.some((p) => p.module_id === ID)).toBe(false);
+    expect((await billingOf(store.storeId))).toMatchObject({ unbilled: [], issues: [], state: 'free' });
+  });
+});

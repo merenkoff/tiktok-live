@@ -30,6 +30,7 @@ import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.j
 import { registerTablesRoutes } from './routes/tables.routes.js';
 import { registerFiscalRoutes } from './routes/fiscal.routes.js';
 import { registerSuperRoutes } from './routes/super.routes.js';
+import { registerSuperBillingRoutes } from './routes/super-billing.routes.js';
 import { registerPublicMenuRoutes } from './routes/public-menu.routes.js';
 import { registerGuestFeedbackRoutes } from './routes/guest-feedback.routes.js';
 import { registerGuestOrdersRoutes } from './routes/guest-orders.routes.js';
@@ -121,6 +122,10 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   // Core and store-less: the cross-store admin behind `POS_SUPER_PASSWORD`
   // (TechDocs/POS_SUPER_ADMIN.md). Its gate is `ensureSuper`, not a session.
   { moduleId: null, register: registerSuperRoutes },
+  // The operator's ledger of tariffs and payments (СА8). After the group
+  // above on purpose: its writes are journalled by the hooks that group hangs
+  // on the plugin.
+  { moduleId: null, register: registerSuperBillingRoutes },
   { moduleId: 'returns', register: registerReturnsRoutes },
   { moduleId: 'customers', register: registerCustomersRoutes },
   { moduleId: 'products', register: registerProductsRoutes },

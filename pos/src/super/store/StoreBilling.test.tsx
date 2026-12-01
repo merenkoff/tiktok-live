@@ -1,0 +1,218 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// A store's «Білінг» tab (СА8): starting its account, what it is over, an
+// extra, a payment, the notice — and a server that keeps no ledger.
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { uah } from '../lib/billing';
+import { superApi, type SuperStoreBilling } from '../superApi';
+import { PRICES, overdueIssue, storeBilling, tablesIssue } from '../testing/billing';
+import { storeRow } from '../testing/storeRow';
+import { ToastHost } from '../ui/ToastHost';
+import { clearToasts } from '../ui/toast';
+import { StoreBilling } from './StoreBilling';
+
+const STORE = storeRow({ id: 3, name: 'Шабля', slug: 'shablya' });
+const SUGGESTED = 'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026; модуль «Столи» не входить у тариф. Будь ласка, зв’яжіться з підтримкою.';
+const OVER = storeBilling({
+  account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: '2026-11-30', note: null, created_at: '' },
+  state: 'overdue',
+  days_left: null,
+  issues: [overdueIssue, tablesIssue],
+  unbilled: [PRICES[1]],
+  suggested_notice: SUGGESTED,
+});
+
+function open(billing: SuperStoreBilling) {
+  vi.spyOn(superApi, 'storeBilling').mockResolvedValue(billing);
+  render(
+    <>
+      <StoreBilling store={STORE} />
+      <ToastHost />
+    </>
+  );
+}
+
+// Testing Library reads a non-breaking space in the page as a plain one.
+const money = (cents: number) => uah(cents).replace(/\s/g, ' ');
+const card = (name: string) => within(screen.getByRole('region', { name }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  clearToasts();
+});
+
+describe('a store’s «Білінг» tab', () => {
+  it('starts an account from a tariff, whose price comes with it', async () => {
+    const user = userEvent.setup();
+    const started = storeBilling({ account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20_000, tills_included: 4, paid_until: null, note: null, created_at: '' }, state: 'undated' });
+    const save = vi.spyOn(superApi, 'saveAccount').mockResolvedValue(started);
+    open(storeBilling({ account: null, state: 'untracked', monthly_cents: 0, days_left: null }));
+
+    expect(await screen.findByText(/Облік цього магазину не ведеться/)).toBeInTheDocument();
+    // Nothing to write a payment to yet, and nothing to remove.
+    expect(screen.queryByRole('button', { name: 'Записати платіж' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Платні допи' })).not.toBeInTheDocument();
+
+    const tariff = card('Тариф');
+    expect(tariff.getByLabelText('Ціна тарифу')).toHaveValue('0');
+    await user.selectOptions(tariff.getByLabelText('Тариф'), 'external-prro');
+    expect(tariff.getByLabelText('Ціна тарифу')).toHaveValue('200');
+    await user.type(tariff.getByLabelText('Нотатка про оплату'), 'домовились на рік');
+    await user.click(tariff.getByRole('button', { name: 'Почати облік' }));
+
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(3, { plan: 'external-prro', price_cents: 20_000, tills_included: 4, paid_until: null, note: 'домовились на рік' })
+    );
+    expect(await screen.findByText('Облік розпочато.')).toBeInTheDocument();
+    expect(card('Стан').getByText('дату не вказано')).toBeInTheDocument();
+    expect(card('Тариф').getByRole('button', { name: 'Зберегти тариф' })).toBeInTheDocument();
+  });
+
+  it('refuses a price or a number of tills it cannot read', async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(superApi, 'saveAccount');
+    open(storeBilling());
+    const tariff = within(await screen.findByRole('region', { name: 'Тариф' }));
+    await user.clear(tariff.getByLabelText('Кас у тарифі'));
+    await user.type(tariff.getByLabelText('Кас у тарифі'), '0');
+    await user.click(tariff.getByRole('button', { name: 'Зберегти тариф' }));
+    expect(tariff.getByRole('alert')).toHaveTextContent('Кас у тарифі — ціле число від 1.');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('says what the store is over, and puts a connected paid module on its account in one tap', async () => {
+    const user = userEvent.setup();
+    const added = { ...OVER, issues: [overdueIssue], unbilled: [], addons: [{ ...PRICES[1], connected: true }], monthly_cents: 35_000 };
+    const add = vi.spyOn(superApi, 'setStoreAddon').mockResolvedValue(added);
+    open(OVER);
+
+    const standing = within(await screen.findByRole('region', { name: 'Стан' }));
+    expect(standing.getByText('прострочено')).toBeInTheDocument();
+    expect(within(standing.getByTestId('billing-issues')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([overdueIssue.text, tablesIssue.text]);
+    expect(standing.getByText('2 з 4')).toBeInTheDocument();
+
+    const extras = card('Платні допи');
+    expect(within(extras.getByTestId('unbilled-tables')).getByText('підключено, а в тарифі немає')).toBeInTheDocument();
+    await user.click(extras.getByRole('button', { name: `Додати за ${uah(15_000)} на місяць` }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith(3, 'tables'));
+    expect(await screen.findByText('«Столи» додано до тарифу.')).toBeInTheDocument();
+    expect(card('Платні допи').getByTestId('addon-tables')).toBeInTheDocument();
+    expect(card('Стан').getByText(money(35_000))).toBeInTheDocument();
+  });
+
+  it('writes a payment down with the day it pays until proposed from the paid day', async () => {
+    const user = userEvent.setup();
+    const paid = storeBilling({
+      account: { ...OVER.account!, paid_until: '2026-12-30' },
+      payments: [{ id: 9, amount_cents: 20_000, paid_on: '2026-12-01', paid_until: '2026-12-30', method: 'transfer', note: 'рахунок 14', created_at: '' }],
+      notice_lifted: true,
+    });
+    const pay = vi.spyOn(superApi, 'addPayment').mockResolvedValue(paid);
+    open({ ...OVER, notice: { text: SUGGESTED, audience: 'owner', created_at: '2026-12-01T08:00:00Z' } });
+
+    await user.click(within(await screen.findByRole('region', { name: 'Стан' })).getByRole('button', { name: 'Записати платіж' }));
+    const dialog = within(screen.getByTestId('payment-dialog'));
+    expect(dialog.getByLabelText('Сума платежу')).toHaveValue('200');
+    // Paid until the 30th and a day late: the month goes on from the 30th.
+    expect(dialog.getByLabelText('Оплачено до')).toHaveValue('2026-12-30');
+    await user.click(dialog.getByRole('button', { name: '3 міс.' }));
+    expect(dialog.getByLabelText('Сума платежу')).toHaveValue('600');
+    expect(dialog.getByLabelText('Оплачено до')).toHaveValue('2027-02-28');
+    await user.click(dialog.getByRole('button', { name: '1 міс.' }));
+    await user.type(dialog.getByLabelText('Нотатка до платежу'), 'рахунок 14');
+    await user.click(dialog.getByRole('button', { name: 'Записати' }));
+
+    await waitFor(() =>
+      expect(pay).toHaveBeenCalledWith(3, { amount_cents: 20_000, paid_on: '2026-12-01', paid_until: '2026-12-30', method: 'transfer', note: 'рахунок 14' })
+    );
+    // The store is over nothing now: the notice that hung for it is gone, and the tab says so.
+    expect(await screen.findByText('Платіж записано. Перевищень більше немає — натяк магазину знято.')).toBeInTheDocument();
+    expect(within(card('Платежі').getByTestId('payments')).getByText(/оплачено до 30\.12\.2026 · рахунок 14/)).toBeInTheDocument();
+    expect(card('Натяк магазину').getByRole('button', { name: 'Написати натяк…' })).toBeInTheDocument();
+  });
+
+  it('a payment for something paid once moves no day', async () => {
+    const user = userEvent.setup();
+    const pay = vi.spyOn(superApi, 'addPayment').mockResolvedValue(storeBilling());
+    open(storeBilling());
+    await user.click(within(await screen.findByRole('region', { name: 'Стан' })).getByRole('button', { name: 'Записати платіж' }));
+    const dialog = within(screen.getByTestId('payment-dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Разовий' }));
+    expect(dialog.getByLabelText('Оплачено до')).toHaveValue('');
+    await user.clear(dialog.getByLabelText('Сума платежу'));
+    await user.type(dialog.getByLabelText('Сума платежу'), '400');
+    await user.click(dialog.getByRole('button', { name: 'Записати' }));
+    await waitFor(() => expect(pay).toHaveBeenCalledWith(3, { amount_cents: 40_000, paid_on: '2026-12-01', method: 'transfer', note: null }));
+  });
+
+  it('sends the store a notice worded from what it is over — to the owner alone unless told otherwise', async () => {
+    const user = userEvent.setup();
+    const noticed = { ...OVER, notice: { text: SUGGESTED, audience: 'staff' as const, created_at: '2026-12-01T08:00:00Z' } };
+    const send = vi.spyOn(superApi, 'setStoreNotice').mockResolvedValue(noticed);
+    open(OVER);
+
+    await user.click(within(await screen.findByRole('region', { name: 'Стан' })).getByRole('button', { name: 'Натякнути магазину…' }));
+    const dialog = within(screen.getByTestId('notice-dialog'));
+    expect(within(dialog.getByTestId('notice-reasons')).getAllByRole('listitem')).toHaveLength(2);
+    expect(dialog.getByLabelText('Текст натяку')).toHaveValue(SUGGESTED);
+    expect(dialog.getByTestId('notice-preview')).toHaveTextContent(SUGGESTED);
+    expect(dialog.getByRole('radio', { name: /Лише власник/ })).toBeChecked();
+    await user.click(dialog.getByRole('radio', { name: /Усі співробітники/ }));
+    await user.click(dialog.getByRole('button', { name: 'Показати магазину' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith(3, { text: SUGGESTED, audience: 'staff' }));
+    const shown = card('Натяк магазину');
+    expect(shown.getByTestId('notice-preview')).toHaveTextContent(SUGGESTED);
+    expect(shown.getByText(/бачать усі співробітники/)).toBeInTheDocument();
+    // One notice at a time: the offer to send one is gone, taking it back is here.
+    expect(card('Стан').queryByRole('button', { name: 'Натякнути магазину…' })).not.toBeInTheDocument();
+    expect(shown.getByRole('button', { name: 'Зняти натяк' })).toBeInTheDocument();
+  });
+
+  it('will not send an empty notice, and says when one hangs on a store that is over nothing', async () => {
+    const user = userEvent.setup();
+    const send = vi.spyOn(superApi, 'setStoreNotice');
+    const clear = vi.spyOn(superApi, 'clearStoreNotice').mockResolvedValue(storeBilling());
+    open(storeBilling({ notice: { text: 'Подзвоніть нам.', audience: 'owner', created_at: '2026-11-20T08:00:00Z' } }));
+
+    const shown = within(await screen.findByRole('region', { name: 'Натяк магазину' }));
+    expect(shown.getByTestId('notice-stale')).toBeInTheDocument();
+    await user.click(shown.getByRole('button', { name: 'Змінити' }));
+    const dialog = within(screen.getByTestId('notice-dialog'));
+    expect(dialog.getByTestId('notice-reasons')).toHaveTextContent('нічого не перевищує');
+    await user.clear(dialog.getByLabelText('Текст натяку'));
+    await user.click(dialog.getByRole('button', { name: 'Показати магазину' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent('Напишіть, що побачить магазин.');
+    expect(send).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Скасувати' }));
+
+    await user.click(card('Натяк магазину').getByRole('button', { name: 'Зняти натяк' }));
+    await waitFor(() => expect(clear).toHaveBeenCalledWith(3));
+    expect(await screen.findByText('Натяк знято.')).toBeInTheDocument();
+  });
+
+  it('deletes a mistyped payment after a question, and says what happened to «paid until»', async () => {
+    const user = userEvent.setup();
+    const payment = { id: 9, amount_cents: 20_000, paid_on: '2026-12-01', paid_until: '2026-12-31', method: 'cash', note: null, created_at: '' };
+    const remove = vi.spyOn(superApi, 'deletePayment').mockResolvedValue(storeBilling({ account: { ...OVER.account! }, paid_until_change: 'restored' }));
+    open(storeBilling({ payments: [payment] }));
+
+    await user.click(within(await screen.findByTestId('payments')).getByRole('button', { name: 'Видалити' }));
+    expect(remove).not.toHaveBeenCalled();
+    // The question's own «Видалити» is the last one on the page.
+    await user.click(screen.getAllByRole('button', { name: 'Видалити' }).at(-1)!);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(3, 9));
+    expect(await screen.findByText('Платіж видалено, «оплачено до» повернуто на 30.11.2026.')).toBeInTheDocument();
+  });
+
+  it('says so on a server that keeps no ledger', async () => {
+    vi.spyOn(superApi, 'storeBilling').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
+    render(<StoreBilling store={STORE} />);
+    expect(await screen.findByText('Сервер ще не веде обліку оплат — оновіть API.')).toBeInTheDocument();
+  });
+});
