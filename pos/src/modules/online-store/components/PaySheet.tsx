@@ -1,0 +1,105 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// «Продати замовлення»: the order's sale, priced by the server from the order
+// (the till never sends a price). Cash or card — what came in: the courier's
+// cash-on-delivery money is the shop's cash, a transfer reads as card. The
+// receipt is the host's own and is printed after the sale.
+//
+// The `client_uuid` is made when the sheet opens and kept until a definite
+// answer, so «Спробувати ще раз» after no answer replays the same sale.
+
+import { useMemo, useState } from 'react';
+import { formatUah, saleRoundingCents, storeCashRounding, useAuthStore } from '@pos/platform';
+import type { SaleDetail } from '@pos/platform';
+import { Banknote, CreditCard, Segmented } from '@pos/platform/ui';
+import { Sheet } from './Sheet';
+import { getSale, sellOrder } from '../lib/ordersApi';
+import { classifySellError } from '../lib/sell';
+import { newUuid } from '../lib/uuid';
+import { PAYMENT_RECEIPT_HINT } from '../lib/words';
+import type { OnlineOrder } from '../lib/types';
+
+type Method = 'cash' | 'card';
+
+interface Props {
+  order: OnlineOrder;
+  onClose: () => void;
+  /** The sale stands (fully or with a fiscal warning); the card re-reads the order. */
+  onSold: (sale: SaleDetail | null, warning: string | null) => void;
+}
+
+export function PaySheet({ order, onClose, onSold }: Props) {
+  const step = storeCashRounding(useAuthStore((s) => s.auth?.store.cash_rounding));
+  const [method, setMethod] = useState<Method>(order.payment === 'cod_np' ? 'cash' : 'card');
+  const [uuid, setUuid] = useState(() => newUuid());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(false);
+
+  const due = useMemo(() => {
+    const payments = [{ method, amount_cents: order.total_cents }];
+    return order.total_cents + saleRoundingCents(order.total_cents, payments, step);
+  }, [method, order.total_cents, step]);
+
+  async function sell() {
+    setBusy(true);
+    setError(null);
+    try {
+      const sale = await sellOrder(order.id, [{ method, amount_cents: due }], uuid, method === 'cash' ? step : 0);
+      onSold(sale, null);
+    } catch (e) {
+      const failure = classifySellError(e);
+      if (failure.kind === 'kept') {
+        const sale = await getSale(failure.saleId).catch(() => null);
+        onSold(sale, failure.message);
+        return;
+      }
+      setError(failure.message);
+      setRetry(failure.kind === 'no_answer');
+      // A definite refusal: the next attempt is a new sale.
+      if (failure.kind !== 'no_answer') setUuid(newUuid());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title={`Продати ${order.number_text}`} onClose={busy ? () => undefined : onClose} testId="online-order-pay">
+      <p className="text-[14px] text-sq-muted mb-4">{PAYMENT_RECEIPT_HINT[order.payment]}</p>
+      <Segmented
+        value={method}
+        onChange={(m) => setMethod(m)}
+        ariaLabel="Як надійшли гроші"
+        className="w-full mb-4"
+        options={[
+          { value: 'cash', label: <span className="inline-flex items-center gap-1.5"><Banknote size={18} />Готівка / післяплата</span> },
+          { value: 'card', label: <span className="inline-flex items-center gap-1.5"><CreditCard size={18} />Картка / переказ</span> },
+        ]}
+      />
+      <div className="flex items-baseline justify-between mb-1">
+        <span className="text-[15px]">До сплати</span>
+        <span className="text-[24px] font-bold text-sq-heading" data-testid="online-order-due">{formatUah(due)}</span>
+      </div>
+      {due !== order.total_cents && (
+        <p className="text-[13px] text-sq-muted mb-2">
+          Сума товарів {formatUah(order.total_cents)}, заокруглення готівки {formatUah(due - order.total_cents)}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl bg-[rgba(220,53,69,.08)] px-3 py-2 text-[14px] text-sq-danger">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="pos-btn-primary mt-5 w-full min-h-[52px] rounded-xl text-[17px] disabled:opacity-50"
+        onClick={() => void sell()}
+        disabled={busy}
+      >
+        {busy ? 'Продаємо…' : retry ? 'Спробувати ще раз' : `Продати за ${formatUah(due)}`}
+      </button>
+    </Sheet>
+  );
+}

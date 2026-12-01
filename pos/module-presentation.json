@@ -63,6 +63,15 @@
     "requires": [],
     "description": "Продаж «під запис»: ліміт покупця, журнал боргів і погашення."
   },
+  "online-store": {
+    "title": "Інтернет-магазин",
+    "routePath": "/online-orders",
+    "nav": [{ "label": "З сайту", "location": "cashier-primary", "order": 57, "icon": "ShoppingBag", "match": "/online-orders" }],
+    "icon": "ShoppingBag",
+    "verticals": [],
+    "requires": [],
+    "description": "Замовлення з сайту магазину: резерв товару, продаж на касі, відправлення."
+  },
   "stocktake": {
     "title": "Інвентаризація",
     "routePath": "/stocktake",

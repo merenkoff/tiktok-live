@@ -80,6 +80,8 @@ export interface ProductDraft {
   sellable: boolean;
   /** Sold at the till, never listed to a guest (the cork fee, a bag). */
   menuHidden: boolean;
+  /** «Не показувати на сайті» (the online store, migration 131). */
+  onlineHidden: boolean;
   /** On the till's home screen, before any folder (migration 112). */
   tillHome: boolean;
   /**
@@ -150,6 +152,7 @@ export function draftOf(product: Product): ProductDraft {
     imageUrl: product.image_url ?? null,
     sellable: product.sellable !== false,
     menuHidden: product.menu_hidden === true,
+    onlineHidden: product.online_hidden === true,
     tillHome: product.till_home === true,
     fiscalRegister: product.fiscal_register ?? 1,
     fiscalExcise: product.fiscal_excise === true,
@@ -176,6 +179,7 @@ export function emptyDraft(): ProductDraft {
     imageUrl: null,
     sellable: true,
     menuHidden: false,
+    onlineHidden: false,
     tillHome: false,
     fiscalRegister: 1,
     fiscalExcise: false,
@@ -207,6 +211,7 @@ export function createDirty(draft: ProductDraft, variantsTyped: boolean): boolea
     draft.imageUrl != null ||
     !draft.sellable ||
     draft.menuHidden ||
+    draft.onlineHidden ||
     draft.tillHome ||
     draft.fiscalRegister !== 1 ||
     draft.fiscalExcise ||
@@ -369,6 +374,7 @@ export function detailsOf(d: ProductDraft) {
     image_url: d.imageUrl,
     sellable: d.sellable,
     menu_hidden: d.menuHidden,
+    online_hidden: d.onlineHidden,
     till_home: d.tillHome,
     fiscal_register: d.fiscalRegister,
     // Excise goods (ДК4): a stamp per unit only on excise goods — the server
@@ -416,6 +422,7 @@ export function diffProduct(snapshot: ProductDraft, draft: ProductDraft): Produc
       (snapshot.imageUrl ?? null) !== (draft.imageUrl ?? null) ||
       snapshot.sellable !== draft.sellable ||
       snapshot.menuHidden !== draft.menuHidden ||
+      snapshot.onlineHidden !== draft.onlineHidden ||
       snapshot.tillHome !== draft.tillHome ||
       snapshot.fiscalRegister !== draft.fiscalRegister ||
       snapshot.fiscalExcise !== draft.fiscalExcise ||

@@ -20,6 +20,7 @@ type Fields = Pick<
   | 'name'
   | 'sellable'
   | 'menuHidden'
+  | 'onlineHidden'
   | 'tillHome'
   | 'fiscalRegister'
   | 'fiscalExcise'
@@ -92,6 +93,30 @@ export function MenuHiddenField({ checked, onChange }: { checked: boolean; onCha
         Не показувати в QR-меню
         <span className="block text-[13px] text-sq-muted">
           Для коркового збору, пакета чи депозиту: касир і офіціант додають його в чек, а гість у меню не бачить
+        </span>
+      </span>
+    </label>
+  );
+}
+
+/**
+ * «Не показувати на сайті» — only where the store sells online (the
+ * `online-store` module, track ІМ): kept off the website, still sold at the
+ * till. Archived products never show on the website anyway.
+ */
+export function OnlineHiddenField({ checked, onChange }: { checked: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2.5 text-[15px] text-sq-text cursor-pointer sm:col-span-2">
+      <input
+        type="checkbox"
+        className={`${checkboxClass} mt-1`}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        Не показувати на сайті
+        <span className="block text-[13px] text-sq-muted">
+          Товар продається на касі, але покупці в інтернет-магазині його не бачать
         </span>
       </span>
     </label>
@@ -230,6 +255,7 @@ export function ProductSide({
   techCards,
   variants,
   askMenuHidden = false,
+  askOnlineHidden = false,
   askTillHome = false,
   registers = [],
   askExcise = false,
@@ -242,6 +268,8 @@ export function ProductSide({
   onPatch: (patch: Partial<Fields>) => void;
   /** Offer «Не показувати в QR-меню» — only where the store has a guest menu. */
   askMenuHidden?: boolean;
+  /** Offer «Не показувати на сайті» — where the store runs the online store. */
+  askOnlineHidden?: boolean;
   /** Offer «На головному екрані каси» — where the till's catalog has a home screen. */
   askTillHome?: boolean;
   /** The store's registers; empty (one register) asks nothing. */
@@ -295,6 +323,9 @@ export function ProductSide({
         )}
         {askMenuHidden && (
           <MenuHiddenField checked={value.menuHidden} onChange={(menuHidden) => onPatch({ menuHidden })} />
+        )}
+        {askOnlineHidden && (
+          <OnlineHiddenField checked={value.onlineHidden} onChange={(onlineHidden) => onPatch({ onlineHidden })} />
         )}
         {registers.length > 1 && (
           <RegisterField
