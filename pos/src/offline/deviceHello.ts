@@ -51,17 +51,18 @@ export async function sayDeviceHello(now: number = Date.now()): Promise<boolean>
   if (failedAt && now >= failedAt && now - failedAt < RETRY_MS) return false;
   const auth = api.loadAuth();
   if (!auth) return false;
-  const fp = helloFingerprint(auth.store.id, auth.staff.id, POS_APP_VERSION);
+  const fp = helloFingerprint(auth.store.id, auth.staff.id, POS_APP_VERSION, PLATFORM_VERSION);
+  const desktop = isOfflinePosEnabled();
   if (!helloDue(readMark(), fp, now)) return false;
   busy = true;
   try {
     await api.posRequest('post', '/devices/hello', {
       device_key: await getDeviceId(),
-      shell: isOfflinePosEnabled() ? 'cashier' : 'tablet',
+      shell: desktop ? 'cashier' : 'tablet',
       app_version: POS_APP_VERSION,
       platform_version: PLATFORM_VERSION,
       api_version: POS_API_CLIENT_VERSION,
-      os: osFamily(navigator.platform ?? '', navigator.maxTouchPoints),
+      os: osFamily(navigator.platform ?? '', navigator.maxTouchPoints, desktop),
     });
     failedAt = 0;
     writeMark({ fp, at: now });

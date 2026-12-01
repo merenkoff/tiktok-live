@@ -17,11 +17,16 @@ interface DeviceFleetState {
   missing: boolean;
   error: string | null;
   loading: boolean;
+  /** Reads the fleet unless it is here; `force` always starts a NEW read. */
   load: (force?: boolean) => Promise<void>;
   reset: () => void;
 }
 
 let inFlight: Promise<void> | null = null;
+// Every read takes a number, a reset bumps it too: only the newest read may
+// write its answer, so a read from before a re-login neither puts an old fleet
+// back nor clears the flight of the read that replaced it.
+let seq = 0;
 
 const statusOf = (err: unknown): number | undefined => (err as { response?: { status?: number } })?.response?.status;
 
@@ -31,21 +36,30 @@ export const useDeviceFleet = create<DeviceFleetState>((set, get) => ({
   error: null,
   loading: false,
   load: (force = false) => {
-    if (inFlight) return inFlight;
+    if (!force && inFlight) return inFlight;
     if (!force && (get().fleet || get().missing)) return Promise.resolve();
+    const mine = ++seq;
     set({ loading: true, error: null });
-    inFlight = Promise.resolve()
+    const read: Promise<void> = Promise.resolve()
       .then(() => superApi.devices())
-      .then((fleet) => set({ fleet, missing: false, loading: false }))
-      .catch((err) =>
-        statusOf(err) === 404 ? set({ missing: true, loading: false }) : set({ error: superErrorText(err), loading: false })
+      .then(
+        (fleet) => {
+          if (mine === seq) set({ fleet, missing: false, loading: false });
+        },
+        (err) => {
+          if (mine !== seq) return;
+          if (statusOf(err) === 404) set({ missing: true, loading: false });
+          else set({ error: superErrorText(err), loading: false });
+        }
       )
       .finally(() => {
-        inFlight = null;
+        if (inFlight === read) inFlight = null;
       });
-    return inFlight;
+    inFlight = read;
+    return read;
   },
   reset: () => {
+    seq += 1;
     inFlight = null;
     set({ fleet: null, missing: false, error: null, loading: false });
   },

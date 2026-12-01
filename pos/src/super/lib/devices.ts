@@ -52,7 +52,32 @@ const plural = (n: number, one: string, few: string, many: string): string => {
 
 /** «1 каса», «3 каси», «12 кас». */
 export const tillsWord = (n: number): string => `${n} ${plural(n, 'каса', 'каси', 'кас')}`;
+const tabletsWord = (n: number): string => `${n} ${plural(n, 'планшет', 'планшети', 'планшетів')}`;
 const storesWord = (n: number): string => `${n} ${plural(n, 'магазині', 'магазинах', 'магазинах')}`;
+
+/**
+ * «2 каси», «1 планшет», «1 каса і 2 планшети» — a desktop till and a tablet
+ * are named apart, because what cures them differs: the desktop needs a newer
+ * program installed, the tablet takes the new web build when restarted.
+ */
+export function devicesWord(cashiers: number, tablets: number): string {
+  return [cashiers > 0 ? tillsWord(cashiers) : null, tablets > 0 ? tabletsWord(tablets) : null].filter(Boolean).join(' і ');
+}
+
+/** What the operator does about them, in the infinitive: «оновити програму на касах й перезапустити застосунок на планшеті». */
+function cureWords(cashiers: number, tablets: number): string {
+  return [
+    cashiers > 0 ? `оновити програму на ${cashiers === 1 ? 'касі' : 'касах'}` : null,
+    tablets > 0 ? `перезапустити застосунок на ${tablets === 1 ? 'планшеті' : 'планшетах'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' й ');
+}
+
+const isOne = (n: number) => n % 10 === 1 && n % 100 !== 11;
+
+/** The stores «Огляд» measures — working and being connected; demos, paused and gone ones raise no alarm. */
+const MEASURED: ReadonlySet<string> = new Set(['live', 'onboarding']);
 
 /** «щойно», «40 хв тому», «5 год тому», «вчора», «3 дні тому», «2 міс. тому». */
 export function seenText(iso: string, now: number = Date.now()): string {
@@ -156,21 +181,41 @@ export function shellSummaries(fleet: Pick<SuperDeviceFleet, 'devices' | 'newest
   });
 }
 
-/** «3 каси у 2 магазинах не завантажують підключених модулів.», or null. */
-export function blockedSummary(devices: readonly SuperDevice[]): string | null {
-  const hit = devices.filter((d) => d.active && d.blocked.length > 0);
-  if (hit.length === 0) return null;
+/**
+ * «2 каси і 1 планшет у 2 магазинах не завантажують підключених модулів — …»,
+ * or null. Counted as «Огляд» counts: only the stores it measures, so the two
+ * pages never disagree; the tills of demo, paused and gone stores are named
+ * apart, still listed below.
+ */
+export function blockedSummary(fleet: Pick<SuperDeviceFleet, 'devices' | 'stores'>): string | null {
+  const statusOf = new Map(fleet.stores.map((s) => [s.id, s.status]));
+  const measured = (d: SuperDevice) => MEASURED.has(statusOf.get(d.store_id) ?? 'live');
+  const all = fleet.devices.filter((d) => d.active && d.blocked.length > 0);
+  const hit = all.filter(measured);
+  const rest = all.filter((d) => !measured(d));
+  const words = (list: readonly SuperDevice[]) => {
+    const tablets = list.filter((d) => d.shell === 'tablet').length;
+    return { cashiers: list.length - tablets, tablets, text: devicesWord(list.length - tablets, tablets) };
+  };
+  const verb = (n: number) => (isOne(n) ? 'не завантажує' : 'не завантажують');
+  const elsewhere = 'у демо, призупинених чи закритих магазинах';
+  if (hit.length === 0) {
+    return rest.length === 0 ? null : `${words(rest).text} ${elsewhere} ${verb(rest.length)} підключених модулів — «Огляд» про них не каже.`;
+  }
+  const mine = words(hit);
   const stores = new Set(hit.map((d) => d.store_id)).size;
-  const verb = hit.length % 10 === 1 && hit.length % 100 !== 11 ? 'не завантажує' : 'не завантажують';
-  return `${tillsWord(hit.length)} у ${storesWord(stores)} ${verb} підключених модулів — програму на них треба оновити.`;
+  const line = `${mine.text} у ${storesWord(stores)} ${verb(hit.length)} підключених модулів — потрібно ${cureWords(mine.cashiers, mine.tablets)}.`;
+  return rest.length === 0 ? line : `${line} Ще ${words(rest).text} — ${elsewhere}, «Огляд» про них не каже.`;
 }
 
 // ── A rollout against the tills the stores really have ─────────────────────
 
 export interface TillsBelow {
   store_id: number;
-  /** Tills the shop works on that would not load the release. */
+  /** Tills the shop works on that would not load the release, tablets included. */
   tills: number;
+  /** Of them, tablets. */
+  tablets: number;
   /** What they run: «2.10.0», «версія невідома». */
   versions: string[];
 }
@@ -181,6 +226,11 @@ export interface TillsBelow {
  * is on `silentMax` at most, so it misses a release that needs more — and
  * about one that needs less nothing is claimed. Tills not seen for a month do
  * not count.
+ *
+ * The rollout is of a catalog module, and those are online modules the app
+ * does not ship (a bare-URL override of a shipped one is never in the catalog),
+ * each running in every shell — so a till below the release really loses the
+ * section, with no copy of its own to fall back on.
  */
 export function tillsBelow(
   fleet: Pick<SuperDeviceFleet, 'devices' | 'silent_max_platform'>,
@@ -194,8 +244,9 @@ export function tillsBelow(
     if (!d.active || !wanted.has(d.store_id)) continue;
     const ceiling = d.platform_version ?? (d.shell === 'cashier' ? fleet.silent_max_platform : null);
     if (ceiling === null || ceiling >= needs) continue;
-    const row = byStore.get(d.store_id) ?? { store_id: d.store_id, tills: 0, versions: [] };
+    const row = byStore.get(d.store_id) ?? { store_id: d.store_id, tills: 0, tablets: 0, versions: [] };
     row.tills += 1;
+    if (d.shell === 'tablet') row.tablets += 1;
     const version = d.app_version ?? 'версія невідома';
     if (!row.versions.includes(version)) row.versions.push(version);
     byStore.set(d.store_id, row);
@@ -207,8 +258,17 @@ export function tillsBelow(
 export function tillsBelowText(rows: readonly TillsBelow[], needs: number, nameOf: (storeId: number) => string): string | null {
   if (rows.length === 0) return null;
   const total = rows.reduce((sum, r) => sum + r.tills, 0);
-  const list = rows.map((r) => `${nameOf(r.store_id)} — ${tillsWord(r.tills)} (${r.versions.join(', ')})`).join('; ');
-  const one = total % 10 === 1 && total % 100 !== 11;
-  const miss = one ? 'її не має й модуль не завантажить' : 'її не мають і модуль не завантажать';
-  return `Цьому релізу потрібна платформа ${needs}. ${tillsWord(total)} ${miss} — розділ звідти зникне: ${list}. Спершу оновіть програму на цих касах або закріпіть такі магазини.`;
+  const tablets = rows.reduce((sum, r) => sum + r.tablets, 0);
+  const cashiers = total - tablets;
+  const list = rows
+    .map((r) => `${nameOf(r.store_id)} — ${devicesWord(r.tills - r.tablets, r.tablets)} (${r.versions.join(', ')})`)
+    .join('; ');
+  const miss = isOne(total) ? 'її не має й модуль не завантажить' : 'її не мають і модуль не завантажать';
+  const cure = [
+    cashiers > 0 ? 'оновіть програму на цих касах' : null,
+    tablets > 0 ? 'перезапустіть застосунок на цих планшетах' : null,
+  ]
+    .filter(Boolean)
+    .join(' й ');
+  return `Цьому релізу потрібна платформа ${needs}. ${devicesWord(cashiers, tablets)} ${miss} — розділ звідти зникне: ${list}. Спершу ${cure} або закріпіть такі магазини.`;
 }

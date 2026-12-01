@@ -14,15 +14,17 @@ export type DeviceOs = 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'othe
  * browser's short platform word («Win32», «MacIntel», «Linux armv8l»), never
  * the long browser string. An iPad says it is a Mac; its touch screen is what
  * tells them apart. A phone or tablet on Android says «Linux» with an ARM
- * processor.
+ * processor — and so does a desktop till on an ARM Linux board, which is why
+ * the desktop says it is one (`desktop`): there is no desktop build for
+ * Android, so its «Linux aarch64» is Linux.
  */
-export function osFamily(platform: string, maxTouchPoints = 0): DeviceOs {
+export function osFamily(platform: string, maxTouchPoints = 0, desktop = false): DeviceOs {
   const p = platform.toLowerCase();
   if (/android/.test(p)) return 'android';
   if (/iphone|ipad|ipod/.test(p)) return 'ios';
-  if (/^mac/.test(p)) return maxTouchPoints > 1 ? 'ios' : 'macos';
+  if (/^mac/.test(p)) return maxTouchPoints > 1 && !desktop ? 'ios' : 'macos';
   if (/^win/.test(p)) return 'windows';
-  if (/linux/.test(p)) return /arm|aarch64/.test(p) ? 'android' : 'linux';
+  if (/linux/.test(p)) return !desktop && /arm|aarch64/.test(p) ? 'android' : 'linux';
   return 'other';
 }
 
@@ -35,11 +37,17 @@ export interface HelloMark {
 /** A till says its versions again this often even when nothing changed: «seen today». */
 export const HELLO_EVERY_MS = 6 * 60 * 60_000;
 
-export function helloFingerprint(storeId: number, staffId: number, appVersion: string): string {
-  return `${storeId}:${staffId}:${appVersion}`;
+/**
+ * What a hello said. The platform is in it apart from the program: a tablet's
+ * program number moves only with a POS Release, while its platform moves with
+ * every web deploy it reloads onto — and the registry judges modules by the
+ * platform, so a tablet must say it at once, not six hours later.
+ */
+export function helloFingerprint(storeId: number, staffId: number, appVersion: string, platformVersion: number): string {
+  return `${storeId}:${staffId}:${appVersion}:${platformVersion}`;
 }
 
-/** Due when never said, when the shop, the person or the build changed, or after six hours. */
+/** Due when never said, when the shop, the person, the build or its platform changed, or after six hours. */
 export function helloDue(last: HelloMark | null, fp: string, now: number): boolean {
   if (!last || last.fp !== fp) return true;
   // A clock set back must not silence the till for good.

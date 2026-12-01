@@ -6,16 +6,24 @@
 //
 // The operator's view of the tills (TechDocs/POS_SUPER_ADMIN_V2.md, СА6): every
 // desktop till and tablet the stores run (`devices.service.ts` writes them),
-// each with what it CANNOT load — a module connected to its store whose
+// each with what it CANNOT load — an online module connected to its store whose
 // release needs a newer `@pos/platform` than that till carries. Such a module
 // does not fail on the till, it is simply not there, and nobody at the shop
 // knows why; this is where the operator learns it before the shop calls.
+//
+// Only an ONLINE module can go missing. A bare-URL `module_remotes` value
+// overrides a module the app ships (`sanitizeModuleRemotes` allows the string
+// form for those ids alone), and a till that cannot load the override keeps
+// its own copy — older code, the section still there — so it is not counted.
+// Every online module runs in all three shells today; one that did not would
+// need its shells on its catalog card before this could judge it.
 //
 // Read-only, and facts only: versions, when a till was seen, who signed in on
 // it last. The judging is pure (`judgeDevice`, `fleetOf`, `deviceAttention`)
 // so the rules are pinned without a database.
 
 import { pool } from '../db.js';
+import { logger } from '../logger.js';
 import { DEVICE_ACTIVE_DAYS, SILENT_TILL_MAX_PLATFORM, isDeviceShell, type DeviceShell } from './devices.service.js';
 import { versionFromUrl } from './module-catalog.service.js';
 import { entryUrl } from './super.service.js';
@@ -104,20 +112,37 @@ export function blockedModules(
   return modules.filter((m) => m.needs > ceiling);
 }
 
-export function fleetOf(
-  facts: readonly DeviceFacts[],
-  modulesByStore: ReadonlyMap<number, readonly StoreModuleNeed[]>,
-  now: number = Date.now()
-): Pick<DeviceFleet, 'devices' | 'newest'> {
-  const activeSince = now - DEVICE_ACTIVE_DAYS * 86_400_000;
+/** The newest program reported by a till of each kind. */
+export function newestOf(
+  facts: ReadonlyArray<Pick<DeviceFacts, 'shell' | 'app_version' | 'platform_version'>>
+): DeviceFleet['newest'] {
   const newest: DeviceFleet['newest'] = {};
   for (const d of facts) {
     if (!d.app_version || d.platform_version === null) continue;
     const top = newest[d.shell];
-    if (!top || compareVersions(d.app_version, top.app_version) > 0) {
+    const order = top ? compareVersions(d.app_version, top.app_version) : 1;
+    // On one program the higher platform wins: a tablet's platform moves with
+    // the web build while its program number stays, so the first of two tablets
+    // on 2.10.0 is not the newest when the other already reloaded onto 26.
+    if (!top || order > 0 || (order === 0 && d.platform_version > top.platform_version)) {
       newest[d.shell] = { app_version: d.app_version, platform_version: d.platform_version };
     }
   }
+  return newest;
+}
+
+/**
+ * The tills with their state. `newest` is measured over the facts given unless
+ * the caller passes it — one store's card passes the whole fleet's, so «behind»
+ * reads the same there and on «Пристрої».
+ */
+export function fleetOf(
+  facts: readonly DeviceFacts[],
+  modulesByStore: ReadonlyMap<number, readonly StoreModuleNeed[]>,
+  now: number = Date.now(),
+  newest: DeviceFleet['newest'] = newestOf(facts)
+): Pick<DeviceFleet, 'devices' | 'newest'> {
+  const activeSince = now - DEVICE_ACTIVE_DAYS * 86_400_000;
   const devices = facts.map((d): SuperDevice => {
     const top = newest[d.shell];
     const state: SuperDevice['state'] = !d.app_version
@@ -135,27 +160,50 @@ export function fleetOf(
   return { devices, newest };
 }
 
-const tills = (n: number) => (n === 1 ? '1 каса' : n >= 2 && n <= 4 ? `${n} каси` : `${n} кас`);
+/** Ukrainian number agreement: 1 каса, 3 каси, 5 кас, 21 каса, 112 кас. */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const d = n % 10;
+  const t = n % 100;
+  if (d === 1 && t !== 11) return one;
+  return d >= 2 && d <= 4 && (t < 12 || t > 14) ? few : many;
+}
+
+const counted = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`;
 
 /**
  * The sentence for «Огляд», per store: tills the shop works on that do not
  * load a module the store runs. Tills not seen for a month are left out — a
- * computer in a cupboard is not an alarm.
+ * computer in a cupboard is not an alarm. A desktop till and a tablet are named
+ * apart, because the cure differs: the desktop needs a newer program installed,
+ * the tablet takes the new web build when its app is started again.
  */
 export function deviceAttention(devices: readonly SuperDevice[]): Map<number, string> {
-  const byStore = new Map<number, { tills: number; titles: Set<string> }>();
+  const byStore = new Map<number, { cashier: number; tablet: number; titles: Set<string> }>();
   for (const d of devices) {
     if (!d.active || d.blocked.length === 0) continue;
-    const entry = byStore.get(d.store_id) ?? { tills: 0, titles: new Set<string>() };
-    entry.tills += 1;
+    const entry = byStore.get(d.store_id) ?? { cashier: 0, tablet: 0, titles: new Set<string>() };
+    entry[d.shell] += 1;
     for (const m of d.blocked) entry.titles.add(m.title);
     byStore.set(d.store_id, entry);
   }
   const out = new Map<number, string>();
-  for (const [storeId, entry] of byStore) {
-    const names = [...entry.titles].map((t) => `«${t}»`).join(', ');
-    const verb = entry.tills === 1 ? 'не завантажує' : 'не завантажують';
-    out.set(storeId, `${tills(entry.tills)} ${verb} ${names} — потрібно оновити програму на касі`);
+  for (const [storeId, { cashier, tablet, titles }] of byStore) {
+    const names = [...titles].map((t) => `«${t}»`).join(', ');
+    const who = [
+      cashier > 0 ? counted(cashier, 'каса', 'каси', 'кас') : null,
+      tablet > 0 ? counted(tablet, 'планшет', 'планшети', 'планшетів') : null,
+    ]
+      .filter(Boolean)
+      .join(' і ');
+    const total = cashier + tablet;
+    const verb = plural(total, 'не завантажує', 'не завантажують', 'не завантажують');
+    const cure = [
+      cashier > 0 ? `оновити програму на ${cashier === 1 ? 'касі' : 'касах'}` : null,
+      tablet > 0 ? `перезапустити застосунок на ${tablet === 1 ? 'планшеті' : 'планшетах'}` : null,
+    ]
+      .filter(Boolean)
+      .join(' й ');
+    out.set(storeId, `${who} ${verb} ${names} — потрібно ${cure}`);
   }
   return out;
 }
@@ -216,11 +264,14 @@ async function modulesOfStores(storeIds: readonly number[]): Promise<{
     const list: StoreModuleNeed[] = [];
     for (const moduleId of Object.keys(remotes)) {
       const entry = remotes[moduleId];
+      // A bare URL overrides a module the app ships: a till that cannot load it
+      // keeps its own copy, so nothing goes missing (see the header).
+      if (!entry || typeof entry !== 'object') continue;
       const url = entryUrl(entry);
       const version = url ? versionFromUrl(moduleId, url) : null;
       const need = version ? needOf.get(`${moduleId}@${version}`) : undefined;
       if (!version || need === undefined) continue;
-      const own = typeof entry === 'object' && entry && typeof entry.title === 'string' ? entry.title : null;
+      const own = typeof entry.title === 'string' ? entry.title : null;
       list.push({ module_id: moduleId, title: titleOf.get(moduleId) ?? own ?? moduleId, version, needs: need });
     }
     needs.set(id, list);
@@ -242,16 +293,41 @@ export async function getDeviceFleet(): Promise<DeviceFleet> {
 }
 
 /**
- * One store's tills, for its card. «Behind» is measured against the newest
- * program ANY store's till has reported, so it reads the same here and on the
- * fleet's page.
+ * One store's tills, for its card: that store's rows only. «Behind» is measured
+ * against the newest program ANY store's till has reported — read as the few
+ * distinct versions on record, not the whole fleet — so it reads the same here
+ * and on the fleet's page.
  */
 export async function getStoreDevices(storeId: number): Promise<SuperDevice[]> {
-  const fleet = await getDeviceFleet();
-  return fleet.devices.filter((d) => d.store_id === storeId);
+  const [rows, versions] = await Promise.all([
+    pool.query(`${FACTS_SQL} WHERE d.store_id = $1 ORDER BY d.last_seen_at DESC, d.id DESC`, [storeId]),
+    pool.query(
+      `SELECT DISTINCT shell, app_version, platform_version FROM pos_devices
+        WHERE app_version IS NOT NULL AND platform_version IS NOT NULL`
+    ),
+  ]);
+  const facts = rows.rows.map(mapFacts);
+  const newest = newestOf(
+    versions.rows.map((r) => ({
+      shell: isDeviceShell(r.shell) ? r.shell : 'cashier',
+      app_version: String(r.app_version),
+      platform_version: Number(r.platform_version),
+    }))
+  );
+  const { needs } = await modulesOfStores(facts.length > 0 ? [storeId] : []);
+  return fleetOf(facts, needs, Date.now(), newest).devices;
 }
 
-/** For «Огляд»: the stores whose working tills miss a module, each with its sentence. */
+/**
+ * For «Огляд»: the stores whose working tills miss a module, each with its
+ * sentence. A failed read leaves this one line out and says so in the log —
+ * the rest of the overview must not go down with it.
+ */
 export async function getDeviceAttention(): Promise<Map<number, string>> {
-  return deviceAttention((await getDeviceFleet()).devices);
+  try {
+    return deviceAttention((await getDeviceFleet()).devices);
+  } catch (error) {
+    logger.warn('Super overview: the tills registry could not be read', { error: String(error) });
+    return new Map();
+  }
 }

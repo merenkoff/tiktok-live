@@ -94,11 +94,31 @@ describe('the views of «Пристрої»', () => {
   });
 
   it('says how many tills miss a module, or nothing', () => {
-    expect(blockedSummary(all.devices)).toBe('1 каса у 1 магазині не завантажує підключених модулів — програму на них треба оновити.');
-    expect(blockedSummary([device({ id: 1, blocked: [tables] }), device({ id: 2, store_id: 4, blocked: [tables] })])).toBe(
-      '2 каси у 2 магазинах не завантажують підключених модулів — програму на них треба оновити.'
+    expect(blockedSummary(all)).toBe('1 каса у 1 магазині не завантажує підключених модулів — потрібно оновити програму на касі.');
+    expect(blockedSummary(fleet([device()]))).toBeNull();
+  });
+
+  it('counts as «Огляд» does: a demo store’s till is named apart, never in the alarm’s number', () => {
+    expect(blockedSummary(fleet([device({ id: 1, blocked: [tables] }), device({ id: 2, store_id: 4, blocked: [tables] })]))).toBe(
+      '1 каса у 1 магазині не завантажує підключених модулів — потрібно оновити програму на касі. Ще 1 каса — у демо, призупинених чи закритих магазинах, «Огляд» про них не каже.'
     );
-    expect(blockedSummary([device()])).toBeNull();
+    expect(blockedSummary(fleet([device({ id: 2, store_id: 4, blocked: [tables] })]))).toBe(
+      '1 каса у демо, призупинених чи закритих магазинах не завантажує підключених модулів — «Огляд» про них не каже.'
+    );
+  });
+
+  it('names a tablet apart from a desktop till, with its own cure', () => {
+    expect(
+      blockedSummary(
+        fleet([
+          device({ id: 1, blocked: [tables] }),
+          device({ id: 2, shell: 'tablet', os: 'android', blocked: [tables] }),
+          device({ id: 3, shell: 'tablet', os: 'ios', blocked: [tables] }),
+        ])
+      )
+    ).toBe(
+      '1 каса і 2 планшети у 1 магазині не завантажують підключених модулів — потрібно оновити програму на касі й перезапустити застосунок на планшетах.'
+    );
   });
 });
 
@@ -114,8 +134,8 @@ describe('a rollout against the tills the stores have', () => {
 
   it('counts the working tills of the moving stores that are below the release', () => {
     expect(tillsBelow(all, [3, 4], 26)).toEqual([
-      { store_id: 3, tills: 2, versions: ['2.10.0', 'версія невідома'] },
-      { store_id: 4, tills: 1, versions: ['2.10.0'] },
+      { store_id: 3, tills: 2, tablets: 0, versions: ['2.10.0', 'версія невідома'] },
+      { store_id: 4, tills: 1, tablets: 0, versions: ['2.10.0'] },
     ]);
     // Store 9 is not moving; a release with no stated platform asks nothing.
     expect(tillsBelow(all, [3], null)).toEqual([]);
@@ -133,5 +153,16 @@ describe('a rollout against the tills the stores have', () => {
     );
     expect(tillsBelowText(tillsBelow(all, [4], 26), 26, (id) => names[id])).toContain('1 каса її не має й модуль не завантажить');
     expect(tillsBelowText([], 26, () => '')).toBeNull();
+  });
+
+  it('a tablet below the release is a tablet, to be restarted', () => {
+    const mixed = fleet([
+      device({ id: 1, app_version: '2.10.0', platform_version: 25 }),
+      device({ id: 2, shell: 'tablet', os: 'android', app_version: '2.10.0', platform_version: 25 }),
+    ]);
+    expect(tillsBelow(mixed, [3], 26)).toEqual([{ store_id: 3, tills: 2, tablets: 1, versions: ['2.10.0'] }]);
+    expect(tillsBelowText(tillsBelow(mixed, [3], 26), 26, () => 'Шабля')).toBe(
+      'Цьому релізу потрібна платформа 26. 1 каса і 1 планшет її не мають і модуль не завантажать — розділ звідти зникне: Шабля — 1 каса і 1 планшет (2.10.0). Спершу оновіть програму на цих касах й перезапустіть застосунок на цих планшетах або закріпіть такі магазини.'
+    );
   });
 });

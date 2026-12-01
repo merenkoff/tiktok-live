@@ -221,7 +221,7 @@ export function StoreOverview({ card, onSaved }: { card: SuperStoreCard; onSaved
         </Card>
       )}
 
-      {card.devices && <StoreDevices devices={card.devices} />}
+      {card.devices !== undefined && <StoreDevices devices={card.devices} />}
 
       <Card title="Обладнання">
         {card.printers.length === 0 ? (

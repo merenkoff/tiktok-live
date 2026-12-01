@@ -50,16 +50,21 @@ describe('the pure half', () => {
     expect(osFamily('Linux x86_64')).toBe('linux');
     expect(osFamily('Linux armv8l', 5)).toBe('android');
     expect(osFamily('Linux aarch64')).toBe('android');
+    // A desktop till: there is no desktop build for Android or iOS.
+    expect(osFamily('Linux aarch64', 0, true)).toBe('linux');
+    expect(osFamily('MacIntel', 5, true)).toBe('macos');
     expect(osFamily('')).toBe('other');
   });
 
   it('a hello is due when never said, when anything it said changed, and after six hours', () => {
-    const fp = helloFingerprint(3, 5, '2.11.0');
+    const fp = helloFingerprint(3, 5, '2.11.0', 26);
     expect(helloDue(null, fp, T0)).toBe(true);
     expect(helloDue({ fp, at: T0 }, fp, T0 + 60_000)).toBe(false);
     expect(helloDue({ fp, at: T0 }, fp, T0 + HELLO_EVERY_MS)).toBe(true);
-    expect(helloDue({ fp, at: T0 }, helloFingerprint(3, 6, '2.11.0'), T0 + 1)).toBe(true);
-    expect(helloDue({ fp, at: T0 }, helloFingerprint(3, 5, '2.11.1'), T0 + 1)).toBe(true);
+    expect(helloDue({ fp, at: T0 }, helloFingerprint(3, 6, '2.11.0', 26), T0 + 1)).toBe(true);
+    expect(helloDue({ fp, at: T0 }, helloFingerprint(3, 5, '2.11.1', 26), T0 + 1)).toBe(true);
+    // A tablet that reloaded onto a newer web build: same program, a new platform — said at once.
+    expect(helloDue({ fp, at: T0 }, helloFingerprint(3, 5, '2.11.0', 27), T0 + 1)).toBe(true);
     // A clock set back does not silence the till.
     expect(helloDue({ fp, at: T0 }, fp, T0 - 1)).toBe(true);
   });
@@ -93,6 +98,12 @@ describe('the till says hello', () => {
     expect(posRequest.mock.calls[0][2]).toMatchObject({ shell: 'tablet', os: 'android' });
     staffId = 6;
     expect(await sayDeviceHello(T0 + 1000)).toBe(true);
+  });
+
+  it('a desktop till on an ARM board is Linux, not Android', async () => {
+    Object.defineProperty(navigator, 'platform', { value: 'Linux aarch64', configurable: true });
+    await sayDeviceHello(T0);
+    expect(posRequest.mock.calls[0][2]).toMatchObject({ shell: 'cashier', os: 'linux' });
   });
 
   it('says nothing without a session or a network', async () => {

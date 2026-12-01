@@ -54,7 +54,7 @@ export function DevicesPage() {
 
   const lines = useMemo(() => (fleet ? deviceLines(fleet, view, query) : []), [fleet, view, query]);
   const counts = useMemo(() => (fleet ? viewCounts(fleet.devices) : null), [fleet]);
-  const alarm = fleet ? blockedSummary(fleet.devices) : null;
+  const alarm = fleet ? blockedSummary(fleet) : null;
 
   function patch(next: Record<string, string | null>) {
     const params = new URLSearchParams(search);

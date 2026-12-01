@@ -45,7 +45,8 @@ export const DEVICE_KEEP_DAYS = 180;
 export const MAX_DEVICES_PER_STORE = 200;
 
 const DEVICE_KEY_RE = /^[A-Za-z0-9-]{8,64}$/;
-const APP_VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}(-[0-9A-Za-z.-]{1,16})?$/;
+// At most 32 characters — the width of `pos_devices.app_version` (4+1+4+1+6 and a dash with 15).
+const APP_VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}(-[0-9A-Za-z.-]{1,15})?$/;
 
 export class DeviceHelloError extends Error {}
 

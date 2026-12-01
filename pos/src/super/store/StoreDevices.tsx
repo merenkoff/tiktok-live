@@ -14,9 +14,10 @@ const STATE_TONE: Record<SuperDevice['state'], PillTone> = { current: 'ok', behi
  * owner is on when they call — «the tables have vanished from the till by the
  * door» is answered here, by the line that says which module that till does
  * not load and which platform it would need. The one seen last comes first;
- * a till nobody has seen for a month is greyed, not hidden.
+ * a till nobody has seen for a month is greyed, not hidden. `null` — the
+ * server could not read the registry this time; the rest of the card stands.
  */
-export function StoreDevices({ devices }: { devices: SuperDevice[] }) {
+export function StoreDevices({ devices }: { devices: SuperDevice[] | null }) {
   return (
     <section aria-label="Каси й планшети" className="space-y-3 rounded-card bg-white p-5 shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))]">
       <div className="flex items-center justify-between gap-3">
@@ -25,7 +26,9 @@ export function StoreDevices({ devices }: { devices: SuperDevice[] }) {
           Усі пристрої
         </Link>
       </div>
-      {devices.length === 0 ? (
+      {devices === null ? (
+        <p className="text-[15px] text-sq-muted">Не вдалося прочитати пристрої магазину. Оновіть сторінку трохи згодом.</p>
+      ) : devices.length === 0 ? (
         <p className="text-[15px] text-sq-muted">
           Жодна комп’ютерна каса чи планшет цього магазину ще не виходили на зв’язок. Веб-кабінет у браузері тут не рахується.
         </p>

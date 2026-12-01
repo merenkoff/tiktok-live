@@ -326,8 +326,11 @@ export interface SuperStoreCard {
   };
   guests: { menu_enabled: boolean; opens_7d: number; feedback_30d: number; score_30d: number | null; low_unhandled: number } | null;
   printers: Array<{ driver: string; prints: number; last_reported_at: string }>;
-  /** The store's tills and tablets (СА6). Absent on a server older than the registry. */
-  devices?: SuperDevice[];
+  /**
+   * The store's tills and tablets (СА6). Absent on a server older than the
+   * registry; null — the server could not read it this time.
+   */
+  devices?: SuperDevice[] | null;
   pin_locked_until: string | null;
   onboarding: SuperOnboardingStep[];
 }
@@ -899,13 +902,13 @@ export class SuperApi {
     return data;
   }
 
-  /** One store's 360 card; throws a 404 on a server older than СА2. */
   /** Every till of every store (СА6). A 404 is a server older than the registry. */
   async devices(): Promise<SuperDeviceFleet> {
     const { data } = await this.client.get<SuperDeviceFleet>('/devices');
     return data;
   }
 
+  /** One store's 360 card; throws a 404 on a server older than СА2. */
   async storeCard(id: number): Promise<SuperStoreCard> {
     const { data } = await this.client.get<SuperStoreCard>(`/stores/${id}`);
     return data;

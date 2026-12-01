@@ -12,6 +12,7 @@
 // the two screens need.
 
 import { pool } from '../db.js';
+import { logger } from '../logger.js';
 import { listStores, getStore, type SuperStoreRow } from './super.service.js';
 import { leadOfStore } from '../crm/leads.service.js';
 import { verticalOrDefault } from './verticals/index.js';
@@ -203,8 +204,8 @@ export interface SuperStoreCard {
     low_unhandled: number;
   } | null;
   printers: Array<{ driver: string; prints: number; last_reported_at: string }>;
-  /** The store's tills and tablets, the one seen last first (СА6). */
-  devices: SuperDevice[];
+  /** The store's tills and tablets, the one seen last first (СА6); null — the registry could not be read. */
+  devices: SuperDevice[] | null;
   pin_locked_until: string | null;
   onboarding: OnboardingStep[];
 }
@@ -381,7 +382,12 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
   return {
     store,
     lead: await leadOfStore(storeId),
-    devices: await getStoreDevices(storeId),
+    // The card is the operator's first screen on a call: a registry that cannot
+    // be read leaves this block out, never the card.
+    devices: await getStoreDevices(storeId).catch((error) => {
+      logger.warn('Super store card: the tills registry could not be read', { storeId, error: String(error) });
+      return null;
+    }),
     timezone: String(row.timezone ?? 'Europe/Kyiv'),
     contacts: {
       phone: (row.public_phone as string | null) ?? null,

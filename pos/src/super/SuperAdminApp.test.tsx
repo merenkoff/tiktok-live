@@ -298,6 +298,15 @@ describe('SuperAdminApp', () => {
     expect(screen.queryByRole('region', { name: 'Каси й планшети' })).toBeNull();
   });
 
+  it('a registry the server could not read this time is said on the card, the rest of it standing', async () => {
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue({ ...cardOf(store), devices: null });
+    open('/super/stores/3');
+    const tills = within(await screen.findByRole('region', { name: 'Каси й планшети' }));
+    expect(tills.getByText('Не вдалося прочитати пристрої магазину. Оновіть сторінку трохи згодом.')).toBeInTheDocument();
+    expect(screen.getByTestId('store-overview')).toBeInTheDocument();
+  });
+
   it('opens a store on its 360 card, and saves the operator’s status the moment it is picked', async () => {
     const user = userEvent.setup();
     const store = { ...STORES[0], status: 'onboarding' as const, contact: null, note: null };

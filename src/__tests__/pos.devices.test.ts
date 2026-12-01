@@ -10,7 +10,7 @@
 // The catalog of modules is one table for every suite, so this file brings a
 // module of its own (`zz-dev-…`) and removes it afterwards.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
 import {
@@ -28,6 +28,8 @@ import {
   compareVersions,
   deviceAttention,
   fleetOf,
+  newestOf,
+  plural,
   type DeviceFacts,
   type StoreModuleNeed,
   type SuperDevice,
@@ -86,6 +88,10 @@ describe('what a till says about itself (pure)', () => {
       os: 'windows',
     });
     expect(parseHello(good({ shell: 'tablet', os: 'ios', app_version: '2.11.0-rc.1' })).shell).toBe('tablet');
+    // The longest version it takes fits the column it is written to.
+    const longest = '1234.1234.123456-abcdefghijklmno';
+    expect(longest).toHaveLength(32);
+    expect(parseHello(good({ app_version: longest })).app_version).toBe(longest);
   });
 
   it('an operating system it does not know is «other», an api version it cannot read is unknown', () => {
@@ -100,6 +106,8 @@ describe('what a till says about itself (pure)', () => {
       { shell: undefined },
       { app_version: '2.11' },
       { app_version: 'latest' },
+      // 33 characters: would not fit `pos_devices.app_version` — a 400, never a 500.
+      { app_version: '1234.1234.123456-abcdefghijklmnop' },
       { platform_version: 0 },
       { platform_version: '26.5' },
       { platform_version: null },
@@ -153,6 +161,21 @@ describe('which modules a till does not load (pure)', () => {
     ]);
   });
 
+  it('on one program, the tablet with the higher platform is the newest — whichever comes first', () => {
+    const older = { shell: 'tablet' as const, app_version: '2.10.0', platform_version: 25 };
+    const reloaded = { ...older, platform_version: 26 };
+    const top = { app_version: '2.10.0', platform_version: 26 };
+    expect(newestOf([older, reloaded]).tablet).toEqual(top);
+    expect(newestOf([reloaded, older]).tablet).toEqual(top);
+  });
+
+  it('agrees a number with its noun the Ukrainian way', () => {
+    const word = (n: number) => plural(n, 'каса', 'каси', 'кас');
+    expect([1, 2, 5, 11, 12, 14, 21, 22, 25, 101, 111, 112].map(word)).toEqual([
+      'каса', 'каси', 'кас', 'кас', 'кас', 'кас', 'каса', 'каси', 'кас', 'каса', 'кас', 'кас',
+    ]);
+  });
+
   it('writes the overview’s sentence per store, leaving out tills not seen for a month', () => {
     const device = (over: Partial<SuperDevice>): SuperDevice => ({ ...facts(), active: true, state: 'behind', blocked: [], ...over });
     const lines = deviceAttention([
@@ -164,7 +187,23 @@ describe('which modules a till does not load (pure)', () => {
     ]);
     expect([...lines.keys()]).toEqual([1, 2]);
     expect(lines.get(1)).toBe('1 каса не завантажує «Столи» — потрібно оновити програму на касі');
-    expect(lines.get(2)).toBe('2 каси не завантажують «Столи», «Роздача» — потрібно оновити програму на касі');
+    expect(lines.get(2)).toBe('2 каси не завантажують «Столи», «Роздача» — потрібно оновити програму на касах');
+  });
+
+  it('names a tablet apart from a desktop till, with its own cure, and agrees 21 the Ukrainian way', () => {
+    const device = (over: Partial<SuperDevice>): SuperDevice => ({ ...facts(), active: true, state: 'behind', blocked: [need('Столи', 26)], ...over });
+    const lines = deviceAttention([
+      device({ store_id: 1, shell: 'tablet' }),
+      device({ store_id: 2, id: 2 }),
+      device({ store_id: 2, id: 3, shell: 'tablet' }),
+      device({ store_id: 2, id: 4, shell: 'tablet' }),
+      ...Array.from({ length: 21 }, (_, i) => device({ store_id: 3, id: 10 + i })),
+    ]);
+    expect(lines.get(1)).toBe('1 планшет не завантажує «Столи» — потрібно перезапустити застосунок на планшеті');
+    expect(lines.get(2)).toBe(
+      '1 каса і 2 планшети не завантажують «Столи» — потрібно оновити програму на касі й перезапустити застосунок на планшетах'
+    );
+    expect(lines.get(3)).toBe('21 каса не завантажує «Столи» — потрібно оновити програму на касах');
   });
 });
 
@@ -216,6 +255,13 @@ describe.skipIf(!hasDb)('the registry of tills', () => {
       JSON.stringify({
         [ID]: { url: url('93.0.1'), title: TITLE, routePath: '/zz-dev', nav: [{ label: 'Проба', location: 'cashier-primary', order: 90 }] },
       }),
+    ]);
+    // The other store points at the same release by a bare address — the form
+    // that overrides a module the app ships, whose till keeps its own copy when
+    // it cannot load the override. Nothing goes missing there.
+    await pool.query(`UPDATE pos_stores SET module_remotes = $2::jsonb WHERE id = $1`, [
+      other.storeId,
+      JSON.stringify({ [ID]: url('93.0.1') }),
     ]);
   }, 120000);
 
@@ -344,22 +390,48 @@ describe.skipIf(!hasDb)('the registry of tills', () => {
     expect(silent.blocked).toHaveLength(1);
     expect(tablet).toMatchObject({ state: 'current', os: 'android', blocked: [] });
 
-    // The other store runs no such module: its till misses nothing.
-    expect((await fleetOfStore(other.storeId))[0].blocked).toEqual([]);
+    // The other store's override is never «missing», even on a till below it.
+    await hello(other.sellerToken, good({ device_key: 'desk-old-other-01', app_version: '9100.0.1', platform_version: SILENT_TILL_MAX_PLATFORM }));
+    const others = await fleetOfStore(other.storeId);
+    expect(others.some((d) => d.platform_version === SILENT_TILL_MAX_PLATFORM)).toBe(true);
+    expect(others.every((d) => d.blocked.length === 0)).toBe(true);
   });
 
   it('the store’s card lists them, and «Огляд» says the store has tills to update', async () => {
     const card = (await superGet(`/stores/${store.storeId}`)).json();
     expect(card.devices).toHaveLength(3);
     expect(card.devices.every((d: SuperDevice) => d.store_id === store.storeId)).toBe(true);
+    // The card reads only its store, and judges each till exactly as «Пристрої» does.
+    const fleet = await fleetOfStore(store.storeId);
+    const judged = (list: SuperDevice[]) =>
+      list.map((d) => [d.id, d.state, d.active, d.blocked.map((m) => m.module_id)]).sort((a, b) => Number(a[0]) - Number(b[0]));
+    expect(judged(card.devices)).toEqual(judged(fleet));
 
     const overview = (await superGet('/overview')).json();
     const line = overview.attention.find((a: { store_id: number; kind: string }) => a.store_id === store.storeId && a.kind === 'devices');
     expect(line).toMatchObject({
       tone: 'warn',
-      text: `2 каси не завантажують «${TITLE}» — потрібно оновити програму на касі`,
+      text: `2 каси не завантажують «${TITLE}» — потрібно оновити програму на касах`,
     });
     expect(overview.attention.some((a: { store_id: number; kind: string }) => a.store_id === other.storeId && a.kind === 'devices')).toBe(false);
+  });
+
+  it('a registry that cannot be read leaves «Огляд» and the store’s card standing', async () => {
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(pool, 'query').mockImplementation(((text: unknown, ...rest: unknown[]) =>
+      typeof text === 'string' && text.includes('pos_devices')
+        ? Promise.reject(new Error('registry down'))
+        : query(text, ...rest)) as typeof pool.query);
+    try {
+      const overview = await superGet('/overview');
+      expect(overview.statusCode, overview.body).toBe(200);
+      expect(overview.json().attention.some((a: { kind: string }) => a.kind === 'devices')).toBe(false);
+      const card = await superGet(`/stores/${store.storeId}`);
+      expect(card.statusCode, card.body).toBe(200);
+      expect(card.json().devices).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('a store session reads nothing of it', async () => {
@@ -378,7 +450,7 @@ describe.skipIf(!hasDb)('the registry of tills', () => {
          FROM generate_series(1, $2) g`,
       [other.storeId, MAX_DEVICES_PER_STORE]
     );
-    // One over the cap already (the filler plus the till from before); a new till pushes the two oldest out.
+    // Two over the cap already (the filler plus the two tills from before); a new till pushes the three oldest out.
     expect((await hello(other.sellerToken, good({ device_key: 'desk-newcomer-01' }))).statusCode).toBe(200);
     const keys = (await rowsOf(other.storeId)).map((r) => String(r.device_key));
     expect(keys).toHaveLength(MAX_DEVICES_PER_STORE);
