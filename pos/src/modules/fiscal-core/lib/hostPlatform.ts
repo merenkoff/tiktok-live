@@ -74,13 +74,16 @@ export function usePosShell(): 'web' | 'cashier' | 'tablet' {
 export function posRequest<T>(
   method: 'get' | 'post' | 'patch' | 'delete',
   path: string,
-  body?: unknown
+  body?: unknown,
+  options?: { timeout?: number }
 ): Promise<T> {
   const missing = missingHostApi();
   if (missing.length > 0) return Promise.reject(new HostTooOldError(missing));
+  // `options` only when given: a host older than its `{ timeout }` simply
+  // ignores the fourth argument and keeps its own default.
   return (
     host.api as unknown as {
-      posRequest: (m: string, p: string, b?: unknown) => Promise<T>;
+      posRequest: (m: string, p: string, b?: unknown, o?: { timeout?: number }) => Promise<T>;
     }
-  ).posRequest(method, path, body);
+  ).posRequest(method, path, body, ...(options ? [options] : []));
 }

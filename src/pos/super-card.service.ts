@@ -12,6 +12,7 @@
 // the two screens need.
 
 import { pool } from '../db.js';
+import { attentionDocSql } from './fiscal/ledger.js';
 import { listStores, getStore, type SuperStoreRow } from './super.service.js';
 import { leadOfStore } from '../crm/leads.service.js';
 import { verticalOrDefault } from './verticals/index.js';
@@ -311,7 +312,7 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
          LEFT JOIN pos_sales s ON s.id = r.sale_id
          LEFT JOIN pos_refunds rf ON rf.id = r.refund_id
         WHERE r.store_id = $1
-          AND (r.status = 'abandoned' OR (r.status = 'failed' AND r.next_attempt_at IS NULL))
+          AND ${attentionDocSql('r')}
         ORDER BY r.created_at DESC
         LIMIT 5`,
       [storeId]

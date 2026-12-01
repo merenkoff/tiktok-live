@@ -56,6 +56,11 @@ export class FakeCashalot {
    * `InconsistentRegistrarState` until a `Cleanup` clears it.
    */
   drifted = false;
+  /**
+   * The register is still in use elsewhere: even `Cleanup` answers
+   * `InconsistentRegistrarState`, and the drift stays.
+   */
+  stuckDrift = false;
 
   commands(name: string): FakeCashalotCall[] {
     return this.calls.filter((c) => c.Command === name);
@@ -85,10 +90,22 @@ export class FakeCashalot {
 
     switch (command) {
       case 'Cleanup': {
+        if (this.stuckDrift) {
+          return json(200, {
+            ErrorCode: 'InconsistentRegistrarState',
+            ErrorMessage: 'Локальний стан ПРРО не відповідає стану ПРРО на фіскальному сервері',
+          });
+        }
         this.drifted = false;
-        if (!this.shiftOpen) return json(200, {});
+        const hadShift = this.shiftOpen;
         this.shiftOpen = false;
-        this.local += 1;
+        if (hadShift) this.local += 1;
+        // The reset happened; only its answer is lost on the way back.
+        if (this.loseNextAnswer) {
+          this.loseNextAnswer = false;
+          throw new TypeError('fetch failed');
+        }
+        if (!hadShift) return json(200, {});
         return json(200, {
           ZRepAutoInfo: { NumFiscal: String(700 + this.local) },
           CloseShiftAutoInfo: { NumFiscal: String(701 + this.local) },

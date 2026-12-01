@@ -92,6 +92,8 @@ function RegisterSettings({
   onSaved: (view: FiscalSettingsView) => void;
 }) {
   const [settings, setSettings] = useState<FiscalSettingsView | null>(initial ?? null);
+  // Bumped after «Скинути стан ПРРО», so «Потребують уваги» reads its list again.
+  const [attentionRead, setAttentionRead] = useState(0);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [savingSecrets, setSavingSecrets] = useState(false);
   const [secretsError, setSecretsError] = useState<unknown>(null);
@@ -188,11 +190,12 @@ function RegisterSettings({
 
       <ProbeSection registerNo={registerNo} />
 
-      <ResetRegisterSection registerNo={registerNo} />
+      <ResetRegisterSection registerNo={registerNo} onDone={() => setAttentionRead((n) => n + 1)} />
 
       <section>
         <SectionHead title="Потребують уваги" />
-        <AttentionList registerNo={registerNo} />
+        {/* Read again after a reset: it sweeps receipts onto this list. */}
+        <AttentionList key={attentionRead} registerNo={registerNo} />
       </section>
     </div>
   );

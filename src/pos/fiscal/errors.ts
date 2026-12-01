@@ -204,20 +204,26 @@ const CASHIER_MESSAGES: Record<FiscalErrorKind, string> = {
 const REGISTER_STATE_DRIFT =
   'Стан каси ПРРО розійшовся з податковою — найчастіше ця каса (той самий фіскальний номер) працює ще на іншому пристрої чи в іншій програмі. Закрийте її там, а власник хай натисне «Скинути стан ПРРО» на сторінці «Фіскалізація»';
 
-const PROVIDER_CODE_MESSAGES: Readonly<Record<string, string>> = {
-  InconsistentRegistrarState: REGISTER_STATE_DRIFT,
-  CheckLocalNumberInvalid: REGISTER_STATE_DRIFT,
-};
+/** The provider codes that mean its copy of the register drifted — the one list both readers below share. */
+const REGISTER_DRIFT_CODES: ReadonlySet<string> = new Set(['InconsistentRegistrarState', 'CheckLocalNumberInvalid']);
+
+/**
+ * A `Map`, not an object literal: the key is a string out of the provider's
+ * answer, and an object would hand back `Object.prototype` members for
+ * `constructor` or `toString`.
+ */
+const PROVIDER_CODE_MESSAGES: ReadonlyMap<string, string> = new Map(
+  [...REGISTER_DRIFT_CODES].map((code) => [code, REGISTER_STATE_DRIFT] as const)
+);
 
 /** The cashier's sentence for a kind — or for the provider's code, where that says more. */
 export function cashierMessage(kind: FiscalErrorKind, providerCode?: string | null): string {
-  const byCode = providerCode ? PROVIDER_CODE_MESSAGES[providerCode] : undefined;
-  return byCode ?? CASHIER_MESSAGES[kind];
+  return (providerCode ? PROVIDER_CODE_MESSAGES.get(providerCode) : undefined) ?? CASHIER_MESSAGES[kind];
 }
 
 /** Whether the provider's code means its view of the register drifted — the reset is the cure. */
 export function isRegisterStateDrift(providerCode: string | null | undefined): boolean {
-  return providerCode === 'InconsistentRegistrarState' || providerCode === 'CheckLocalNumberInvalid';
+  return typeof providerCode === 'string' && REGISTER_DRIFT_CODES.has(providerCode);
 }
 
 /**

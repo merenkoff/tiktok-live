@@ -59,6 +59,7 @@ describe.skipIf(!hasDb)('POS fiscal — resetting the register state', () => {
     resetRuntime();
     resetRateLimiter();
     await pool.query(`DELETE FROM pos_fiscal_receipts WHERE store_id = $1`, [store.storeId]);
+    await pool.query(`DELETE FROM pos_fiscal_offline_sessions WHERE store_id = $1`, [store.storeId]);
     await pool.query(`DELETE FROM pos_fiscal_shifts WHERE store_id = $1`, [store.storeId]);
   });
 
@@ -136,6 +137,101 @@ describe.skipIf(!hasDb)('POS fiscal — resetting the register state', () => {
     const res = await post('/fiscal/register-state/reset', { confirm: true }, store.sellerToken);
     expect(res.statusCode).toBe(403);
     expect(fake.commands('Cleanup')).toHaveLength(0);
+  });
+
+  const get = (url: string, token = store.ownerToken) =>
+    app.inject({ method: 'GET', url: `/api/pos${url}`, headers: auth(token) });
+  const liveShiftId = async (): Promise<number | null> => {
+    const row = await pool.query(
+      `SELECT id FROM pos_fiscal_shifts WHERE store_id = $1 AND status IN ('opening', 'open', 'closing')`,
+      [store.storeId]
+    );
+    return row.rows[0] ? Number(row.rows[0].id) : null;
+  };
+  /** A ledger row with no sale behind it — a service receipt is enough for the ledger's own rules. */
+  const ledgerRow = async (over: { status: string; mode?: string; shiftId?: number | null; nextAttemptAt?: string | null }) => {
+    const row = await pool.query(
+      `INSERT INTO pos_fiscal_receipts
+         (store_id, doc_type, provider, status, provider_request_id, mode, shift_id, fiscal_code, total_cents, next_attempt_at)
+       VALUES ($1, 'service_in', 'cashalot', $2, gen_random_uuid(), $3, $4, '82563.7.6127', 1000, $5)
+       RETURNING id`,
+      [store.storeId, over.status, over.mode ?? 'online', over.shiftId ?? null, over.nextAttemptAt ?? null]
+    );
+    return Number(row.rows[0].id);
+  };
+
+  it('asks again before deleting receipts the provider holds in its own offline session, then marks them', async () => {
+    await settings(true);
+    expect((await post('/fiscal/shift/open', undefined, store.sellerToken)).statusCode).toBe(200);
+    const docId = await ledgerRow({ status: 'done', mode: 'provider_offline', shiftId: await liveShiftId() });
+
+    const first = await post('/fiscal/register-state/reset', { confirm: true });
+    expect(first.statusCode).toBe(409);
+    expect(first.json()).toMatchObject({ error: 'provider_offline_documents', count: 1 });
+    expect(first.json().message).toMatch(/1 чек цієї каси/);
+    expect(first.json().documents[0]).toMatchObject({ fiscal_code: '82563.7.6127', total_cents: 1000 });
+    expect(fake.commands('Cleanup')).toHaveLength(0);
+
+    const second = await post('/fiscal/register-state/reset', { confirm: true, confirm_offline: true });
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json()).toMatchObject({ shift_closed: true, offline_documents_marked: 1 });
+    const row = await pool.query(`SELECT status, error_code FROM pos_fiscal_receipts WHERE id = $1`, [docId]);
+    // Still `done` — it may have reached the tax office first; the owner checks it at the provider.
+    expect(row.rows[0]).toEqual({ status: 'done', error_code: 'provider_offline_reset' });
+    const attention = (await get('/fiscal/attention')).json();
+    expect(attention.documents.map((d: { id: number }) => Number(d.id))).toContain(docId);
+
+    // Marked once: the next reset does not ask about it again.
+    expect((await post('/fiscal/register-state/reset', { confirm: true })).statusCode).toBe(200);
+  });
+
+  it('a reset whose answer was lost still closes the mirror and sweeps the shift it took away', async () => {
+    await settings(true);
+    expect((await post('/fiscal/shift/open', undefined, store.sellerToken)).statusCode).toBe(200);
+    const oldShift = await liveShiftId();
+    const stuck = await ledgerRow({ status: 'failed', shiftId: oldShift, nextAttemptAt: new Date().toISOString() });
+    fake.drifted = true;
+    fake.loseNextAnswer = true;
+
+    const reset = await post('/fiscal/register-state/reset', { confirm: true });
+    expect(reset.statusCode).toBe(502);
+    expect(reset.json().error).toBe('unavailable');
+    expect(fake.commands('Cleanup')).toHaveLength(1);
+
+    // Cashalot did reset: the register has no shift, so neither does our mirror,
+    // and the drift-era receipt cannot be sent into the next shift.
+    expect(await liveShiftId()).toBeNull();
+    const row = await pool.query(`SELECT status FROM pos_fiscal_receipts WHERE id = $1`, [stuck]);
+    expect(row.rows[0].status).toBe('abandoned');
+    expect((await post('/fiscal/shift/open', undefined, store.sellerToken)).statusCode).toBe(200);
+    expect(await liveShiftId()).not.toBe(oldShift);
+  });
+
+  it('waits for a live offline session, as closing the shift does', async () => {
+    await settings(false);
+    await pool.query(
+      `INSERT INTO pos_fiscal_offline_sessions (store_id, holder, started_at, status) VALUES ($1, 'server', NOW(), 'open')`,
+      [store.storeId]
+    );
+    try {
+      const res = await post('/fiscal/register-state/reset', { confirm: true });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe('offline_session_open');
+      expect(fake.commands('Cleanup')).toHaveLength(0);
+    } finally {
+      await pool.query(`DELETE FROM pos_fiscal_offline_sessions WHERE store_id = $1`, [store.storeId]);
+    }
+  });
+
+  it('does not send the owner back to the same button when the reset itself meets the drift', async () => {
+    await settings(false);
+    fake.drifted = true;
+    fake.stuckDrift = true;
+    const res = await post('/fiscal/register-state/reset', { confirm: true });
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toMatchObject({ support_code: 'FS-UNKNOWN-INCONSISTENTREGISTRARSTATE' });
+    expect(res.json().message).toMatch(/Скидання не допомогло/);
+    expect(res.json().message).not.toMatch(/натисне «Скинути стан ПРРО»/);
   });
 
   it('answers 409 for a provider without the command', async () => {

@@ -189,6 +189,24 @@ export interface RegisterResetResponse {
   shift_closed: boolean;
   z_report: unknown;
   z_report_text: string | null;
+  /** Receipts of the provider's own offline session put on «Потребують уваги» to check. Absent on an older server. */
+  offline_documents_marked?: number;
+}
+
+/** A receipt the provider registered in its own offline session — what the reset may delete. */
+export interface ProviderOfflineDocument {
+  receipt_number: string | null;
+  fiscal_code: string | null;
+  total_cents: number;
+  created_at: string;
+}
+
+/** The 409 of `POST /fiscal/register-state/reset` that asks for `confirm_offline`. */
+export interface ProviderOfflineRefusal {
+  error: 'provider_offline_documents';
+  message: string;
+  count: number;
+  documents: ProviderOfflineDocument[];
 }
 
 /** `POST /fiscal/x-report` */

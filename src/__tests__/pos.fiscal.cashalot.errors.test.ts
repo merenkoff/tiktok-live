@@ -48,6 +48,11 @@ describe('classifyCashalotError', () => {
     // Any other code keeps the kind's own sentence.
     expect(cashierMessage('unknown', 'Something')).toBe(cashierMessage('unknown'));
     expect(cashierMessage('unknown', null)).toBe('Помилка ПРРО — спробуйте ще раз');
+    // A code out of the provider's answer is a key, never a path into Object.prototype.
+    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(cashierMessage('unknown', code)).toBe('Помилка ПРРО — спробуйте ще раз');
+      expect(isRegisterStateDrift(code)).toBe(false);
+    }
   });
 
   it('reads a refused credential out of InvalidQueryParameter, as the live register answers it', () => {

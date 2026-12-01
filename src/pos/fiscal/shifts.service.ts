@@ -21,7 +21,7 @@ import { asFiscalError, FiscalError } from './errors.js';
 // `ledger.ts`, not `fiscal.service.ts` — the orchestrator imports this module,
 // so reaching back into it here would be a cycle. That is why the ledger is
 // its own file.
-import { abandonShiftDocs } from './ledger.js';
+import { abandonShiftDocs, PROVIDER_OFFLINE_RESET_CODE } from './ledger.js';
 import { getProvider } from './providers/index.js';
 import { registerKeyOf, registerNoOfKey } from './registers.js';
 import * as runtime from './runtime.js';
@@ -349,47 +349,102 @@ export async function closeShift(
 }
 
 /**
- * «Скинути стан ПРРО» — the provider forgets its own copy of the register and
- * reads it again from the tax office (`FiscalProvider.resetRegister`, Cashalot's
- * `Cleanup`). The cure for `InconsistentRegistrarState`, which the owner meets
- * when the same register was used on another device too.
- *
- * Works on a register that is not switched on yet — that is exactly when a
- * new client tries its keys — so it reads the credentials the way the
- * connection test does. Afterwards no shift is open at the provider: our
- * mirror is closed the same way `closeShift` closes it, and whatever the
- * closed shift never fiscalised is swept, because a document registered after
- * that Z-report would land in the wrong shift.
+ * How far back a register's receipts may still sit in the PROVIDER's own
+ * offline session (`provider_offline`): ДПС caps one offline session at 36 h,
+ * so twice that is a safe bound for «may not have reached the tax office yet».
  */
-export async function resetRegisterState(
+export const PROVIDER_OFFLINE_RESET_WINDOW_HOURS = 72;
+
+/** How long the reset's own call may take: `Cleanup` closes a shift, writes a Z-report and reads the state again. */
+export const REGISTER_RESET_TIMEOUT_MS = 30_000;
+
+/** The second look at the register after a reset without an answer. */
+const RECONCILE_TIMEOUT_MS = 8_000;
+
+const PROVIDER_OFFLINE_RESET_MESSAGE =
+  'Стан ПРРО скинуто, поки цей чек був в офлайні провайдера — перевірте в його кабінеті, чи чек дійшов до податкової';
+
+/** A receipt the provider registered in its own offline session (`mode = 'provider_offline'`). */
+export interface ProviderOfflineDoc {
+  id: number;
+  receipt_number: string | null;
+  fiscal_code: string | null;
+  total_cents: number;
+  created_at: string;
+}
+
+/**
+ * The reset would delete receipts the provider still holds in its own offline
+ * session — the owner must say they know before it is sent.
+ */
+export class RegisterResetNeedsOfflineConfirm extends Error {
+  constructor(readonly documents: ProviderOfflineDoc[]) {
+    super(`${documents.length} offline receipt(s) of the provider may be deleted by the reset`);
+    this.name = 'RegisterResetNeedsOfflineConfirm';
+  }
+}
+
+/** What `resetRegisterState` did, on top of the provider's own answer. */
+export interface RegisterResetOutcome extends FiscalRegisterReset {
+  /** `provider_offline` receipts marked for the owner to check at the provider. */
+  offlineDocumentsMarked: number;
+}
+
+/**
+ * This register's `provider_offline` receipts that may still be in the
+ * provider's offline session: of the live shift, or recent — and not marked by
+ * an earlier reset already.
+ */
+async function providerOfflineDocs(
   storeId: number,
   registerNo: number,
-  signal: AbortSignal
-): Promise<FiscalRegisterReset> {
-  const creds = await getFiscalCredentials(storeId, { requireEnabled: false, registerNo });
-  if (!creds) {
-    throw new FiscalError('Оберіть провайдера і збережіть дані доступу', 'not_configured');
-  }
-  const provider = getProvider(creds.provider);
-  if (!provider.resetRegister) {
-    throw new FiscalError(`${provider.title} не має команди скидання стану ПРРО`, 'not_configured', {
-      providerCode: 'reset_unsupported',
-    });
-  }
-  const registerKey = registerKeyOf(registerNo, creds.config);
-  const ref = { storeId, registerNo };
-  const liveRow = await getLiveShiftRow(storeId, registerKey);
-  let reset: FiscalRegisterReset;
-  try {
-    reset = await provider.resetRegister(creds, signal);
-  } catch (error) {
-    throw asFiscalError(error, 'Не вдалося скинути стан ПРРО');
-  } finally {
-    // Whatever happened, what we cached about this register is not to be trusted.
-    runtime.invalidateShift(ref);
-    runtime.invalidateSession(ref);
-  }
-  runtime.markProviderOk(ref);
+  liveShiftId: number | null
+): Promise<ProviderOfflineDoc[]> {
+  const result = await pool.query(
+    `SELECT r.id, r.fiscal_code, r.total_cents, r.created_at,
+            COALESCE(s.receipt_number, rf.refund_number) AS receipt_number
+       FROM pos_fiscal_receipts r
+       LEFT JOIN pos_sales s ON s.id = r.sale_id
+       LEFT JOIN pos_refunds rf ON rf.id = r.refund_id
+      WHERE r.store_id = $1 AND r.register_no = $2
+        AND r.mode = 'provider_offline' AND r.status = 'done'
+        AND r.error_code IS DISTINCT FROM $5
+        AND (r.shift_id = $3 OR r.created_at > NOW() - make_interval(hours => $4))
+      ORDER BY r.created_at`,
+    [storeId, registerNo, liveShiftId, PROVIDER_OFFLINE_RESET_WINDOW_HOURS, PROVIDER_OFFLINE_RESET_CODE]
+  );
+  return result.rows.map((row) => ({
+    id: Number(row.id),
+    receipt_number: row.receipt_number == null ? null : String(row.receipt_number),
+    fiscal_code: row.fiscal_code == null ? null : String(row.fiscal_code),
+    total_cents: Number(row.total_cents),
+    created_at: new Date(row.created_at).toISOString(),
+  }));
+}
+
+/**
+ * Put those receipts on the owner's worklist. Their status stays `done` — they
+ * may well have reached the tax office before the reset; only the provider's
+ * cabinet can say.
+ */
+async function markProviderOfflineDocs(docs: readonly ProviderOfflineDoc[]): Promise<number> {
+  if (docs.length === 0) return 0;
+  const result = await pool.query(
+    `UPDATE pos_fiscal_receipts
+        SET error_code = $2, error_message = $3, updated_at = NOW()
+      WHERE id = ANY($1::bigint[]) AND status = 'done' AND mode = 'provider_offline'`,
+    [docs.map((d) => d.id), PROVIDER_OFFLINE_RESET_CODE, PROVIDER_OFFLINE_RESET_MESSAGE]
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Close our mirror of a shift the provider no longer has, and sweep what it never fiscalised. */
+async function closeMirrorAfterReset(
+  storeId: number,
+  registerKey: string,
+  liveRow: PosFiscalShiftRow | null,
+  reset: Pick<FiscalRegisterReset, 'zReport' | 'zReportText' | 'raw'>
+): Promise<void> {
   await mirrorClosedShift(storeId, registerKey, {
     providerShiftId: liveRow?.provider_shift_id ?? '',
     status: 'closed',
@@ -401,14 +456,138 @@ export async function resetRegisterState(
     raw: reset.raw,
   });
   await sweepShiftDocuments(liveRow);
+}
+
+/**
+ * «Скинути стан ПРРО» — the provider forgets its own copy of the register and
+ * reads it again from the tax office (`FiscalProvider.resetRegister`, Cashalot's
+ * `Cleanup`). The cure for `InconsistentRegistrarState`, which the owner meets
+ * when the same register was used on another device too.
+ *
+ * Works on a register that is not switched on yet — that is exactly when a
+ * new client tries its keys — so it reads the credentials the way the
+ * connection test does. Afterwards no shift is open at the provider: our
+ * mirror is closed the same way `closeShift` closes it, and whatever the
+ * closed shift never fiscalised is swept, because a document registered after
+ * that Z-report would land in the wrong shift.
+ *
+ * Three guards around that:
+ *  - a live server-held offline session refuses it, as a manual shift close
+ *    does: a Z-report before the replay makes its receipts «after Z»;
+ *  - the provider deletes the receipts it still holds in ITS offline session,
+ *    which our ledger calls `done` — so a reset with such receipts in reach
+ *    needs `confirmOffline` (`RegisterResetNeedsOfflineConfirm` otherwise),
+ *    and afterwards they are marked for the owner to check at the provider;
+ *  - an answer that never came (a timeout) may hide a reset that did happen:
+ *    the register is read again, and a shift that is gone is closed in our
+ *    mirror and swept exactly as on success, before the error goes back.
+ */
+export async function resetRegisterState(
+  storeId: number,
+  registerNo: number,
+  signal: AbortSignal,
+  opts: { confirmOffline?: boolean; staffId?: number | null } = {}
+): Promise<RegisterResetOutcome> {
+  const creds = await getFiscalCredentials(storeId, { requireEnabled: false, registerNo });
+  if (!creds) {
+    throw new FiscalError('Оберіть провайдера і збережіть дані доступу', 'not_configured');
+  }
+  const provider = getProvider(creds.provider);
+  if (!provider.resetRegister) {
+    throw new FiscalError(`${provider.title} не має команди скидання стану ПРРО`, 'not_configured', {
+      providerCode: 'reset_unsupported',
+    });
+  }
+  const registerKey = registerKeyOf(registerNo, creds.config);
+  const live = await pool.query(
+    `SELECT 1 FROM pos_fiscal_offline_sessions
+      WHERE store_id = $1 AND cash_register_key = $2 AND status IN ('open', 'replaying')
+      LIMIT 1`,
+    [storeId, registerKey]
+  );
+  if (live.rows.length > 0) {
+    throw new FiscalError(
+      'Офлайн-чеки ПРРО ще не надіслано — скинути стан можна після синхронізації',
+      'offline_session_open'
+    );
+  }
+  const ref = { storeId, registerNo };
+  const liveRow = await getLiveShiftRow(storeId, registerKey);
+  const offlineDocs = await providerOfflineDocs(storeId, registerNo, liveRow ? Number(liveRow.id) : null);
+  if (offlineDocs.length > 0 && !opts.confirmOffline) {
+    throw new RegisterResetNeedsOfflineConfirm(offlineDocs);
+  }
+
+  let reset: FiscalRegisterReset;
+  try {
+    reset = await provider.resetRegister(creds, signal);
+  } catch (error) {
+    const fiscal = asFiscalError(error, 'Не вдалося скинути стан ПРРО');
+    runtime.invalidateShift(ref);
+    runtime.invalidateSession(ref);
+    // Only an answer that never came is ambiguous; a provider's own refusal
+    // (a code in its answer) means the reset did not happen.
+    if (fiscal.kind === 'unavailable' || (fiscal.kind === 'unknown' && !fiscal.providerCode)) {
+      await reconcileAfterFailedReset(storeId, registerNo, registerKey, liveRow, offlineDocs, opts);
+    }
+    throw fiscal;
+  }
+  // What we cached about this register is not to be trusted any more.
+  runtime.invalidateShift(ref);
+  runtime.invalidateSession(ref);
+  runtime.markProviderOk(ref);
+  await closeMirrorAfterReset(storeId, registerKey, liveRow, reset);
+  const offlineDocumentsMarked = await markProviderOfflineDocs(offlineDocs);
   logger.warn('Fiscal register state reset by the owner', {
     storeId,
     registerNo,
+    staffId: opts.staffId ?? null,
     provider: creds.provider,
     shiftClosed: reset.shiftClosed,
     hadLiveShift: Boolean(liveRow),
+    offlineDocumentsMarked,
   });
-  return reset;
+  return { ...reset, offlineDocumentsMarked };
+}
+
+/**
+ * A reset whose answer never came may have happened. Read the register again:
+ * when it answers and has no shift, the shift our mirror holds is gone — close
+ * it and sweep its documents, or the next shift would reuse the mirror row and
+ * the retry would send them after the reset's Z-report. A register that still
+ * does not answer is left as it is: nothing is known.
+ */
+async function reconcileAfterFailedReset(
+  storeId: number,
+  registerNo: number,
+  registerKey: string,
+  liveRow: PosFiscalShiftRow | null,
+  offlineDocs: readonly ProviderOfflineDoc[],
+  opts: { confirmOffline?: boolean; staffId?: number | null }
+): Promise<void> {
+  try {
+    const creds = await getFiscalCredentials(storeId, { requireEnabled: false, registerNo });
+    if (!creds) return;
+    const probe = await getProvider(creds.provider).probe(creds, AbortSignal.timeout(RECONCILE_TIMEOUT_MS));
+    if (!probe.ok || probe.shiftOpen) return;
+    await closeMirrorAfterReset(storeId, registerKey, liveRow, { zReport: null, zReportText: null, raw: null });
+    // The owner agreed to lose them; whether the reset ran or not, the
+    // provider's cabinet is where they are checked now.
+    const marked = opts.confirmOffline ? await markProviderOfflineDocs(offlineDocs) : 0;
+    logger.warn('Fiscal register reset got no answer; the register has no shift, mirror closed', {
+      storeId,
+      registerNo,
+      staffId: opts.staffId ?? null,
+      hadLiveShift: Boolean(liveRow),
+      offlineDocumentsMarked: marked,
+    });
+  } catch (error) {
+    logger.warn('Fiscal register reset got no answer and the register could not be read again', {
+      storeId,
+      registerNo,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**

@@ -20,6 +20,7 @@ const saveFiscalConfig =
 const testFiscalConnection = vi.fn<[], Promise<FiscalProbe>>();
 const listFiscalAttention =
   vi.fn<[], Promise<{ documents: AttentionDoc[]; sessions?: OfflineSessionView[] }>>();
+const resetFiscalRegisterState = vi.fn<[number?], Promise<{ shift_closed: boolean; z_report: unknown; z_report_text: string | null }>>();
 
 vi.mock('../../fiscal-core/data/fiscalApi', () => ({
   getFiscalSettingsView: () => getFiscalSettingsView(),
@@ -27,7 +28,7 @@ vi.mock('../../fiscal-core/data/fiscalApi', () => ({
   saveFiscalConfig: (c: Record<string, unknown>, d?: string | null) => saveFiscalConfig(c, d),
   testFiscalConnection: () => testFiscalConnection(),
   listFiscalAttention: () => listFiscalAttention(),
-  resetFiscalRegisterState: vi.fn(),
+  resetFiscalRegisterState: (n?: number) => resetFiscalRegisterState(n),
 }));
 
 const { CashalotAdminPage } = await import('./CashalotAdminPage');
@@ -182,5 +183,19 @@ describe('CashalotAdminPage', () => {
     const banner = await screen.findByRole('status');
     expect(within(banner).getByText('Тестовий режим.')).toBeInTheDocument();
     expect(screen.getByLabelText('Тестовий режим')).toBeChecked();
+  });
+  it('reads «Потребують уваги» again after «Скинути стан ПРРО» — the reset sweeps receipts onto it', async () => {
+    getFiscalSettingsView.mockResolvedValue(withTable({ secrets_set: ['keyGuid', 'keyPin', 'numFiscal'] }));
+    resetFiscalRegisterState.mockResolvedValue({ shift_closed: true, z_report: {}, z_report_text: null });
+    renderWithProviders(<CashalotAdminPage />);
+    await screen.findByText('Фіскалізація — Cashalot');
+    await waitFor(() => expect(listFiscalAttention).toHaveBeenCalledTimes(1));
+
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('register-reset-open'));
+    await user.click(screen.getByTestId('register-reset-understood'));
+    await user.click(screen.getByTestId('register-reset-confirm'));
+    expect(await screen.findByTestId('register-reset-done')).toBeInTheDocument();
+    await waitFor(() => expect(listFiscalAttention).toHaveBeenCalledTimes(2));
   });
 });
