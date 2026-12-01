@@ -144,7 +144,7 @@ export function registerLiveRoutes(fastify: FastifyInstance): void {
       const saved = await usersService.saveUserSettings(userId, body ?? {});
       // Until ДС2 moves these fields to «Доставка», an edit here is also the
       // store's own copy — the broadcast reads the store's key first.
-      await mirrorLiveNovaPoshta(auth.storeId, body ?? {});
+      await mirrorLiveNovaPoshta(userId, auth.storeId, body ?? {});
       return toSettingsView(saved);
     } catch (error) {
       const message = errorMessage(error);

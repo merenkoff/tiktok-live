@@ -90,6 +90,13 @@ export interface SuperStoreRow {
   health: StoreHealth;
   /** The group of stores of one owner it is in (СК1, migration 128) — null for a store on its own. */
   store_group: { id: number; name: string } | null;
+  /**
+   * Other stores that name the same TikTok account (`live_tiktok_username`,
+   * case-blind, without «@»): they share one broadcast and one Nova Poshta key.
+   * `same_group` — the other store is in this store's group, i.e. one owner;
+   * otherwise somebody may be using an account that is not theirs.
+   */
+  tiktok_shared_with: Array<{ id: number; name: string; same_group: boolean }>;
 }
 
 /** A request the super admin made that the validation rules reject → 400. */
@@ -122,7 +129,7 @@ const STORE_SELECT = `
   SELECT s.id, s.name, s.slug, s.currency, s.created_at, s.vertical, s.timezone,
          s.enabled_modules, s.module_remotes, s.live_tiktok_username, s.attribution,
          fs.enabled AS fiscal_enabled, fs.provider AS fiscal_provider,
-         s.store_group_id, sg.name AS store_group_name,
+         s.store_group_id, sg.name AS store_group_name, tiktok.shared AS tiktok_shared,
          (SELECT count(*)::int FROM pos_staff st WHERE st.store_id = s.id AND st.is_active) AS staff_count,
          (SELECT max(sa.created_at) FROM pos_sales sa WHERE sa.store_id = s.id) AS last_sale_at,
          COALESCE(card.status, 'live') AS card_status, card.contact AS card_contact, card.note AS card_note,
@@ -165,7 +172,21 @@ const STORE_SELECT = `
     SELECT min(sa.created_at) AS first_sale_at, max(sa.created_at) AS last_live_sale_at
       FROM pos_sales sa
      WHERE sa.store_id = s.id AND sa.status <> 'voided'
-  ) life ON TRUE`;
+  ) life ON TRUE
+  LEFT JOIN LATERAL (
+    -- Other stores that name the same TikTok account: one broadcast, one LIVE
+    -- user and, since track ДС, one Nova Poshta key between them. Compared as
+    -- TikTok compares names — case-blind, without a leading «@».
+    SELECT json_agg(json_build_object(
+             'id', o.id,
+             'name', o.name,
+             'same_group', o.store_group_id IS NOT NULL AND o.store_group_id = s.store_group_id
+           ) ORDER BY o.id) AS shared
+      FROM pos_stores o
+     WHERE o.id <> s.id
+       AND NULLIF(lower(ltrim(btrim(s.live_tiktok_username), '@')), '') IS NOT NULL
+       AND lower(ltrim(btrim(o.live_tiktok_username), '@')) = lower(ltrim(btrim(s.live_tiktok_username), '@'))
+  ) tiktok ON TRUE`;
 
 const iso = (value: unknown): string | null =>
   value == null ? null : value instanceof Date ? value.toISOString() : String(value);
@@ -234,6 +255,13 @@ function mapRow(row: Record<string, unknown>): SuperStoreRow {
     }),
     store_group:
       row.store_group_id == null ? null : { id: Number(row.store_group_id), name: String(row.store_group_name) },
+    tiktok_shared_with: Array.isArray(row.tiktok_shared)
+      ? (row.tiktok_shared as Array<{ id: unknown; name: unknown; same_group: unknown }>).map((o) => ({
+          id: Number(o.id),
+          name: String(o.name),
+          same_group: o.same_group === true,
+        }))
+      : [],
   };
 }
 

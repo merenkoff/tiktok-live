@@ -28,9 +28,10 @@ export interface AttentionItem {
   /**
    * `health` — the store's own band; `fiscal` — ПРРО work stuck; `pin` — the
    * till's PIN login is locked; `devices` — tills that miss a module;
-   * `billing` — the store is over its account (СА8).
+   * `billing` — the store is over its account (СА8); `tiktok` — its TikTok
+   * account is named by a store of ANOTHER owner too (track ДС).
    */
-  kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing';
+  kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing' | 'tiktok';
   tone: 'warn' | 'danger';
   text: string;
 }
@@ -78,6 +79,23 @@ const TONE_RANK = { danger: 0, warn: 1 } as const;
  * Pure over the rows (`pinLocked` — the ids whose PIN login is locked now), so
  * the order and the wording are pinned by a test without a database.
  */
+/**
+ * A store whose TikTok account another owner's store names too — not one of
+ * its own group. Both broadcast as one LIVE user and, since track ДС, ship on
+ * one Nova Poshta key, so one of them may be using an account that is not
+ * theirs. Stores of one group sharing an account are one owner, and say
+ * nothing here (their page still shows it).
+ */
+export function tiktokClash(
+  store: Pick<SuperStoreRow, 'live_tiktok_username'> & { tiktok_shared_with?: SuperStoreRow['tiktok_shared_with'] }
+): string | null {
+  const others = (store.tiktok_shared_with ?? []).filter((o) => !o.same_group);
+  if (others.length === 0 || !store.live_tiktok_username) return null;
+  const names = others.map((o) => `«${o.name}»`).join(', ');
+  const account = store.live_tiktok_username.trim().replace(/^@/, '');
+  return `TikTok @${account} також указано в ${names}: один ефір і один ключ Нової Пошти на магазини різних власників — перевірте, чий це акаунт`;
+}
+
 export function buildOverview(
   stores: readonly SuperStoreRow[],
   extra: {
@@ -124,6 +142,8 @@ export function buildOverview(
     if (tills) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'devices', tone: 'warn', text: tills });
     const owed = extra.billing?.lines.get(s.id);
     if (owed) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'billing', tone: 'warn', text: owed });
+    const tiktok = tiktokClash(s);
+    if (tiktok) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'tiktok', tone: 'danger', text: tiktok });
   }
 
   attention.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || a.name.localeCompare(b.name, 'uk'));

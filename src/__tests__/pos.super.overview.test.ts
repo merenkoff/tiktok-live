@@ -17,6 +17,7 @@ import {
   buildPosTestApp,
   createTestStore,
   dropTestStore,
+  dropTestStoreGroup,
   hasDb,
   type TestStore,
 } from './helpers/pos-fixtures.js';
@@ -135,6 +136,39 @@ describe.skipIf(!hasDb)('super admin: overview and the store card', () => {
     expect(card.fiscal.stuck).toEqual([
       expect.objectContaining({ doc_type: 'service_in', error: 'Каса не відповідає', register_no: 1 }),
     ]);
+  });
+
+  it('says when two owners name one TikTok account — one broadcast and one Nova Poshta key between them', async () => {
+    const account = `ovtt${Date.now()}`;
+    let groupId: number | null = null;
+    try {
+      // The same account as TikTok spells it: case-blind, with or without «@».
+      await pool.query(`UPDATE pos_stores SET live_tiktok_username = $2 WHERE id = $1`, [busy.storeId, account]);
+      await pool.query(`UPDATE pos_stores SET live_tiktok_username = $2 WHERE id = $1`, [quiet.storeId, ` @${account.toUpperCase()} `]);
+
+      const row = await rowOf(busy.storeId);
+      expect(row.tiktok_shared_with).toEqual([{ id: quiet.storeId, name: expect.any(String), same_group: false }]);
+      const overview = (await superGet('/overview')).json();
+      const clash = overview.attention.find((a: { store_id: number; kind: string }) => a.store_id === busy.storeId && a.kind === 'tiktok');
+      expect(clash).toMatchObject({ tone: 'danger' });
+      expect(clash.text).toContain(`TikTok @${account}`);
+      expect(clash.text).toContain(row.tiktok_shared_with[0].name);
+      expect(overview.attention.some((a: { store_id: number; kind: string }) => a.store_id === quiet.storeId && a.kind === 'tiktok')).toBe(true);
+
+      // Two stores of one group are one owner: shown on the row, never an alarm.
+      groupId = Number(
+        (await pool.query(`INSERT INTO pos_store_groups (name) VALUES ('ovtt') RETURNING id`)).rows[0].id
+      );
+      await pool.query(`UPDATE pos_stores SET store_group_id = $2 WHERE id = ANY($1)`, [[busy.storeId, quiet.storeId], groupId]);
+      expect((await rowOf(busy.storeId)).tiktok_shared_with).toEqual([{ id: quiet.storeId, name: expect.any(String), same_group: true }]);
+      const grouped = (await superGet('/overview')).json();
+      expect(grouped.attention.some((a: { kind: string; store_id: number }) => a.kind === 'tiktok' && [busy.storeId, quiet.storeId].includes(a.store_id))).toBe(false);
+    } finally {
+      await pool.query(`UPDATE pos_stores SET live_tiktok_username = NULL WHERE id = ANY($1)`, [[busy.storeId, quiet.storeId]]);
+      await dropTestStoreGroup(groupId);
+    }
+    // An account nobody else names is no one's business.
+    expect((await rowOf(busy.storeId)).tiktok_shared_with).toEqual([]);
   });
 
   it('keeps the operator’s status, contact and note — and an absent field as it was', async () => {

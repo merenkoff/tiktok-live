@@ -65,6 +65,11 @@ const MASK_PLACEHOLDER = '***';
 const MAX_KEY_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
 
+/** What a log may say about a failure: its words, never an object that might carry a request. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function aadProvider(carrier: DeliveryCarrier): string {
   return `delivery:${carrier}`;
 }
@@ -189,7 +194,31 @@ export async function saveNovaPoshta(
        updated_at = NOW()`,
     [storeId, encrypted, sender === undefined ? null : JSON.stringify(sender), key !== null]
   );
+  // A key taken away here is taken away from the broadcast too: it falls back
+  // to the LIVE user's own copy for a store without a key, and that copy is
+  // the very key the boot moved here — a leaked key would go on working.
+  if (key && key.value === null) await clearLiveNovaPoshtaKeys(storeId);
   return getDeliveryView(storeId);
+}
+
+/** The LIVE users this store broadcasts as — the bridge, `live_tiktok_username`. */
+async function liveUsersOfStore(storeId: number): Promise<number[]> {
+  if (!(await liveSchemaPresent())) return [];
+  const { rows } = await pool.query(
+    `SELECT u.id
+       FROM pos_stores s
+       JOIN users u ON u.tiktok_username = BTRIM(s.live_tiktok_username)
+      WHERE s.id = $1`,
+    [storeId]
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+async function clearLiveNovaPoshtaKeys(storeId: number): Promise<void> {
+  const users = await liveUsersOfStore(storeId);
+  if (users.length === 0) return;
+  await pool.query(`UPDATE user_settings SET novaposhta_api_key = NULL WHERE user_id = ANY($1::bigint[])`, [users]);
+  logger.info('Delivery: the Nova Poshta key was cleared on the store and on its broadcast', { storeId, users: users.length });
 }
 
 /** The store's own key, or null — also when it cannot be decrypted. */
@@ -200,7 +229,7 @@ export async function novaPoshtaKey(storeId: number): Promise<string | null> {
     const secrets = decryptSecrets(storeId, aadProvider('novaposhta'), row.secrets_encrypted);
     return secrets.api_key?.trim() || null;
   } catch (error) {
-    logger.warn('Delivery: the store\'s Nova Poshta key cannot be decrypted', { storeId, error });
+    logger.warn('Delivery: the store\'s Nova Poshta key cannot be decrypted', { storeId, error: errorText(error) });
     return null;
   }
 }
@@ -257,26 +286,81 @@ export async function liveNovaPoshtaCredentials(
     }
   } catch (error) {
     // The broadcast never fails because the store's copy could not be read.
-    logger.warn('Delivery: falling back to the LIVE user\'s own Nova Poshta settings', { userId, error });
+    logger.warn('Delivery: falling back to the LIVE user\'s own Nova Poshta settings', { userId, error: errorText(error) });
   }
   return fromUser;
 }
 
 /**
- * Keep the store's copy in step with an edit made on the broadcast's own
+ * Keep the stores' copy in step with an edit made on the broadcast's own
  * settings (`PUT /live/settings`) until ДС2 moves those fields to «Доставка».
- * The name lands in `sender.name`, leaving the rest of the sender alone.
+ * Every store bridged to this LIVE user gets it — the broadcast reads the
+ * first of them that has a key, so a copy in one store and a stale key in
+ * another would be a stale broadcast. The name lands in `sender.name`,
+ * leaving the rest of the sender alone.
+ *
+ * The broadcast prefers a store's key, so a copy that could NOT follow the
+ * edit must not stay behind either: the store's key is then dropped, and the
+ * broadcast falls back to the `user_settings` row that has just been saved.
  */
 export async function mirrorLiveNovaPoshta(
-  storeId: number,
+  userId: number,
+  sessionStoreId: number,
   patch: { novaposhta_api_key?: unknown; novaposhta_merchant_name?: unknown }
 ): Promise<void> {
+  let stores: number[] = [sessionStoreId];
   try {
-    await mirrorLiveNovaPoshtaOrThrow(storeId, patch);
+    stores = [...new Set([sessionStoreId, ...(await storesOfLiveUser(userId))])];
   } catch (error) {
-    // The broadcast's own save already happened; a store copy that could not
-    // follow is logged, and the broadcast falls back to `user_settings`.
-    logger.warn('Delivery: the store\'s Nova Poshta copy did not follow a LIVE settings edit', { storeId, error });
+    logger.warn('Delivery: the stores of a broadcast could not be read; mirroring to the session\'s store only', {
+      userId,
+      error: errorText(error),
+    });
+  }
+  for (const storeId of stores) {
+    try {
+      await mirrorLiveNovaPoshtaOrThrow(storeId, patch);
+    } catch (error) {
+      // The broadcast's own save already happened; a store copy that could
+      // not follow is dropped rather than left to win with the old key.
+      logger.warn('Delivery: the store\'s Nova Poshta copy did not follow a LIVE settings edit', {
+        storeId,
+        error: errorText(error),
+      });
+      if (mirrorKeyPatch(patch.novaposhta_api_key)) await dropStoreKey(storeId);
+    }
+  }
+}
+
+/**
+ * The key as `PUT /live/settings` carries it, read as leniently as
+ * `saveUserSettings` reads it — the copy must follow what was saved there, not
+ * refuse what the broadcast accepted: absent = keep, null/blank = clear,
+ * «***» = keep, else the trimmed text.
+ */
+function mirrorKeyPatch(value: unknown): { set: true; value: string | null } | null {
+  if (value === undefined) return null;
+  if (value === null) return { set: true, value: null };
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return { set: true, value: null };
+  if (trimmed === MASK_PLACEHOLDER) return null;
+  return { set: true, value: trimmed };
+}
+
+/** The store's key goes; the broadcast falls back to the LIVE user's own. */
+async function dropStoreKey(storeId: number): Promise<void> {
+  try {
+    await pool.query(
+      `UPDATE pos_delivery_settings SET secrets_encrypted = NULL, updated_at = NOW()
+        WHERE store_id = $1 AND carrier = 'novaposhta'`,
+      [storeId]
+    );
+  } catch (error) {
+    logger.error('Delivery: a stale Nova Poshta key could not be dropped from the store', {
+      storeId,
+      error: errorText(error),
+    });
   }
 }
 
@@ -284,11 +368,13 @@ async function mirrorLiveNovaPoshtaOrThrow(
   storeId: number,
   patch: { novaposhta_api_key?: unknown; novaposhta_merchant_name?: unknown }
 ): Promise<void> {
-  const key = keyPatch(patch.novaposhta_api_key);
+  const key = mirrorKeyPatch(patch.novaposhta_api_key);
   const nameGiven = patch.novaposhta_merchant_name !== undefined;
   if (!key && !nameGiven) return;
   if (key?.value && !isSecretsKeyConfigured()) {
+    // No copy can be kept, and an older one must not win over the new key.
     logger.warn('Delivery: POS_SECRETS_KEY is not set, the store keeps no copy of the Nova Poshta key', { storeId });
+    await dropStoreKey(storeId);
     return;
   }
   const rawName = patch.novaposhta_merchant_name;
@@ -319,9 +405,10 @@ async function liveSchemaPresent(): Promise<boolean> {
 /**
  * Move every broadcast's Nova Poshta key onto its store once. Idempotent: a
  * store that already has its own row is left alone, and `user_settings` is
- * never changed. Returns how many stores got a key.
+ * never changed. Returns how many stores got a key. `onlyStores` — these
+ * stores only (a test on a shared database must not write into the others').
  */
-export async function copyLiveNovaPoshtaKeys(): Promise<number> {
+export async function copyLiveNovaPoshtaKeys(onlyStores?: readonly number[]): Promise<number> {
   if (!isSecretsKeyConfigured()) return 0;
   if (!(await liveSchemaPresent())) return 0;
   const { rows } = await pool.query(
@@ -334,7 +421,9 @@ export async function copyLiveNovaPoshtaKeys(): Promise<number> {
       WHERE NULLIF(BTRIM(us.novaposhta_api_key), '') IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM pos_delivery_settings d
                          WHERE d.store_id = s.id AND d.carrier = 'novaposhta')
-      ORDER BY s.id, u.id`
+        AND ($1::bigint[] IS NULL OR s.id = ANY($1::bigint[]))
+      ORDER BY s.id, u.id`,
+    [onlyStores ? [...onlyStores] : null]
   );
   let copied = 0;
   for (const row of rows) {

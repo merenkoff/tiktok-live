@@ -216,7 +216,7 @@ function StoreFacts({ store }: { store: SuperStoreRow }) {
       <Pill tone="info">{verticalTitle(store.vertical)}</Pill>
       {fiscal ? <Pill tone={fiscal.tone}>ПРРО: {fiscal.text}</Pill> : <Pill>без ПРРО</Pill>}
       <Pill>персонал: {store.staff_count}</Pill>
-      {store.live_tiktok_username && <Pill>TikTok: @{store.live_tiktok_username}</Pill>}
+      {store.live_tiktok_username && <TiktokPill store={store} />}
       {store.store_group && (
         <Link to={storeGroupPath(store.store_group.id)} className="hover:underline" data-testid="store-group">
           <Pill tone="info">мережа «{store.store_group.name}»</Pill>
@@ -224,5 +224,36 @@ function StoreFacts({ store }: { store: SuperStoreRow }) {
       )}
       <span className="text-[14px] text-sq-muted">відкрито {created}</span>
     </div>
+  );
+}
+
+/**
+ * The store's TikTok account — and, when another store names it too, who:
+ * one broadcast and one Nova Poshta key between them (track ДС). A store of
+ * the same group is the same owner; any other may be using an account that
+ * is not theirs, and is said in red.
+ */
+function TiktokPill({ store }: { store: SuperStoreRow }) {
+  const account = (store.live_tiktok_username ?? '').trim().replace(/^@/, '');
+  const shared = store.tiktok_shared_with ?? [];
+  const foreign = shared.filter((o) => !o.same_group);
+  if (shared.length === 0) return <Pill>TikTok: @{account}</Pill>;
+  const names = shared.map((o) => `«${o.name}»`).join(', ');
+  return (
+    <span data-testid="tiktok-shared">
+      {foreign.length > 0 ? (
+        <Pill
+          tone="danger"
+          wrap
+          title="Той самий акаунт указано в магазині іншого власника: один ефір і один ключ Нової Пошти на обох"
+        >
+          TikTok @{account} — також у {names}: чий акаунт?
+        </Pill>
+      ) : (
+        <Pill tone="info" wrap title="Магазини однієї мережі: той самий власник">
+          TikTok @{account} — також у {names} (та сама мережа)
+        </Pill>
+      )}
+    </span>
   );
 }

@@ -66,6 +66,13 @@ export interface SuperStoreRow {
   health?: SuperStoreHealth;
   /** The group of stores of one owner it is in (СК1). Absent on an older server; null — on its own. */
   store_group?: SuperStoreGroupRef | null;
+  /**
+   * Other stores that name the same TikTok account (case-blind, without «@»):
+   * one broadcast and one Nova Poshta key between them. `same_group` — the
+   * same owner's group; otherwise somebody may use an account not theirs.
+   * Absent on an older server.
+   */
+  tiktok_shared_with?: Array<{ id: number; name: string; same_group: boolean }>;
 }
 
 /** A store group as other pages name it. */
@@ -343,7 +350,7 @@ export interface SuperOverview {
     name: string;
     slug: string;
     /** `devices` — tills that do not load a module the store runs (СА6); `billing` — over its account (СА8). */
-    kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing';
+    kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing' | 'tiktok';
     tone: 'warn' | 'danger';
     text: string;
   }>;

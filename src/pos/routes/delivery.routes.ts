@@ -37,7 +37,10 @@ const REF_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const KINDS = new Set<NovaPoshtaWarehouse['kind']>(['branch', 'postomat', 'store']);
 
 function carrierFailed(reply: FastifyReply, error: unknown) {
-  logger.warn('Delivery: Nova Poshta refused or did not answer', { error });
+  // Its words only: an error object that carried the request would carry the key.
+  logger.warn('Delivery: Nova Poshta refused or did not answer', {
+    error: error instanceof Error ? error.message : String(error),
+  });
   const words = error instanceof Error ? error.message.replace(/^Nova Poshta error:\s*/, '') : '';
   return reply.code(502).send({
     error: words
@@ -81,7 +84,9 @@ export function registerDeliveryRoutes(fastify: FastifyInstance): void {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     const typed = (request.body as { api_key?: unknown } | null)?.api_key;
-    const np = await novaPoshtaForStore(auth.storeId, typeof typed === 'string' ? typed : null);
+    // A form that shows the stored key as «***» (or sends nothing typed) checks the stored one.
+    const fresh = typeof typed === 'string' ? typed.trim() : '';
+    const np = await novaPoshtaForStore(auth.storeId, fresh && fresh !== '***' ? fresh : null);
     if (!np) return reply.code(409).send(NOT_CONNECTED);
     try {
       return { ok: true, senders: await np.getSenders() };

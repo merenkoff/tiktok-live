@@ -16,9 +16,10 @@
 // Nova Poshta itself is `axios.post`, stubbed — no network.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { logger } from '../logger.js';
 import { generateSecretsKey } from '../pos/core/secrets.js';
 import {
   copyLiveNovaPoshtaKeys,
@@ -321,6 +322,56 @@ describe.skipIf(!hasDb)('«Доставка» — the store\'s Nova Poshta accou
     expect(nothing.statusCode).toBe(409);
   });
 
+  it('never writes the key to a log, whatever Nova Poshta\'s failure carries', async () => {
+    const logged: unknown[] = [];
+    for (const level of ['error', 'warn', 'info'] as const) {
+      vi.spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
+        logged.push(args);
+        return logger;
+      }) as never);
+    }
+    // What axios throws on a timeout: its `config.data` is the request body — with the key in it.
+    vi.spyOn(axios, 'post').mockRejectedValue(
+      new AxiosError('timeout of 10000ms exceeded', 'ECONNABORTED', { data: JSON.stringify({ apiKey: KEY }) } as never)
+    );
+    const res = await app.inject({ method: 'POST', url: CHECK, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error).toContain('timeout');
+    expect(logged.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logged)).not.toContain(KEY);
+  });
+
+  it('checks the stored key when the form sends the mask «***»', async () => {
+    await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+    const { calls } = stubNovaPoshta({ 'Counterparty.getCounterparties': { success: true, data: [] } });
+    const res = await app.inject({ method: 'POST', url: CHECK, headers: auth(store.ownerToken), payload: { api_key: '***' } });
+    expect(res.statusCode).toBe(200);
+    expect(calls[0].apiKey).toBe(KEY);
+  });
+
+  it('finds parcel lockers past the first page of a big city\'s branches', async () => {
+    await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+    const pages: string[] = [];
+    const ref = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+    vi.spyOn(axios, 'post').mockImplementation(async (_url: unknown, body: any) => {
+      pages.push(body.methodProperties.Page);
+      const page = Number(body.methodProperties.Page);
+      const data =
+        page === 1
+          ? Array.from({ length: 500 }, (_, i) => ({ Ref: ref(i + 1), Number: String(i + 1), Description: `Відділення №${i + 1}`, CategoryOfWarehouse: 'Branch' }))
+          : [1, 2, 3].map((i) => ({ Ref: ref(1000 + i), Number: String(1000 + i), Description: `Поштомат №${1000 + i}`, CategoryOfWarehouse: 'Postomat' }));
+      return { data: { success: true, data } };
+    });
+    const res = await app.inject({
+      method: 'GET',
+      url: `${WAREHOUSES}?city=${CITY_REF}&kind=postomat`,
+      headers: auth(store.sellerToken),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().warehouses.map((w: { number: string }) => w.number)).toEqual(['1001', '1002', '1003']);
+    expect(pages).toEqual(['1', '2']);
+  });
+
   describe('the broadcast\'s key', () => {
     let nickname: string;
     let userId: number;
@@ -340,17 +391,77 @@ describe.skipIf(!hasDb)('«Доставка» — the store\'s Nova Poshta accou
     });
 
     afterEach(async () => {
-      await pool.query(`UPDATE pos_stores SET live_tiktok_username = NULL WHERE id = $1`, [store.storeId]);
+      await pool.query(`UPDATE pos_stores SET live_tiktok_username = NULL WHERE id = ANY($1)`, [[store.storeId, bare.storeId]]);
       await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
     });
 
+    const liveRow = async () =>
+      (await pool.query(`SELECT novaposhta_api_key, novaposhta_merchant_name FROM user_settings WHERE user_id = $1`, [userId]))
+        .rows[0] as { novaposhta_api_key: string | null; novaposhta_merchant_name: string | null };
+
+    it('clearing the key in «Доставка» clears the broadcast\'s own copy too — a removed key never goes on working', async () => {
+      await copyLiveNovaPoshtaKeys([store.storeId]);
+      expect(await novaPoshtaKey(store.storeId)).toBe('live-key');
+      const res = await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: null } });
+      expect(res.statusCode).toBe(200);
+      expect(await novaPoshtaKey(store.storeId)).toBeNull();
+      expect((await liveRow()).novaposhta_api_key).toBeNull();
+      expect((await liveNovaPoshtaCredentials(userId, await liveRow())).novaposhta_api_key).toBeNull();
+    });
+
+    it('a copy that cannot follow an edit is dropped, so the broadcast reads the key just saved', async () => {
+      await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+      const secrets = process.env.POS_SECRETS_KEY;
+      delete process.env.POS_SECRETS_KEY;
+      try {
+        const res = await app.inject({
+          method: 'PUT',
+          url: '/api/pos/live/settings',
+          headers: auth(store.ownerToken),
+          payload: { novaposhta_api_key: 'new-live-key' },
+        });
+        expect(res.statusCode).toBe(200);
+      } finally {
+        process.env.POS_SECRETS_KEY = secrets;
+      }
+      // The stale store key would have won; it is gone, and the fallback is the fresh one.
+      expect(await novaPoshtaKey(store.storeId)).toBeNull();
+      expect((await liveNovaPoshtaCredentials(userId, await liveRow())).novaposhta_api_key).toBe('new-live-key');
+    });
+
+    it('follows what the broadcast\'s settings accepted, not a stricter rule of its own', async () => {
+      // `saveUserSettings` keeps a key with a stray inner space; the store's copy must not refuse it and stay old.
+      await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+      await app.inject({
+        method: 'PUT',
+        url: '/api/pos/live/settings',
+        headers: auth(store.ownerToken),
+        payload: { novaposhta_api_key: 'new live key' },
+      });
+      expect(await novaPoshtaKey(store.storeId)).toBe('new live key');
+    });
+
+    it('an edit reaches every store that broadcasts as this account, so none is left with an old key', async () => {
+      await pool.query(`UPDATE pos_stores SET live_tiktok_username = $2 WHERE id = $1`, [bare.storeId, nickname]);
+      await app.inject({ method: 'PUT', url: SAVE, headers: auth(store.ownerToken), payload: { api_key: KEY } });
+      await app.inject({
+        method: 'PUT',
+        url: '/api/pos/live/settings',
+        headers: auth(store.ownerToken),
+        payload: { novaposhta_api_key: 'new-live-key' },
+      });
+      expect(await novaPoshtaKey(store.storeId)).toBe('new-live-key');
+      expect(await novaPoshtaKey(bare.storeId)).toBe('new-live-key');
+    });
+
     it('moves onto its store once, never over a key the store has, leaving user_settings alone', async () => {
-      expect(await copyLiveNovaPoshtaKeys()).toBeGreaterThanOrEqual(1);
+      // Only this file's stores: the database is shared with every other test file.
+      expect(await copyLiveNovaPoshtaKeys([store.storeId])).toBe(1);
       expect(await novaPoshtaKey(store.storeId)).toBe('live-key');
       expect((await storedRow(store.storeId)).sender).toEqual({ name: 'Ефірний магазин' });
 
       await pool.query(`UPDATE user_settings SET novaposhta_api_key = 'changed-later' WHERE user_id = $1`, [userId]);
-      await copyLiveNovaPoshtaKeys();
+      await copyLiveNovaPoshtaKeys([store.storeId]);
       expect(await novaPoshtaKey(store.storeId)).toBe('live-key');
 
       const { rows } = await pool.query(`SELECT novaposhta_api_key FROM user_settings WHERE user_id = $1`, [userId]);
