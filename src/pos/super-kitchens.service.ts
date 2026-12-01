@@ -65,6 +65,12 @@ export interface NetworkStore {
   accepting: boolean;
   paused_until: string | null;
   load_minutes: number;
+  /**
+   * The group of stores of one owner it is in (СК1). Two stores of different
+   * groups may still be linked — a kitchen may cook for another owner's cafe —
+   * and the wizard only says so (Д22).
+   */
+  store_group: { id: number; name: string } | null;
 }
 
 export interface NetworkLink {
@@ -107,11 +113,13 @@ export async function getKitchenNetwork(): Promise<KitchenNetwork> {
   const [storeRows, linkRows] = await Promise.all([
     pool.query(
       `SELECT s.id, s.name, s.slug, s.vertical, s.module_remotes, s.public_phone,
+              s.store_group_id, sg.name AS store_group_name,
               COALESCE(c.status, 'live') AS status,
               ks.accepting, ks.paused_until, ks.load_minutes,
               COALESCE(st.sellers, 0)::int AS sellers, COALESCE(st.closed, 0)::int AS sellers_closed
          FROM pos_stores s
          LEFT JOIN pos_super_store_cards c ON c.store_id = s.id
+         LEFT JOIN pos_store_groups sg ON sg.id = s.store_group_id
          LEFT JOIN pos_kitchen_status ks ON ks.kitchen_store_id = s.id
          LEFT JOIN LATERAL (
            SELECT COUNT(*) AS sellers,
@@ -177,6 +185,8 @@ export async function getKitchenNetwork(): Promise<KitchenNetwork> {
         accepting: row.accepting == null ? true : row.accepting === true || pauseOver,
         paused_until: pauseOver ? null : iso(row.paused_until),
         load_minutes: row.load_minutes == null ? 0 : Number(row.load_minutes),
+        store_group:
+          row.store_group_id == null ? null : { id: Number(row.store_group_id), name: String(row.store_group_name) },
       };
     });
 
