@@ -33,12 +33,14 @@ import type {
   FiscalCredentials,
   FiscalProbe,
   FiscalProvider,
+  FiscalRegisterReset,
   FiscalRequisites,
   FiscalResult,
   FiscalShiftClosed,
   FiscalShiftState,
 } from '../../types.js';
 import {
+  cleanup,
   closeShift as closeShiftRequest,
   decodeBase64Text,
   getCheck,
@@ -330,6 +332,19 @@ export const cashalotProvider: FiscalProvider = {
       if (isCashalotError(error, 'NoContent')) return null;
       throw classifyCashalotError(error);
     }
+  },
+
+  async resetRegister(creds, signal): Promise<FiscalRegisterReset> {
+    const c = credsOf(creds);
+    const answer = await guarded(() => cleanup(c, { visualization: true, signal }));
+    const { Visualization, ...rest } = answer ?? {};
+    const shiftClosed = Boolean(rest.CloseShiftAutoInfo || rest.ZRepAutoInfo);
+    return {
+      shiftClosed,
+      zReport: rest.ZRepAutoInfo ?? null,
+      zReportText: shiftClosed ? decodeBase64Text(Visualization) : null,
+      raw: rest,
+    };
   },
 
   normalizeConfig(next, ctx) {

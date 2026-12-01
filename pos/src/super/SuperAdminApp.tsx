@@ -10,6 +10,8 @@ import { getSuperToken, superApi, superErrorText } from './superApi';
 import { OverviewPage } from './OverviewPage';
 import { StoresPage } from './StoresPage';
 import { StorePage } from './StorePage';
+import { StoreGroupPage } from './StoreGroupPage';
+import { StoreGroupsPage } from './StoreGroupsPage';
 import { AuditPage } from './AuditPage';
 import { KitchensPage } from './KitchensPage';
 import { ModulePage } from './ModulePage';
@@ -18,6 +20,9 @@ import { LeadsPage } from './LeadsPage';
 import { LicensesPage } from './LicensesPage';
 import { MenuScansPage } from './MenuScansPage';
 import { PrintersPage } from './PrintersPage';
+import { BillingPage } from './BillingPage';
+import { DevicesPage } from './DevicesPage';
+import { useDeviceFleet } from './shell/useDeviceFleet';
 import { SuperLayout } from './shell/SuperLayout';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useModuleCatalog } from './shell/useModuleCatalog';
@@ -56,6 +61,7 @@ export function SuperAdminApp() {
     useSuperStores.getState().reset();
     useModuleCatalog.getState().reset();
     useKitchenNetwork.getState().reset();
+    useDeviceFleet.getState().reset();
     setPhase('out');
   }
 
@@ -66,6 +72,8 @@ export function SuperAdminApp() {
         <Route index element={<OverviewPage />} />
         <Route path="stores" element={<StoresPage />} />
         <Route path="stores/:id" element={<StorePage />} />
+        <Route path="store-groups" element={<StoreGroupsPage />} />
+        <Route path="store-groups/:id" element={<StoreGroupPage />} />
         <Route path="kitchens" element={<KitchensPage />} />
         <Route path="modules" element={<ModulesPage />} />
         <Route path="modules/:id" element={<ModulePage />} />
@@ -73,6 +81,8 @@ export function SuperAdminApp() {
         <Route path="licenses" element={<LicensesPage />} />
         <Route path="menu-scans" element={<MenuScansPage />} />
         <Route path="printers" element={<PrintersPage />} />
+        <Route path="devices" element={<DevicesPage />} />
+        <Route path="billing" element={<BillingPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/super" replace />} />
       </Routes>

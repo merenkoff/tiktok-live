@@ -50,6 +50,17 @@ export class FakeCashalot {
   loseNextAnswer = false;
   /** Leave `Url` out of answers — the adapter then builds the tax link itself. */
   omitUrl = false;
+  /**
+   * The API module's copy of the register drifted from the tax office (the
+   * same ФН used on another device): every command but `Cleanup` answers
+   * `InconsistentRegistrarState` until a `Cleanup` clears it.
+   */
+  drifted = false;
+  /**
+   * The register is still in use elsewhere: even `Cleanup` answers
+   * `InconsistentRegistrarState`, and the drift stays.
+   */
+  stuckDrift = false;
 
   commands(name: string): FakeCashalotCall[] {
     return this.calls.filter((c) => c.Command === name);
@@ -70,7 +81,38 @@ export class FakeCashalot {
       return json(200, { ErrorCode: 'InvalidQueryParameter', ErrorMessage: "Некоректне значення параметру 'KeyGuid'" });
     }
 
+    if (this.drifted && needsAuth && command !== 'Cleanup') {
+      return json(200, {
+        ErrorCode: 'InconsistentRegistrarState',
+        ErrorMessage: 'Локальний стан ПРРО не відповідає стану ПРРО на фіскальному сервері',
+      });
+    }
+
     switch (command) {
+      case 'Cleanup': {
+        if (this.stuckDrift) {
+          return json(200, {
+            ErrorCode: 'InconsistentRegistrarState',
+            ErrorMessage: 'Локальний стан ПРРО не відповідає стану ПРРО на фіскальному сервері',
+          });
+        }
+        this.drifted = false;
+        const hadShift = this.shiftOpen;
+        this.shiftOpen = false;
+        if (hadShift) this.local += 1;
+        // The reset happened; only its answer is lost on the way back.
+        if (this.loseNextAnswer) {
+          this.loseNextAnswer = false;
+          throw new TypeError('fetch failed');
+        }
+        if (!hadShift) return json(200, {});
+        return json(200, {
+          ZRepAutoInfo: { NumFiscal: String(700 + this.local) },
+          CloseShiftAutoInfo: { NumFiscal: String(701 + this.local) },
+          Visualization: b64('Z-ЗВІТ (Cleanup)'),
+        });
+      }
+
       case 'ServerState':
         return json(200, { Available: true, Version: 'fake' });
 

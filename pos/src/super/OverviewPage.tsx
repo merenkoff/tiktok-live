@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader, SectionHead } from '../components/ui/Page';
 import { Home, RefreshCw } from '../platform/glyphs';
+import { summaryLine } from './lib/billing';
 import { SUPER_STORES } from './shell/nav';
 import { superApi, superErrorText, type SuperOverview } from './superApi';
 import { Button } from './ui/Button';
@@ -15,6 +16,8 @@ const KIND_LABEL: Record<SuperOverview['attention'][number]['kind'], string> = {
   health: 'продажі',
   fiscal: 'ПРРО',
   pin: 'вхід',
+  devices: 'каси',
+  billing: 'оплата',
 };
 
 /**
@@ -97,7 +100,7 @@ export function OverviewPage() {
               {data.attention.map((item) => (
                 <li key={`${item.store_id}:${item.kind}`} className="border-t border-sq-divider/70 first:border-t-0">
                   <Link
-                    to={`${SUPER_STORES}/${item.store_id}`}
+                    to={`${SUPER_STORES}/${item.store_id}${item.kind === 'billing' ? '?tab=billing' : ''}`}
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-sq-sidebar/60"
                     data-testid={`attention-${item.store_id}-${item.kind}`}
                   >
@@ -110,6 +113,19 @@ export function OverviewPage() {
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {data?.billing && data.billing.tracked > 0 && (
+        <section className="space-y-3" aria-label="Оплати">
+          <SectionHead title="Оплати" />
+          <Link
+            to="/super/billing"
+            className="block rounded-card bg-white px-4 py-3 text-[15px] text-sq-text shadow-[0_0_0_1px_rgb(var(--sq-divider-rgb))] hover:bg-sq-sidebar/60"
+            data-testid="overview-billing"
+          >
+            {summaryLine(data.billing)}
+          </Link>
         </section>
       )}
 

@@ -2,8 +2,9 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '../../modules/products/components/Dialog';
+import { tillsBelow, tillsBelowText } from '../lib/devices';
 import { cardChanges } from '../lib/moduleCard';
 import {
   inStores,
@@ -25,6 +26,7 @@ import {
   type SuperRolloutReport,
   type SuperStoreRow,
 } from '../superApi';
+import { useDeviceFleet } from '../shell/useDeviceFleet';
 import { Button } from '../ui/Button';
 import { chipClass, INPUT } from '../ui/classes';
 import { Field } from '../ui/Field';
@@ -82,7 +84,18 @@ export function RolloutDialog({
 
   const older = isOlderThanCurrent(module, release);
   const moving: PlanRow[] = mode === 'all' ? plan.move : choices.filter((c) => picked.has(c.store.id));
-  const warning = platformWarning(module, release, moving);
+  // Which tills the moving stores really have (СА6). Where the registry knows of
+  // tills that would not load this release, the note names them; otherwise —
+  // an older server, or no such till on record — it stays the guess in words.
+  const fleet = useDeviceFleet((s) => s.fleet);
+  const loadFleet = useDeviceFleet((s) => s.load);
+  useEffect(() => {
+    void loadFleet();
+  }, [loadFleet]);
+  const below = fleet ? tillsBelow(fleet, moving.map((row) => row.store.id), release.min_host_platform) : [];
+  const warning =
+    tillsBelowText(below, release.min_host_platform ?? 0, (id) => stores.find((s) => s.id === id)?.name ?? `#${id}`) ??
+    platformWarning(module, release, moving);
   const ready = mode === 'trial' ? picked.size > 0 : nameMatches(typed, module.title);
 
   function toggle(id: number, on: boolean) {
@@ -281,7 +294,7 @@ export function RolloutDialog({
         )}
 
         {warning && (
-          <p role="note" className="rounded-sq bg-sq-empty/70 px-3 py-2 text-[14px] text-sq-text">
+          <p role="note" className="rounded-sq bg-sq-empty/70 px-3 py-2 text-[14px] text-sq-text" data-testid="rollout-platform-note">
             {warning}
           </p>
         )}

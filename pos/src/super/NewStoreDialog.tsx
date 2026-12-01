@@ -2,11 +2,11 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { verticalTitle } from '../lib/vertical';
 import { Dialog } from '../modules/products/components/Dialog';
 import { templateFor } from './lib/leadFunnel';
-import { superApi, superErrorText, type SuperStoreRow } from './superApi';
+import { superApi, superErrorText, type SuperStoreGroup, type SuperStoreRow } from './superApi';
 import { STORE_CODE_RE, suggestStoreCode } from './storeCode';
 import { Button } from './ui/Button';
 import { INPUT } from './ui/classes';
@@ -24,15 +24,22 @@ const MIN_PASSWORD = 10;
  * lead already said filled in — the owner's name, and a template of the type of
  * business they asked about — and the store it makes is linked to that lead as
  * it is made, so «лід → магазин» is one form and not two screens.
+ *
+ * A store may also open straight into a group of stores of one owner (СК1,
+ * `storeGroup` or the «Мережа» list): its owner is then the group's person,
+ * who signs in with the group's password — no login or password is typed.
  */
 export function NewStoreDialog({
   stores,
   lead,
+  storeGroup,
   onClose,
   onCreated,
 }: {
   stores: SuperStoreRow[];
   lead?: { id: number; name: string | null; interest: string | null };
+  /** Opened from a group's page: the store goes into that group. */
+  storeGroup?: SuperStoreGroup;
   onClose: () => void;
   /** `leadLinked` — only for a store opened for a lead: false when the server made the store but not the link. */
   onCreated: (store: SuperStoreRow, ownerLogin: string, leadLinked?: boolean) => void;
@@ -41,9 +48,25 @@ export function NewStoreDialog({
   const [code, setCode] = useState('');
   const [codeTouched, setCodeTouched] = useState(false);
   const [templateId, setTemplateId] = useState(() => {
+    if (storeGroup?.stores[0]) return String(storeGroup.stores[0].id);
     const guess = lead ? templateFor(lead.interest, stores) : null;
     return guess === null ? '' : String(guess);
   });
+  // The groups a store may open into. An older server has none (404) — the list just does not show.
+  const [groups, setGroups] = useState<SuperStoreGroup[]>(storeGroup ? [storeGroup] : []);
+  const [groupId, setGroupId] = useState(storeGroup ? String(storeGroup.id) : '');
+  useEffect(() => {
+    if (storeGroup) return;
+    let live = true;
+    superApi.storeGroups().then(
+      (list) => live && setGroups(list.filter((g) => g.person !== null)),
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, [storeGroup]);
+  const group = groups.find((g) => String(g.id) === groupId) ?? null;
   const [ownerName, setOwnerName] = useState(lead?.name ?? '');
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -53,7 +76,7 @@ export function NewStoreDialog({
 
   const effectiveCode = codeTouched ? code : suggestStoreCode(name);
   const codeOk = STORE_CODE_RE.test(effectiveCode);
-  const ready = name.trim() !== '' && codeOk && login.trim().length >= 3 && password.length >= MIN_PASSWORD;
+  const ready = name.trim() !== '' && codeOk && (group !== null || (login.trim().length >= 3 && password.length >= MIN_PASSWORD));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -65,12 +88,13 @@ export function NewStoreDialog({
         name: name.trim(),
         slug: effectiveCode,
         template_store_id: templateId ? Number(templateId) : null,
-        owner_login: login.trim(),
-        owner_password: password,
+        ...(group
+          ? { store_group_id: group.id }
+          : { owner_login: login.trim(), owner_password: password }),
         owner_name: ownerName.trim() || undefined,
         ...(lead ? { lead_id: lead.id } : {}),
       });
-      onCreated(created, login.trim(), leadLinked);
+      onCreated(created, group?.person?.login ?? login.trim(), leadLinked);
     } catch (err) {
       setError(superErrorText(err));
     } finally {
@@ -137,6 +161,32 @@ export function NewStoreDialog({
           </select>
         </Field>
 
+        {groups.length > 0 && (
+          <Field label="Мережа" hint="Магазин одного власника з іншими: увійде паролем мережі, окремого пароля не буде.">
+            <select
+              aria-label="Мережа"
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+              disabled={storeGroup !== undefined}
+              className={INPUT}
+            >
+              <option value="">Окремий магазин, свій власник</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} · {g.stores.length} маг.
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+
+        {group ? (
+          <p className="rounded-sq bg-sq-empty/70 px-3 py-2 text-[15px] text-sq-secondary" data-testid="group-owner">
+            Власник — <span className="font-mono text-sq-text">{group.person?.login}</span> мережі «{group.name}»: входить у
+            новий магазин тим самим паролем мережі й кодом цього магазину.
+          </p>
+        ) : (
+          <>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Ім’я власника" hint="Необов’язково, за замовчуванням «Власник».">
             <input aria-label="Ім’я власника" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} maxLength={80} className={INPUT} />
@@ -170,6 +220,8 @@ export function NewStoreDialog({
             <Button onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Сховати' : 'Показати'}</Button>
           </span>
         </Field>
+          </>
+        )}
 
         {error && (
           <p role="alert" className="text-[15px] text-sq-danger">

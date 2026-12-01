@@ -104,9 +104,10 @@ async function storeState(storeId: number | null, prefix = ''): Promise<State> {
   if (storeId === null) return {};
   const found = await pool.query(
     `SELECT s.name, s.slug, s.vertical, s.enabled_modules, s.module_remotes, s.attribution,
-            COALESCE(c.status, 'live') AS status, c.contact, c.note
+            COALESCE(c.status, 'live') AS status, c.contact, c.note, g.name AS store_group
        FROM pos_stores s
        LEFT JOIN pos_super_store_cards c ON c.store_id = s.id
+       LEFT JOIN pos_store_groups g ON g.id = s.store_group_id
       WHERE s.id = $1`,
     [storeId]
   );
@@ -120,6 +121,7 @@ async function storeState(storeId: number | null, prefix = ''): Promise<State> {
     [`${prefix}status`]: row.status,
     [`${prefix}contact`]: row.contact ?? null,
     [`${prefix}note`]: row.note ?? null,
+    [`${prefix}store_group`]: row.store_group ?? null,
   };
   for (const id of effectiveEnabledModules(row.enabled_modules as string[] | null)) state[`${prefix}enabled:${id}`] = true;
   for (const [id, url] of remotesOf(row.module_remotes)) state[`${prefix}remote:${id}`] = url;
@@ -225,10 +227,106 @@ async function leadState(id: number | null): Promise<State> {
   return row ? { status: row.status, note: row.note ?? null } : {};
 }
 
+/**
+ * A store group as the super admin changes it (СК1): its name, tariff mark and
+ * note, its person's login — never a password, which the person's row holds —
+ * and one `store:<id>` field per store in it, so a store's own «Історія дій»
+ * sees the act that brought it in or took it out.
+ */
+async function storeGroupState(groupId: number | null): Promise<State> {
+  if (groupId === null) return {};
+  const found = await pool.query(
+    `SELECT g.name, g.plan, g.note, p.login
+       FROM pos_store_groups g
+       LEFT JOIN pos_people p ON p.store_group_id = g.id AND p.is_group_owner
+      WHERE g.id = $1`,
+    [groupId]
+  );
+  if (found.rows.length === 0) return {};
+  const row = found.rows[0];
+  const state: State = { name: row.name, plan: row.plan ?? null, note: row.note ?? null, login: row.login ?? null };
+  const stores = await pool.query(`SELECT id FROM pos_stores WHERE store_group_id = $1`, [groupId]);
+  for (const store of stores.rows) state[`store:${store.id}`] = 'member';
+  return state;
+}
+
+const hryvnias = (cents: unknown): string => (Number(cents) / 100).toFixed(2);
+const addonWords = (cents: unknown, period: unknown): string => `${hryvnias(cents)} ₴ ${period === 'once' ? 'один раз' : 'на місяць'}`;
+
+/**
+ * A store's account in the operator's ledger and the notice it is shown (СА8):
+ * the tariff, its price, the last paid day, the extras, how many payments are
+ * written down and their sum. Read from the tables themselves — the journal
+ * says what the ledger holds, not what a request asked for.
+ */
+async function billingState(storeId: number | null): Promise<State> {
+  if (storeId === null) return {};
+  const state: State = {};
+  const account = (
+    await pool.query(
+      `SELECT plan, price_cents, tills_included, to_char(paid_until, 'YYYY-MM-DD') AS paid_until, note
+         FROM pos_store_billing WHERE store_id = $1`,
+      [storeId]
+    )
+  ).rows[0];
+  if (account) {
+    Object.assign(state, {
+      billing_plan: account.plan,
+      billing_price: `${hryvnias(account.price_cents)} ₴`,
+      billing_tills: Number(account.tills_included),
+      billing_paid_until: account.paid_until ?? null,
+      billing_note: account.note ?? null,
+    });
+  }
+  const addons = await pool.query(`SELECT module_id, price_cents, period FROM pos_store_billing_addons WHERE store_id = $1`, [storeId]);
+  for (const a of addons.rows) state[`addon:${a.module_id}`] = addonWords(a.price_cents, a.period);
+  const payments = (
+    await pool.query(`SELECT count(*)::int AS n, COALESCE(sum(amount_cents), 0)::bigint AS total FROM pos_store_payments WHERE store_id = $1`, [storeId])
+  ).rows[0];
+  state.payments = Number(payments.n);
+  state.payments_total = `${hryvnias(payments.total)} ₴`;
+  const notice = (await pool.query(`SELECT text, audience FROM pos_store_notices WHERE store_id = $1`, [storeId])).rows[0];
+  if (notice) {
+    state.notice = notice.text;
+    state.notice_audience = notice.audience;
+  }
+  return state;
+}
+
+/** The price list of extras: which modules are paid and what one costs. */
+async function addonPriceState(): Promise<State> {
+  const state: State = {};
+  const prices = await pool.query(`SELECT module_id, price_cents, period FROM pos_billing_addon_prices`);
+  for (const p of prices.rows) state[`price:${p.module_id}`] = addonWords(p.price_cents, p.period);
+  return state;
+}
+
 // ── The table: every super route that writes ────────────────────────────────
 
 const storeParam = (ctx: Ctx) => idOf(ctx.params.id);
 const moduleParam = (ctx: Ctx) => ctx.params.id ?? null;
+
+/** The store group an act on `/super/store-groups/:id…` is about. */
+const groupOfParams = (ctx: Ctx): Record<string, unknown> => ({ store_group_id: idOf(ctx.params.id) });
+/** «Новий магазин» opened straight into a group (СК1). */
+const groupOfBody = (ctx: Ctx): Record<string, unknown> => {
+  const id = idOf(ctx.body.store_group_id);
+  return id === null ? {} : { store_group_id: id };
+};
+/** A tied owner's reset changes the group's password. */
+/**
+ * The stores a password act reached: every store of the group when the
+ * password is a group person's (СК1), so each store's «Історія дій» shows
+ * that its owner's password changed and its sessions ended.
+ */
+const storesReached = (value: unknown): unknown[] => {
+  const ids = (value as { store_ids?: unknown } | null | undefined)?.store_ids;
+  return Array.isArray(ids) ? ids : [];
+};
+const groupOfReset = (ctx: Ctx): Record<string, unknown> => {
+  const group = ctx.result?.store_group as { id?: unknown; stores?: unknown } | undefined;
+  return group && typeof group === 'object' ? { store_group_id: idOf(group.id), stores: group.stores } : {};
+};
 
 /** Which printer a profile is for — its driver and the name the operator gave it. */
 const printerName = (ctx: Ctx): Record<string, unknown> => ({ driver: ctx.result?.driver, title: ctx.result?.title });
@@ -243,6 +341,7 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     action: 'store.create',
     stores: (ctx) => [ctx.result?.id],
     state: (ctx) => storeState(idOf(ctx.result?.id)),
+    extra: groupOfBody,
   },
   'PATCH /super/stores/:id': {
     action: 'store.update',
@@ -257,8 +356,14 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   },
   'POST /super/stores/:id/staff/:staffId/password': {
     action: 'store.owner_password',
-    stores: (ctx) => [storeParam(ctx)],
-    extra: (ctx) => ({ staff_id: ctx.result?.staff_id, login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
+    stores: (ctx) => [storeParam(ctx), ...storesReached(ctx.result?.store_group)],
+    // A tied owner's password is the group's (СК1): the row says which group, and how many stores it opens.
+    extra: (ctx) => ({
+      staff_id: ctx.result?.staff_id,
+      login: ctx.result?.login,
+      sessions_ended: ctx.result?.sessions_ended,
+      ...groupOfReset(ctx),
+    }),
   },
   'PUT /super/stores/:id/pins/:moduleId': {
     action: 'store.pin',
@@ -317,6 +422,71 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     stores: (ctx) => [ctx.params.storeId],
   },
   'POST /super/leads/notify/test': { action: 'lead.notify_test' },
+  // Several stores of one owner (СК1). The row keeps the group's id in its
+  // details (`GET /super/audit?store_group_id=`), and a store that came in or
+  // left is named by its `store:<id>` field.
+  'POST /super/store-groups': {
+    action: 'store_group.create',
+    stores: (ctx) => (Array.isArray(ctx.body.members) ? ctx.body.members.map((m) => (m as { store_id?: unknown })?.store_id) : []),
+    state: (ctx) => storeGroupState(idOf(ctx.result?.id)),
+    extra: (ctx) => ({ store_group_id: idOf(ctx.result?.id), sessions_ended: ctx.result?.sessions_ended }),
+  },
+  'PATCH /super/store-groups/:id': {
+    action: 'store_group.update',
+    state: (ctx) => storeGroupState(idOf(ctx.params.id)),
+    extra: groupOfParams,
+  },
+  'POST /super/store-groups/:id/stores': {
+    action: 'store_group.store_add',
+    stores: (ctx) => [ctx.body.store_id],
+    state: (ctx) => storeGroupState(idOf(ctx.params.id)),
+    extra: groupOfParams,
+  },
+  'DELETE /super/store-groups/:id/stores/:storeId': {
+    action: 'store_group.store_remove',
+    stores: (ctx) => [ctx.params.storeId],
+    state: (ctx) => storeGroupState(idOf(ctx.params.id)),
+    extra: groupOfParams,
+  },
+  'POST /super/store-groups/:id/owner/password': {
+    action: 'store_group.owner_password',
+    stores: (ctx) => storesReached(ctx.result),
+    state: (ctx) => storeGroupState(idOf(ctx.params.id)),
+    extra: (ctx) => ({ ...groupOfParams(ctx), login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
+  },
+  // The operator's ledger (СА8). Every row diffs the account itself.
+  'PUT /super/stores/:id/billing': { action: 'billing.account', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'DELETE /super/stores/:id/billing': { action: 'billing.stop', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'PUT /super/stores/:id/billing/addons/:moduleId': {
+    action: 'billing.addon',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/billing/addons/:moduleId': {
+    action: 'billing.addon_remove',
+    stores: (ctx) => [storeParam(ctx)],
+    module: (ctx) => ctx.params.moduleId,
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'POST /super/stores/:id/billing/payments': {
+    action: 'billing.payment',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/billing/payments/:paymentId': {
+    action: 'billing.payment_delete',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'PUT /super/stores/:id/notice': { action: 'billing.notice', stores: (ctx) => [storeParam(ctx)], state: (ctx) => billingState(storeParam(ctx)) },
+  'DELETE /super/stores/:id/notice': {
+    action: 'billing.notice_clear',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => billingState(storeParam(ctx)),
+  },
+  'PUT /super/billing/addons/:moduleId': { action: 'billing.price', module: (ctx) => ctx.params.moduleId, state: () => addonPriceState() },
+  'DELETE /super/billing/addons/:moduleId': { action: 'billing.price_remove', module: (ctx) => ctx.params.moduleId, state: () => addonPriceState() },
   'POST /super/printer-profiles/reports/:id/approve': { action: 'printer.approve', extra: printerName },
   'DELETE /super/printer-profiles/reports/:id': { action: 'printer.report_delete' },
   'PATCH /super/printer-profiles/:id': { action: 'printer.update', extra: printerName },
@@ -388,7 +558,10 @@ function detailsOf(ctx: Ctx, extra: Record<string, unknown> | undefined): Record
   if (Object.keys(ctx.body).length > 0) details.body = redact(ctx.body);
   if (extra) Object.assign(details, redact(extra) as Record<string, unknown>);
   if (Object.keys(details).length === 0) return null;
-  return JSON.stringify(details).length > DETAILS_MAX_BYTES ? { params: ctx.params, truncated: true } : details;
+  if (JSON.stringify(details).length <= DETAILS_MAX_BYTES) return details;
+  // A long body goes; what the act is about — its params and the facts it keeps — stays.
+  const kept = { params: ctx.params, ...(extra ? (redact(extra) as Record<string, unknown>) : {}), truncated: true };
+  return JSON.stringify(kept).length > DETAILS_MAX_BYTES ? { params: ctx.params, truncated: true } : kept;
 }
 
 export interface AuditEntry {
@@ -734,11 +907,13 @@ export async function journalSupportPinLogin(
 // ── Reading the journal ─────────────────────────────────────────────────────
 
 /** The sections of the journal's filter — a prefix of the action each. */
-export const AUDIT_GROUPS = ['store', 'module', 'kitchen', 'license', 'lead', 'printer', 'support', 'login'] as const;
+export const AUDIT_GROUPS = ['store', 'store_group', 'module', 'kitchen', 'billing', 'license', 'lead', 'printer', 'support', 'login'] as const;
 
 export interface AuditQuery {
   store_id?: unknown;
   module_id?: unknown;
+  /** One store group's acts (СК1) — they keep its id in their details. */
+  store_group_id?: unknown;
   group?: unknown;
   limit?: unknown;
   offset?: unknown;
@@ -765,8 +940,14 @@ export async function listAudit(query: AuditQuery): Promise<AuditPage> {
     params.push(query.module_id);
     where.push(`module_id = $${params.length}`);
   }
+  const groupId = idOf(query.store_group_id);
+  if (groupId !== null) {
+    params.push(String(groupId));
+    where.push(`details->>'store_group_id' = $${params.length}`);
+  }
   if (typeof query.group === 'string' && (AUDIT_GROUPS as readonly string[]).includes(query.group)) {
-    params.push(`${query.group}.%`);
+    // `_` is LIKE's one-character wildcard: the section's own underscore is meant literally.
+    params.push(`${query.group.replace(/_/g, '\\_')}.%`);
     where.push(`action LIKE $${params.length}`);
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';

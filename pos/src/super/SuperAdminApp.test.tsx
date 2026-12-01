@@ -13,6 +13,9 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SuperAdminApp } from './SuperAdminApp';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
+import { useDeviceFleet } from './shell/useDeviceFleet';
+import { overdueIssue, storeBilling, summary } from './testing/billing';
+import { device } from './testing/devices';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
 import { getSuperToken, setSuperToken, superApi, type SuperAuditRow, type SuperOverview, type SuperStoreCard } from './superApi';
@@ -65,6 +68,13 @@ beforeEach(() => {
   vi.spyOn(superApi, 'kitchenNetwork').mockRejectedValue({ response: { status: 404 } });
   // …and than the journal (СА5): a store's card then ends without its history.
   vi.spyOn(superApi, 'audit').mockRejectedValue({ response: { status: 404 } });
+  // …and than the registry of tills (СА6): «Пристрої» then says so.
+  vi.spyOn(superApi, 'devices').mockRejectedValue({ response: { status: 404 } });
+  // …and than the store groups (СК1): «Новий магазин» then offers none.
+  vi.spyOn(superApi, 'storeGroups').mockRejectedValue({ response: { status: 404 } });
+  // …and than the ledger (СА8): «Білінг» and a store's tab of that name then say so.
+  vi.spyOn(superApi, 'billing').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
+  vi.spyOn(superApi, 'storeBilling').mockRejectedValue({ isAxiosError: true, response: { status: 404 } });
   vi.spyOn(superApi, 'onUnauthorized').mockImplementation((fn) => {
     expire = fn;
     return () => undefined;
@@ -76,6 +86,7 @@ afterEach(() => {
   useSuperStores.getState().reset();
   useModuleCatalog.getState().reset();
   useKitchenNetwork.getState().reset();
+  useDeviceFleet.getState().reset();
   clearToasts();
   setSuperToken(null);
 });
@@ -115,9 +126,12 @@ describe('SuperAdminApp', () => {
     expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Огляд',
       'Магазини',
+      'Мережі магазинів',
       'Кухні',
       'Ліди',
+      'Білінг',
       'Модулі та релізи',
+      'Пристрої',
       'Принтери',
       'Ліцензії',
       'QR-меню',
@@ -257,6 +271,80 @@ describe('SuperAdminApp', () => {
     open('/super');
     expect(await screen.findByTestId('overview-calm')).toHaveTextContent('Усе спокійно');
     expect(screen.queryByRole('region', { name: 'Інші черги' })).not.toBeInTheDocument();
+  });
+
+  it('lists a store’s tills on its card and has «Пристрої» in the menu (СА6)', async () => {
+    const user = userEvent.setup();
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue({
+      ...cardOf(store),
+      devices: [
+        device({ id: 7, app_version: '2.10.0', platform_version: 25, state: 'behind', blocked: [{ module_id: 'tables', title: 'Столи', version: '3.0.0', needs: 26 }] }),
+        device({ id: 8, shell: 'tablet', os: 'ios', active: false, last_staff: null }),
+      ],
+    });
+    open('/super/stores/3');
+    const tills = within(await screen.findByRole('region', { name: 'Каси й планшети' }));
+    const desk = within(tills.getByTestId('store-device-7'));
+    expect(desk.getByText('Комп’ютер · Windows')).toBeInTheDocument();
+    expect(desk.getByText('2.10.0 · платформа 25')).toBeInTheDocument();
+    expect(desk.getByText('старіша версія')).toBeInTheDocument();
+    expect(desk.getByText('Не завантажує «Столи» 3.0.0 — потрібна платформа 26')).toBeInTheDocument();
+    expect(tills.getByTestId('store-device-8')).toHaveTextContent('давно не видно');
+
+    // On a server without the registry the page says so instead of an empty table.
+    await user.click(screen.getByRole('link', { name: 'Пристрої' }));
+    expect(where()).toBe('/super/devices');
+    expect(await screen.findByText('Сервер ще не веде реєстру пристроїв — оновіть API.')).toBeInTheDocument();
+  });
+
+  it('puts the ledger on «Огляд», and a store that is over its account opens on its «Білінг» tab (СА8)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(superApi.overview).mockResolvedValue({
+      ...OVERVIEW,
+      attention: [{ store_id: 3, name: 'Шабля', slug: 'shablya', kind: 'billing', tone: 'warn', text: 'оплату прострочено на 1 день (оплачено до 30.11.2026)' }],
+      billing: summary({ mrr_cents: 55_000, tracked: 2, paying: 2, overdue: 1 }),
+    });
+    vi.mocked(superApi.storeBilling).mockResolvedValue(storeBilling({ state: 'overdue', days_left: null, issues: [overdueIssue] }));
+    open('/super');
+    expect(await screen.findByTestId('overview-billing')).toHaveTextContent('550 ₴ на місяць · прострочено: 1');
+    const line = screen.getByTestId('attention-3-billing');
+    expect(within(line).getByText('оплата')).toBeInTheDocument();
+    await user.click(line);
+    expect(where()).toBe('/super/stores/3?tab=billing');
+    expect(await screen.findByTestId('billing-issues')).toHaveTextContent('оплату прострочено на 1 день');
+    // The ledger's line leads to the list.
+    await user.click(screen.getByRole('link', { name: 'Білінг' }));
+    expect(where()).toBe('/super/billing');
+    expect(await screen.findByText('Сервер ще не веде обліку оплат — оновіть API.')).toBeInTheDocument();
+  });
+
+  it('reads a store’s ledger only when its «Білінг» tab is first opened, and an older server shows no line on «Огляд»', async () => {
+    const user = userEvent.setup();
+    open('/super/stores/3');
+    const tabs = within(await screen.findByRole('group', { name: 'Розділ магазину' }));
+    expect(superApi.storeBilling).not.toHaveBeenCalled();
+    await user.click(tabs.getByRole('button', { name: 'Білінг' }));
+    expect(where()).toBe('/super/stores/3?tab=billing');
+    await waitFor(() => expect(superApi.storeBilling).toHaveBeenCalledWith(3));
+    expect(await screen.findByText('Сервер ще не веде обліку оплат — оновіть API.')).toBeInTheDocument();
+  });
+
+  it('a card from a server older than the registry has no tills block', async () => {
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue(cardOf(store));
+    open('/super/stores/3');
+    await screen.findByTestId('store-overview');
+    expect(screen.queryByRole('region', { name: 'Каси й планшети' })).toBeNull();
+  });
+
+  it('a registry the server could not read this time is said on the card, the rest of it standing', async () => {
+    const store = { ...STORES[0], status: 'live' as const, contact: null, note: null };
+    vi.mocked(superApi.storeCard).mockResolvedValue({ ...cardOf(store), devices: null });
+    open('/super/stores/3');
+    const tills = within(await screen.findByRole('region', { name: 'Каси й планшети' }));
+    expect(tills.getByText('Не вдалося прочитати пристрої магазину. Оновіть сторінку трохи згодом.')).toBeInTheDocument();
+    expect(screen.getByTestId('store-overview')).toBeInTheDocument();
   });
 
   it('opens a store on its 360 card, and saves the operator’s status the moment it is picked', async () => {

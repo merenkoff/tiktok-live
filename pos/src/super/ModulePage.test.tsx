@@ -13,10 +13,12 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModulePage } from './ModulePage';
 import { ModulesPage } from './ModulesPage';
+import { useDeviceFleet } from './shell/useDeviceFleet';
 import { useModuleCatalog } from './shell/useModuleCatalog';
 import { useSuperStores } from './shell/useSuperStores';
 import { superApi, type SuperModuleCatalog, type SuperRolloutReport, type SuperStoreRow } from './superApi';
 import { catalogModule, moved, release, rollout } from './testing/catalog';
+import { device, fleet } from './testing/devices';
 import { onlineModule, releaseUrl, storeRow } from './testing/storeRow';
 import { ToastHost } from './ui/ToastHost';
 import { clearToasts } from './ui/toast';
@@ -58,6 +60,8 @@ beforeEach(() => {
   vi.spyOn(superApi, 'listStores').mockResolvedValue(STORES);
   vi.spyOn(superApi, 'moduleProbeUrl').mockImplementation(async (url) => url);
   vi.spyOn(superApi, 'rollouts').mockResolvedValue([]);
+  // A server older than the registry of tills (СА6) unless a test says otherwise.
+  vi.spyOn(superApi, 'devices').mockRejectedValue({ response: { status: 404 } });
 });
 
 afterEach(() => {
@@ -65,6 +69,7 @@ afterEach(() => {
   inspectRemoteManifest.mockReset();
   useModuleCatalog.getState().reset();
   useSuperStores.getState().reset();
+  useDeviceFleet.getState().reset();
   clearToasts();
 });
 
@@ -432,6 +437,32 @@ describe('rolling a release out (СА3-Б)', () => {
 
     await user.click(within(screen.getByTestId('release-2.8.0')).getByRole('button', { name: 'Розкотити…' }));
     expect(await screen.findByRole('dialog', { name: 'Розкотити «Столи» 2.8.0' })).toHaveTextContent('Це старіша версія, ніж поточна (2.9.3)');
+  });
+
+  it('names the tills that would not load the release, where the registry knows them (СА6)', async () => {
+    const user = userEvent.setup();
+    const newer = { ...r2100, min_host_platform: 26 };
+    vi.mocked(superApi.modules).mockResolvedValue({ ...CATALOG, modules: [{ ...tables, releases: [newer, r293, r280] }, ...CATALOG.modules.slice(1)] });
+    vi.mocked(superApi.devices).mockResolvedValue(
+      fleet([
+        device({ id: 1, store_id: 3, app_version: '2.10.0', platform_version: 25 }),
+        device({ id: 2, store_id: 3, app_version: null, platform_version: null }),
+        device({ id: 3, store_id: 4, platform_version: 26 }),
+        // Not moving with this module at all.
+        device({ id: 4, store_id: 9, platform_version: 20 }),
+      ])
+    );
+    open('/super/modules/tables');
+    await user.click(within(await screen.findByTestId('release-2.10.0')).getByRole('button', { name: 'Розкотити…' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    // The trial opens on the demo (Sun City), whose till is new enough: only the guess in words is left.
+    await waitFor(() => expect(superApi.devices).toHaveBeenCalled());
+    await user.click(dialog.getByRole('tab', { name: 'На всіх' }));
+    await waitFor(() =>
+      expect(dialog.getByTestId('rollout-platform-note')).toHaveTextContent(
+        'Цьому релізу потрібна платформа 26. 2 каси її не мають і модуль не завантажать — розділ звідти зникне: Шабля — 2 каси (2.10.0, версія невідома).'
+      )
+    );
   });
 
   it('keeps the server’s refusal in the dialog', async () => {

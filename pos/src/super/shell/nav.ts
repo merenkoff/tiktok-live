@@ -7,7 +7,21 @@
 // their guests. A new section is one line here — the sidebar, the search and
 // the page title all read this list.
 
-import { ChefHat, Home, KeyRound, Megaphone, PrinterColor, Puzzle, QrCode, ShieldCheck, Store, type Glyph } from '../../platform/glyphs';
+import {
+  ChefHat,
+  Home,
+  KeyRound,
+  Layers,
+  Megaphone,
+  Monitor,
+  PrinterColor,
+  Puzzle,
+  QrCode,
+  ShieldCheck,
+  Store,
+  Wallet,
+  type Glyph,
+} from '../../platform/glyphs';
 
 export interface SuperNavItem {
   to: string;
@@ -31,14 +45,17 @@ export const SUPER_NAV: readonly SuperNavGroup[] = [
     label: 'Клієнти',
     items: [
       { to: SUPER_STORES, label: 'Магазини', glyph: Store },
+      { to: '/super/store-groups', label: 'Мережі магазинів', glyph: Layers },
       { to: '/super/kitchens', label: 'Кухні', glyph: ChefHat },
       { to: '/super/leads', label: 'Ліди', glyph: Megaphone },
+      { to: '/super/billing', label: 'Білінг', glyph: Wallet },
     ],
   },
   {
     label: 'Продукт',
     items: [
       { to: '/super/modules', label: 'Модулі та релізи', glyph: Puzzle },
+      { to: '/super/devices', label: 'Пристрої', glyph: Monitor },
       { to: '/super/printers', label: 'Принтери', glyph: PrinterColor },
       { to: '/super/licenses', label: 'Ліцензії', glyph: KeyRound },
     ],

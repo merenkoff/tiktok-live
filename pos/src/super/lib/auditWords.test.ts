@@ -59,7 +59,7 @@ describe('actionText', () => {
     expect(actionText(row('printer.delete', { params: { id: '4' } }))).toBe('Видалено профіль принтера');
     expect(actionText(row('login.locked', { locked_until: '2026-11-30T09:05:00.000Z' }))).toMatch(/^Невірний пароль — вхід із цієї адреси закрито до \d\d:\d\d$/);
     // An act this build does not know is shown by its code, never hidden.
-    expect(actionText(row('billing.payment'))).toBe('billing.payment');
+    expect(actionText(row('zz.future_act'))).toBe('zz.future_act');
   });
 
   it('reads a support visit: whose cabinet was entered, what was written where, and which visit it was', () => {
@@ -145,7 +145,24 @@ describe('changeWords', () => {
     expect(words('transit_minutes', 10, 15)).toBe('Дорога, хв: 10 → 15');
     expect(words('nav', '[1]', '[2]')).toBe('Пункт меню каси: змінено');
     // A field this build does not know keeps its code and its values.
-    expect(words('billing_plan', 'a', 'b')).toBe('billing_plan: a → b');
+    expect(words('zz_future_field', 'a', 'b')).toBe('zz_future_field: a → b');
+  });
+
+  it('reads the ledger: a tariff by its name, a day as people write it, an extra and a notice (СА8)', () => {
+    expect(words('billing_plan', 'launch', 'external-prro', 'billing.account')).toBe('Тариф: Період запуску → Каса + Checkbox');
+    expect(words('billing_plan', null, 'gold', 'billing.account')).toBe('Тариф: gold');
+    expect(words('billing_price', '0.00 ₴', '200.00 ₴', 'billing.account')).toBe('Ціна на місяць: 0.00 ₴ → 200.00 ₴');
+    expect(words('billing_paid_until', '2026-11-30', '2026-12-30', 'billing.payment')).toBe('Оплачено до: 30.11.2026 → 30.12.2026');
+    expect(words('billing_paid_until', '2026-11-30', null, 'billing.account')).toBe('Оплачено до: 30.11.2026 → —');
+    expect(words('payments', 1, 2, 'billing.payment')).toBe('Платежів записано: 1 → 2');
+    expect(words('addon:tables', null, '150.00 ₴ на місяць', 'billing.addon')).toBe('Доп «Столи»: додано до тарифу · 150.00 ₴ на місяць');
+    expect(words('addon:tables', '150.00 ₴ на місяць', null, 'billing.addon_remove')).toBe('Доп «Столи»: прибрано (було 150.00 ₴ на місяць)');
+    expect(words('price:pass', null, '99.50 ₴ на місяць', 'billing.price')).toBe('Прайс: «pass»: 99.50 ₴ на місяць');
+    expect(words('notice', null, 'Оплату прострочено.', 'billing.notice')).toBe('Натяк магазину: Оплату прострочено.');
+    expect(words('notice_audience', 'owner', 'staff', 'billing.notice')).toBe('Хто бачить натяк: лише власник → усі співробітники');
+    expect(actionText(row('billing.payment'))).toBe('Записано платіж');
+    expect(actionTone('billing.notice')).toBe('warn');
+    expect(actionTone('billing.payment')).toBe('neutral');
   });
 
   it('counts the wrong passwords of a day in plain words', () => {
@@ -157,5 +174,28 @@ describe('changeWords', () => {
 
   it('counts the changes a row folds away', () => {
     expect([1, 2, 5, 11, 21, 22].map(moreChanges)).toEqual(['ще 1 зміна', 'ще 2 зміни', 'ще 5 змін', 'ще 11 змін', 'ще 21 зміна', 'ще 22 зміни']);
+  });
+});
+
+describe('store groups in the journal (СК1)', () => {
+  it('says what was done to a group, and that a tied owner’s new password is the group’s', () => {
+    expect(actionText(row('store_group.create'))).toBe('Створено мережу магазинів');
+    expect(actionText(row('store_group.store_remove'))).toBe('Магазин прибрано з мережі');
+    expect(actionText(row('store_group.owner_password', { login: 'olena@p.test' }))).toBe('Новий пароль мережі: olena@p.test');
+    expect(actionText(row('store.owner_password', { login: 'olena@p.test', store_group_id: 5, stores: 2 }))).toBe(
+      'Новий пароль мережі: olena@p.test (магазинів: 2)'
+    );
+    expect(actionText(row('store.owner_password', { login: 'olena@p.test' }))).toBe('Новий пароль власника: olena@p.test');
+    expect(actionTone('store_group.owner_password')).toBe('warn');
+    expect(actionTone('store_group.update')).toBe('neutral');
+  });
+
+  it('reads a store coming into a group and leaving it, the tariff mark, the login and a store’s group', () => {
+    expect(words('store:3', null, 'member', 'store_group.store_add')).toBe('Шабля: у мережі');
+    expect(words('store:9', 'member', null, 'store_group.store_remove')).toBe('магазин #9: вийшов із мережі');
+    expect(words('plan', null, 'pilot', 'store_group.update')).toBe('Тариф: Пілот');
+    expect(words('plan', 'pilot', 'network', 'store_group.update')).toBe('Тариф: Пілот → Тариф мережі');
+    expect(words('login', null, 'olena@p.test', 'store_group.create')).toBe('Логін: olena@p.test');
+    expect(words('store_group', null, 'Пульчинелла', 'store.create')).toBe('Мережа: Пульчинелла');
   });
 });

@@ -116,7 +116,7 @@ async function sendFiscalRefusal(
     : '';
   const common = {
     code: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: cashierMessage(fiscal.kind, fiscal.providerCode),
     support_code: supportCode(fiscal),
     bill,
     sale_ids: refusal.detail.paidSaleIds,
@@ -124,7 +124,7 @@ async function sendFiscalRefusal(
   if (refusal.detail.stage === 'document') {
     return reply.code(502).send({
       // The waiter's sentence — and what happened to the money, in words.
-      error: `${cashierMessage(fiscal.kind)}. Оплату цієї частини скасовано, страви знову в рахунку.${earlier}`,
+      error: `${cashierMessage(fiscal.kind, fiscal.providerCode)}. Оплату цієї частини скасовано, страви знову в рахунку.${earlier}`,
       ...common,
       sale_id: refusal.detail.saleId,
       sale_voided: refusal.detail.voided,
@@ -133,12 +133,12 @@ async function sendFiscalRefusal(
   }
   if (fiscal.kind === 'register_held') {
     return reply.code(409).send({
-      error: `${cashierMessage(fiscal.kind)}${earlier}`,
+      error: `${cashierMessage(fiscal.kind, fiscal.providerCode)}${earlier}`,
       ...common,
       holder: holderFromError(fiscal),
     });
   }
-  return reply.code(503).send({ error: `${cashierMessage(fiscal.kind)}${earlier}`, ...common });
+  return reply.code(503).send({ error: `${cashierMessage(fiscal.kind, fiscal.providerCode)}${earlier}`, ...common });
 }
 
 function readPositions(body: unknown): tables.TablePosition[] {

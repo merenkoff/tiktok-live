@@ -56,6 +56,23 @@ const TABLES_ENTRY = (url: string) => ({
   nav: [{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }],
 });
 
+/** The tills of the two stores as the registry (СА6) reports them. */
+const seen = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+const till = (over: Record<string, unknown>) => ({
+  id: 1, store_id: 1, shell: 'cashier', os: 'windows', app_version: '2.11.0', platform_version: 26, api_version: 2,
+  reported_at: seen(1), first_seen_at: seen(900), last_seen_at: seen(1), last_staff: 'Олена', active: true, state: 'current', blocked: [],
+  ...over,
+});
+const DEVICES = [
+  till({ id: 71 }),
+  till({
+    id: 72, app_version: '2.10.0', platform_version: 25, state: 'behind', last_staff: 'Ірина', last_seen_at: seen(3),
+    blocked: [{ module_id: 'tables', title: 'Столи', version: '3.0.0', needs: 26 }],
+  }),
+  till({ id: 73, store_id: 2, app_version: null, platform_version: null, os: null, reported_at: null, state: 'silent', last_staff: null, last_seen_at: seen(50) }),
+  till({ id: 74, store_id: 2, shell: 'tablet', os: 'android', last_seen_at: seen(24 * 45), active: false }),
+];
+
 /** The store session a support visit runs on: the owner's, marked, thirty minutes long. */
 const SUPPORT_AUTH = () => {
   const expires = new Date(Date.now() + 30 * 60_000).toISOString();
@@ -73,7 +90,16 @@ const SUPPORT_AUTH = () => {
 
 async function mockSuperApi(
   page: Page,
-  options: { catalog?: boolean; kitchens?: boolean; rollouts?: boolean; audit?: boolean; leads?: boolean } = {}
+  options: {
+    catalog?: boolean;
+    kitchens?: boolean;
+    rollouts?: boolean;
+    audit?: boolean;
+    leads?: boolean;
+    devices?: boolean;
+    storeGroups?: boolean;
+    billing?: boolean;
+  } = {}
 ) {
   lead.status = 'new';
   lead.note = '';
@@ -174,12 +200,87 @@ async function mockSuperApi(
     },
   ];
 
+  // Store groups (СК1): none until the operator makes one of the two stores.
+  let storeGroup: Record<string, unknown> | null = null;
+  const member = (id: number, name: string, slug: string) => ({
+    id, name, slug, currency: 'UAH', vertical: id === 1 ? 'cafe' : 'clothing', status: 'live',
+    owner: { staff_id: id * 10 + 1, display_name: 'Олена', login: 'owner@demo.shop' }, other_owners: 0,
+  });
+
+  // The operator's ledger (СА8): the first store's account, as the server would
+  // judge it after every write. It starts a day overdue with «Столи» off the
+  // account and no notice.
+  const ledger = {
+    paidUntil: '2026-11-30' as string | null,
+    tables: false,
+    notice: null as { text: string; audience: string; created_at: string } | null,
+    payments: [] as Array<Record<string, unknown>>,
+  };
+  const TABLES_PRICE = { module_id: 'tables', title: 'Столи', price_cents: 15000, period: 'month' };
+  const ledgerRow = () => {
+    const overdue = ledger.paidUntil !== null && ledger.paidUntil < '2026-12-01';
+    const issues = [
+      ...(overdue
+        ? [{ kind: 'overdue', text: 'оплату прострочено на 1 день (оплачено до 30.11.2026)', hint: 'оплату прострочено з 01.12.2026' }]
+        : []),
+      ...(ledger.tables
+        ? []
+        : [{ kind: 'addon', module_id: 'tables', text: 'модуль «Столи» підключено, а в тарифі його немає', hint: 'модуль «Столи» не входить у тариф' }]),
+    ];
+    return {
+      store_id: 1, name: 'Demo Store', slug: 'demo', status: 'live', measured: true,
+      account: { plan: 'external-prro', plan_title: 'Каса + Checkbox', price_cents: 20000, tills_included: 4, paid_until: ledger.paidUntil, note: null, created_at: '2026-11-01T08:00:00Z' },
+      addons: ledger.tables ? [{ ...TABLES_PRICE, connected: true }] : [],
+      unbilled: ledger.tables ? [] : [TABLES_PRICE],
+      usage: { tills: 2, tablets: 1 },
+      state: overdue ? 'overdue' : 'paid',
+      monthly_cents: ledger.tables ? 35000 : 20000,
+      days_left: overdue ? null : 29,
+      issues,
+      notice: ledger.notice,
+      suggested_notice: issues.length
+        ? `Каса працює понад оплачений тариф: ${issues.map((i) => i.hint).join('; ')}. Будь ласка, зв’яжіться з підтримкою.`
+        : '',
+    };
+  };
+  const PLANS = [
+    { id: 'launch', title: 'Період запуску', price_cents: 0 },
+    { id: 'external-prro', title: 'Каса + Checkbox', price_cents: 20000 },
+    { id: 'custom', title: 'Своя домовленість', price_cents: null },
+  ];
+  const ledgerOf = (extra: Record<string, unknown> = {}) => ({
+    ...ledgerRow(), today: '2026-12-01', payments: ledger.payments, prices: [TABLES_PRICE], plans: PLANS, ...extra,
+  });
+
   await page.route('**/api/pos/super/**', async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace(/^.*\/api\/pos\/super/, '');
     const token = req.headers()['x-pos-super-token'];
     const body = req.method() === 'GET' ? null : req.postDataJSON();
     calls.push({ path, body, token });
+
+    if (options.storeGroups && path === '/store-groups' && req.method() === 'GET') {
+      await route.fulfill({ json: { groups: storeGroup ? [storeGroup] : [] } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups' && req.method() === 'POST') {
+      storeGroup = {
+        id: 5, name: (body as { name: string }).name, plan: null, note: null,
+        created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-01T09:00:00Z',
+        person: { id: 9, display_name: 'Олена', login: 'owner@demo.shop', last_store_id: 1 },
+        currency: 'UAH', stores: [member(1, 'Demo Store', 'demo'), member(2, 'Second Store', 'second')],
+      };
+      await route.fulfill({ status: 201, json: { ...storeGroup, sessions_ended: 0 } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups/5' && req.method() === 'GET') {
+      await route.fulfill(storeGroup ? { json: storeGroup } : { status: 404, json: { error: 'Мережу не знайдено' } });
+      return;
+    }
+    if (options.storeGroups && path === '/store-groups/5/owner/password') {
+      await route.fulfill({ json: { login: 'owner@demo.shop', sessions_ended: 2, stores: 2 } });
+      return;
+    }
 
     if (path === '/login') {
       if ((body as { password?: string }).password !== PASSWORD) {
@@ -257,9 +358,83 @@ async function mockSuperApi(
       await route.fulfill({
         json: {
           counts: { stores: 2, by_status: { live: 2 }, measured: 2, sold_today: 1, receipts_today: 7, attention: 1 },
-          attention: [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'fiscal', tone: 'danger', text: '2 документи ПРРО не зареєстровано' }],
+          attention: [
+            { store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'fiscal', tone: 'danger', text: '2 документи ПРРО не зареєстровано' },
+            ...(options.devices
+              ? [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'devices', tone: 'warn', text: '1 каса не завантажує «Столи» — потрібно оновити програму на касі' }]
+              : []),
+            ...(options.billing && ledgerRow().issues.length > 0
+              ? [{ store_id: 1, name: 'Demo Store', slug: 'demo', kind: 'billing', tone: 'warn', text: ledgerRow().issues.map((i) => i.text).join(' · ') }]
+              : []),
+          ],
           onboarding: [],
+          ...(options.billing
+            ? { billing: { mrr_cents: ledgerRow().monthly_cents, tracked: 1, untracked: 1, paying: 1, overdue: ledgerRow().state === 'overdue' ? 1 : 0, due_soon: 0, over: 1, notices: 0, stale_notices: 0 } }
+            : {}),
           inbox: { leads_new: 1, printer_reports: 0 },
+        },
+      });
+      return;
+    }
+    // The ledger (СА8). Without the option every path of it is the 404 below.
+    if (options.billing && path === '/billing') {
+      const row = ledgerRow();
+      await route.fulfill({
+        json: {
+          today: '2026-12-01',
+          stores: [
+            row,
+            { ...row, store_id: 2, name: 'Second Store', slug: 'second', account: null, addons: [], unbilled: [], state: 'untracked', monthly_cents: 0, days_left: null, issues: [], notice: null, suggested_notice: '' },
+          ],
+          summary: {
+            mrr_cents: row.monthly_cents, tracked: 1, untracked: 1, paying: 1, overdue: row.state === 'overdue' ? 1 : 0, due_soon: 0,
+            over: row.issues.some((i) => i.kind !== 'overdue') ? 1 : 0, notices: ledger.notice ? 1 : 0, stale_notices: 0,
+          },
+          prices: [TABLES_PRICE],
+          plans: PLANS,
+          defaults: { tills_included: 4, due_soon_days: 7, active_days: 30 },
+        },
+      });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing') {
+      await route.fulfill({ json: ledgerOf() });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing/addons/tables' && req.method() === 'PUT') {
+      ledger.tables = true;
+      await route.fulfill({ json: ledgerOf({ notice_lifted: false }) });
+      return;
+    }
+    if (options.billing && path === '/stores/1/notice') {
+      ledger.notice = req.method() === 'PUT' ? { ...(body as { text: string; audience: string }), created_at: '2026-12-01T09:00:00Z' } : null;
+      await route.fulfill({ json: ledgerOf() });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing/payments' && req.method() === 'POST') {
+      const b = body as { amount_cents: number; paid_on: string; paid_until?: string; method: string; note: string | null };
+      const before = ledgerRow().issues.length;
+      ledger.payments.unshift({ id: 900 + ledger.payments.length, amount_cents: b.amount_cents, paid_on: b.paid_on, paid_until: b.paid_until ?? null, method: b.method, note: b.note, created_at: '2026-12-01T09:05:00Z' });
+      if (b.paid_until) ledger.paidUntil = b.paid_until;
+      // The store is over nothing now: the server takes the notice back itself.
+      const lifted = before > 0 && ledgerRow().issues.length === 0 && ledger.notice !== null;
+      if (lifted) ledger.notice = null;
+      await route.fulfill({ status: 201, json: ledgerOf({ notice_lifted: lifted, payment_id: 900 }) });
+      return;
+    }
+    // The registry of tills (СА6). Without the option `/devices` is the 404
+    // below: a server older than the registry.
+    if (options.devices && path === '/devices') {
+      await route.fulfill({
+        json: {
+          devices: DEVICES,
+          stores: [
+            { id: 1, name: 'Demo Store', slug: 'demo', status: 'live' },
+            { id: 2, name: 'Second Store', slug: 'second', status: 'live' },
+          ],
+          newest: { cashier: { app_version: '2.11.0', platform_version: 26 } },
+          silent_max_platform: 25,
+          active_days: 30,
         },
       });
       return;
@@ -345,6 +520,7 @@ async function mockSuperApi(
           fiscal: { enabled: true, provider: 'checkbox', offline_mode: false, registers: 1, shift: null, stuck: [] },
           guests: null,
           printers: [],
+          ...(options.devices ? { devices: DEVICES.filter((d) => d.store_id === 1) } : {}),
           pin_locked_until: null,
           onboarding: [],
         },
@@ -753,6 +929,63 @@ test('«Новий магазин» opens a store from a template and never show
   });
 });
 
+test('«Мережі магазинів»: two stores of one owner become one group with one password, and a new one is shown once', async ({ page }) => {
+  const calls = await mockSuperApi(page, { storeGroups: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  await page.getByRole('link', { name: 'Мережі магазинів' }).click();
+  await expect(page).toHaveURL(/\/super\/store-groups$/);
+  await expect(page.getByText('Мереж ще немає.', { exact: false })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Нова мережа' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Нова мережа магазинів' });
+  await dialog.getByLabel('Назва мережі').fill('Демо');
+  await dialog.getByLabel('Demo Store').check();
+  await dialog.getByLabel('Second Store').check();
+  // What happens to the second store's password is said before the save.
+  await expect(dialog.getByTestId('password-consequence')).toContainText('Старі логін і пароль «Second Store» перестануть діяти');
+  const create = dialog.getByRole('button', { name: 'Створити мережу' });
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel('Причина').fill('власник просить один вхід');
+  await create.click();
+
+  await expect(page).toHaveURL(/\/super\/store-groups\/5$/);
+  await expect(page.getByRole('heading', { name: 'Демо' })).toBeVisible();
+  await expect(page.getByTestId('group-store-1')).toContainText('Demo Store');
+  await expect(page.getByTestId('group-store-2')).toContainText('Second Store');
+  expect(calls.find((c) => c.path === '/store-groups' && c.body)?.body).toEqual({
+    name: 'Демо',
+    members: [{ store_id: 1 }, { store_id: 2 }],
+    source_store_id: 1,
+    reason: 'власник просить один вхід',
+  });
+
+  // A new password for the whole group: the group's own request, shown once.
+  await page.getByRole('button', { name: 'Новий пароль мережі' }).click();
+  const reset = page.getByRole('dialog', { name: 'Новий пароль: Олена' });
+  await expect(reset).toContainText('Це пароль усієї мережі');
+  await reset.getByRole('button', { name: 'Згенерувати' }).click();
+  const typed = await reset.getByLabel('Новий пароль').inputValue();
+  await reset.getByLabel('Причина').fill('Олена забула пароль');
+  await reset.getByRole('button', { name: 'Змінити пароль' }).click();
+  await expect(page.getByRole('status', { name: 'Новий пароль власника' }).getByTestId('new-password')).toHaveText(typed);
+  expect(calls.find((c) => c.path === '/store-groups/5/owner/password')?.body).toEqual({
+    new_password: typed,
+    reason: 'Олена забула пароль',
+  });
+  expect(calls.some((c) => /\/staff\/\d+\/password$/.test(c.path))).toBe(false);
+});
+
+test('«Мережі магазинів» on a server that has none yet says to update it', async ({ page }) => {
+  await mockSuperApi(page);
+  await page.goto('/super/store-groups');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await expect(page.getByText('Сервер ще не вміє мережі магазинів — оновіть API.')).toBeVisible();
+});
+
 test('a store’s own page saves its modules in one request and asks before unsaved changes are left', async ({ page }) => {
   const calls = await mockSuperApi(page);
   await page.goto('/super');
@@ -1075,4 +1308,106 @@ test('«Увійти як власник» opens the cabinet in a tab of its own
   await cabinet.reload();
   await expect(cabinet.getByTestId('support-ended')).toBeVisible();
   await expect(cabinet.getByLabel('Пароль')).toHaveCount(0);
+});
+
+test('«Пристрої»: the tills the stores run, the one that does not load a module, and the same on the store’s card', async ({ page }) => {
+  await mockSuperApi(page, { devices: true, audit: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  // «Огляд» says a store has a till to update.
+  await expect(page.getByTestId('attention-1-devices')).toContainText('1 каса не завантажує «Столи»');
+
+  await page.getByRole('link', { name: 'Пристрої' }).click();
+  await expect(page).toHaveURL(/\/super\/devices$/);
+  const desks = page.getByRole('region', { name: 'Комп’ютерні каси' });
+  await expect(desks).toContainText('Остання версія 2.11.0 (платформа 26)');
+  await expect(desks).toContainText('старіша: 1');
+  await expect(desks).toContainText('версія невідома: 1');
+  // The tablet nobody has seen for a month and a half is not among the working ones.
+  await expect(page.getByTestId('device-74')).toHaveCount(0);
+  await expect(page.getByTestId('device-73')).toContainText('невідома — програма не новіша за платформу 25');
+
+  // The till that misses a module leads the list and has its own view, kept in the address.
+  await expect(page.getByTestId(/^device-\d+$/).first()).toHaveAttribute('data-testid', 'device-72');
+  await page.getByTestId('device-alarm').getByRole('button', { name: 'Показати' }).click();
+  await expect(page).toHaveURL(/view=blocked/);
+  await expect(page.getByTestId(/^device-\d+$/)).toHaveCount(1);
+  const row = page.getByTestId('device-72');
+  await expect(row).toContainText('2.10.0 · платформа 25');
+  await expect(row).toContainText('останній вхід: Ірина');
+  await expect(row).toContainText('«Столи» 3.0.0 — потрібна платформа 26');
+
+  await page.getByRole('button', { name: /Давно не видно/ }).click();
+  await expect(page.getByTestId('device-74')).toContainText('Планшет або телефон · Android');
+
+  // The store's own card lists its tills.
+  await page.getByRole('button', { name: /^Усі/ }).click();
+  await page.getByTestId('device-72').getByRole('link', { name: 'Demo Store' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1/);
+  const tills = page.getByRole('region', { name: 'Каси й планшети' });
+  await expect(tills.getByTestId('store-device-72')).toContainText('Не завантажує «Столи» 3.0.0 — потрібна платформа 26');
+  await expect(tills.getByTestId('store-device-71')).toContainText('остання версія');
+});
+
+test('«Білінг»: a store over its account is seen, told one line, and the line goes when the payment is written down', async ({ page }) => {
+  const calls = await mockSuperApi(page, { billing: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+
+  // «Огляд»: the ledger's sums, and the store that is over its account.
+  await expect(page.getByTestId('overview-billing')).toContainText('200 ₴ на місяць · прострочено: 1');
+  await expect(page.getByTestId('attention-1-billing')).toContainText('оплату прострочено на 1 день');
+
+  await page.getByRole('link', { name: 'Білінг' }).click();
+  await expect(page).toHaveURL(/\/super\/billing$/);
+  await expect(page.getByTestId('billing-summary')).toContainText('платять: 1 з 1');
+  const row = page.getByTestId('billing-1');
+  await expect(row).toContainText('Каса + Checkbox');
+  await expect(row).toContainText('модуль «Столи» підключено, а в тарифі його немає');
+  // The store whose account is not kept is measured against nothing.
+  await expect(page.getByTestId('billing-2')).toContainText('облік не ведеться');
+  await page.getByRole('button', { name: /^Понад оплачене/ }).click();
+  await expect(page).toHaveURL(/view=attention/);
+  await expect(page.getByTestId(/^billing-\d+$/)).toHaveCount(1);
+
+  // The store's own tab.
+  await row.getByRole('link', { name: 'Demo Store' }).click();
+  await expect(page).toHaveURL(/\/super\/stores\/1\?tab=billing/);
+  const standing = page.getByRole('region', { name: 'Стан' });
+  await expect(standing.getByTestId('billing-issues').getByRole('listitem')).toHaveCount(2);
+
+  // A connected paid module goes onto the account in one tap.
+  await page.getByTestId('unbilled-tables').getByRole('button', { name: /Додати за 150/ }).click();
+  await expect(page.getByTestId('addon-tables')).toContainText('на місяць');
+  await expect(standing.getByTestId('billing-issues').getByRole('listitem')).toHaveCount(1);
+
+  // The notice: worded from what is left, to the owner alone, shown as the till will draw it.
+  await standing.getByRole('button', { name: 'Натякнути магазину…' }).click();
+  const dialog = page.getByTestId('notice-dialog');
+  await expect(dialog.getByLabel('Текст натяку')).toHaveValue('Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026. Будь ласка, зв’яжіться з підтримкою.');
+  await expect(dialog.getByRole('radio', { name: /Лише власник/ })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Показати магазину' }).click();
+  const told = page.getByRole('region', { name: 'Натяк магазину' });
+  await expect(told.getByTestId('notice-preview')).toContainText('оплату прострочено з 01.12.2026');
+  await expect(told).toContainText('бачить лише власник');
+  expect(calls.find((c) => c.path === '/stores/1/notice')?.body).toEqual({
+    text: 'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026. Будь ласка, зв’яжіться з підтримкою.',
+    audience: 'owner',
+  });
+
+  // The payment written down: the day moves on from the paid one, and the notice goes by itself.
+  await standing.getByRole('button', { name: 'Записати платіж' }).click();
+  const payment = page.getByTestId('payment-dialog');
+  await expect(payment.getByLabel('Сума платежу')).toHaveValue('350');
+  await expect(payment.getByLabel('Оплачено до')).toHaveValue('2026-12-31');
+  await payment.getByRole('button', { name: 'Записати' }).click();
+  await expect(page.getByText('Платіж записано. Перевищень більше немає — натяк магазину знято.')).toBeVisible();
+  await expect(standing).toContainText('Перевищень немає.');
+  await expect(standing).toContainText('оплачено');
+  await expect(told.getByRole('button', { name: 'Написати натяк…' })).toBeVisible();
+  await expect(page.getByTestId('payments')).toContainText('оплачено до 31.12.2026');
+  expect(calls.find((c) => c.path === '/stores/1/billing/payments')?.body).toMatchObject({ amount_cents: 35000, paid_until: '2026-12-31', method: 'transfer' });
 });

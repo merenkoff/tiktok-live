@@ -17,6 +17,12 @@ import { useTopStrip } from '../lib/useTopStrip';
  * `--lic-h`, `CashierLayout` / `AdminLayout`), covers no button, and sits UNDER
  * every sheet and dialog, so nothing a cashier needs is ever behind it. A copy
  * with a valid key gets no `license_notice` and draws nothing here.
+ *
+ * The same field carries the operator's notice to ONE store (the server's
+ * `store-notice.ts`): a line the operator of the deployment chose to show a
+ * store that uses more than it pays for — to its owner alone, or to everybody
+ * who signs in. The server decides which of the two a session gets; this
+ * component draws either the same way and, as before, takes nothing away.
  */
 export function LicenseNoticeStrip() {
   const text = useAuthStore((s) => (s.isAuthenticated ? s.auth?.store.license_notice?.text ?? null : null));

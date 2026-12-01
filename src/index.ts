@@ -23,6 +23,7 @@ import { retryPendingFiscalDocs } from './pos/fiscal/fiscal.service.js';
 import { refillAllStores } from './pos/fiscal/offline/pool.js';
 import { runBootHeartbeat, runLicenseHeartbeat } from './pos/license/service.js';
 import { sendSilentStoresDigest } from './pos/super-digest.js';
+import { pruneDevices } from './pos/devices.service.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
@@ -297,6 +298,17 @@ async function main(): Promise<void> {
         if (sent > 0) logger.info(`📣 Silent stores digest: ${sent}`);
       } catch (error) {
         logger.error('Silent stores digest cron error', { error });
+      }
+    });
+
+    // The registry of tills (СА6): a till nobody has seen for half a year is a
+    // replaced computer or a cleared tablet — its row goes.
+    cron.schedule('50 3 * * *', async () => {
+      try {
+        const gone = await pruneDevices();
+        if (gone > 0) logger.info(`🖥️ Pruned ${gone} tills not seen for half a year`);
+      } catch (error) {
+        logger.error('Device prune cron error', { error });
       }
     });
 

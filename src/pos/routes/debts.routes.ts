@@ -76,7 +76,7 @@ async function sendFiscalRefusal(
   const { paidSaleIds, notTakenCents, part } = refusal.detail;
   const common = {
     code: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: cashierMessage(fiscal.kind, fiscal.providerCode),
     support_code: supportCode(fiscal),
     credit: statement.credit,
     open_lines: statement.open_lines,
@@ -93,14 +93,14 @@ async function sendFiscalRefusal(
   if (refusal.detail.stage === 'document') {
     const undone = part === 'prepayment' ? 'Внесок скасовано, сума знову в борг.' : 'Чек погашення скасовано, товари знову в борг.';
     return reply.code(502).send({
-      error: `${cashierMessage(fiscal.kind)}. ${undone}${tail}`,
+      error: `${cashierMessage(fiscal.kind, fiscal.providerCode)}. ${undone}${tail}`,
       ...common,
       sale_id: refusal.detail.saleId,
       sale_voided: refusal.detail.voided,
       sale_kept: !refusal.detail.voided,
     });
   }
-  const error = tail ? `${cashierMessage(fiscal.kind)}.${tail}` : cashierMessage(fiscal.kind);
+  const error = tail ? `${cashierMessage(fiscal.kind, fiscal.providerCode)}.${tail}` : cashierMessage(fiscal.kind, fiscal.providerCode);
   if (fiscal.kind === 'register_held') {
     return reply.code(409).send({ error, ...common, holder: holderFromError(fiscal) });
   }
@@ -122,7 +122,7 @@ async function sendChainRefusal(
   const fiscal = asFiscalError(refusal.detail.cause, 'Немає звʼязку з ПРРО');
   const statement = await debts.getStatement(storeId, customerId);
   const body = {
-    error: cashierMessage(fiscal.kind),
+    error: cashierMessage(fiscal.kind, fiscal.providerCode),
     code: fiscal.kind,
     support_code: supportCode(fiscal),
     credit: statement.credit,

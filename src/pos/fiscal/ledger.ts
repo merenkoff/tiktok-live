@@ -647,6 +647,26 @@ export async function getSaleDocument(saleId: number): Promise<FiscalReceiptRow 
   return (result.rows[0] as FiscalReceiptRow) ?? null;
 }
 
+/**
+ * The ledger's mark on a `provider_offline` receipt that an owner's «Скинути
+ * стан ПРРО» may have deleted at the provider (`shifts.resetRegisterState`).
+ * The row stays `done` — it may have reached the tax office first — and lands
+ * on the owner's worklist to be checked in the provider's cabinet.
+ */
+export const PROVIDER_OFFLINE_RESET_CODE = 'provider_offline_reset';
+
+/**
+ * The owner's worklist, as SQL over a `pos_fiscal_receipts` alias: given up on,
+ * failed for good, or a `done` receipt a reset may have deleted. One fragment
+ * for every reader — the provider screen, a store's card and the store list in
+ * the super admin — so they count the same rows.
+ */
+export function attentionDocSql(alias = 'r'): string {
+  return `(${alias}.status = 'abandoned'
+          OR (${alias}.status = 'failed' AND ${alias}.next_attempt_at IS NULL)
+          OR (${alias}.status = 'done' AND ${alias}.error_code = '${PROVIDER_OFFLINE_RESET_CODE}'))`;
+}
+
 export interface AttentionDoc {
   id: number;
   doc_type: FiscalDocType;
@@ -680,7 +700,7 @@ export async function listAttentionDocs(
      LEFT JOIN pos_sales s ON s.id = r.sale_id
      LEFT JOIN pos_refunds rf ON rf.id = r.refund_id
      WHERE r.store_id = $1
-       AND (r.status = 'abandoned' OR (r.status = 'failed' AND r.next_attempt_at IS NULL))
+       AND ${attentionDocSql('r')}
        AND ($3::smallint IS NULL OR r.register_no = $3)
      ORDER BY r.created_at DESC
      LIMIT $2`,

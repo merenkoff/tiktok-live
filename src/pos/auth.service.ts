@@ -24,6 +24,7 @@ import { normalizeBlockedSections, readBlockedSections, StaffSectionsError } fro
 import { clearPinMisses, reservePinAttempt, type PinLock } from './pin-attempts.js';
 import { moduleRemotesForTill } from './license/moduleToken.js';
 import { noteClientLaunch, type LicenseNotice } from './license/notice.js';
+import { storeNoticeFor } from './store-notice.js';
 import type { VerticalPublicConfig } from './verticals/types.js';
 import type {
   FiscalPublicConfig,
@@ -142,6 +143,10 @@ export interface AuthResponse {
      * threshold. It is about the installation, not the store; it travels here
      * because the till rebuilds its whole session from the cached answer when
      * it starts without a network.
+     *
+     * Since СА8 the same field carries the operator's own notice to THIS store
+     * (`store-notice.ts`) when the copy has none of its own to show: one line
+     * of text, the same strip, and just as unable to block anything.
      */
     license_notice: LicenseNotice | null;
   };
@@ -186,7 +191,9 @@ async function createSession(storeId: number, staffId: number): Promise<AuthResp
     { bottles: await storeHasBottles(storeId), remoteKitchen: await storeIsRemoteKitchen(storeId) },
     await moduleRemotesForTill(auth.moduleRemotes),
     // A sign-in is a client launch: counted while the copy has no valid key.
-    await noteClientLaunch()
+    // The copy's own notice comes first; otherwise the operator's word to this
+    // store, if there is one (СА8) — the same strip, one line of text.
+    (await noteClientLaunch()) ?? (await storeNoticeFor(storeId, auth.role))
   );
 }
 
@@ -339,6 +346,20 @@ function toAuthResponse(
  * with that login is tried oldest first, which is the store the bare
  * `rows[0]` used to land on, except that a wrong guess no longer fails a
  * password that is right for another of the rows.
+ *
+ * A row tied to a person of a store group (migration 128,
+ * TechDocs/POS_STORE_GROUPS.md) is found by the PERSON's login and checked
+ * against the person's password — the row keeps none of its own, so the CASE
+ * below never falls back to it: a row whose person is gone or switched off
+ * lets nobody in. Without a store code such a person lands in the store they
+ * last entered, and otherwise in one of the group's stores before a row that
+ * left the group: a store taken out of it keeps the person's login and a copy
+ * of the hash, and may by now be someone else's (sold).
+ *
+ * Every tied row carries the SAME hash — the person's — so a wrong password is
+ * compared once per distinct hash, never once per store (`firstVerified`): the
+ * owner's login is unauthenticated and unlimited, and a group of fifty stores
+ * must not turn one guess into fifty bcrypt rounds.
  */
 export async function loginOwner(
   login: string,
@@ -348,26 +369,60 @@ export async function loginOwner(
   const normalized = login.trim().toLowerCase();
   const slug = storeSlug?.trim().toLowerCase() || null;
   const result = await pool.query(
-    `SELECT st.id, st.store_id, st.password_hash
+    `SELECT st.id, st.store_id, st.person_id,
+            CASE WHEN st.person_id IS NULL THEN st.password_hash
+                 WHEN p.is_active THEN p.password_hash
+            END AS hash
      FROM pos_staff st
      JOIN pos_stores store ON store.id = st.store_id
+     LEFT JOIN pos_people p ON p.id = st.person_id
      WHERE st.role = 'owner'
        AND st.is_active = TRUE
-       AND lower(st.login) = $1
+       AND lower(CASE WHEN st.person_id IS NULL THEN st.login ELSE p.login END) = $1
        AND ($2::text IS NULL OR lower(store.slug) = $2)
-     ORDER BY st.id`,
+     ORDER BY (p.last_store_id IS NOT NULL AND p.last_store_id = st.store_id) DESC,
+              (st.person_id IS NOT NULL) DESC,
+              st.id`,
     [normalized, slug]
   );
 
-  for (const staff of result.rows) {
-    if (!staff.password_hash) continue;
-    if (!(await verifyPassword(password, staff.password_hash))) continue;
+  type Candidate = { id: string; store_id: string; person_id: string | null; hash: string | null };
+  const staff = await firstVerified(result.rows as Candidate[], password);
+  if (staff) {
+    if (staff.person_id != null) {
+      await pool.query(`UPDATE pos_people SET last_store_id = $2 WHERE id = $1`, [staff.person_id, staff.store_id]);
+    }
     logger.info('POS owner login', {
       staffId: staff.id,
       storeId: staff.store_id,
       byStoreCode: slug !== null,
+      storeGroup: staff.person_id != null,
     });
     return createSession(Number(staff.store_id), Number(staff.id));
+  }
+  return null;
+}
+
+/**
+ * The first row, in the given order, whose hash the password opens — each
+ * distinct hash compared at most once, so rows sharing one (a store group's
+ * tied rows, a row that left the group with a copy) cost one bcrypt between
+ * them. A row with no hash is skipped.
+ */
+export async function firstVerified<T extends { hash: string | null }>(
+  rows: readonly T[],
+  password: string,
+  verify: (password: string, hash: string) => Promise<boolean> = verifyPassword
+): Promise<T | null> {
+  const checked = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!row.hash) continue;
+    let ok = checked.get(row.hash);
+    if (ok === undefined) {
+      ok = await verify(password, row.hash);
+      checked.set(row.hash, ok);
+    }
+    if (ok) return row;
   }
   return null;
 }
@@ -477,7 +532,7 @@ export async function me(auth: PosAuthContext): Promise<AuthResponse> {
     await moduleRemotesForTill(auth.moduleRemotes),
     // The app restoring its session when it opens is a client launch too —
     // unless it is the operator's own visit.
-    auth.support ? null : await noteClientLaunch()
+    auth.support ? null : (await noteClientLaunch()) ?? (await storeNoticeFor(auth.storeId, auth.role))
   );
 }
 

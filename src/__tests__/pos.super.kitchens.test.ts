@@ -121,6 +121,7 @@ describe.skipIf(!hasDb)('the kitchen network (super admin)', () => {
       accepting: true,
       paused_until: null,
       load_minutes: 0,
+      store_group: null,
     });
   });
 
