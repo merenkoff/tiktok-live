@@ -8,6 +8,7 @@
 // refuses the whole form when one field is wrong, in its own words.
 
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '@pos/platform/ui';
 import { getSettings, saveSettings } from '../lib/ordersApi';
 import { storefrontUrl } from '../lib/paths';
@@ -129,6 +130,13 @@ export function SettingsPage() {
                 {DELIVERY_WORDS[method]}
               </label>
             ))}
+            <p className="mt-2 text-[13px] text-sq-muted">
+              Ключ Нової Пошти й відправник для ТТН — на сторінці{' '}
+              <Link to="/admin/delivery" className="font-semibold text-sq-blue">
+                «Доставка»
+              </Link>
+              .
+            </p>
           </section>
 
           <section className="sq-card p-4">

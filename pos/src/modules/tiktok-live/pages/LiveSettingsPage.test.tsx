@@ -56,7 +56,7 @@ function tokenInput(): HTMLInputElement {
 
 async function renderReady() {
   renderWithProviders(<LiveSettingsPage />);
-  await screen.findByDisplayValue('Shop');
+  await screen.findByDisplayValue('-1001234567890');
 }
 
 beforeEach(() => {
@@ -108,9 +108,20 @@ describe('LiveSettingsPage', () => {
     expect(patch).not.toHaveProperty('novaposhta_api_key');
     expect(patch).toMatchObject({
       telegram_channel_id: '-1001234567890',
-      novaposhta_merchant_name: 'Shop',
       reservation_timeout_minutes: 5,
     });
+  });
+
+  it('sends nothing of Nova Poshta and points at «Доставка», where the store keeps it', async () => {
+    const user = userEvent.setup();
+    await renderReady();
+
+    expect(screen.getByRole('link', { name: '«Доставка»' })).toHaveAttribute('href', '/admin/delivery');
+    await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(updateLiveSettings).toHaveBeenCalled());
+    const patch = updateLiveSettings.mock.calls.at(-1)![0];
+    expect(patch).not.toHaveProperty('novaposhta_merchant_name');
+    expect(patch).not.toHaveProperty('novaposhta_api_key');
   });
 
   it('sends a newly typed secret', async () => {
@@ -233,7 +244,7 @@ describe('LiveSettingsPage', () => {
 
     expect(await screen.findByText(/Не вдалося завантажити налаштування/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Спробувати ще раз/i }));
-    expect(await screen.findByDisplayValue('Shop')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('-1001234567890')).toBeInTheDocument();
   });
 
   it('does not offer the payment timer, which nothing reads', async () => {

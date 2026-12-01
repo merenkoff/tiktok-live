@@ -20,6 +20,11 @@
 // Settings page. It is the one setting without which this module does not load
 // at all, so its only editor must live in code the shell always ships —
 // otherwise a module that failed to download could not be repaired.
+//
+// Nova Poshta is not here any more (track ДС, ДС2): the key and the sender
+// belong to the STORE, shared with the online store, on the host's
+// «Доставка» (`/admin/delivery`); this page links there and sends neither
+// field, so the stored ones are kept.
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -57,21 +62,15 @@ export function LiveSettingsPage() {
   // explicit act. The server never sends them back.
   const [botToken, setBotToken] = useState('');
   const [clearBotToken, setClearBotToken] = useState(false);
-  const [npKey, setNpKey] = useState('');
-  const [clearNpKey, setClearNpKey] = useState(false);
   const [channelId, setChannelId] = useState('');
-  const [merchantName, setMerchantName] = useState('');
   const [reservationMinutes, setReservationMinutes] = useState(5);
 
   useEffect(() => {
     if (!settings) return;
     setChannelId(settings.telegram_channel_id ?? '');
-    setMerchantName(settings.novaposhta_merchant_name ?? '');
     setReservationMinutes(settings.reservation_timeout_minutes || 5);
     setBotToken('');
-    setNpKey('');
     setClearBotToken(false);
-    setClearNpKey(false);
   }, [settings]);
 
   if (status === 'loading') {
@@ -113,18 +112,14 @@ export function LiveSettingsPage() {
   }
 
   const botTokenStored = settings.telegram_bot_token_set && !clearBotToken;
-  const npKeyStored = settings.novaposhta_api_key_set && !clearNpKey;
 
   function buildPatch(): LiveSettingsPatch {
     const patch: LiveSettingsPatch = {
       telegram_channel_id: channelId.trim() || null,
-      novaposhta_merchant_name: merchantName.trim() || null,
       reservation_timeout_minutes: reservationMinutes,
     };
     if (clearBotToken) patch.telegram_bot_token = null;
     else if (botToken.trim()) patch.telegram_bot_token = botToken.trim();
-    if (clearNpKey) patch.novaposhta_api_key = null;
-    else if (npKey.trim()) patch.novaposhta_api_key = npKey.trim();
     return patch;
   }
 
@@ -251,46 +246,16 @@ export function LiveSettingsPage() {
         </div>
       </section>
 
-      {/* ── Nova Poshta ── */}
+      {/* ── Nova Poshta: the store's, on «Доставка» ── */}
       <section>
         <SectionHead title="Нова Пошта" />
-        <div className="pt-2 space-y-4">
-          <p className="text-[13px] text-sq-muted">Необовʼязково — для ТТН та відстеження посилок.</p>
-
-          <SecretField
-            label="API-ключ"
-            name="novaposhta_api_key"
-            value={npKey}
-            stored={npKeyStored}
-            clearing={clearNpKey}
-            hint="developers.novaposhta.ua"
-            placeholder="Ваш API-ключ"
-            onChange={(v) => {
-              setNpKey(v);
-              setClearNpKey(false);
-              clearSaved();
-            }}
-            onClear={() => {
-              setClearNpKey(true);
-              setNpKey('');
-            }}
-            onCancelClear={() => setClearNpKey(false)}
-          />
-
-          <Field label="Назва відправника" hint="Показується в замовленнях і ТТН.">
-            <input
-              name="novaposhta_merchant_name"
-              type="text"
-              className="sq-input"
-              placeholder="Назва вашого магазину"
-              value={merchantName}
-              onChange={(e) => {
-                setMerchantName(e.target.value);
-                clearSaved();
-              }}
-            />
-          </Field>
-        </div>
+        <p className="pt-2 text-[15px] text-sq-secondary">
+          Ключ і відправник тепер спільні для ефіру й інтернет-магазину — вони на сторінці{' '}
+          <Link to="/admin/delivery" className="font-semibold text-sq-blue">
+            «Доставка»
+          </Link>
+          .
+        </p>
       </section>
 
       {/* ── Reservation timer ── */}

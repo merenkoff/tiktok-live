@@ -5,6 +5,7 @@
 import { lazy } from 'react';
 import type { ModuleDescriptor } from '../types';
 import { useAuthStore } from '@pos/platform';
+import { shipsParcels } from '../../pages/admin/deliveryWords';
 
 /** A store with a kitchen publishes a guest menu; an auth cached before `dishFacts` reads as «yes». */
 function hasKitchen(): boolean {
@@ -16,6 +17,9 @@ const SettingsPage = lazy(() =>
 );
 const QrMenuPage = lazy(() =>
   import('../../pages/admin/QrMenuPage').then((m) => ({ default: m.QrMenuPage }))
+);
+const DeliveryPage = lazy(() =>
+  import('../../pages/admin/DeliveryPage').then((m) => ({ default: m.DeliveryPage }))
 );
 const AppearancePage = lazy(() =>
   import('../../pages/admin/AppearancePage').then((m) => ({ default: m.AppearancePage }))
@@ -38,6 +42,9 @@ export const settingsModule: ModuleDescriptor = {
     // the café marketer's (track МР). The page itself says nothing to a store
     // without a kitchen; the menu entry is only shown to one that has it.
     { path: 'qr-menu', mount: 'admin', element: QrMenuPage, roles: ['owner', 'marketer'] },
+    // The store's Nova Poshta account (track ДС, ДС2) — shared by the broadcast
+    // and the website, so neither module owns it.
+    { path: 'delivery', mount: 'admin', element: DeliveryPage },
   ],
   nav: [
     { to: '/admin/settings', label: 'Налаштування', location: 'admin-sidebar', order: 70 },
@@ -50,6 +57,14 @@ export const settingsModule: ModuleDescriptor = {
       order: 65,
       roles: ['owner', 'marketer'],
       visible: hasKitchen,
+    },
+    {
+      to: '/admin/delivery',
+      label: 'Доставка',
+      icon: 'Truck',
+      location: 'admin-sidebar',
+      order: 68,
+      visible: () => shipsParcels(useAuthStore.getState().auth),
     },
   ],
 };
