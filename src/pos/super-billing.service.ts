@@ -34,6 +34,7 @@ import {
   type AddonPeriod,
   type BillingIssue,
   type BillingState,
+  type LaunchOnce,
 } from './super-billing.js';
 
 /** The calendar the operator's «paid until» is read on. */
@@ -66,7 +67,14 @@ export interface AddonPrice {
 export interface BillingAddon extends AddonPrice {
   /** The store has the module connected today. */
   connected: boolean;
+  /** The day it went onto the account (Kyiv), `YYYY-MM-DD`. */
+  added_on: string;
+  /** A one-time extra's single payment as the operator wrote it down: 'paid' | 'waived'; null — not decided (Д22). */
+  settled: SettledOutcome | null;
 }
+
+export const SETTLED_OUTCOMES = ['paid', 'waived'] as const;
+export type SettledOutcome = (typeof SETTLED_OUTCOMES)[number];
 
 export interface BillingPayment {
   id: number;
@@ -91,6 +99,10 @@ export interface BillingRow {
     price_cents: number;
     tills_included: number;
     paid_until: string | null;
+    /** The account began with a free launch: nothing is charged while it runs (Д21). */
+    launch_free: boolean;
+    /** The launch's last free day; null — its end is not known yet. */
+    launch_until: string | null;
     note: string | null;
     created_at: string;
   } | null;
@@ -101,8 +113,15 @@ export interface BillingRow {
   /** Devices the account covers: the tariff's and what its extras add (Д20); 0 with no account. */
   devices_included: number;
   state: BillingState;
+  /** What a month is charged now: 0 while the free launch runs. */
   monthly_cents: number;
+  /** A month of the account once it is paid for — what follows the free launch. */
+  recurring_cents: number;
   days_left: number | null;
+  /** The free launch has ended. */
+  launch_over: boolean;
+  /** One-time extras taken during the free launch with no decision written down (Д22). */
+  launch_once: LaunchOnce[];
   issues: BillingIssue[];
   notice: StoreNotice | null;
   /** What the operator may send as it stands; empty with no issues. */
@@ -117,6 +136,14 @@ export interface BillingSummary {
   paying: number;
   overdue: number;
   due_soon: number;
+  /** Measured stores in their free launch (Д21). */
+  launch: number;
+  /** Of them, the ones whose launch ends within `DUE_SOON_DAYS`. */
+  launch_ending: number;
+  /** A month of those stores' accounts once their launch is over. */
+  launch_recurring_cents: number;
+  /** One-time extras taken during a launch that wait for the owner's decision (Д22). */
+  launch_once: number;
   /** Over the tariff by devices or by an extra (an overdue store is counted in `overdue`). */
   over: number;
   notices: number;
@@ -150,6 +177,8 @@ export interface StoreBilling extends BillingRow {
 // ── Reading ────────────────────────────────────────────────────────────────
 
 const periodOf = (value: unknown): AddonPeriod => (value === 'once' ? 'once' : 'month');
+const settledOf = (value: unknown): SettledOutcome | null =>
+  (SETTLED_OUTCOMES as readonly unknown[]).includes(value) ? (value as SettledOutcome) : null;
 const DAY = `'YYYY-MM-DD'`;
 
 async function today(): Promise<string> {
@@ -196,11 +225,17 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
       oneArg
     ),
     pool.query(
-      `SELECT store_id, plan, price_cents, tills_included, to_char(paid_until, ${DAY}) AS paid_until, note, created_at
+      `SELECT store_id, plan, price_cents, tills_included, to_char(paid_until, ${DAY}) AS paid_until,
+              launch_free, to_char(launch_until, ${DAY}) AS launch_until, note, created_at
          FROM pos_store_billing ${by('store_id')}`,
       oneArg
     ),
-    pool.query(`SELECT store_id, module_id, price_cents, period FROM pos_store_billing_addons ${by('store_id')} ORDER BY module_id`, oneArg),
+    pool.query(
+      `SELECT store_id, module_id, price_cents, period, settled,
+              to_char((created_at AT TIME ZONE '${BILLING_TZ}')::date, ${DAY}) AS added_on
+         FROM pos_store_billing_addons ${by('store_id')} ORDER BY module_id`,
+      oneArg
+    ),
     pool.query(
       `SELECT store_id,
               count(*) FILTER (WHERE shell = 'cashier')::int AS tills,
@@ -217,10 +252,19 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
 
   const accountOf = new Map(accounts.rows.map((r) => [Number(r.store_id), r]));
   const tillsOf = new Map(tills.rows.map((r) => [Number(r.store_id), { tills: Number(r.tills), tablets: Number(r.tablets) }]));
-  const addonsOf = new Map<number, Array<{ module_id: string; price_cents: number; period: AddonPeriod }>>();
+  const addonsOf = new Map<
+    number,
+    Array<{ module_id: string; price_cents: number; period: AddonPeriod; added_on: string; settled: SettledOutcome | null }>
+  >();
   for (const r of addons.rows) {
     const list = addonsOf.get(Number(r.store_id)) ?? [];
-    list.push({ module_id: String(r.module_id), price_cents: Number(r.price_cents), period: periodOf(r.period) });
+    list.push({
+      module_id: String(r.module_id),
+      price_cents: Number(r.price_cents),
+      period: periodOf(r.period),
+      added_on: String(r.added_on),
+      settled: settledOf(r.settled),
+    });
     addonsOf.set(Number(r.store_id), list);
   }
   const titleOf = (id: string) => titles.get(id) ?? id;
@@ -240,6 +284,8 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
           price_cents: Number(acc.price_cents),
           tills_included: Number(acc.tills_included),
           paid_until: (acc.paid_until as string | null) ?? null,
+          launch_free: acc.launch_free === true,
+          launch_until: (acc.launch_until as string | null) ?? null,
           note: (acc.note as string | null) ?? null,
           created_at: new Date(acc.created_at).toISOString(),
         }
@@ -270,7 +316,10 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
       usage,
       state: standing.state,
       monthly_cents: standing.monthly_cents,
+      recurring_cents: standing.recurring_cents,
       days_left: standing.days_left,
+      launch_over: standing.launch_over,
+      launch_once: standing.launch_once,
       devices_included: standing.devices_included,
       issues: standing.issues,
       notice: notices.get(id) ?? null,
@@ -289,6 +338,10 @@ export function summarize(rows: readonly BillingRow[]): BillingSummary {
     paying: 0,
     overdue: 0,
     due_soon: 0,
+    launch: 0,
+    launch_ending: 0,
+    launch_recurring_cents: 0,
+    launch_once: 0,
     over: 0,
     notices: 0,
     stale_notices: 0,
@@ -308,6 +361,12 @@ export function summarize(rows: readonly BillingRow[]): BillingSummary {
     if (row.monthly_cents > 0) summary.paying += 1;
     if (row.state === 'overdue') summary.overdue += 1;
     if (row.state === 'due_soon') summary.due_soon += 1;
+    if (row.state === 'launch') {
+      summary.launch += 1;
+      summary.launch_recurring_cents += row.recurring_cents;
+      if (row.days_left !== null && row.days_left <= DUE_SOON_DAYS) summary.launch_ending += 1;
+    }
+    summary.launch_once += row.launch_once.length;
     if (row.issues.some((i) => i.kind !== 'overdue')) summary.over += 1;
   }
   return summary;
@@ -436,29 +495,54 @@ export interface AccountInput {
   price_cents?: unknown;
   tills_included?: unknown;
   paid_until?: unknown;
+  launch_free?: unknown;
+  launch_until?: unknown;
   note?: unknown;
 }
 
 /**
+ * The tariff a new account starts on when the request names none: the one the
+ * site prints for the store's own ПРРО — «Каса + Cashalot» for a Cashalot
+ * store, «Каса + Checkbox» otherwise.
+ */
+async function defaultPlan(storeId: number): Promise<string> {
+  const found = await pool.query(`SELECT provider FROM pos_fiscal_settings WHERE store_id = $1`, [storeId]);
+  return found.rows[0]?.provider === 'cashalot' ? 'cashalot-prro' : 'external-prro';
+}
+
+/**
  * Start keeping a store's account, or change it. An absent field keeps what is
- * stored; a new account takes the tariff's own price and the usual number of
- * tills. The price is THIS store's: a later change of the price list does not
- * move it, and neither does a request that names the tariff the store is
- * already on — only another tariff brings its own price.
+ * stored; a new account takes the tariff's own price, the usual number of
+ * tills and a free launch with no end date — the launch the site offers
+ * everyone who connects now (Д21). The price is THIS store's: a later change
+ * of the price list does not move it, and neither does a request that names
+ * the tariff the store is already on — only another tariff brings its own price.
  */
 export async function saveAccount(storeId: number, input: AccountInput): Promise<BillingWrite> {
   await assertStore(storeId);
   const current = (
     await pool.query(
-      `SELECT plan, price_cents, tills_included, to_char(paid_until, ${DAY}) AS paid_until, note FROM pos_store_billing WHERE store_id = $1`,
+      `SELECT plan, price_cents, tills_included, to_char(paid_until, ${DAY}) AS paid_until,
+              launch_free, to_char(launch_until, ${DAY}) AS launch_until, note
+         FROM pos_store_billing WHERE store_id = $1`,
       [storeId]
     )
-  ).rows[0] as { plan: string; price_cents: number; tills_included: number; paid_until: string | null; note: string | null } | undefined;
+  ).rows[0] as
+    | {
+        plan: string;
+        price_cents: number;
+        tills_included: number;
+        paid_until: string | null;
+        launch_free: boolean;
+        launch_until: string | null;
+        note: string | null;
+      }
+    | undefined;
 
   if (input.plan !== undefined && !isBillingPlan(input.plan)) {
     throw new BillingError(`Тариф — один із: ${BILLING_PLANS.map((p) => p.id).join(', ')}`);
   }
-  const plan = (input.plan as string | undefined) ?? current?.plan ?? 'launch';
+  const plan = (input.plan as string | undefined) ?? current?.plan ?? (await defaultPlan(storeId));
   const listed = BILLING_PLANS.find((p) => p.id === plan)?.price_cents ?? null;
   const price =
     input.price_cents !== undefined
@@ -473,16 +557,25 @@ export async function saveAccount(storeId: number, input: AccountInput): Promise
     tills = n;
   }
   const paidUntil = input.paid_until === undefined ? (current?.paid_until ?? null) : optionalDay(input.paid_until, '«Оплачено до»');
+  if (input.launch_free !== undefined && typeof input.launch_free !== 'boolean') {
+    throw new BillingError('«Безкоштовний запуск» — так або ні');
+  }
+  const launchFree = input.launch_free === undefined ? (current ? current.launch_free === true : true) : input.launch_free;
+  // A day that cannot be read is refused even when it would not be kept.
+  const typedUntil = input.launch_until === undefined ? undefined : optionalDay(input.launch_until, '«Безкоштовно до»');
+  // With no free launch there is no last free day to keep.
+  const launchUntil = !launchFree ? null : typedUntil === undefined ? (current?.launch_until ?? null) : typedUntil;
   const note = input.note === undefined ? (current?.note ?? null) : noteOf(input.note, 1000);
 
   return written(storeId, async () => {
     await pool.query(
-      `INSERT INTO pos_store_billing (store_id, plan, price_cents, tills_included, paid_until, note)
-       VALUES ($1, $2, $3, $4, $5::date, $6)
+      `INSERT INTO pos_store_billing (store_id, plan, price_cents, tills_included, paid_until, launch_free, launch_until, note)
+       VALUES ($1, $2, $3, $4, $5::date, $6, $7::date, $8)
        ON CONFLICT (store_id) DO UPDATE
          SET plan = EXCLUDED.plan, price_cents = EXCLUDED.price_cents, tills_included = EXCLUDED.tills_included,
-             paid_until = EXCLUDED.paid_until, note = EXCLUDED.note, updated_at = NOW()`,
-      [storeId, plan, price, tills, paidUntil, note]
+             paid_until = EXCLUDED.paid_until, launch_free = EXCLUDED.launch_free, launch_until = EXCLUDED.launch_until,
+             note = EXCLUDED.note, updated_at = NOW()`,
+      [storeId, plan, price, tills, paidUntil, launchFree, launchUntil, note]
     );
   });
 }
@@ -532,6 +625,82 @@ export async function setStoreAddon(storeId: number, moduleIdRaw: unknown, input
        ON CONFLICT (store_id, module_id) DO UPDATE SET price_cents = EXCLUDED.price_cents, period = EXCLUDED.period`,
       [storeId, moduleId, price, period]
     );
+  });
+}
+
+export interface SettleInput {
+  /** 'paid' — the owner pays for it once; 'waived' — not; null — take the decision back. */
+  outcome?: unknown;
+  /** For 'paid': the day the money came; today by default. */
+  paid_on?: unknown;
+  method?: unknown;
+  note?: unknown;
+}
+
+/**
+ * The owner's decision on a one-time extra (Д22): taken during the free launch,
+ * it waits until the paid tariff's day for the owner to say whether they pay
+ * for it once. 'paid' writes the payment down too — the extra's own price, one
+ * payment that moves no «paid until» — in the same transaction, so a decision
+ * never stands without its money or the money without its decision; 'waived'
+ * writes nothing else; null takes the decision back and leaves any payment
+ * where it is (deleting a payment is its own act). Any one-time extra may be
+ * settled, not only one taken during a launch: the same scheme for every
+ * single payment.
+ */
+export async function settleStoreAddon(storeId: number, moduleIdRaw: unknown, input: SettleInput): Promise<BillingWrite> {
+  const moduleId = moduleIdOf(moduleIdRaw);
+  await assertStore(storeId);
+  await assertAccount(storeId);
+  const outcome = input.outcome === null ? null : input.outcome;
+  if (outcome !== null && !(SETTLED_OUTCOMES as readonly unknown[]).includes(outcome)) {
+    throw new BillingError('Рішення — «paid» (заплатить), «waived» (не платить) або null (скасувати рішення)');
+  }
+  const paidOn = outcome === 'paid' && input.paid_on !== undefined && input.paid_on !== null ? optionalDay(input.paid_on, 'День оплати') : null;
+  if (outcome === 'paid' && input.method !== undefined && input.method !== null && !(PAYMENT_METHODS as readonly unknown[]).includes(input.method)) {
+    throw new BillingError(`Спосіб оплати — один із: ${PAYMENT_METHODS.join(', ')}`);
+  }
+  const note = outcome === 'paid' && input.note !== undefined ? noteOf(input.note, 300) : null;
+
+  return written(storeId, async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const found = (
+        await client.query(
+          `SELECT price_cents, period, settled FROM pos_store_billing_addons WHERE store_id = $1 AND module_id = $2 FOR UPDATE`,
+          [storeId, moduleId]
+        )
+      ).rows[0];
+      if (!found) throw new BillingError('Цього допу немає на рахунку магазину', 404);
+      if (found.period !== 'once') throw new BillingError('Рішення пишеться лише для разового допу; щомісячний оплачується разом із тарифом');
+      if (outcome !== null && found.settled) {
+        throw new BillingError(
+          found.settled === 'paid' ? 'Цей доп уже позначено оплаченим' : 'Для цього допу вже записано, що власник не платить',
+          409
+        );
+      }
+      if (outcome === 'paid') {
+        const title = (await moduleTitles()).get(moduleId) ?? moduleId;
+        await client.query(
+          `INSERT INTO pos_store_payments (store_id, amount_cents, paid_on, paid_until, paid_until_before, method, note)
+           VALUES ($1, $2, COALESCE($3::date, (NOW() AT TIME ZONE '${BILLING_TZ}')::date), NULL, NULL, $4, $5)`,
+          [storeId, Number(found.price_cents), paidOn, input.method ?? null, note ?? `«${title}» — разово`]
+        );
+      }
+      await client.query(
+        `UPDATE pos_store_billing_addons
+            SET settled = $3, settled_at = CASE WHEN $3::varchar IS NULL THEN NULL ELSE NOW() END
+          WHERE store_id = $1 AND module_id = $2`,
+        [storeId, moduleId, outcome]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   });
 }
 

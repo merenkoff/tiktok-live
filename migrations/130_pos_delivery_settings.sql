@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 129_pos_delivery_settings.sql — a store's own delivery accounts (track ДС, phase ДС1).
+-- 130_pos_delivery_settings.sql — a store's own delivery accounts (track ДС, phase ДС1).
 --
 -- Until now the Nova Poshta key and the sender's name lived in plain text in the
 -- LIVE side's `user_settings`, one row per TikTok account, reached from a store

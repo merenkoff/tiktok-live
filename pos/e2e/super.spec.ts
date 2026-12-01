@@ -99,6 +99,8 @@ async function mockSuperApi(
     devices?: boolean;
     storeGroups?: boolean;
     billing?: boolean;
+    /** The ledger's first store is in its free launch, with «Борги» taken during it (Д21–Д22). */
+    billingLaunch?: boolean;
   } = {}
 ) {
   lead.status = 'new';
@@ -213,11 +215,44 @@ async function mockSuperApi(
   const ledger = {
     paidUntil: '2026-11-30' as string | null,
     tables: false,
+    tablesPrice: 15000,
     notice: null as { text: string; audience: string; created_at: string } | null,
     payments: [] as Array<Record<string, unknown>>,
+    // The free launch (Д21): no end date yet, «Борги» taken during it and not decided on (Д22).
+    launch: Boolean(options.billingLaunch),
+    debtsSettled: null as string | null,
   };
   const TABLES_PRICE = { module_id: 'tables', title: 'Столи', price_cents: 15000, period: 'month' };
+  const DEBTS_PRICE = { module_id: 'debts', title: 'Борги', price_cents: 40000, period: 'once' };
   const ledgerRow = () => {
+    if (ledger.launch) {
+      const addons = [
+        { ...DEBTS_PRICE, connected: true, added_on: '2026-11-20', settled: ledger.debtsSettled },
+        ...(ledger.tables ? [{ ...TABLES_PRICE, price_cents: ledger.tablesPrice, connected: true, added_on: '2026-12-01', settled: null }] : []),
+      ];
+      const issues = ledger.tables
+        ? []
+        : [{ kind: 'addon', module_id: 'tables', text: 'модуль «Столи» підключено, а в тарифі його немає', hint: 'модуль «Столи» не входить у тариф' }];
+      return {
+        store_id: 1, name: 'Demo Store', slug: 'demo', status: 'live', measured: true,
+        account: {
+          plan: 'cashalot-prro', plan_title: 'Каса + Cashalot', price_cents: 20000, tills_included: 4, paid_until: null,
+          launch_free: true, launch_until: null, note: null, created_at: '2026-11-01T08:00:00Z',
+        },
+        addons,
+        unbilled: ledger.tables ? [] : [TABLES_PRICE],
+        usage: { tills: 2, tablets: 1 },
+        state: 'launch',
+        monthly_cents: 0,
+        recurring_cents: 20000 + (ledger.tables ? ledger.tablesPrice : 0),
+        days_left: null,
+        launch_over: false,
+        launch_once: ledger.debtsSettled ? [] : [{ module_id: 'debts', title: 'Борги', price_cents: 40000 }],
+        issues,
+        notice: null,
+        suggested_notice: '',
+      };
+    }
     const overdue = ledger.paidUntil !== null && ledger.paidUntil < '2026-12-01';
     const issues = [
       ...(overdue
@@ -244,8 +279,8 @@ async function mockSuperApi(
     };
   };
   const PLANS = [
-    { id: 'launch', title: 'Період запуску', price_cents: 0 },
     { id: 'external-prro', title: 'Каса + Checkbox', price_cents: 20000 },
+    { id: 'cashalot-prro', title: 'Каса + Cashalot', price_cents: 20000 },
     { id: 'custom', title: 'Своя домовленість', price_cents: null },
   ];
   const ledgerOf = (extra: Record<string, unknown> = {}) => ({
@@ -403,7 +438,16 @@ async function mockSuperApi(
     }
     if (options.billing && path === '/stores/1/billing/addons/tables' && req.method() === 'PUT') {
       ledger.tables = true;
+      ledger.tablesPrice = (body as { price_cents?: number } | null)?.price_cents ?? 15000;
       await route.fulfill({ json: ledgerOf({ notice_lifted: false }) });
+      return;
+    }
+    if (options.billing && path === '/stores/1/billing/addons/debts/settle' && req.method() === 'POST') {
+      ledger.debtsSettled = (body as { outcome: string | null }).outcome;
+      if (ledger.debtsSettled === 'paid') {
+        ledger.payments.unshift({ id: 950, amount_cents: 40000, paid_on: '2026-12-01', paid_until: null, method: 'transfer', note: '«Борги» — разово', created_at: '2026-12-01T09:05:00Z' });
+      }
+      await route.fulfill({ json: ledgerOf() });
       return;
     }
     if (options.billing && path === '/stores/1/notice') {
@@ -1410,4 +1454,42 @@ test('«Білінг»: a store over its account is seen, told one line, and the
   await expect(told.getByRole('button', { name: 'Написати натяк…' })).toBeVisible();
   await expect(page.getByTestId('payments')).toContainText('оплачено до 31.12.2026');
   expect(calls.find((c) => c.path === '/stores/1/billing/payments')?.body).toMatchObject({ amount_cents: 35000, paid_until: '2026-12-31', method: 'transfer' });
+});
+
+test('«Білінг»: a store in its free launch pays nothing yet, says what follows, and asks about a one-time extra (Д21–Д22)', async ({ page }) => {
+  const calls = await mockSuperApi(page, { billing: true, billingLaunch: true });
+  await page.goto('/super');
+  await page.getByLabel('Пароль').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти' }).click();
+  await page.getByRole('link', { name: 'Білінг' }).click();
+  const row = page.getByTestId('billing-1');
+  await expect(row).toContainText('безкоштовний запуск');
+  await expect(row).toContainText('без дати кінця');
+  await expect(row).toContainText('на рішення: «Борги»');
+
+  await row.getByRole('link', { name: 'Demo Store' }).click();
+  const standing = page.getByRole('region', { name: 'Стан' });
+  await expect(standing).toContainText('Після запуску');
+  await expect(page.getByTestId('launch-note')).toContainText('Поки триває безкоштовний запуск, нічого не нараховується');
+  const tariff = page.getByRole('region', { name: 'Тариф' });
+  await expect(tariff.getByLabel('Безкоштовний запуск')).toBeChecked();
+  await expect(tariff.getByLabel('Тариф', { exact: true })).toHaveValue('cashalot-prro');
+
+  // «Столи» at this store's own price: nothing at all.
+  await page.getByTestId('unbilled-tables').getByRole('button', { name: 'Інша ціна…' }).click();
+  const priced = page.getByTestId('addon-price-dialog');
+  await priced.getByLabel('Ціна допу').fill('0');
+  await priced.getByRole('button', { name: 'Додати до тарифу' }).click();
+  await expect(page.getByTestId('addon-tables')).toContainText('безкоштовно');
+  expect(calls.find((c) => c.path === '/stores/1/billing/addons/tables')?.body).toEqual({ price_cents: 0, period: 'month' });
+
+  // «Борги», taken during the launch: the owner pays once, and the payment is written with the decision.
+  const decision = page.getByTestId('launch-once');
+  await expect(decision).toContainText('«Борги»');
+  await decision.getByRole('button', { name: 'Заплатить' }).click();
+  await page.getByTestId('settle-dialog').getByRole('button', { name: /^Записати 400/ }).click();
+  await expect(page.getByTestId('launch-once')).toHaveCount(0);
+  await expect(page.getByTestId('addon-debts')).toContainText('оплачено разово');
+  await expect(page.getByTestId('payments')).toContainText('«Борги» — разово');
+  expect(calls.find((c) => c.path === '/stores/1/billing/addons/debts/settle')?.body).toMatchObject({ outcome: 'paid', method: 'transfer' });
 });

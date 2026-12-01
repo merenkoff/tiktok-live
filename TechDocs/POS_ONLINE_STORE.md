@@ -302,8 +302,8 @@ API НП — фікстури, без мережі.
 
 **Деплой.** Лише API. Модулі й каса не змінюються.
 
-**Що зроблено в ДС1 (2026-12-01).** Міграція `129_pos_delivery_settings.sql` (номер — перший вільний після
-`128`); `src/pos/delivery/settings.service.ts` (`saveNovaPoshta`, `novaPoshtaKey`, `novaPoshtaForStore`,
+**Що зроблено в ДС1 (2026-12-01).** Міграція `130_pos_delivery_settings.sql` (номер — перший вільний після
+`129`, який узяв запуск білінгу); `src/pos/delivery/settings.service.ts` (`saveNovaPoshta`, `novaPoshtaKey`, `novaPoshtaForStore`,
 `liveNovaPoshtaCredentials`, `mirrorLiveNovaPoshta` — ніколи не валить збереження ефіру, `copyLiveNovaPoshtaKeys` на
 старті поза vitest), `src/pos/delivery/directory.ts` (кеш довідника, записаний у `POS_SINGLE_INSTANCE.md`),
 `src/pos/routes/delivery.routes.ts` (`GET /delivery/settings`, `PUT /delivery/novaposhta`, `POST

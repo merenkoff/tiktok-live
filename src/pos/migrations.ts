@@ -267,7 +267,8 @@ export const POS_MIGRATIONS = [
   // notice a store may be shown about it (TechDocs/POS_SUPER_ADMIN_V2.md, СА8).
   '127_pos_store_billing.sql',
   '128_pos_store_groups.sql',
-  '129_pos_delivery_settings.sql',
+  '129_pos_store_billing_launch.sql',
+  '130_pos_delivery_settings.sql',
 ] as const;
 
 export function readMigration(file: string): string {

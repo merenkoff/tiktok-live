@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { Dialog } from '../../modules/products/components/Dialog';
-import { PAYMENT_METHODS, nextPaidUntil, parseUah, uaDay, uahInput } from '../lib/billing';
+import { PAYMENT_METHODS, nextPaidUntil, paidThroughOf, parseUah, recurringOf, uaDay, uahInput } from '../lib/billing';
 import { superApi, superErrorText, type SuperStoreBilling } from '../superApi';
 import { Button } from '../ui/Button';
 import { INPUT } from '../ui/classes';
@@ -28,11 +28,14 @@ export function PaymentDialog({
   onDone: (next: SuperStoreBilling) => void;
   onClose: () => void;
 }) {
-  const current = billing.account?.paid_until ?? null;
-  const [amount, setAmount] = useState(billing.monthly_cents > 0 ? uahInput(billing.monthly_cents) : '');
+  // Paid through «paid until» — or the free launch's last day when that is later: the first paid month starts after it (Д21).
+  const current = paidThroughOf(billing.account);
+  // A month as it is paid for — during the launch, the month that follows it.
+  const monthly = recurringOf(billing);
+  const [amount, setAmount] = useState(monthly > 0 ? uahInput(monthly) : '');
   // 0 — the payment moves no day (an extra paid once).
-  const [months, setMonths] = useState<number>(billing.monthly_cents > 0 ? 1 : 0);
-  const [until, setUntil] = useState(billing.monthly_cents > 0 ? nextPaidUntil(current, billing.today, 1) : '');
+  const [months, setMonths] = useState<number>(monthly > 0 ? 1 : 0);
+  const [until, setUntil] = useState(monthly > 0 ? nextPaidUntil(current, billing.today, 1) : '');
   const [paidOn, setPaidOn] = useState(billing.today);
   const [method, setMethod] = useState('transfer');
   const [note, setNote] = useState('');
@@ -42,7 +45,7 @@ export function PaymentDialog({
   function pickMonths(next: number) {
     setMonths(next);
     setUntil(next === 0 ? '' : nextPaidUntil(current, billing.today, next));
-    if (next > 0 && billing.monthly_cents > 0) setAmount(uahInput(billing.monthly_cents * next));
+    if (next > 0 && monthly > 0) setAmount(uahInput(monthly * next));
   }
 
   async function save() {
@@ -75,7 +78,11 @@ export function PaymentDialog({
     <Dialog
       title="Записати платіж"
       description={`«${billing.name}»: гроші вже надійшли — тут вони лише записуються. ${
-        current ? `Зараз оплачено до ${uaDay(current)}.` : 'Дати «оплачено до» ще немає.'
+        current && current !== (billing.account?.paid_until ?? null)
+          ? `Безкоштовний запуск до ${uaDay(current)} — перший оплачений місяць почнеться після нього.`
+          : current
+            ? `Зараз оплачено до ${uaDay(current)}.`
+            : 'Дати «оплачено до» ще немає.'
       }`}
       onClose={onClose}
       onSubmit={(e) => {
