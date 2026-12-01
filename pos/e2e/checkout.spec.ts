@@ -24,6 +24,10 @@ test('a ПРРО outage is readable on top of the payment screen, and the cart s
   await page.route('**/api/pos/sales/complete', async (route) => {
     await route.fulfill({
       status: 503,
+      // The real API stamps every POS answer, a refusal too (pos.versioning.ts),
+      // and exposes the stamp to the till's origin (src/api.ts CORS); a 5xx
+      // without it is an edge page, which the till reads as «no answer».
+      headers: { 'x-pos-api-version': '2', 'access-control-expose-headers': 'X-POS-API-Version' },
       json: {
         error: 'fiscal_unavailable',
         code: 'unavailable',
@@ -189,6 +193,8 @@ test.describe('a cart for two registers', () => {
     await page.route('**/api/pos/sales/complete', (route) =>
       route.fulfill({
         status: 502,
+        // The API's own refusal, stamped as every POS answer is (see above).
+        headers: { 'x-pos-api-version': '2', 'access-control-expose-headers': 'X-POS-API-Version' },
         json: {
           error: 'split_part_failed',
           stage: 'document',

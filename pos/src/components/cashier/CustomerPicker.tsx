@@ -39,8 +39,9 @@ export function CustomerPicker({ onClose, onSelect, currentId }: Props) {
       const c = await cashierApi.createCustomer({ name, phone });
       onSelect(c);
       onClose();
-    } catch {
-      setError('Не вдалося створити');
+    } catch (err) {
+      // No answer is not «failed»: the same tap replays the same card.
+      setError(err instanceof Error && err.name === 'WriteUnansweredError' ? err.message : 'Не вдалося створити');
     }
   }
 

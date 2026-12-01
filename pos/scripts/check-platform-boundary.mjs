@@ -87,6 +87,10 @@ const STATE_OWNERS = [
     'the applied module-remote map — a second copy never sees what useAuth.ts writes, so the "module source changed" banner never clears',
   ],
   [
+    'src/offline/unansweredWrites.ts',
+    'the keys of writes that got no answer — a second copy would replay nothing, and the cashier\'s second tap would ring a second sale',
+  ],
+  [
     'src/offline/moduleHooks.ts',
     'the offline module-hooks registry — a second copy is one the sync loop never reads',
   ],

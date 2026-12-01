@@ -251,8 +251,9 @@ function CustomerForm({
       if (initial) await cashierApi.updateCustomer(initial.id, payload);
       else await cashierApi.createCustomer(payload);
       await onSaved();
-    } catch {
-      onError('Не вдалося зберегти клієнта');
+    } catch (err) {
+      // No answer is not «failed»: the same tap replays the same card.
+      onError(err instanceof Error && err.name === 'WriteUnansweredError' ? err.message : 'Не вдалося зберегти клієнта');
     } finally {
       setSaving(false);
     }
