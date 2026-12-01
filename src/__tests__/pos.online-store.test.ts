@@ -1,0 +1,402 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/__tests__/pos.online-store.test.ts — the online store's server (ІМ2).
+//
+// What these tests hold (TechDocs/POS_ONLINE_STORE.md §11):
+//   - a stranger cannot tell «no store» from «no module» from «switched off»;
+//   - the storefront is a projection with a fixed key set, «є / немає» only,
+//     and shows only what v1 sells;
+//   - an order holds its goods (the till sees fewer), a repeat of its uuid is
+//     the same order, two buyers of the last dress get one order and one 409;
+//   - the phone finds or makes the customer and renames nobody;
+//   - the owner sees every reserve, lifts it, takes it back only while free
+//     (Д16); a lapsed one returns the goods without the cron;
+//   - the sale closes the order at the order's prices, once; a voided sale
+//     makes it unsold and holding again.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'crypto';
+import { pool } from '../db.js';
+import { expireOnlineOrders, resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
+import {
+  applyPosMigrations,
+  auth,
+  buildPosTestApp,
+  createTestStore,
+  dropTestStore,
+  hasDb,
+  seedProduct,
+  type TestStore,
+} from './helpers/pos-fixtures.js';
+
+const CITY = 'db5c88f5-391c-11dd-90d9-001a92567626';
+const WAREHOUSE = '1ec09d88-e1c2-11e3-8c4a-0050568002cf';
+
+describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (ІМ2)', () => {
+  let app: FastifyInstance;
+  let store: TestStore;
+  let bare: TestStore;
+
+  async function connect(storeId: number, on: boolean) {
+    await pool.query(`UPDATE pos_stores SET module_remotes = $2::jsonb WHERE id = $1`, [
+      storeId,
+      JSON.stringify(on ? { 'online-store': { url: 'https://example.test/remote-entry.js' } } : {}),
+    ]);
+  }
+
+  async function enable(storeId: number, patch: Record<string, unknown> = {}) {
+    await pool.query(
+      `INSERT INTO pos_online_store (store_id, enabled, payment_methods, prepay_details)
+       VALUES ($1, TRUE, ARRAY['cod_np', 'iban_bank'], 'UA00 0000 0000 0000')
+       ON CONFLICT (store_id) DO UPDATE SET enabled = TRUE, payment_methods = EXCLUDED.payment_methods,
+         prepay_details = EXCLUDED.prepay_details, hold_minutes = 1440,
+         delivery_methods = ARRAY['np_warehouse'], title = NULL`,
+      [storeId]
+    );
+    if (Object.keys(patch).length) {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/pos/online-store/settings',
+        headers: auth(store.ownerToken),
+        payload: patch,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  }
+
+  function order(variantId: number, quantity = 1, extra: Record<string, unknown> = {}) {
+    return {
+      client_uuid: randomUUID(),
+      buyer: { name: 'Олена Коваль', phone: '067 123 45 67' },
+      delivery: { method: 'np_warehouse', city_ref: CITY, city_name: 'Малин', warehouse_ref: WAREHOUSE, warehouse_name: 'Відділення №1' },
+      payment: 'cod_np',
+      items: [{ variant_id: variantId, quantity }],
+      ...extra,
+    };
+  }
+
+  const place = (body: Record<string, unknown>, slug = store.slug) =>
+    app.inject({ method: 'POST', url: `/api/pos/public/shop/${slug}/orders`, payload: body });
+
+  async function tillQuantity(variantId: number): Promise<number> {
+    const res = await app.inject({ method: 'GET', url: '/api/pos/catalog?snapshot=1', headers: auth(store.sellerToken) });
+    const row = (res.json() as Array<{ variant_id: number; quantity: number }>).find((r) => r.variant_id === variantId);
+    return row?.quantity ?? -1;
+  }
+
+  async function shopVariant(productId: number, variantId: number) {
+    const res = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${productId}` });
+    if (res.statusCode !== 200) return null;
+    return (res.json().variants as Array<{ id: number; available: boolean }>).find((v) => v.id === variantId) ?? null;
+  }
+
+  async function orderIdOf(uuid: string): Promise<number> {
+    const { rows } = await pool.query(`SELECT id FROM pos_online_orders WHERE client_uuid = $1`, [uuid]);
+    return Number(rows[0].id);
+  }
+
+  beforeAll(async () => {
+    await applyPosMigrations();
+    store = await createTestStore('ims');
+    bare = await createTestStore('imsb');
+    app = await buildPosTestApp();
+  }, 120000);
+
+  beforeEach(async () => {
+    resetOnlineOrderLimits();
+    await connect(store.storeId, true);
+    await enable(store.storeId);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (store) await dropTestStore(store.storeId);
+    if (bare) await dropTestStore(bare.storeId);
+  });
+
+  it('answers the same 404 for no store, no module and a storefront switched off', async () => {
+    await seedProduct(bare.storeId, { name: 'Сукня' });
+    const urls = (slug: string) => [`/api/pos/public/shop/${slug}`, `/api/pos/public/shop/${slug}/catalog`];
+    for (const url of [...urls('no-such-store-xyz'), ...urls(bare.slug)]) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(404);
+      expect(res.json()).toEqual({ error: 'Магазин не знайдено' });
+    }
+    // Module on, storefront off.
+    await connect(bare.storeId, true);
+    for (const url of urls(bare.slug)) expect((await app.inject({ method: 'GET', url })).statusCode).toBe(404);
+    // Module off: the shop's own routes are 404 too.
+    for (const url of ['/api/pos/online-orders', '/api/pos/online-store/settings']) {
+      await connect(bare.storeId, false);
+      const res = await app.inject({ method: 'GET', url, headers: auth(bare.ownerToken) });
+      expect(res.statusCode, url).toBe(404);
+    }
+  });
+
+  it('shows a projection with a fixed key set, «є / немає» and only what v1 sells', async () => {
+    const dress = await seedProduct(store.storeId, { name: 'Сукня «Ромашка»', priceCents: 69000, quantity: 3, attributes: { size: '98-104', color: 'біла' } });
+    await pool.query(`UPDATE pos_variants SET compare_at_cents = 89000, cost_cents = 30000, barcode = '2900000000017', sku = 'R-1' WHERE id = $1`, [dress.variantId]);
+    const gone = await seedProduct(store.storeId, { name: 'Сукня «Ромашка» синя', quantity: 0 });
+    const hidden = await seedProduct(store.storeId, { name: 'Пакет', quantity: 50 });
+    await pool.query(`UPDATE pos_products SET online_hidden = TRUE WHERE id = $1`, [hidden.productId]);
+    const archived = await seedProduct(store.storeId, { name: 'Старе', quantity: 5 });
+    await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = $1`, [archived.productId]);
+    const excise = await seedProduct(store.storeId, { name: 'Вино', quantity: 5 });
+    await pool.query(`UPDATE pos_products SET fiscal_excise = TRUE, fiscal_uktzed = '2204' WHERE id = $1`, [excise.productId]);
+
+    const page = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/catalog?q=ромашка` });
+    expect(page.statusCode).toBe(200);
+    const body = page.json();
+    const names = body.products.map((p: { name: string }) => p.name);
+    expect(names).toEqual(['Сукня «Ромашка»', 'Сукня «Ромашка» синя']);
+
+    const all = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/catalog` });
+    const allNames = all.json().products.map((p: { name: string }) => p.name);
+    expect(allNames).not.toContain('Пакет');
+    expect(allNames).not.toContain('Старе');
+    expect(allNames).not.toContain('Вино');
+
+    const product = body.products[0];
+    expect(Object.keys(product).sort()).toEqual(
+      ['available', 'description', 'id', 'image_url', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
+    );
+    expect(Object.keys(product.variants[0]).sort()).toEqual(
+      ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size'].sort()
+    );
+    expect(product.variants[0]).toMatchObject({ price_cents: 69000, compare_at_cents: 89000, available: true, size: '98-104', color: 'біла' });
+    expect(JSON.stringify(body)).not.toMatch(/2900000000017|R-1|30000|"quantity"/);
+    expect(body.products[1].available).toBe(false);
+    expect((await shopVariant(gone.productId, gone.variantId))?.available).toBe(false);
+    expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${hidden.productId}` })).statusCode).toBe(404);
+  });
+
+  it('holds the goods of an order, answers a repeat with the same order, and finds the customer by phone', async () => {
+    const coat = await seedProduct(store.storeId, { name: 'Куртка', priceCents: 150000, quantity: 2 });
+    await pool.query(
+      `INSERT INTO pos_customers (store_id, name, phone, discount_percent) VALUES ($1, 'Олена (VIP)', '0671234567', 10)
+       ON CONFLICT DO NOTHING`,
+      [store.storeId]
+    );
+    const before = await tillQuantity(coat.variantId);
+
+    const body = order(coat.variantId, 2);
+    const first = await place(body);
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toMatchObject({ number: expect.stringMatching(/^І-\d+$/), status: 'new', total_cents: 300000 });
+    expect(first.json().hold_until).toBeTruthy();
+    expect(first.json()).not.toHaveProperty('buyer_phone');
+
+    const again = await place(body);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().number).toBe(first.json().number);
+
+    expect(await tillQuantity(coat.variantId)).toBe(before - 2);
+    expect((await shopVariant(coat.productId, coat.variantId))?.available).toBe(false);
+
+    // The existing customer, by another spelling of the number, untouched.
+    const { rows } = await pool.query(
+      `SELECT c.name, c.discount_percent, o.buyer_phone FROM pos_online_orders o JOIN pos_customers c ON c.id = o.customer_id
+       WHERE o.client_uuid = $1`,
+      [body.client_uuid]
+    );
+    expect(rows[0]).toMatchObject({ name: 'Олена (VIP)', discount_percent: 10, buyer_phone: '380671234567' });
+  });
+
+  it('gives the last dress to one of two buyers and a 409 in words to the other', async () => {
+    const last = await seedProduct(store.storeId, { name: 'Остання сукня', quantity: 1 });
+    const [a, b] = await Promise.all([place(order(last.variantId)), place({ ...order(last.variantId), buyer: { name: 'Інна Б', phone: '0501112233' } })]);
+    const codes = [a.statusCode, b.statusCode].sort();
+    expect(codes).toEqual([201, 409]);
+    const refused = a.statusCode === 409 ? a : b;
+    expect(refused.json()).toMatchObject({ code: 'out_of_stock', variant_id: last.variantId });
+    expect(refused.json().error).toContain('Остання сукня');
+  });
+
+  it('lets the shop see, lift and take back a reserve (Д16)', async () => {
+    const hat = await seedProduct(store.storeId, { name: 'Шапка', quantity: 1 });
+    const body = order(hat.variantId);
+    expect((await place(body)).statusCode).toBe(201);
+    const id = await orderIdOf(body.client_uuid);
+
+    const reserved = await app.inject({ method: 'GET', url: '/api/pos/online-orders/reserved', headers: auth(store.sellerToken) });
+    const row = reserved.json().variants.find((v: { variant_id: number }) => v.variant_id === hat.variantId);
+    expect(row).toMatchObject({ quantity: 1, orders: [expect.objectContaining({ id, status: 'new' })] });
+
+    const released = await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/release`, headers: auth(store.sellerToken) });
+    expect(released.statusCode).toBe(200);
+    expect(released.json()).toMatchObject({ status: 'new', reserve: { held: false } });
+    expect(released.json().reserve.released_at).toBeTruthy();
+    expect(await tillQuantity(hat.variantId)).toBe(1);
+    expect((await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/release`, headers: auth(store.sellerToken) })).statusCode).toBe(409);
+
+    const taken = await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/reserve`, headers: auth(store.sellerToken) });
+    expect(taken.statusCode).toBe(200);
+    expect(taken.json().reserve.held).toBe(true);
+    expect(await tillQuantity(hat.variantId)).toBe(0);
+
+    // Lifted, then sold to someone else: it cannot be taken back.
+    await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/release`, headers: auth(store.sellerToken) });
+    const other = order(hat.variantId);
+    expect((await place({ ...other, buyer: { name: 'Інший покупець', phone: '0939998877' } })).statusCode).toBe(201);
+    const refused = await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/reserve`, headers: auth(store.sellerToken) });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain('Шапка');
+
+    const events = (await app.inject({ method: 'GET', url: `/api/pos/online-orders/${id}`, headers: auth(store.ownerToken) })).json().events;
+    expect(events.map((e: { kind: string }) => e.kind)).toEqual(['created', 'reserve_released', 'reserved', 'reserve_released']);
+  });
+
+  it('returns the goods when a hold lapses, before and after the cron, and a cancel releases too', async () => {
+    const scarf = await seedProduct(store.storeId, { name: 'Шарф', quantity: 1 });
+    const body = order(scarf.variantId);
+    await place(body);
+    const id = await orderIdOf(body.client_uuid);
+    expect(await tillQuantity(scarf.variantId)).toBe(0);
+
+    await pool.query(`UPDATE pos_online_orders SET reserved_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [id]);
+    expect(await tillQuantity(scarf.variantId)).toBe(1);
+    expect(await expireOnlineOrders()).toBeGreaterThanOrEqual(1);
+    const expired = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken) });
+    expect(expired.json()).toMatchObject({ status: 'expired', reserve: { held: false } });
+
+    const back = await app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/reserve`, headers: auth(store.sellerToken) });
+    expect(back.json()).toMatchObject({ status: 'new', reserve: { held: true } });
+
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: `/api/pos/online-orders/${id}/cancel`,
+      headers: auth(store.sellerToken),
+      payload: { reason: 'Покупець передумав' },
+    });
+    expect(cancelled.json()).toMatchObject({ status: 'cancelled', cancel_reason: 'Покупець передумав', reserve: { held: false } });
+    expect(await tillQuantity(scarf.variantId)).toBe(1);
+  });
+
+  it('moves forward only, and ships only a sold order', async () => {
+    const socks = await seedProduct(store.storeId, { name: 'Шкарпетки', quantity: 5, priceCents: 9900 });
+    const body = order(socks.variantId, 2);
+    await place(body);
+    const id = await orderIdOf(body.client_uuid);
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken), payload });
+
+    const confirmed = await patch({ status: 'confirmed' });
+    expect(confirmed.json()).toMatchObject({ status: 'confirmed', reserve: { held: true, until: null } });
+    expect((await patch({ status: 'new' })).statusCode).toBe(409);
+    const notSold = await patch({ status: 'shipped' });
+    expect(notSold.statusCode).toBe(409);
+    expect(notSold.json().code).toBe('not_sold');
+    expect((await patch({ ttn: '12' })).statusCode).toBe(400);
+    expect((await patch({ ttn: '20450000000000' })).json().ttn).toBe('20450000000000');
+  });
+
+  it('closes the order with a sale at the order\'s prices, once; a void makes it unsold again', async () => {
+    const shirt = await seedProduct(store.storeId, { name: 'Сорочка', quantity: 3, priceCents: 50000 });
+    const body = order(shirt.variantId, 2);
+    await place(body);
+    const id = await orderIdOf(body.client_uuid);
+    // The owner reprices the shirt after the order: the buyer still pays 500.
+    await pool.query(`UPDATE pos_variants SET price_cents = 70000 WHERE id = $1`, [shirt.variantId]);
+
+    const sell = (extra: Record<string, unknown> = {}) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/pos/sales/complete',
+        headers: auth(store.sellerToken),
+        payload: { online_order_id: id, client_uuid: randomUUID(), payments: [{ method: 'cash', amount_cents: 100000 }], ...extra },
+      });
+
+    const mixed = await sell({ items: [{ variant_id: shirt.variantId, quantity: 1 }] });
+    expect(mixed.statusCode).toBe(400);
+
+    const sold = await sell();
+    expect(sold.statusCode).toBe(201);
+    expect(sold.json().total_cents).toBe(100000);
+    const saleId = Number(sold.json().id);
+
+    const after = (await app.inject({ method: 'GET', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken) })).json();
+    expect(after).toMatchObject({ sale_id: saleId, reserve: { held: false } });
+    expect(after.paid_at).toBeTruthy();
+    // Sold: two left the shelf, nothing is held.
+    expect(await tillQuantity(shirt.variantId)).toBe(1);
+    expect((await sell()).statusCode).toBe(409);
+
+    const voided = await app.inject({ method: 'POST', url: `/api/pos/sales/${saleId}/void`, headers: auth(store.ownerToken) });
+    expect(voided.statusCode).toBe(200);
+    const unsold = (await app.inject({ method: 'GET', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken) })).json();
+    expect(unsold).toMatchObject({ sale_id: null, paid_at: null, reserve: { held: true } });
+    expect(await tillQuantity(shirt.variantId)).toBe(1);
+  });
+
+  it('lets the shop cancel an order whose receipt was given back whole before it left', async () => {
+    const coat = await seedProduct(store.storeId, { name: 'Пальто', quantity: 2, priceCents: 30000 });
+    const body = order(coat.variantId, 1);
+    await place(body);
+    const id = await orderIdOf(body.client_uuid);
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: { online_order_id: id, client_uuid: randomUUID(), payments: [{ method: 'cash', amount_cents: 30000 }] },
+    });
+    expect(sold.statusCode).toBe(201);
+    const cancel = () =>
+      app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/cancel`, headers: auth(store.sellerToken), payload: {} });
+    // Sold and not given back: the receipt is the way, not the order.
+    expect((await cancel()).statusCode).toBe(409);
+
+    const item = sold.json().items[0];
+    const refund = await app.inject({
+      method: 'POST',
+      url: `/api/pos/sales/${sold.json().id}/refunds`,
+      headers: auth(store.sellerToken),
+      payload: { items: [{ sale_item_id: item.id, quantity: 1 }], method: 'cash', client_uuid: randomUUID() },
+    });
+    expect(refund.statusCode).toBe(200);
+    const cancelled = await cancel();
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json()).toMatchObject({ status: 'cancelled', reserve: { held: false } });
+    expect(await tillQuantity(coat.variantId)).toBe(2);
+  });
+
+  it('keeps the settings the owner\'s, and refuses a transfer with nowhere to pay', async () => {
+    const seller = await app.inject({ method: 'PATCH', url: '/api/pos/online-store/settings', headers: auth(store.sellerToken), payload: { title: 'X' } });
+    expect(seller.statusCode).toBe(403);
+    const bad = await app.inject({
+      method: 'PATCH',
+      url: '/api/pos/online-store/settings',
+      headers: auth(store.ownerToken),
+      payload: { payment_methods: ['card_or_payment_account'], prepay_details: null },
+    });
+    expect(bad.statusCode).toBe(400);
+    const ok = await app.inject({
+      method: 'PATCH',
+      url: '/api/pos/online-store/settings',
+      headers: auth(store.ownerToken),
+      payload: { title: 'Evelin kids', delivery_methods: ['np_warehouse', 'pickup'], hold_minutes: 720 },
+    });
+    expect(ok.json()).toMatchObject({ title: 'Evelin kids', delivery_methods: ['np_warehouse', 'pickup'], hold_minutes: 720, store_code: store.slug });
+    const shop = (await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` })).json();
+    expect(shop).toMatchObject({ name: 'Evelin kids', hold_hours: 12, delivery_methods: ['np_warehouse', 'pickup'] });
+  });
+
+  it('writes nothing for a bot that filled the hidden field, and says what is wrong in words', async () => {
+    const belt = await seedProduct(store.storeId, { name: 'Ремінь', quantity: 5 });
+    const body = order(belt.variantId);
+    const bot = await place({ ...body, website: 'http://spam' });
+    expect(bot.statusCode).toBe(201);
+    const { rows } = await pool.query(`SELECT 1 FROM pos_online_orders WHERE client_uuid = $1`, [body.client_uuid]);
+    expect(rows).toHaveLength(0);
+
+    const noPhone = await place({ ...order(belt.variantId), buyer: { name: 'Олена', phone: '12' } });
+    expect(noPhone.statusCode).toBe(400);
+    expect(noPhone.json().error).toMatch(/телефон/);
+    const tooMany = await place(order(belt.variantId, 11));
+    expect(tooMany.statusCode).toBe(400);
+    const pickupOff = await place({ ...order(belt.variantId), delivery: { method: 'pickup' } });
+    expect(pickupOff.statusCode).toBe(400);
+  });
+});

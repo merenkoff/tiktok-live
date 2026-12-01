@@ -1,0 +1,259 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/routes/online-store.routes.ts — the online store (track ІМ, phase ІМ2).
+//
+// A core group, like `registerDeliveryRoutes`: the `online-store` module comes
+// through `module_remotes`, so the gate is the store's key there, checked per
+// request.
+//
+//   /public/shop/:key/…   — the buyer's browser, no login. Every way of being
+//                           wrong (no store, no module, switched off) is the
+//                           same 404.
+//   /online-store/settings — the owner's switch and words.
+//   /online-orders…        — the orders, for the owner and the till (Д9),
+//                           with the reserve shown and lifted by hand (Д16).
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
+import { logger } from '../../logger.js';
+import {
+  findShopStore,
+  getOnlineStoreSettings,
+  onlineStoreConnected,
+  OnlineStoreInputError,
+  updateOnlineStoreSettings,
+  type ShopStore,
+} from '../online-store/settings.service.js';
+import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
+import {
+  cancelOnlineOrder,
+  createOnlineOrder,
+  getBuyerOrder,
+  getOnlineOrder,
+  listOnlineOrders,
+  listReservedByVariant,
+  OnlineOrderError,
+  releaseReserve,
+  restoreReserve,
+  updateOnlineOrder,
+} from '../online-store/orders.service.js';
+import { novaPoshtaForStore } from '../delivery/settings.service.js';
+import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
+import type { NovaPoshtaWarehouse } from '../../novaposhta.js';
+
+const NOT_FOUND = { error: 'Магазин не знайдено' };
+const REF_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const KINDS = new Set<NovaPoshtaWarehouse['kind']>(['branch', 'postomat', 'store']);
+
+function sendOrderError(reply: FastifyReply, error: unknown) {
+  if (error instanceof OnlineOrderError) {
+    return reply.code(error.status).send({
+      error: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.details ?? {}),
+    });
+  }
+  throw error;
+}
+
+async function shopOf(request: FastifyRequest, reply: FastifyReply): Promise<ShopStore | null> {
+  reply.header('Cache-Control', 'no-store');
+  const store = await findShopStore((request.params as { key?: string }).key);
+  if (!store) {
+    await reply.code(404).send(NOT_FOUND);
+    return null;
+  }
+  return store;
+}
+
+function idOf(request: FastifyRequest): number {
+  return Number((request.params as { id?: string }).id);
+}
+
+export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
+  // ── the buyer ────────────────────────────────────────────────────
+
+  fastify.get('/public/shop/:key', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    return shopInfo(store);
+  });
+
+  fastify.get('/public/shop/:key/catalog', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    try {
+      return await listShopCatalog(store, (request.query ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof ShopQueryError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/public/shop/:key/products/:id', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const product = await getShopProduct(store, idOf(request));
+    if (!product) return reply.code(404).send({ error: 'Товар не знайдено' });
+    return product;
+  });
+
+  fastify.post('/public/shop/:key/orders', { bodyLimit: 8192 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    // A field a person never sees: a bot that fills it is told «thank you»
+    // and nothing is written or reserved.
+    if (typeof body.website === 'string' && body.website.trim() !== '') {
+      logger.warn('Online order honeypot filled', { storeId: store.id });
+      return reply.code(201).send({ received: true });
+    }
+    try {
+      const { order, created } = await createOnlineOrder(store, body);
+      return reply.code(created ? 201 : 200).send(order);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.get('/public/shop/:key/orders/:uuid', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const order = await getBuyerOrder(store, (request.params as { uuid?: string }).uuid);
+    if (!order) return reply.code(404).send({ error: 'Замовлення не знайдено' });
+    return order;
+  });
+
+  // Nova Poshta's address book, through the store's own key (ДС1) and the
+  // shared cache — the key never reaches a browser.
+  fastify.get('/public/shop/:key/np/cities', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const query = directoryQuery((request.query as { q?: unknown }).q);
+    if (query.length < 2) return { cities: [] };
+    const np = await novaPoshtaForStore(store.id);
+    if (!np) return reply.code(503).send({ error: 'Доставка Новою Поштою тимчасово недоступна' });
+    try {
+      return { cities: await searchCities(np, query) };
+    } catch (error) {
+      logger.warn('Online store: Nova Poshta cities failed', { storeId: store.id, error });
+      return reply.code(502).send({ error: 'Нова Пошта не відповіла. Спробуйте ще раз.' });
+    }
+  });
+
+  fastify.get('/public/shop/:key/np/warehouses', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const q = request.query as { city?: unknown; q?: unknown; kind?: unknown };
+    const city = typeof q.city === 'string' ? q.city.trim() : '';
+    if (!REF_RE.test(city)) return reply.code(400).send({ error: 'Спершу оберіть місто зі списку.' });
+    const kind =
+      typeof q.kind === 'string' && KINDS.has(q.kind as NovaPoshtaWarehouse['kind'])
+        ? (q.kind as NovaPoshtaWarehouse['kind'])
+        : undefined;
+    const np = await novaPoshtaForStore(store.id);
+    if (!np) return reply.code(503).send({ error: 'Доставка Новою Поштою тимчасово недоступна' });
+    try {
+      return { warehouses: await findWarehouses(np, city, directoryQuery(q.q), kind) };
+    } catch (error) {
+      logger.warn('Online store: Nova Poshta warehouses failed', { storeId: store.id, error });
+      return reply.code(502).send({ error: 'Нова Пошта не відповіла. Спробуйте ще раз.' });
+    }
+  });
+
+  // ── the shop ─────────────────────────────────────────────────────
+
+  async function gate(storeId: number, reply: FastifyReply): Promise<boolean> {
+    if (await onlineStoreConnected(storeId)) return true;
+    await reply.code(404).send({ error: 'Not found' });
+    return false;
+  }
+
+  fastify.get('/online-store/settings', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return getOnlineStoreSettings(auth.storeId);
+  });
+
+  fastify.patch('/online-store/settings', { bodyLimit: 16384 }, async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof OnlineStoreInputError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/online-orders', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await listOnlineOrders(auth.storeId, (request.query ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.get('/online-orders/reserved', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return { variants: await listReservedByVariant(auth.storeId) };
+  });
+
+  fastify.get('/online-orders/:id', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await getOnlineOrder(auth.storeId, idOf(request));
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.patch('/online-orders/:id', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const body = (request.body ?? {}) as { status?: unknown; ttn?: unknown };
+      return await updateOnlineOrder(auth.storeId, idOf(request), auth.staffId, body);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.post('/online-orders/:id/cancel', { bodyLimit: 2048 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const reason = (request.body as { reason?: unknown } | null)?.reason;
+      return await cancelOnlineOrder(auth.storeId, idOf(request), auth.staffId, reason);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.post('/online-orders/:id/release', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await releaseReserve(auth.storeId, idOf(request), auth.staffId);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.post('/online-orders/:id/reserve', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const settings = await getOnlineStoreSettings(auth.storeId);
+      return await restoreReserve(auth.storeId, idOf(request), auth.staffId, settings.hold_minutes);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+}

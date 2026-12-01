@@ -25,6 +25,7 @@ import { chainVoidRefusal } from '../debt-lines.service.js';
 import * as parkedCarts from '../parked-carts.service.js';
 import * as preorders from '../preorders.service.js';
 import { PreorderClosedError } from '../preorders.service.js';
+import { OnlineOrderError } from '../online-store/orders.service.js';
 import * as fiscalService from '../fiscal/fiscal.service.js';
 import { getSaleDocument } from '../fiscal/ledger.js';
 import { asFiscalError, cashierMessage, FiscalError, supportCode } from '../fiscal/errors.js';
@@ -181,6 +182,11 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
        */
       preorder_id?: number | null;
       /**
+       * An order from the store's website (track ІМ, migration 131): its lines
+       * and prices are the order's; the receipt carries nothing else.
+       */
+      online_order_id?: unknown;
+      /**
        * The desktop till replaying a sale it rang while offline (`sync.ts`,
        * café phase К3). The sale is stamped `served` instead of landing on the
        * kitchen board, and the day's stop-list does not refuse it. Only ever
@@ -239,7 +245,11 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
     // a second one switched on and lines are marked for it. Asked before the
     // replay check, because register 1's receipt of a split cart carries the
     // request's own key and must not answer a repeat on behalf of both.
-    const registers = await cartRegisters(auth.storeId, body.items, body.preorder_id);
+    const onlineOrderId = positiveIdOrNull(body.online_order_id);
+    if (body.online_order_id != null && onlineOrderId === null) {
+      return reply.code(400).send({ error: 'Невірне замовлення з сайту' });
+    }
+    const registers = await cartRegisters(auth.storeId, body.items, body.preorder_id, onlineOrderId);
     const remoteOrderId = positiveIdOrNull(body.remote_order_id);
     if (body.remote_order_id != null && remoteOrderId === null) {
       return reply.code(400).send({ error: 'Невірне замовлення кухні' });
@@ -285,6 +295,14 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
       return reply.code(409).send({
         error: 'remote_order_single_receipt',
         message: 'Замовлення з кухні оплачується одним чеком, коли каса онлайн',
+      });
+    }
+    // A website order is one receipt (ІМ2): a shop with two registers sells
+    // its goods through one of them, or rings them as ordinary sales.
+    if (onlineOrderId !== null && registers.size > 1) {
+      return reply.code(409).send({
+        error: 'Замовлення з сайту пробивається одним чеком — у ньому товари двох кас. Продайте їх окремими чеками.',
+        code: 'online_order_two_registers',
       });
     }
     if (registers.size > 1 && body.split_registers === true) {
@@ -383,6 +401,7 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
         client_uuid: clientUuid,
         fiscal_status: gate.on ? 'pending' : 'none',
         preorder_id: body.preorder_id,
+        online_order_id: onlineOrderId,
         offline_replay: body.offline_replay === true,
         cash_rounding: body.cash_rounding,
         open_bottles: body.open_bottles,
@@ -415,6 +434,10 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
       // and the sale rolled back with the claim, so nothing needs undoing.
       if (error instanceof PreorderClosedError) {
         return reply.code(409).send({ error: errorMessage(error) });
+      }
+      // A website order already sold, cancelled, or not this store's (ІМ2).
+      if (error instanceof OnlineOrderError) {
+        return reply.code(error.status).send({ error: error.message, ...(error.code ? { code: error.code } : {}) });
       }
       return reply.code(400).send({ error: errorMessage(error) });
     }
@@ -1190,7 +1213,8 @@ async function finishFailedSale(
 async function cartRegisters(
   storeId: number,
   items: CompleteSaleItemInput[] | undefined,
-  preorderId: number | null | undefined
+  preorderId: number | null | undefined,
+  onlineOrderId: number | null = null
 ): Promise<Set<number>> {
   // By line (ДК5, Д20): a line that pours from a stamped bottle is that
   // bottle's register's goods, whatever its own card says.
@@ -1204,6 +1228,14 @@ async function cartRegisters(
     const rows = await pool.query(
       `SELECT variant_id FROM pos_preorder_items WHERE preorder_id = $1 AND store_id = $2`,
       [preorderId, storeId]
+    );
+    lines.push(...rows.rows.map((row) => ({ variant_id: Number(row.variant_id) })));
+  }
+  if (onlineOrderId) {
+    const rows = await pool.query(
+      `SELECT variant_id FROM pos_online_order_items
+       WHERE order_id = $1 AND store_id = $2 AND variant_id IS NOT NULL`,
+      [onlineOrderId, storeId]
     );
     lines.push(...rows.rows.map((row) => ({ variant_id: Number(row.variant_id) })));
   }

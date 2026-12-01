@@ -1,0 +1,325 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/online-store/storefront.service.ts — what a buyer's browser reads
+// (track ІМ, phase ІМ2).
+//
+// A PROJECTION, the QR menu's rule (POS_QR_MENU.md): the till's catalogue
+// carries the stock figure, cost, barcodes and articles, and none of that is a
+// buyer's business. Every field that leaves is named in `PublicShopProduct`;
+// `pos.online-store.test.ts` pins the exact key set. Stock leaves as one bit
+// per size — «є / немає» (Д17) — computed as the shelf less what parked carts
+// and live orders hold.
+//
+// What v1 sells (§11 «Межі v1»): simple products counted in pieces, priced
+// per piece, with no required question — every card a clothing shop has. A
+// bouquet, a weighed product, a dish with a required answer, excise goods (a
+// stamp is scanned at the till) and a one-off showcase card are not offered:
+// the order's reserve is then exactly its lines.
+
+import { pool } from '../../db.js';
+import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
+import { thumbUrlOf } from '../uploads.service.js';
+import { sortVariantRuns } from '../verticals/variantOrder.js';
+import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
+import type { ShopStore } from './settings.service.js';
+import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+
+export { FREE_QTY_SQL, SHOP_VISIBLE_SQL };
+
+const PAGE_SIZE = 48;
+const DESCRIPTION_MAX = 2000;
+
+export interface PublicShopVariant {
+  id: number;
+  label: string;
+  color: string | null;
+  size: string | null;
+  price_cents: number;
+  /** The price before a markdown — only when it is higher. */
+  compare_at_cents: number | null;
+  available: boolean;
+}
+
+export interface PublicShopProduct {
+  id: number;
+  name: string;
+  description: string | null;
+  image_url: string | null;
+  thumb_url: string | null;
+  tag_ids: number[];
+  price_from_cents: number;
+  available: boolean;
+  variants: PublicShopVariant[];
+}
+
+export interface PublicShopCategory {
+  id: number;
+  parent_id: number | null;
+  name: string;
+}
+
+export interface PublicShop {
+  code: string;
+  name: string;
+  currency: 'UAH';
+  logo_url: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  instagram: string | null;
+  facebook: string | null;
+  tiktok: string | null;
+  texts: ShopStore['settings']['texts'];
+  delivery_methods: ShopStore['settings']['delivery_methods'];
+  payment_methods: ShopStore['settings']['payment_methods'];
+  /** Hours an unpaid order holds its goods — said to the buyer before ordering. */
+  hold_hours: number;
+  categories: PublicShopCategory[];
+}
+
+export interface PublicShopPage {
+  products: PublicShopProduct[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function attribute(attrs: unknown, key: string): string | null {
+  if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs)) return null;
+  return text((attrs as Record<string, unknown>)[key]);
+}
+
+/** The categories that lead somewhere: a tag with a visible product in it or under it. */
+async function visibleCategories(storeId: number): Promise<PublicShopCategory[]> {
+  const tags = await pool.query(
+    `SELECT t.id, t.parent_id, t.name, t.sort_order,
+            EXISTS (
+              SELECT 1 FROM pos_product_tags pt
+              JOIN pos_products p ON p.id = pt.product_id
+              JOIN pos_variants v ON v.product_id = p.id
+              WHERE pt.tag_id = t.id AND p.store_id = $1 AND ${SHOP_VISIBLE_SQL}
+            ) AS has_own
+     FROM pos_tags t
+     WHERE t.store_id = $1
+     ORDER BY t.sort_order, t.name, t.id`,
+    [storeId]
+  );
+  const parentOf = new Map<number, number | null>();
+  for (const row of tags.rows) {
+    parentOf.set(Number(row.id), row.parent_id == null ? null : Number(row.parent_id));
+  }
+  const keep = new Set<number>();
+  for (const row of tags.rows) {
+    if (!row.has_own) continue;
+    // The tag and every folder above it: a buyer reaches it through them.
+    let id: number | null = Number(row.id);
+    const seen = new Set<number>();
+    while (id != null && !seen.has(id)) {
+      seen.add(id);
+      keep.add(id);
+      id = parentOf.get(id) ?? null;
+    }
+  }
+  return tags.rows
+    .filter((row) => keep.has(Number(row.id)))
+    .map((row) => ({
+      id: Number(row.id),
+      parent_id: row.parent_id == null || !keep.has(Number(row.parent_id)) ? null : Number(row.parent_id),
+      name: String(row.name),
+    }));
+}
+
+export async function shopInfo(store: ShopStore): Promise<PublicShop> {
+  const [profile, categories] = await Promise.all([
+    getStoreProfile(store.id),
+    visibleCategories(store.id),
+  ]);
+  return {
+    code: store.code,
+    name: store.settings.title ?? store.name,
+    currency: 'UAH',
+    logo_url: safeImageUrl(profile.logo_url),
+    phone: profile.phone,
+    email: profile.email,
+    address: profile.address,
+    instagram: profile.instagram,
+    facebook: profile.facebook,
+    tiktok: profile.tiktok,
+    texts: store.settings.texts,
+    delivery_methods: store.settings.delivery_methods,
+    payment_methods: store.settings.payment_methods,
+    hold_hours: Math.round(store.settings.hold_minutes / 60),
+    categories,
+  };
+}
+
+interface VariantRow {
+  product_id: number;
+  product_name: string;
+  description: string | null;
+  needs_review: boolean;
+  image_url: string | null;
+  variant_id: number;
+  label: string;
+  attributes: unknown;
+  price_cents: number;
+  compare_at_cents: number | null;
+  free: number;
+}
+
+function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]>): PublicShopProduct[] {
+  const sorted = sortVariantRuns(rows, (row) => row.product_id, (row) => row.label);
+  const out: PublicShopProduct[] = [];
+  let current: PublicShopProduct | null = null;
+  for (const row of sorted) {
+    if (!current || current.id !== row.product_id) {
+      const image = safeImageUrl(row.image_url);
+      current = {
+        id: row.product_id,
+        name: row.product_name,
+        // A card made from a receiving document or at the bench carries
+        // internal words there («Створено з приходу ПР-12»).
+        description: row.needs_review ? null : text(row.description)?.slice(0, DESCRIPTION_MAX) ?? null,
+        image_url: image,
+        thumb_url: image ? thumbUrlOf(image) : null,
+        tag_ids: tagsByProduct.get(row.product_id) ?? [],
+        price_from_cents: row.price_cents,
+        available: false,
+        variants: [],
+      };
+      out.push(current);
+    }
+    const available = row.free > 0;
+    current.variants.push({
+      id: row.variant_id,
+      label: row.label,
+      color: attribute(row.attributes, 'color'),
+      size: attribute(row.attributes, 'size'),
+      price_cents: row.price_cents,
+      compare_at_cents:
+        row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+      available,
+    });
+    current.available ||= available;
+    current.price_from_cents = Math.min(current.price_from_cents, row.price_cents);
+  }
+  return out;
+}
+
+async function readVariants(storeId: number, productIds: number[]): Promise<VariantRow[]> {
+  if (productIds.length === 0) return [];
+  const result = await pool.query(
+    `SELECT p.id AS product_id, p.name AS product_name, p.description, p.needs_review, p.image_url,
+            v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
+            ${FREE_QTY_SQL}::int AS free
+     FROM pos_products p
+     JOIN pos_variants v ON v.product_id = p.id
+     LEFT JOIN pos_stock s ON s.variant_id = v.id
+     LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
+     WHERE p.store_id = $1 AND p.id = ANY($2::bigint[]) AND ${SHOP_VISIBLE_SQL}
+     ORDER BY p.name, p.id, v.label, v.id`,
+    [storeId, productIds]
+  );
+  return result.rows.map((row) => ({
+    product_id: Number(row.product_id),
+    product_name: String(row.product_name),
+    description: row.description ?? null,
+    needs_review: row.needs_review === true,
+    image_url: row.image_url ?? null,
+    variant_id: Number(row.variant_id),
+    label: String(row.label ?? ''),
+    attributes: row.attributes,
+    price_cents: Number(row.price_cents),
+    compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+    free: Number(row.free),
+  }));
+}
+
+async function readTags(productIds: number[]): Promise<Map<number, number[]>> {
+  const out = new Map<number, number[]>();
+  if (productIds.length === 0) return out;
+  const result = await pool.query(
+    `SELECT product_id, tag_id FROM pos_product_tags WHERE product_id = ANY($1::bigint[]) ORDER BY tag_id`,
+    [productIds]
+  );
+  for (const row of result.rows) {
+    const id = Number(row.product_id);
+    out.set(id, [...(out.get(id) ?? []), Number(row.tag_id)]);
+  }
+  return out;
+}
+
+export class ShopQueryError extends Error {}
+
+/** One page of the catalogue, filtered by a category (and everything under it) and words. */
+export async function listShopCatalog(
+  store: ShopStore,
+  query: { tag?: unknown; q?: unknown; page?: unknown }
+): Promise<PublicShopPage> {
+  const params: unknown[] = [store.id];
+  const where: string[] = [`p.store_id = $1`, SHOP_VISIBLE_SQL];
+
+  if (query.tag !== undefined && query.tag !== '') {
+    const tag = Number(query.tag);
+    if (!Number.isInteger(tag) || tag <= 0) throw new ShopQueryError('Некоректна категорія');
+    params.push(tag);
+    where.push(`p.id IN (
+      SELECT pt.product_id FROM pos_product_tags pt
+      WHERE pt.tag_id IN (
+        WITH RECURSIVE sub AS (
+          SELECT id FROM pos_tags WHERE id = $${params.length} AND store_id = $1
+          UNION
+          SELECT t.id FROM pos_tags t JOIN sub ON t.parent_id = sub.id
+        ) SELECT id FROM sub))`);
+  }
+
+  for (const token of searchTokens(typeof query.q === 'string' ? query.q : '')) {
+    params.push(`%${escapeLike(foldSeparators(token.text))}%`);
+    const n = params.length;
+    where.push(`(translate(LOWER(p.name), '–—/', '---') LIKE $${n}
+                 OR translate(LOWER(v.label), '–—/', '---') LIKE $${n})`);
+  }
+
+  let page = 1;
+  if (query.page !== undefined && query.page !== '') {
+    page = Number(query.page);
+    if (!Number.isInteger(page) || page < 1 || page > 1000) throw new ShopQueryError('Некоректна сторінка');
+  }
+
+  const ids = await pool.query(
+    `SELECT p.id, p.name, COUNT(*) OVER() AS total
+     FROM pos_products p
+     WHERE EXISTS (
+       SELECT 1 FROM pos_variants v WHERE v.product_id = p.id AND ${where.slice(1).join(' AND ')}
+     ) AND p.store_id = $1
+     ORDER BY p.name, p.id
+     LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
+    params
+  );
+  const productIds = ids.rows.map((row) => Number(row.id));
+  const total = Number(ids.rows[0]?.total ?? 0);
+  const [rows, tags] = await Promise.all([readVariants(store.id, productIds), readTags(productIds)]);
+  const products = projectProducts(rows, tags);
+  // In the page's own order (the variants' query sorts by name too, but a
+  // product whose every size was hidden between the two reads drops out).
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return {
+    products: productIds.map((id) => byId.get(id)).filter((p): p is PublicShopProduct => !!p),
+    page,
+    pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    total,
+  };
+}
+
+export async function getShopProduct(store: ShopStore, rawId: unknown): Promise<PublicShopProduct | null> {
+  const id = Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const [rows, tags] = await Promise.all([readVariants(store.id, [id]), readTags([id])]);
+  return projectProducts(rows, tags)[0] ?? null;
+}

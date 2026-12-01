@@ -1,0 +1,1063 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/online-store/orders.service.ts — orders from the storefront
+// (track ІМ, phase ІМ2; migration 131, TechDocs/POS_ONLINE_STORE.md §11).
+//
+// Rules that are easy to get backwards:
+//
+// - **The reserve is a predicate** (`pos_stock_reserved`, redefined by 131): a
+//   live, unsold order holds its lines until `reserved_until` (a new one, Д16
+//   — 24 hours by default) or until it is shipped or cancelled (a confirmed
+//   one). Nothing has to notice that a hold lapsed; the cron that marks such
+//   an order `expired` only tidies the list.
+// - **The owner sees every reserve and can lift it** (Д16): «Зняти резерв»
+//   puts the goods back on sale and keeps the order; «Повернути резерв» takes
+//   them again only while they are still free.
+// - **Two buyers, one last dress**: an order locks the `pos_stock` rows of its
+//   variants before it reads what is free, so the second waits for the first
+//   and then sees its reserve — one of them gets a 409 naming the dress.
+// - **The phone finds or makes the customer, and changes nobody** (Д10): an
+//   existing customer's name and discount stay as the shop wrote them, or a
+//   stranger could rename anyone whose number they know.
+// - **An order is closed by an ordinary sale** (`completeSaleTx` with
+//   `online_order_id`, the pre-order pattern): the lines and prices come from
+//   here, never from the till; the sale moves the stock, so the order stops
+//   holding in the same transaction.
+// - Nothing here tells a buyer how many are left (Д17).
+
+import { pool } from '../../db.js';
+import { logger } from '../../logger.js';
+import { nextCounterValue } from '../core/counters.js';
+import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+import {
+  DELIVERY_METHODS,
+  type DeliveryMethod,
+  type PaymentMethod,
+  type ShopStore,
+} from './settings.service.js';
+
+type DbClient = { query: typeof pool.query };
+
+// ── limits ──────────────────────────────────────────────────────────
+
+export const MAX_LINES = 30;
+export const MAX_QUANTITY = 10;
+const NAME_MAX = 100;
+const COMMENT_MAX = 500;
+const PLACE_MAX = 200;
+const REASON_MAX = 300;
+/** Orders a store accepts in `STORE_WINDOW_MS` before it says «зачекайте». */
+export const MAX_PER_STORE_WINDOW = 60;
+const STORE_WINDOW_MS = 10 * 60 * 1000;
+/** Orders one phone may place in `PHONE_WINDOW_MS`. */
+export const MAX_PER_PHONE_WINDOW = 5;
+const PHONE_WINDOW_MS = 60 * 60 * 1000;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REF_RE = UUID_RE;
+
+const LIVE = ['new', 'confirmed', 'packed'] as const;
+const STEPS = ['new', 'confirmed', 'packed', 'shipped', 'done'] as const;
+export type OrderStatus = (typeof STEPS)[number] | 'cancelled' | 'expired';
+
+/** The SQL that says an order holds its goods right now — the same as the view's. */
+const HELD_SQL = `(o.status IN ('new', 'confirmed', 'packed') AND o.sale_id IS NULL
+  AND o.reserve_released_at IS NULL AND (o.reserved_until IS NULL OR o.reserved_until > NOW()))`;
+
+// In process memory: right for the one-replica API (POS_SINGLE_INSTANCE.md).
+const recent = new Map<string, number[]>();
+
+/** Test seam: forget who ordered how often. */
+export function resetOnlineOrderLimits(): void {
+  recent.clear();
+}
+
+function takeSlot(key: string, limit: number, windowMs: number, message: string, now = Date.now()): void {
+  const fresh = (recent.get(key) ?? []).filter((at) => now - at < windowMs);
+  if (fresh.length >= limit) {
+    recent.set(key, fresh);
+    throw new OnlineOrderTooMany(message);
+  }
+  fresh.push(now);
+  recent.set(key, fresh);
+  if (recent.size > 20_000) {
+    for (const [k, times] of recent) {
+      if (times.every((at) => now - at >= Math.max(STORE_WINDOW_MS, PHONE_WINDOW_MS))) recent.delete(k);
+    }
+  }
+}
+
+// ── errors ──────────────────────────────────────────────────────────
+
+export class OnlineOrderError extends Error {
+  constructor(
+    message: string,
+    readonly status: number = 400,
+    readonly code?: string,
+    readonly details?: Record<string, unknown>
+  ) {
+    super(message);
+  }
+}
+export class OnlineOrderTooMany extends OnlineOrderError {
+  constructor(message: string) {
+    super(message, 429, 'too_many');
+  }
+}
+export class OnlineOrderNotFound extends OnlineOrderError {
+  constructor() {
+    super('Замовлення не знайдено', 404, 'not_found');
+  }
+}
+
+function conflict(message: string, code: string, details?: Record<string, unknown>): OnlineOrderError {
+  return new OnlineOrderError(message, 409, code, details);
+}
+
+// ── words ───────────────────────────────────────────────────────────
+
+export function orderNumberText(number: number): string {
+  return `І-${number}`;
+}
+
+const STATUS_WORDS: Record<OrderStatus, string> = {
+  new: 'нове',
+  confirmed: 'підтверджене',
+  packed: 'зібране',
+  shipped: 'відправлене',
+  done: 'виконане',
+  cancelled: 'скасоване',
+  expired: 'протерміноване',
+};
+
+/**
+ * A buyer's phone as digits, Ukrainian numbers in the international form
+ * («067 123 45 67» → «380671234567»), or null when it is not a phone.
+ */
+export function normalizeBuyerPhone(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 10 && digits.startsWith('0')) digits = `38${digits}`;
+  else if (digits.length === 9) digits = `380${digits}`;
+  if (digits.length < 10 || digits.length > 15) return null;
+  return digits;
+}
+
+/** The spellings a till may have saved the same Ukrainian number under. */
+export function phoneCandidates(digits: string): string[] {
+  const out = new Set([digits]);
+  if (digits.length === 12 && digits.startsWith('380')) {
+    out.add(digits.slice(2)); // 0671234567
+    out.add(digits.slice(3)); // 671234567
+  }
+  return [...out];
+}
+
+// ── shapes ──────────────────────────────────────────────────────────
+
+export interface OrderDelivery {
+  method: DeliveryMethod;
+  city_ref?: string;
+  city_name?: string;
+  warehouse_ref?: string;
+  warehouse_name?: string;
+}
+
+export interface OnlineOrderItem {
+  id: number;
+  variant_id: number | null;
+  product_name: string;
+  variant_label: string;
+  quantity: number;
+  unit_price_cents: number;
+  compare_at_cents: number | null;
+}
+
+export interface OnlineOrderEvent {
+  kind: string;
+  staff_id: number | null;
+  staff_name: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+/** The owner's and the till's view of an order. */
+export interface OnlineOrder {
+  id: number;
+  number: number;
+  number_text: string;
+  status: OrderStatus;
+  source: 'web' | 'live';
+  buyer_name: string;
+  buyer_phone: string;
+  customer_id: number | null;
+  delivery: OrderDelivery;
+  payment: PaymentMethod;
+  comment: string | null;
+  total_cents: number;
+  /** Д16: whether the goods are held now, until when (null = until shipped), and when the hold was lifted by hand. */
+  reserve: { held: boolean; until: string | null; released_at: string | null };
+  sale_id: number | null;
+  paid_at: string | null;
+  ttn: string | null;
+  confirmed_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  items: OnlineOrderItem[];
+  events?: OnlineOrderEvent[];
+}
+
+/** What the buyer's own «Дякуємо» page reads, by the order's uuid. No phone, nothing of the shop's staff. */
+export interface BuyerOrderView {
+  client_uuid: string;
+  number: string;
+  status: OrderStatus;
+  status_text: string;
+  created_at: string;
+  /** Until when a new, unpaid order holds its goods; null otherwise. */
+  hold_until: string | null;
+  total_cents: number;
+  payment: PaymentMethod;
+  /** Where to transfer — only for an order paid in advance. */
+  prepay_details: string | null;
+  delivery: { method: DeliveryMethod; city_name: string | null; warehouse_name: string | null };
+  ttn: string | null;
+  items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
+}
+
+function iso(value: unknown): string | null {
+  if (value == null) return null;
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+}
+
+function readDelivery(raw: unknown): OrderDelivery {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const method = (DELIVERY_METHODS as readonly string[]).includes(String(r.method))
+    ? (r.method as DeliveryMethod)
+    : 'np_warehouse';
+  const out: OrderDelivery = { method };
+  for (const key of ['city_ref', 'city_name', 'warehouse_ref', 'warehouse_name'] as const) {
+    if (typeof r[key] === 'string' && r[key]) out[key] = r[key] as string;
+  }
+  return out;
+}
+
+function mapItem(row: Record<string, unknown>): OnlineOrderItem {
+  return {
+    id: Number(row.id),
+    variant_id: row.variant_id == null ? null : Number(row.variant_id),
+    product_name: String(row.product_name),
+    variant_label: String(row.variant_label ?? ''),
+    quantity: Number(row.quantity),
+    unit_price_cents: Number(row.unit_price_cents),
+    compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+  };
+}
+
+const ORDER_COLUMNS = `o.*, ${HELD_SQL} AS reserve_held`;
+
+function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): OnlineOrder {
+  return {
+    id: Number(row.id),
+    number: Number(row.number),
+    number_text: orderNumberText(Number(row.number)),
+    status: row.status as OrderStatus,
+    source: row.source === 'live' ? 'live' : 'web',
+    buyer_name: String(row.buyer_name),
+    buyer_phone: String(row.buyer_phone),
+    customer_id: row.customer_id == null ? null : Number(row.customer_id),
+    delivery: readDelivery(row.delivery),
+    payment: row.payment as PaymentMethod,
+    comment: (row.comment as string | null) ?? null,
+    total_cents: Number(row.total_cents),
+    reserve: {
+      held: row.reserve_held === true,
+      until: row.reserve_held === true ? iso(row.reserved_until) : null,
+      released_at: iso(row.reserve_released_at),
+    },
+    sale_id: row.sale_id == null ? null : Number(row.sale_id),
+    paid_at: iso(row.paid_at),
+    ttn: (row.ttn as string | null) ?? null,
+    confirmed_at: iso(row.confirmed_at),
+    cancelled_at: iso(row.cancelled_at),
+    cancel_reason: (row.cancel_reason as string | null) ?? null,
+    created_at: iso(row.created_at)!,
+    updated_at: iso(row.updated_at)!,
+    items,
+  };
+}
+
+async function itemsOf(client: DbClient, orderIds: number[]): Promise<Map<number, OnlineOrderItem[]>> {
+  const out = new Map<number, OnlineOrderItem[]>();
+  if (orderIds.length === 0) return out;
+  const rows = await client.query(
+    `SELECT * FROM pos_online_order_items WHERE order_id = ANY($1::bigint[]) ORDER BY order_id, sort_order, id`,
+    [orderIds]
+  );
+  for (const row of rows.rows) {
+    const id = Number(row.order_id);
+    out.set(id, [...(out.get(id) ?? []), mapItem(row)]);
+  }
+  return out;
+}
+
+async function addEvent(
+  client: DbClient,
+  storeId: number,
+  orderId: number,
+  kind: string,
+  staffId: number | null,
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  await client.query(
+    `INSERT INTO pos_online_order_events (store_id, order_id, kind, staff_id, details)
+     VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    [storeId, orderId, kind, staffId, JSON.stringify(details)]
+  );
+}
+
+// ── intake ──────────────────────────────────────────────────────────
+
+export interface OrderInput {
+  client_uuid?: unknown;
+  buyer?: unknown;
+  delivery?: unknown;
+  payment?: unknown;
+  comment?: unknown;
+  items?: unknown;
+}
+
+interface CleanOrder {
+  clientUuid: string;
+  name: string;
+  phone: string;
+  delivery: OrderDelivery;
+  payment: PaymentMethod;
+  comment: string | null;
+  lines: Array<{ variant_id: number; quantity: number }>;
+}
+
+function place(raw: unknown, what: string): string {
+  if (typeof raw !== 'string' || !raw.trim()) throw new OnlineOrderError(`Вкажіть ${what}.`);
+  const text = raw.trim();
+  if (text.length > PLACE_MAX) throw new OnlineOrderError(`${what}: задовго.`);
+  return text;
+}
+
+function cleanOrder(store: ShopStore, input: OrderInput): CleanOrder {
+  const clientUuid = typeof input.client_uuid === 'string' ? input.client_uuid.trim().toLowerCase() : '';
+  if (!UUID_RE.test(clientUuid)) throw new OnlineOrderError('client_uuid має бути UUID');
+
+  const buyer = (input.buyer && typeof input.buyer === 'object' ? input.buyer : {}) as Record<string, unknown>;
+  const name = typeof buyer.name === 'string' ? buyer.name.replace(/\s+/g, ' ').trim() : '';
+  if (name.length < 2) throw new OnlineOrderError('Вкажіть ім\'я та прізвище отримувача.');
+  if (name.length > NAME_MAX) throw new OnlineOrderError('Ім\'я задовге.');
+  const phone = normalizeBuyerPhone(buyer.phone);
+  if (!phone) throw new OnlineOrderError('Вкажіть номер телефону, наприклад 067 123 45 67.');
+
+  const d = (input.delivery && typeof input.delivery === 'object' ? input.delivery : {}) as Record<string, unknown>;
+  const method = String(d.method ?? '');
+  if (!(store.settings.delivery_methods as readonly string[]).includes(method)) {
+    throw new OnlineOrderError('Оберіть спосіб доставки.');
+  }
+  const delivery: OrderDelivery = { method: method as DeliveryMethod };
+  if (method !== 'pickup') {
+    const cityRef = typeof d.city_ref === 'string' ? d.city_ref.trim() : '';
+    const warehouseRef = typeof d.warehouse_ref === 'string' ? d.warehouse_ref.trim() : '';
+    if (!REF_RE.test(cityRef.toLowerCase())) throw new OnlineOrderError('Оберіть місто зі списку.');
+    if (!REF_RE.test(warehouseRef.toLowerCase())) {
+      throw new OnlineOrderError(method === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
+    }
+    delivery.city_ref = cityRef;
+    delivery.city_name = place(d.city_name, 'місто');
+    delivery.warehouse_ref = warehouseRef;
+    delivery.warehouse_name = place(d.warehouse_name, method === 'np_postomat' ? 'поштомат' : 'відділення');
+  }
+
+  const payment = String(input.payment ?? '');
+  if (!(store.settings.payment_methods as readonly string[]).includes(payment)) {
+    throw new OnlineOrderError('Оберіть спосіб оплати.');
+  }
+
+  let comment: string | null = null;
+  if (input.comment !== undefined && input.comment !== null) {
+    if (typeof input.comment !== 'string') throw new OnlineOrderError('Коментар має бути текстом.');
+    comment = input.comment.trim().slice(0, COMMENT_MAX) || null;
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0) throw new OnlineOrderError('Кошик порожній.');
+  if (input.items.length > MAX_LINES) throw new OnlineOrderError(`Не більше ${MAX_LINES} позицій в одному замовленні.`);
+  const merged = new Map<number, number>();
+  for (const raw of input.items) {
+    const line = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const variantId = Number(line.variant_id);
+    const quantity = Number(line.quantity);
+    if (!Number.isInteger(variantId) || variantId <= 0) throw new OnlineOrderError('Некоректна позиція.');
+    if (!Number.isInteger(quantity) || quantity <= 0) throw new OnlineOrderError('Некоректна кількість.');
+    merged.set(variantId, (merged.get(variantId) ?? 0) + quantity);
+  }
+  for (const quantity of merged.values()) {
+    if (quantity > MAX_QUANTITY) {
+      throw new OnlineOrderError(`Не більше ${MAX_QUANTITY} шт однієї позиції. Для гуртового замовлення зателефонуйте нам.`);
+    }
+  }
+
+  return {
+    clientUuid,
+    name,
+    phone,
+    delivery,
+    payment: payment as PaymentMethod,
+    comment,
+    lines: [...merged].map(([variant_id, quantity]) => ({ variant_id, quantity })),
+  };
+}
+
+async function buyerView(client: DbClient, store: ShopStore, row: Record<string, unknown>): Promise<BuyerOrderView> {
+  const items = (await itemsOf(client, [Number(row.id)])).get(Number(row.id)) ?? [];
+  const status = row.status as OrderStatus;
+  const delivery = readDelivery(row.delivery);
+  return {
+    client_uuid: String(row.client_uuid),
+    number: orderNumberText(Number(row.number)),
+    status,
+    status_text: STATUS_WORDS[status],
+    created_at: iso(row.created_at)!,
+    hold_until: status === 'new' && row.reserve_held === true ? iso(row.reserved_until) : null,
+    total_cents: Number(row.total_cents),
+    payment: row.payment as PaymentMethod,
+    prepay_details: row.payment === 'cod_np' ? null : store.settings.prepay_details,
+    delivery: {
+      method: delivery.method,
+      city_name: delivery.city_name ?? null,
+      warehouse_name: delivery.warehouse_name ?? null,
+    },
+    ttn: status === 'shipped' || status === 'done' ? ((row.ttn as string | null) ?? null) : null,
+    items: items.map((item) => ({
+      name: item.product_name,
+      label: item.variant_label,
+      quantity: item.quantity,
+      unit_price_cents: item.unit_price_cents,
+    })),
+  };
+}
+
+async function findByUuid(client: DbClient, storeId: number, clientUuid: string) {
+  const rows = await client.query(
+    `SELECT ${ORDER_COLUMNS} FROM pos_online_orders o WHERE o.store_id = $1 AND o.client_uuid = $2`,
+    [storeId, clientUuid]
+  );
+  return rows.rows[0] as Record<string, unknown> | undefined;
+}
+
+/** The buyer's page «Дякуємо», by the uuid their browser made. */
+export async function getBuyerOrder(store: ShopStore, rawUuid: unknown): Promise<BuyerOrderView | null> {
+  const uuid = typeof rawUuid === 'string' ? rawUuid.trim().toLowerCase() : '';
+  if (!UUID_RE.test(uuid)) return null;
+  const row = await findByUuid(pool, store.id, uuid);
+  return row ? buyerView(pool, store, row) : null;
+}
+
+/** Find the store's customer by any spelling of the phone, or make one. Never renames anyone. */
+async function customerFor(client: DbClient, storeId: number, name: string, phone: string): Promise<number> {
+  const found = await client.query(
+    `SELECT id FROM pos_customers WHERE store_id = $1 AND phone = ANY($2::text[]) ORDER BY id LIMIT 1`,
+    [storeId, phoneCandidates(phone)]
+  );
+  if (found.rows.length > 0) return Number(found.rows[0].id);
+  const made = await client.query(
+    `INSERT INTO pos_customers (store_id, name, phone) VALUES ($1, $2, $3)
+     ON CONFLICT (store_id, phone) DO NOTHING
+     RETURNING id`,
+    [storeId, name, phone]
+  );
+  if (made.rows.length > 0) return Number(made.rows[0].id);
+  const again = await client.query(`SELECT id FROM pos_customers WHERE store_id = $1 AND phone = $2`, [storeId, phone]);
+  return Number(again.rows[0].id);
+}
+
+interface FreeRow {
+  variant_id: number;
+  product_name: string;
+  label: string;
+  price_cents: number;
+  compare_at_cents: number | null;
+  free: number;
+}
+
+/**
+ * Lock the variants' shelves, then read what is free on them. The lock is
+ * what makes two orders for the last dress queue rather than both succeed:
+ * the second reads the first's reserve once the first commits.
+ */
+async function lockAndReadFree(
+  client: DbClient,
+  storeId: number,
+  variantIds: number[],
+  onlyVisible: boolean
+): Promise<Map<number, FreeRow>> {
+  await client.query(
+    `SELECT variant_id FROM pos_stock WHERE store_id = $1 AND variant_id = ANY($2::bigint[])
+     ORDER BY variant_id FOR UPDATE`,
+    [storeId, variantIds]
+  );
+  const rows = await client.query(
+    `SELECT v.id AS variant_id, p.name AS product_name, v.label, v.price_cents, v.compare_at_cents,
+            ${FREE_QTY_SQL}::int AS free
+     FROM pos_variants v
+     JOIN pos_products p ON p.id = v.product_id
+     LEFT JOIN pos_stock s ON s.variant_id = v.id
+     LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
+     WHERE p.store_id = $1 AND v.id = ANY($2::bigint[])${onlyVisible ? ` AND ${SHOP_VISIBLE_SQL}` : ''}`,
+    [storeId, variantIds]
+  );
+  return new Map(
+    rows.rows.map((row) => [
+      Number(row.variant_id),
+      {
+        variant_id: Number(row.variant_id),
+        product_name: String(row.product_name),
+        label: String(row.label ?? ''),
+        price_cents: Number(row.price_cents),
+        compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+        free: Number(row.free),
+      },
+    ])
+  );
+}
+
+function caption(name: string, label: string): string {
+  return label ? `${name} · ${label}` : name;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505';
+}
+
+/**
+ * A buyer places an order. One transaction: lock the shelves, check what is
+ * free, find or make the customer, number the order, write it — its reserve
+ * starts the moment it commits. A repeated `client_uuid` is the same order.
+ */
+export async function createOnlineOrder(
+  store: ShopStore,
+  input: OrderInput
+): Promise<{ order: BuyerOrderView; created: boolean }> {
+  const clean = cleanOrder(store, input);
+
+  const existing = await findByUuid(pool, store.id, clean.clientUuid);
+  if (existing) return { order: await buyerView(pool, store, existing), created: false };
+
+  takeSlot(`s:${store.id}`, MAX_PER_STORE_WINDOW, STORE_WINDOW_MS,
+    'Зараз забагато замовлень — спробуйте за кілька хвилин або зателефонуйте нам.');
+  takeSlot(`p:${store.id}:${clean.phone}`, MAX_PER_PHONE_WINDOW, PHONE_WINDOW_MS,
+    'З цього номера вже кілька замовлень за годину — ми зв\'яжемося з вами, або зателефонуйте нам.');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const free = await lockAndReadFree(client, store.id, clean.lines.map((l) => l.variant_id), true);
+    for (const line of clean.lines) {
+      const row = free.get(line.variant_id);
+      if (!row) {
+        throw conflict('Цей товар більше не продається на сайті — оновіть сторінку.', 'unavailable', {
+          variant_id: line.variant_id,
+        });
+      }
+      if (row.free < line.quantity) {
+        const words = caption(row.product_name, row.label);
+        throw conflict(
+          row.free === 0 ? `Уже немає в наявності: ${words}.` : `Немає стільки в наявності: ${words}. Зменште кількість.`,
+          'out_of_stock',
+          { variant_id: line.variant_id }
+        );
+      }
+    }
+
+    const customerId = await customerFor(client, store.id, clean.name, clean.phone);
+    const number = await nextCounterValue(client, store.id, 'online_order');
+    const total = clean.lines.reduce((sum, l) => sum + free.get(l.variant_id)!.price_cents * l.quantity, 0);
+
+    const head = await client.query(
+      `INSERT INTO pos_online_orders
+         (store_id, number, client_uuid, customer_id, buyer_name, buyer_phone, delivery, payment,
+          comment, total_cents, reserved_until, source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
+               NOW() + ($11 || ' minutes')::interval, 'web')
+       RETURNING id`,
+      [
+        store.id,
+        number,
+        clean.clientUuid,
+        customerId,
+        clean.name,
+        clean.phone,
+        JSON.stringify(clean.delivery),
+        clean.payment,
+        clean.comment,
+        total,
+        String(store.settings.hold_minutes),
+      ]
+    );
+    const orderId = Number(head.rows[0].id);
+    for (const [index, line] of clean.lines.entries()) {
+      const row = free.get(line.variant_id)!;
+      await client.query(
+        `INSERT INTO pos_online_order_items
+           (store_id, order_id, variant_id, quantity, unit_price_cents, compare_at_cents,
+            product_name, variant_label, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          store.id,
+          orderId,
+          line.variant_id,
+          line.quantity,
+          row.price_cents,
+          row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+          row.product_name,
+          row.label,
+          index,
+        ]
+      );
+    }
+    await addEvent(client, store.id, orderId, 'created', null, { source: 'web' });
+    await client.query('COMMIT');
+    logger.info('Online order placed', { storeId: store.id, orderId, number, lines: clean.lines.length });
+    const row = await findByUuid(pool, store.id, clean.clientUuid);
+    return { order: await buyerView(pool, store, row!), created: true };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (isUniqueViolation(error)) {
+      const row = await findByUuid(pool, store.id, clean.clientUuid);
+      if (row) return { order: await buyerView(pool, store, row), created: false };
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// ── the shop's side ─────────────────────────────────────────────────
+
+async function readOrder(client: DbClient, storeId: number, orderId: number, lock = false) {
+  if (!Number.isInteger(orderId) || orderId <= 0) throw new OnlineOrderNotFound();
+  const rows = await client.query(
+    `SELECT ${ORDER_COLUMNS} FROM pos_online_orders o WHERE o.id = $1 AND o.store_id = $2${lock ? ' FOR UPDATE' : ''}`,
+    [orderId, storeId]
+  );
+  if (rows.rows.length === 0) throw new OnlineOrderNotFound();
+  return rows.rows[0] as Record<string, unknown>;
+}
+
+export async function getOnlineOrder(storeId: number, orderId: number): Promise<OnlineOrder> {
+  const row = await readOrder(pool, storeId, orderId);
+  const items = (await itemsOf(pool, [orderId])).get(orderId) ?? [];
+  const events = await pool.query(
+    `SELECT e.kind, e.staff_id, e.details, e.created_at, st.display_name
+     FROM pos_online_order_events e
+     LEFT JOIN pos_staff st ON st.id = e.staff_id
+     WHERE e.order_id = $1 AND e.store_id = $2
+     ORDER BY e.id`,
+    [orderId, storeId]
+  );
+  return {
+    ...mapOrder(row, items),
+    events: events.rows.map((e) => ({
+      kind: String(e.kind),
+      staff_id: e.staff_id == null ? null : Number(e.staff_id),
+      staff_name: (e.display_name as string | null) ?? null,
+      details: (e.details as Record<string, unknown>) ?? {},
+      created_at: iso(e.created_at)!,
+    })),
+  };
+}
+
+const LIST_FILTERS: Record<string, readonly string[]> = {
+  active: LIVE,
+  new: ['new'],
+  confirmed: ['confirmed'],
+  packed: ['packed'],
+  shipped: ['shipped'],
+  done: ['done'],
+  cancelled: ['cancelled'],
+  expired: ['expired'],
+};
+
+export async function listOnlineOrders(
+  storeId: number,
+  query: { status?: unknown; q?: unknown; limit?: unknown; offset?: unknown }
+): Promise<{ orders: OnlineOrder[]; total: number }> {
+  const params: unknown[] = [storeId];
+  const where = ['o.store_id = $1'];
+  if (query.status !== undefined && query.status !== '') {
+    const statuses = LIST_FILTERS[String(query.status)];
+    if (!statuses) throw new OnlineOrderError('Невідомий фільтр статусу');
+    params.push([...statuses]);
+    where.push(`o.status = ANY($${params.length}::text[])`);
+  }
+  const q = typeof query.q === 'string' ? query.q.trim() : '';
+  if (q) {
+    const digits = q.replace(/\D/g, '');
+    const parts: string[] = [];
+    params.push(`%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
+    parts.push(`o.buyer_name ILIKE $${params.length}`);
+    if (digits) {
+      params.push(Number(digits.slice(0, 9)));
+      parts.push(`o.number = $${params.length}`);
+      if (digits.length >= 4) {
+        params.push(`%${digits}%`);
+        parts.push(`o.buyer_phone LIKE $${params.length}`);
+      }
+    }
+    where.push(`(${parts.join(' OR ')})`);
+  }
+  const limit = Math.min(Math.max(Number(query.limit) || 50, 1), 100);
+  const offset = Math.max(Number(query.offset) || 0, 0);
+  const rows = await pool.query(
+    `SELECT ${ORDER_COLUMNS}, COUNT(*) OVER() AS total_rows
+     FROM pos_online_orders o
+     WHERE ${where.join(' AND ')}
+     ORDER BY o.created_at DESC, o.id DESC
+     LIMIT ${limit} OFFSET ${offset}`,
+    params
+  );
+  const items = await itemsOf(pool, rows.rows.map((r) => Number(r.id)));
+  return {
+    orders: rows.rows.map((r) => mapOrder(r, items.get(Number(r.id)) ?? [])),
+    total: Number(rows.rows[0]?.total_rows ?? 0),
+  };
+}
+
+/** Д16: which goods the website's orders hold right now — why the till shows fewer. */
+export interface ReservedVariant {
+  variant_id: number;
+  product_name: string;
+  variant_label: string;
+  quantity: number;
+  orders: Array<{ id: number; number_text: string; quantity: number; until: string | null; status: OrderStatus }>;
+}
+
+export async function listReservedByVariant(storeId: number): Promise<ReservedVariant[]> {
+  const rows = await pool.query(
+    `SELECT i.variant_id, i.product_name, i.variant_label, i.quantity,
+            o.id AS order_id, o.number, o.reserved_until, o.status
+     FROM pos_online_order_items i
+     JOIN pos_online_orders o ON o.id = i.order_id
+     WHERE o.store_id = $1 AND i.variant_id IS NOT NULL AND ${HELD_SQL}
+     ORDER BY i.product_name, i.variant_label, o.created_at`,
+    [storeId]
+  );
+  const out = new Map<number, ReservedVariant>();
+  for (const row of rows.rows) {
+    const id = Number(row.variant_id);
+    const entry = out.get(id) ?? {
+      variant_id: id,
+      product_name: String(row.product_name),
+      variant_label: String(row.variant_label ?? ''),
+      quantity: 0,
+      orders: [],
+    };
+    entry.quantity += Number(row.quantity);
+    entry.orders.push({
+      id: Number(row.order_id),
+      number_text: orderNumberText(Number(row.number)),
+      quantity: Number(row.quantity),
+      until: iso(row.reserved_until),
+      status: row.status as OrderStatus,
+    });
+    out.set(id, entry);
+  }
+  return [...out.values()];
+}
+
+async function inTransaction<T>(work: (client: DbClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Take the order's goods again, if they are still free — for a released or
+ * lapsed reserve. Inside the caller's transaction, the order already locked.
+ */
+async function takeReserve(client: DbClient, storeId: number, orderId: number): Promise<void> {
+  const items = (await itemsOf(client, [orderId])).get(orderId) ?? [];
+  const lines = items.filter((item) => item.variant_id != null);
+  if (lines.length !== items.length) {
+    throw conflict('Частину товарів замовлення вилучено з каталогу — зарезервувати його вже не можна.', 'item_gone');
+  }
+  const free = await lockAndReadFree(client, storeId, lines.map((l) => l.variant_id!), false);
+  const need = new Map<number, number>();
+  for (const line of lines) need.set(line.variant_id!, (need.get(line.variant_id!) ?? 0) + line.quantity);
+  for (const line of lines) {
+    if ((free.get(line.variant_id!)?.free ?? 0) < need.get(line.variant_id!)!) {
+      throw conflict(
+        `Уже немає вільного: ${caption(line.product_name, line.variant_label)} — його продали або зарезервували.`,
+        'out_of_stock',
+        { variant_id: line.variant_id }
+      );
+    }
+  }
+}
+
+/** «Зняти резерв» (Д16): the order stays, its goods go back on sale at once. */
+export async function releaseReserve(storeId: number, orderId: number, staffId: number): Promise<OnlineOrder> {
+  await inTransaction(async (client) => {
+    const row = await readOrder(client, storeId, orderId, true);
+    if (row.reserve_held !== true) throw conflict('Резерв уже знято — товари й так у продажу.', 'not_held');
+    await client.query(
+      `UPDATE pos_online_orders SET reserve_released_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [orderId]
+    );
+    await addEvent(client, storeId, orderId, 'reserve_released', staffId);
+  });
+  return getOnlineOrder(storeId, orderId);
+}
+
+/** «Повернути резерв»: only while every line is still free; a lapsed new order becomes new again. */
+export async function restoreReserve(
+  storeId: number,
+  orderId: number,
+  staffId: number,
+  holdMinutes: number
+): Promise<OnlineOrder> {
+  await inTransaction(async (client) => {
+    const row = await readOrder(client, storeId, orderId, true);
+    const status = row.status as OrderStatus;
+    if (row.sale_id != null) throw conflict('Замовлення вже продано — резерв йому не потрібен.', 'sold');
+    if (!['new', 'confirmed', 'packed', 'expired'].includes(status)) {
+      throw conflict(`Замовлення ${STATUS_WORDS[status]} — резерв не повертається.`, 'closed');
+    }
+    if (row.reserve_held === true) throw conflict('Резерв і так тримається.', 'already_held');
+    await takeReserve(client, storeId, orderId);
+    const renewed = status === 'new' || status === 'expired';
+    await client.query(
+      `UPDATE pos_online_orders
+       SET reserve_released_at = NULL,
+           status = CASE WHEN status = 'expired' THEN 'new' ELSE status END,
+           reserved_until = CASE WHEN $2 THEN NOW() + ($3 || ' minutes')::interval ELSE NULL END,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [orderId, renewed, String(holdMinutes)]
+    );
+    await addEvent(client, storeId, orderId, 'reserved', staffId, renewed ? { hold_minutes: holdMinutes } : {});
+  });
+  return getOnlineOrder(storeId, orderId);
+}
+
+/** The receipt was refunded in full (every unit given back). */
+async function saleRefundedWhole(client: DbClient, storeId: number, saleId: number): Promise<boolean> {
+  const rows = await client.query(`SELECT status FROM pos_sales WHERE id = $1 AND store_id = $2`, [saleId, storeId]);
+  return rows.rows[0]?.status === 'refunded';
+}
+
+export async function cancelOnlineOrder(
+  storeId: number,
+  orderId: number,
+  staffId: number,
+  rawReason: unknown
+): Promise<OnlineOrder> {
+  const reason =
+    typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim().slice(0, REASON_MAX) : null;
+  await inTransaction(async (client) => {
+    const row = await readOrder(client, storeId, orderId, true);
+    const status = row.status as OrderStatus;
+    // A receipt given back whole before the parcel left sold nothing in the
+    // end: the money went back and the goods are on the shelf, so the order
+    // may be cancelled. Without this it would sit «sold» in the live list
+    // for ever — a void makes it unsold, a refund did not.
+    if (row.sale_id != null && !(await saleRefundedWhole(client, storeId, Number(row.sale_id)))) {
+      throw conflict('Замовлення вже продано — скасуйте або поверніть його чек.', 'sold');
+    }
+    if (!['new', 'confirmed', 'packed', 'expired'].includes(status)) {
+      throw conflict(`Замовлення ${STATUS_WORDS[status]} — скасувати не можна.`, 'closed');
+    }
+    await client.query(
+      `UPDATE pos_online_orders
+       SET status = 'cancelled', cancelled_at = NOW(), cancelled_by = $2, cancel_reason = $3, updated_at = NOW()
+       WHERE id = $1`,
+      [orderId, staffId, reason]
+    );
+    await addEvent(client, storeId, orderId, 'cancelled', staffId, reason ? { reason } : {});
+  });
+  return getOnlineOrder(storeId, orderId);
+}
+
+const TTN_RE = /^\d{8,20}$/;
+
+/**
+ * Move an order along «нове → підтверджене → зібране → відправлене →
+ * виконане», only forward. Shipped or done needs its sale first: goods that
+ * leave without one never left the shelf in the books.
+ */
+export async function updateOnlineOrder(
+  storeId: number,
+  orderId: number,
+  staffId: number,
+  patch: { status?: unknown; ttn?: unknown }
+): Promise<OnlineOrder> {
+  await inTransaction(async (client) => {
+    const row = await readOrder(client, storeId, orderId, true);
+    const from = row.status as OrderStatus;
+
+    if (patch.ttn !== undefined) {
+      const ttn = patch.ttn === null || patch.ttn === '' ? null : String(patch.ttn).replace(/\s+/g, '');
+      if (ttn !== null && !TTN_RE.test(ttn)) throw new OnlineOrderError('Номер ТТН — від 8 до 20 цифр.');
+      if (from === 'cancelled' || from === 'expired') {
+        throw conflict(`Замовлення ${STATUS_WORDS[from]} — ТТН не записується.`, 'closed');
+      }
+      if ((row.ttn ?? null) !== ttn) {
+        await client.query(`UPDATE pos_online_orders SET ttn = $2, updated_at = NOW() WHERE id = $1`, [orderId, ttn]);
+        await addEvent(client, storeId, orderId, 'ttn', staffId, { ttn });
+      }
+    }
+
+    if (patch.status === undefined) return;
+    const to = String(patch.status) as OrderStatus;
+    const fromStep = (STEPS as readonly string[]).indexOf(from);
+    const toStep = (STEPS as readonly string[]).indexOf(to);
+    if (toStep < 0) throw new OnlineOrderError('Невідомий статус.');
+    if (to === from) return;
+    if (fromStep < 0) throw conflict(`Замовлення ${STATUS_WORDS[from]} — статус не змінюється.`, 'closed');
+    if (toStep < fromStep) {
+      throw conflict(`Назад не можна: замовлення вже ${STATUS_WORDS[from]}.`, 'backwards');
+    }
+    if ((to === 'shipped' || to === 'done') && row.sale_id == null) {
+      throw conflict('Спершу проведіть продаж замовлення на касі — тоді товар списується зі складу.', 'not_sold');
+    }
+
+    // Confirming a new order holds its goods until it is shipped or
+    // cancelled (В2). A hold that lapsed meanwhile is taken again only while
+    // the goods are still free; one lifted by hand stays lifted.
+    if (from === 'new') {
+      const lapsed = row.reserve_held !== true && row.reserve_released_at == null && row.sale_id == null;
+      if (lapsed) await takeReserve(client, storeId, orderId);
+    }
+
+    await client.query(
+      `UPDATE pos_online_orders
+       SET status = $2,
+           reserved_until = CASE WHEN status = 'new' THEN NULL ELSE reserved_until END,
+           confirmed_at = CASE WHEN status = 'new' THEN NOW() ELSE confirmed_at END,
+           confirmed_by = CASE WHEN status = 'new' THEN $3 ELSE confirmed_by END,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [orderId, to, staffId]
+    );
+    await addEvent(client, storeId, orderId, to, staffId);
+  });
+  return getOnlineOrder(storeId, orderId);
+}
+
+/** The cron: new orders whose hold lapsed become `expired` (the reserve is already gone). */
+export async function expireOnlineOrders(): Promise<number> {
+  const rows = await pool.query(
+    `UPDATE pos_online_orders
+     SET status = 'expired', updated_at = NOW()
+     WHERE status = 'new' AND sale_id IS NULL AND reserve_released_at IS NULL
+       AND reserved_until IS NOT NULL AND reserved_until <= NOW()
+     RETURNING id, store_id`
+  );
+  for (const row of rows.rows) {
+    await addEvent(pool, Number(row.store_id), Number(row.id), 'expired', null);
+  }
+  return rows.rows.length;
+}
+
+// ── the sale ────────────────────────────────────────────────────────
+
+export interface OrderSaleLines {
+  customerId: number | null;
+  lines: Array<{
+    variant_id: number;
+    quantity: number;
+    unit_price_cents: number;
+    modifiers: [];
+    note: string;
+  }>;
+}
+
+/**
+ * The order's lines at the price it was placed at, in the shape checkout
+ * takes, the order locked for the sale's transaction. Refused in words for an
+ * order that is closed or already sold.
+ */
+export async function lockedOrderLines(client: DbClient, storeId: number, orderId: number): Promise<OrderSaleLines> {
+  const row = await readOrder(client, storeId, orderId, true);
+  const status = row.status as OrderStatus;
+  if (row.sale_id != null) throw conflict('Замовлення вже продано.', 'sold');
+  if (!(LIVE as readonly string[]).includes(status)) {
+    throw conflict(`Замовлення ${STATUS_WORDS[status]} — продати його не можна.`, 'closed');
+  }
+  const items = (await itemsOf(client, [orderId])).get(orderId) ?? [];
+  if (items.length === 0) throw conflict('У замовленні немає товарів.', 'empty');
+  if (items.some((item) => item.variant_id == null)) {
+    throw conflict('Частину товарів замовлення вилучено з каталогу — продайте їх звичайним чеком.', 'item_gone');
+  }
+  return {
+    customerId: row.customer_id == null ? null : Number(row.customer_id),
+    lines: items.map((item) => ({
+      variant_id: item.variant_id!,
+      quantity: item.quantity,
+      unit_price_cents: item.unit_price_cents,
+      modifiers: [],
+      note: '',
+    })),
+  };
+}
+
+/** The sale that closed the order, in the sale's own transaction. */
+export async function markOrderSoldTx(
+  client: DbClient,
+  storeId: number,
+  orderId: number,
+  saleId: number,
+  staffId: number
+): Promise<void> {
+  await client.query(
+    `UPDATE pos_online_orders SET sale_id = $3, paid_at = NOW(), updated_at = NOW()
+     WHERE id = $1 AND store_id = $2`,
+    [orderId, storeId, saleId]
+  );
+  await addEvent(client, storeId, orderId, 'paid', staffId, { sale_id: saleId });
+}
+
+/**
+ * A voided receipt sold nothing: an order it closed that has not left yet is
+ * unsold again, and holds its goods as an order of its status does. One that
+ * was shipped keeps its sale link (the parcel is out; a refund is the way).
+ */
+export async function onSaleVoidedTx(
+  client: DbClient,
+  storeId: number,
+  saleId: number,
+  staffId: number
+): Promise<void> {
+  const rows = await client.query(
+    `UPDATE pos_online_orders
+     SET sale_id = NULL, paid_at = NULL, updated_at = NOW(),
+         reserved_until = CASE WHEN status = 'new'
+           THEN NOW() + make_interval(mins => COALESCE(
+             (SELECT hold_minutes FROM pos_online_store WHERE store_id = $1), 1440))
+           ELSE reserved_until END
+     WHERE store_id = $1 AND sale_id = $2 AND status IN ('new', 'confirmed', 'packed')
+     RETURNING id`,
+    [storeId, saleId]
+  );
+  for (const row of rows.rows) {
+    await addEvent(client, storeId, Number(row.id), 'sale_voided', staffId, { sale_id: saleId });
+  }
+}

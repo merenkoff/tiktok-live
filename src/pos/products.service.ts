@@ -164,6 +164,11 @@ export interface CreateProductInput {
    */
   menu_hidden?: boolean;
   /**
+   * «Не показувати на сайті» (migration 131, track ІМ): kept off the store's
+   * website; the till, the shelf and the documents still see it.
+   */
+  online_hidden?: boolean;
+  /**
    * On the till's home screen (migration 112): the cashier sees it before any
    * folder. Nothing ticked means the home screen is what sells most.
    */
@@ -483,6 +488,7 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
     stock_mode: (p.stock_mode === 'derived' ? 'derived' : 'own') as ProductStockMode,
     sellable: p.sellable !== false,
     menu_hidden: p.menu_hidden === true,
+    online_hidden: p.online_hidden === true,
     till_home: p.till_home === true,
     fiscal_register: p.fiscal_register == null ? null : Number(p.fiscal_register),
     fiscal_excise: p.fiscal_excise === true,
@@ -610,9 +616,9 @@ export async function createProductInTx(
        (store_id, name, description, image_url, needs_review, created_from_document_id,
         kind, stock_mode, one_off, sellable, composition, allergens, menu_hidden, menu_labels,
         kcal, strength_tenths, prep_minutes, fiscal_register, fiscal_excise, excise_per_unit, fiscal_uktzed,
-        till_home)
+        till_home, online_hidden)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], $13, $14::text[], $15, $16, $17,
-             $18, $19, $20, $21, $22)
+             $18, $19, $20, $21, $22, $23)
      RETURNING id`,
     [
       storeId,
@@ -637,6 +643,7 @@ export async function createProductInTx(
       input.excise_per_unit === true,
       normalizeUktzed(input.fiscal_uktzed),
       input.till_home === true,
+      input.online_hidden === true,
     ]
   );
   const productId = Number(productResult.rows[0].id);
@@ -778,6 +785,7 @@ export async function updateProduct(
       | 'stock_mode'
       | 'sellable'
       | 'menu_hidden'
+      | 'online_hidden'
       | 'till_home'
       | 'fiscal_register'
       | 'fiscal_excise'
@@ -859,6 +867,10 @@ export async function updateProduct(
     if (input.menu_hidden !== undefined) {
       sets.push(`menu_hidden = $${i++}`);
       values.push(Boolean(input.menu_hidden));
+    }
+    if (input.online_hidden !== undefined) {
+      sets.push(`online_hidden = $${i++}`);
+      values.push(Boolean(input.online_hidden));
     }
     if (input.till_home !== undefined) {
       sets.push(`till_home = $${i++}`);

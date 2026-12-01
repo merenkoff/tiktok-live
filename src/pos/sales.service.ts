@@ -28,6 +28,7 @@ import { writeOffPostedTx } from './stock.service.js';
 import { storeClock } from './core/storeClock.js';
 import { dailyCounterKey, nextCounterValue } from './core/counters.js';
 import * as preorders from './preorders.service.js';
+import * as onlineOrders from './online-store/orders.service.js';
 import * as bills from './bills.service.js';
 import * as debtLines from './debt-lines.service.js';
 import * as remoteKitchen from './remote-kitchen.service.js';
@@ -308,6 +309,13 @@ export interface CompleteSaleParams {
    * being the freely settable line price §3.5 refuses.
    */
   preorder_id?: number | null;
+  /**
+   * An order from the store's website being sold (track ІМ, migration 131).
+   * The pre-order's rule: the lines and their prices are the order's, read
+   * here; the receipt carries nothing else; the order stops holding its goods
+   * in this same transaction, because the sale moves them.
+   */
+  online_order_id?: number | null;
   /**
    * The desktop till replaying a sale it rang while offline (`sync.ts`,
    * café phase К3). The customer left hours ago with a paper ticket, so the
@@ -591,7 +599,13 @@ export async function completeSaleTx(
     exchange_refund_id?: number | null;
   }
 ): Promise<CompleteSaleTxResult> {
-  if (!params.items?.length && !params.preorder_id && !params.bill_part && !params.debt_part) {
+  if (
+    !params.items?.length &&
+    !params.preorder_id &&
+    !params.bill_part &&
+    !params.debt_part &&
+    !params.online_order_id
+  ) {
     throw new Error('Cart is empty');
   }
   if (!params.payments?.length) throw new Error('Payment required');
@@ -610,6 +624,22 @@ export async function completeSaleTx(
       throw new debtLines.DebtError('Борг гасить той самий покупець, за яким його записано');
     }
     params = { ...params, customer_id: params.debt_part.customer_id };
+  }
+
+  // A website order is a receipt of its own: its lines at the prices the
+  // buyer saw, its buyer as the customer.
+  let onlineLines: onlineOrders.OrderSaleLines['lines'] = [];
+  if (params.online_order_id) {
+    if (params.items?.length || params.preorder_id || params.bill_part || params.debt_part) {
+      throw new onlineOrders.OnlineOrderError(
+        'Замовлення з сайту — окремий чек: без інших товарів, замовлень і рахунків'
+      );
+    }
+    const order = await onlineOrders.lockedOrderLines(client, params.storeId, params.online_order_id);
+    onlineLines = order.lines;
+    if (params.customer_id == null && order.customerId != null) {
+      params = { ...params, customer_id: order.customerId };
+    }
   }
 
   if (params.customer_id) {
@@ -709,6 +739,8 @@ export async function completeSaleTx(
       staffId: params.staffId,
     });
   }
+
+  locked.push(...onlineLines);
 
   // The bill's share of this receipt, read the same way and for the same
   // reason. `lockedBillLines` also takes the lines for this sale, so two
@@ -1122,6 +1154,12 @@ export async function completeSaleTx(
   const sale = saleResult.rows[0];
   const saleId = Number(sale.id);
 
+  // The website order this receipt closes (ІМ2): sold in the same
+  // transaction, so it stops holding the goods the sale is about to move.
+  if (params.online_order_id) {
+    await onlineOrders.markOrderSoldTx(client, params.storeId, params.online_order_id, saleId, params.staffId);
+  }
+
   // A remote-kitchen order this receipt pays (РК2): its lines are matched to
   // the receipt's plain lines one by one — same dish, same quantity — and the
   // matched ones skip the cafe's shelf below. Locked here, so two tills
@@ -1165,7 +1203,12 @@ export async function completeSaleTx(
   // agreed to by phone (its lines are the kitchen's order above; if that order
   // could not be written, the receipt still stands — the call was the yes).
   const kitchenDishes =
-    !params.offline_replay && !params.remote_phone && !params.bill_part && !params.debt_part && !params.preorder_id
+    !params.offline_replay &&
+    !params.remote_phone &&
+    !params.bill_part &&
+    !params.debt_part &&
+    !params.preorder_id &&
+    !params.online_order_id
       ? await remoteKitchen.linkedCafeVariantsTx(
           client,
           params.storeId,
@@ -1984,6 +2027,9 @@ export async function voidSale(params: {
       { storeId: params.storeId, staffId: params.staffId },
       params.saleId
     );
+    // A website order this receipt closed is unsold again (ІМ2) and holds
+    // its goods as an order of its status does.
+    await onlineOrders.onSaleVoidedTx(client, params.storeId, params.saleId, params.staffId);
 
     // A receipt for goods whose stock moved EARLIER — a table bill's part
     // (the round took it) or a repayment of goods taken «під запис» (the

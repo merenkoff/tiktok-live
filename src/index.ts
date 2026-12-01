@@ -26,6 +26,7 @@ import { sendSilentStoresDigest } from './pos/super-digest.js';
 import { pruneDevices } from './pos/devices.service.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
+import { expireOnlineOrders } from './pos/online-store/orders.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { sessionManager } from './sessions/sessions.manager.js';
@@ -130,6 +131,18 @@ async function main(): Promise<void> {
         if (expired > 0) logger.info(`🧹 Expired ${expired} parked carts`);
       } catch (error) {
         logger.error('Parked cart expiry cron error', { error });
+      }
+    });
+
+    // Website orders left unpaid past their hold become `expired` (ІМ2).
+    // Housekeeping again: the reserve view reads `reserved_until`, so the
+    // goods went back on sale the minute the hold lapsed.
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const expired = await expireOnlineOrders();
+        if (expired > 0) logger.info(`🧹 Expired ${expired} online order(s)`);
+      } catch (error) {
+        logger.error('Online order expiry cron error', { error });
       }
     });
 

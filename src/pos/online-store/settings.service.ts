@@ -1,0 +1,256 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/online-store/settings.service.ts — the storefront's switch and words
+// (track ІМ, phase ІМ2; migration 131).
+//
+// The online store is a module a store gets through `module_remotes` (the
+// super admin ticks it), like `tiktok-live`; its server half is a core route
+// group gated by that key. Three states, one answer to a stranger: a store
+// that does not exist, one without the module, and one whose owner has not
+// switched the storefront on all read as the same 404.
+
+import { pool } from '../../db.js';
+
+export const ONLINE_STORE_MODULE = 'online-store';
+
+/** How a parcel reaches the buyer. `pickup` = from the shop itself. */
+export const DELIVERY_METHODS = ['np_warehouse', 'np_postomat', 'pickup'] as const;
+export type DeliveryMethod = (typeof DELIVERY_METHODS)[number];
+
+/**
+ * How the buyer pays (§7.2 of the plan, read in the ДПС's answers):
+ *   cod_np                  — cash on delivery through Nova Poshta: the
+ *                             seller's receipt before the parcel leaves;
+ *   iban_bank               — a transfer to the shop's bank IBAN: no ПРРО;
+ *   card_or_payment_account — to a card number or a non-bank IBAN: ПРРО.
+ */
+export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const TEXT_KEYS = ['delivery', 'payment', 'returns'] as const;
+const TEXT_MAX = 2000;
+const TITLE_MAX = 120;
+const PREPAY_MAX = 500;
+export const HOLD_MIN_MINUTES = 60;
+export const HOLD_MAX_MINUTES = 7 * 24 * 60;
+export const HOLD_DEFAULT_MINUTES = 24 * 60;
+
+export class OnlineStoreInputError extends Error {}
+
+export interface OnlineStoreSettings {
+  enabled: boolean;
+  title: string | null;
+  texts: Partial<Record<(typeof TEXT_KEYS)[number], string>>;
+  delivery_methods: DeliveryMethod[];
+  payment_methods: PaymentMethod[];
+  prepay_details: string | null;
+  hold_minutes: number;
+  /** The storefront's address on our domain (Д14), whatever the switch says. */
+  store_code: string;
+}
+
+function ownKey(obj: unknown, key: string): boolean {
+  return (
+    obj !== null &&
+    typeof obj === 'object' &&
+    !Array.isArray(obj) &&
+    Object.prototype.hasOwnProperty.call(obj, key)
+  );
+}
+
+/** The store runs the module at all (its key in `module_remotes`). */
+export async function onlineStoreConnected(storeId: number): Promise<boolean> {
+  const { rows } = await pool.query(`SELECT module_remotes FROM pos_stores WHERE id = $1`, [storeId]);
+  return ownKey(rows[0]?.module_remotes, ONLINE_STORE_MODULE);
+}
+
+function onlyKnown<T extends string>(raw: unknown, known: readonly T[]): T[] {
+  if (!Array.isArray(raw)) return [];
+  return known.filter((value) => raw.includes(value));
+}
+
+function readTexts(raw: unknown): OnlineStoreSettings['texts'] {
+  const out: OnlineStoreSettings['texts'] = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of TEXT_KEYS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === 'string' && value.trim()) out[key] = value;
+  }
+  return out;
+}
+
+function toSettings(row: Record<string, unknown> | undefined, code: string): OnlineStoreSettings {
+  return {
+    enabled: row?.enabled === true,
+    title: typeof row?.title === 'string' && row.title.trim() ? row.title : null,
+    texts: readTexts(row?.texts),
+    delivery_methods: row ? onlyKnown(row.delivery_methods, DELIVERY_METHODS) : ['np_warehouse'],
+    payment_methods: row ? onlyKnown(row.payment_methods, PAYMENT_METHODS) : ['cod_np'],
+    prepay_details:
+      typeof row?.prepay_details === 'string' && row.prepay_details.trim() ? row.prepay_details : null,
+    hold_minutes: row?.hold_minutes == null ? HOLD_DEFAULT_MINUTES : Number(row.hold_minutes),
+    store_code: code,
+  };
+}
+
+export async function getOnlineStoreSettings(storeId: number): Promise<OnlineStoreSettings> {
+  const { rows } = await pool.query(
+    `SELECT s.slug, o.*
+     FROM pos_stores s LEFT JOIN pos_online_store o ON o.store_id = s.id
+     WHERE s.id = $1`,
+    [storeId]
+  );
+  const row = rows[0];
+  return toSettings(row?.store_id == null ? undefined : row, String(row?.slug ?? ''));
+}
+
+function cleanText(raw: unknown, max: number, what: string): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'string') throw new OnlineStoreInputError(`${what}: очікується текст.`);
+  const text = raw.replace(/\r\n/g, '\n').trim();
+  if (text.length > max) throw new OnlineStoreInputError(`${what}: не довше ${max} символів.`);
+  return text || null;
+}
+
+function cleanMethods<T extends string>(raw: unknown, known: readonly T[], what: string): T[] {
+  if (!Array.isArray(raw)) throw new OnlineStoreInputError(`${what}: очікується список.`);
+  for (const value of raw) {
+    if (typeof value !== 'string' || !(known as readonly string[]).includes(value)) {
+      throw new OnlineStoreInputError(`${what}: невідомий спосіб «${String(value)}».`);
+    }
+  }
+  const chosen = known.filter((value) => raw.includes(value));
+  if (chosen.length === 0) throw new OnlineStoreInputError(`${what}: оберіть хоча б один.`);
+  return chosen;
+}
+
+export interface OnlineStorePatch {
+  enabled?: unknown;
+  title?: unknown;
+  texts?: unknown;
+  delivery_methods?: unknown;
+  payment_methods?: unknown;
+  prepay_details?: unknown;
+  hold_minutes?: unknown;
+}
+
+/**
+ * The owner's save. An absent field keeps what is stored; the whole patch is
+ * refused when one field is wrong, so a half-saved form never happens.
+ */
+export async function updateOnlineStoreSettings(
+  storeId: number,
+  patch: OnlineStorePatch
+): Promise<OnlineStoreSettings> {
+  const current = await getOnlineStoreSettings(storeId);
+  const next = { ...current };
+
+  if (patch.enabled !== undefined) {
+    if (typeof patch.enabled !== 'boolean') throw new OnlineStoreInputError('enabled: так або ні.');
+    next.enabled = patch.enabled;
+  }
+  if (patch.title !== undefined) next.title = cleanText(patch.title, TITLE_MAX, 'Назва');
+  if (patch.texts !== undefined) {
+    if (!patch.texts || typeof patch.texts !== 'object' || Array.isArray(patch.texts)) {
+      throw new OnlineStoreInputError('Тексти: очікується об\'єкт.');
+    }
+    const texts: OnlineStoreSettings['texts'] = {};
+    for (const [key, value] of Object.entries(patch.texts as Record<string, unknown>)) {
+      if (!(TEXT_KEYS as readonly string[]).includes(key)) {
+        throw new OnlineStoreInputError(`Невідомий текст: ${key}.`);
+      }
+      const text = cleanText(value, TEXT_MAX, 'Текст');
+      if (text) texts[key as (typeof TEXT_KEYS)[number]] = text;
+    }
+    next.texts = texts;
+  }
+  if (patch.delivery_methods !== undefined) {
+    next.delivery_methods = cleanMethods(patch.delivery_methods, DELIVERY_METHODS, 'Доставка');
+  }
+  if (patch.payment_methods !== undefined) {
+    next.payment_methods = cleanMethods(patch.payment_methods, PAYMENT_METHODS, 'Оплата');
+  }
+  if (patch.prepay_details !== undefined) {
+    next.prepay_details = cleanText(patch.prepay_details, PREPAY_MAX, 'Реквізити');
+  }
+  if (patch.hold_minutes !== undefined) {
+    const minutes = Number(patch.hold_minutes);
+    if (!Number.isInteger(minutes) || minutes < HOLD_MIN_MINUTES || minutes > HOLD_MAX_MINUTES) {
+      throw new OnlineStoreInputError('Резерв: від 1 години до 7 днів, у хвилинах.');
+    }
+    next.hold_minutes = minutes;
+  }
+
+  // A transfer is paid before the parcel leaves, so the buyer must be told
+  // where to — said here rather than discovered by a buyer with nowhere to pay.
+  const prepaid = next.payment_methods.some((m) => m !== 'cod_np');
+  if (next.enabled && prepaid && !next.prepay_details) {
+    throw new OnlineStoreInputError(
+      'Для оплати переказом вкажіть реквізити (IBAN або картку), які покупець побачить після замовлення.'
+    );
+  }
+
+  await pool.query(
+    `INSERT INTO pos_online_store
+       (store_id, enabled, title, texts, delivery_methods, payment_methods, prepay_details, hold_minutes)
+     VALUES ($1, $2, $3, $4::jsonb, $5::text[], $6::text[], $7, $8)
+     ON CONFLICT (store_id) DO UPDATE SET
+       enabled = EXCLUDED.enabled,
+       title = EXCLUDED.title,
+       texts = EXCLUDED.texts,
+       delivery_methods = EXCLUDED.delivery_methods,
+       payment_methods = EXCLUDED.payment_methods,
+       prepay_details = EXCLUDED.prepay_details,
+       hold_minutes = EXCLUDED.hold_minutes,
+       updated_at = NOW()`,
+    [
+      storeId,
+      next.enabled,
+      next.title,
+      JSON.stringify(next.texts),
+      next.delivery_methods,
+      next.payment_methods,
+      next.prepay_details,
+      next.hold_minutes,
+    ]
+  );
+  return getOnlineStoreSettings(storeId);
+}
+
+/** What a storefront request resolves to: a store that sells online right now. */
+export interface ShopStore {
+  id: number;
+  code: string;
+  name: string;
+  timezone: string;
+  settings: OnlineStoreSettings;
+}
+
+const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+
+/**
+ * The store behind `/public/shop/:key` (Д6/Д14: the store's code), or null —
+ * the same null for no such store, no module and a storefront switched off.
+ */
+export async function findShopStore(rawKey: unknown): Promise<ShopStore | null> {
+  if (typeof rawKey !== 'string') return null;
+  const key = rawKey.trim().toLowerCase();
+  if (!CODE_RE.test(key)) return null;
+  const { rows } = await pool.query(
+    `SELECT s.id AS sid, s.slug, s.name, s.timezone, s.module_remotes, o.*
+     FROM pos_stores s JOIN pos_online_store o ON o.store_id = s.id
+     WHERE LOWER(s.slug) = $1 AND o.enabled`,
+    [key]
+  );
+  const row = rows[0];
+  if (!row || !ownKey(row.module_remotes, ONLINE_STORE_MODULE)) return null;
+  return {
+    id: Number(row.sid),
+    code: String(row.slug),
+    name: String(row.name),
+    timezone: String(row.timezone || 'Europe/Kyiv'),
+    settings: toSettings(row, String(row.slug)),
+  };
+}
