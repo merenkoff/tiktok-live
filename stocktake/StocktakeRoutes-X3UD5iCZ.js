@@ -1,4 +1,4 @@
-import { n as e, r as t } from "./sync-BpkaoY2p.js";
+import { n as e, r as t } from "./sync-C7mq6-eL.js";
 import { Suspense as n, lazy as r, useCallback as i, useEffect as a, useRef as o, useState as s } from "react";
 import { QuantityUnitToggle as c, cashierApi as l, isOfflinePosEnabled as u, packOf as d, quantityToBase as f, useAuthStore as p, useOfflineStatus as m } from "@pos/platform";
 import { Link as h, Route as g, Routes as _, useNavigate as v, useParams as y } from "react-router-dom";
@@ -20223,7 +20223,7 @@ function jt() {
 	});
 }
 // src/modules/stocktake/pages/CountSheetPage.tsx
-var Mt = r(() => import("./ui-1kKbPH_o.js").then((e) => ({ default: e.BarcodeScanner })));
+var Mt = r(() => import("./ui-DCIgjirR.js").then((e) => ({ default: e.BarcodeScanner })));
 function Nt() {
 	let { id: t = "" } = y(), r = m((e) => e.online), [l, p] = s(void 0), [g, _] = s([]), [v, C] = s(""), [ee, te] = s(""), [w, T] = s([]), [ne, E] = s(!1), [re, D] = s(null), [O, ie] = s(null), [ae, oe] = s(!1), [se, ce] = s({}), le = o(null), ue = i(async () => {
 		let [e, n] = await Promise.all([yt(t), bt(t)]);

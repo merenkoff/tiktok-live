@@ -1,7 +1,7 @@
-import { n as e, t } from "./sync-BpkaoY2p.js";
+import { n as e, t } from "./sync-C7mq6-eL.js";
 import { lazy as n } from "react";
 // src/platform/version.ts
-var r = "2.8.0";
+var r = "2.10.1";
 // src/modules/lazyWithRetry.ts
 async function i(e, { retries: t = 2, backoffMs: n = 400 } = {}) {
 	let r;
@@ -28,7 +28,7 @@ var o = {
 	alwaysEnabled: !0,
 	routes: [{
 		path: "/stocktake/*",
-		element: a(() => import("./StocktakeRoutes-CPdRt196.js").then((e) => ({ default: e.StocktakeRoutes })))
+		element: a(() => import("./StocktakeRoutes-X3UD5iCZ.js").then((e) => ({ default: e.StocktakeRoutes })))
 	}],
 	nav: [{
 		to: "/stocktake",

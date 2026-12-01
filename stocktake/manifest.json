@@ -1,16 +1,33 @@
 {
   "schema": 1,
   "moduleId": "stocktake",
-  "version": "2.8.0",
-  "minHostPlatform": 23,
+  "version": "2.10.1",
+  "minHostPlatform": 25,
   "entry": "remote-entry.js",
   "keyId": "2a73632c13044371",
-  "builtAt": "2026-11-08T00:05:36.405Z",
+  "builtAt": "2026-12-01T18:19:24.590Z",
+  "presentation": {
+    "title": "Інвентаризація",
+    "routePath": "/stocktake",
+    "nav": [
+      {
+        "label": "Інвентаризація",
+        "location": "cashier-primary",
+        "order": 70,
+        "icon": "ClipboardCheck",
+        "match": "/stocktake"
+      }
+    ],
+    "icon": "ClipboardCheck",
+    "verticals": [],
+    "requires": [],
+    "description": "Перелік залишків з каси, працює без мережі."
+  },
   "files": {
-    "StocktakeRoutes-CPdRt196.js": "sha384-f4Nfpq0jdYCzd52xpae2huFJomyJtCS9ItQ8j+l+ZFGPiFFTWh9vRHMOwvcWljjh",
-    "remote-entry.js": "sha384-t3fr974nlaLrb8S5tWB41O25eEIjQHOBOP6gGMiTUfF2Z8hXd03gCG9gHpGn6oEF",
+    "StocktakeRoutes-X3UD5iCZ.js": "sha384-UdSZBSvuDVNf9zjn99BumajiNpe05/f2y+myjSCMt09JpwytCFJgnZiCx2wdLgFx",
+    "remote-entry.js": "sha384-+s1bBKkyzepU2OQ0KoR/ExxW61mxdQ0sOjW1yXO46pgPGzRo63y//LQndCL+vteH",
     "style.css": "sha384-2HQng3FWDXFGIfp9jfWO7wvM0KHgraBWvU/VeYQftO11lMbkIN3Cx5ya7cL8820L",
-    "sync-BpkaoY2p.js": "sha384-hvvN6QPK3vWh2xFZoooVudy8yctyvtpTLfAZV3GPle08e0hch8Tcvh1SIFf8B/qd",
-    "ui-1kKbPH_o.js": "sha384-MgI9+OKkiOMHoMAEnTrHN7Aee1at+oIKTHfeMskknlnS14nIiHNfR/ImGPl/M0KH"
+    "sync-C7mq6-eL.js": "sha384-qeQ37mlJO4EfvWsYlrOIEV0IWuN2UMA2I2JiwWcm7k9T9KgnL2XiT7JVMI+1PLKF",
+    "ui-DCIgjirR.js": "sha384-7Cfvs3IqkveDnXllpJh/ZjlEsEdlR9VR+xlL3YPlPkbFPM2v9PKQCoJP3Uc1xvZC"
   }
 }
