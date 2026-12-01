@@ -331,6 +331,37 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect(await tillQuantity(shirt.variantId)).toBe(1);
   });
 
+  it('lets the shop cancel an order whose receipt was given back whole before it left', async () => {
+    const coat = await seedProduct(store.storeId, { name: 'Пальто', quantity: 2, priceCents: 30000 });
+    const body = order(coat.variantId, 1);
+    await place(body);
+    const id = await orderIdOf(body.client_uuid);
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: { online_order_id: id, client_uuid: randomUUID(), payments: [{ method: 'cash', amount_cents: 30000 }] },
+    });
+    expect(sold.statusCode).toBe(201);
+    const cancel = () =>
+      app.inject({ method: 'POST', url: `/api/pos/online-orders/${id}/cancel`, headers: auth(store.sellerToken), payload: {} });
+    // Sold and not given back: the receipt is the way, not the order.
+    expect((await cancel()).statusCode).toBe(409);
+
+    const item = sold.json().items[0];
+    const refund = await app.inject({
+      method: 'POST',
+      url: `/api/pos/sales/${sold.json().id}/refunds`,
+      headers: auth(store.sellerToken),
+      payload: { items: [{ sale_item_id: item.id, quantity: 1 }], method: 'cash', client_uuid: randomUUID() },
+    });
+    expect(refund.statusCode).toBe(200);
+    const cancelled = await cancel();
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json()).toMatchObject({ status: 'cancelled', reserve: { held: false } });
+    expect(await tillQuantity(coat.variantId)).toBe(2);
+  });
+
   it('keeps the settings the owner\'s, and refuses a transfer with nowhere to pay', async () => {
     const seller = await app.inject({ method: 'PATCH', url: '/api/pos/online-store/settings', headers: auth(store.sellerToken), payload: { title: 'X' } });
     expect(seller.statusCode).toBe(403);

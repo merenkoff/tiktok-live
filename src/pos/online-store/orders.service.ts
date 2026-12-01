@@ -858,6 +858,12 @@ export async function restoreReserve(
   return getOnlineOrder(storeId, orderId);
 }
 
+/** The receipt was refunded in full (every unit given back). */
+async function saleRefundedWhole(client: DbClient, storeId: number, saleId: number): Promise<boolean> {
+  const rows = await client.query(`SELECT status FROM pos_sales WHERE id = $1 AND store_id = $2`, [saleId, storeId]);
+  return rows.rows[0]?.status === 'refunded';
+}
+
 export async function cancelOnlineOrder(
   storeId: number,
   orderId: number,
@@ -869,7 +875,11 @@ export async function cancelOnlineOrder(
   await inTransaction(async (client) => {
     const row = await readOrder(client, storeId, orderId, true);
     const status = row.status as OrderStatus;
-    if (row.sale_id != null) {
+    // A receipt given back whole before the parcel left sold nothing in the
+    // end: the money went back and the goods are on the shelf, so the order
+    // may be cancelled. Without this it would sit «sold» in the live list
+    // for ever — a void makes it unsold, a refund did not.
+    if (row.sale_id != null && !(await saleRefundedWhole(client, storeId, Number(row.sale_id)))) {
       throw conflict('Замовлення вже продано — скасуйте або поверніть його чек.', 'sold');
     }
     if (!['new', 'confirmed', 'packed', 'expired'].includes(status)) {
