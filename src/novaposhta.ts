@@ -32,13 +32,25 @@ const WAREHOUSE_MAX_PAGES = 10;
  * in clear.
  */
 export class NovaPoshtaRequestError extends Error {
+  /**
+   * Nova Poshta answered and said no (`success: false`) — nothing was made.
+   * Every other failure (a timeout, a dropped connection, a 5xx) leaves a
+   * write in doubt: the document may exist.
+   */
+  readonly refused: boolean;
+  /** Nova Poshta's own words for a refusal, as it sent them. */
+  readonly errors: string[];
+
   constructor(
     message: string,
     readonly code?: string,
-    readonly status?: number
+    readonly status?: number,
+    details: { refused?: boolean; errors?: string[] } = {}
   ) {
     super(message);
     this.name = 'NovaPoshtaRequestError';
+    this.refused = details.refused === true;
+    this.errors = details.errors ?? [];
   }
 }
 
@@ -83,6 +95,57 @@ function text(value: unknown): string {
 }
 
 /** The slice of `UserSettings` this client needs. */
+/** One end of a waybill: Nova Poshta's own references and the phone. */
+export interface NovaPoshtaParty {
+  counterpartyRef: string;
+  contactRef: string;
+  cityRef: string;
+  warehouseRef: string;
+  /** Digits, `380…`. */
+  phone: string;
+}
+
+/** What `InternetDocument.save` gets for a parcel from a warehouse to a warehouse (or a parcel locker). */
+export interface NovaPoshtaWaybillInput {
+  sender: NovaPoshtaParty;
+  recipient: NovaPoshtaParty;
+  /** Who pays the delivery; always in cash at the counter — no contract needed. */
+  payer: 'Sender' | 'Recipient';
+  weightKg: number;
+  volumeM3: number;
+  seats: number;
+  description: string;
+  /** The declared value, whole hryvnias. */
+  declaredUah: number;
+  /**
+   * Money the recipient pays for the goods: `money_transfer` — the classic
+   * «грошовий переказ» any account may send; `payment_control` — «Контроль
+   * оплати», which needs a contract with Nova Poshta. Hryvnias, as a decimal string.
+   */
+  cod?: { kind: 'money_transfer' | 'payment_control'; amount: string };
+  /** dd.mm.yyyy — the day the parcel is handed in. */
+  date: string;
+  /** The shop's own number of the order, printed on the waybill («І-12»). */
+  clientNumber?: string;
+}
+
+export interface NovaPoshtaWaybill {
+  ref: string;
+  /** The 14-digit number the buyer tracks (`IntDocNumber`). */
+  number: string;
+  /** The delivery cost Nova Poshta computed, hryvnias, when it said one. */
+  costUah: number | null;
+  /** «dd.mm.yyyy» as Nova Poshta wrote it, when it said one. */
+  estimatedDelivery: string | null;
+}
+
+/** The sticker of a waybill, 100×100 mm, as Nova Poshta's cabinet prints it. */
+const LABEL_URL = 'https://my.novaposhta.ua/orders/printMarking100x100/orders[]';
+
+function decimal(value: number): string {
+  return String(Math.round(value * 10_000) / 10_000);
+}
+
 export interface NovaPoshtaCredentials {
   novaposhta_api_key?: string | null;
   novaposhta_merchant_name?: string | null;
@@ -141,7 +204,11 @@ export class NovaPoshtaClient {
           errors: response.data.errors,
           warnings: response.data.warnings,
         });
-        throw new Error(`Nova Poshta error: ${response.data.errors?.join(', ')}`);
+        const errors = (response.data.errors ?? []).map((e) => String(e)).filter(Boolean);
+        throw new NovaPoshtaRequestError(`Nova Poshta error: ${errors.join(', ')}`, 'refused', response.status, {
+          refused: true,
+          errors,
+        });
       }
 
       return response.data.data;
@@ -399,6 +466,117 @@ export class NovaPoshtaClient {
       });
     }
     return senders;
+  }
+
+  /**
+   * A private person as a recipient (`Counterparty.save`, `PrivatePerson`,
+   * `Recipient`) — what a waybill on references names. Harmless to repeat:
+   * Nova Poshta finds or adds the person in the account's address book.
+   */
+  async createRecipient(person: {
+    firstName: string;
+    lastName: string;
+    middleName?: string;
+    phone: string;
+  }): Promise<{ ref: string; contactRef: string }> {
+    const result = await this.request('Counterparty', 'save', {
+      FirstName: person.firstName,
+      LastName: person.lastName,
+      MiddleName: person.middleName ?? '',
+      Phone: person.phone,
+      Email: '',
+      CounterpartyType: 'PrivatePerson',
+      CounterpartyProperty: 'Recipient',
+    });
+    const row = Array.isArray(result) ? result[0] : null;
+    const ref = text(row?.Ref);
+    const contactRef = text(row?.ContactPerson?.data?.[0]?.Ref);
+    if (!ref || !contactRef) {
+      throw new NovaPoshtaRequestError('Nova Poshta made no recipient', 'refused', undefined, {
+        refused: true,
+        errors: ['Нова Пошта не повернула отримувача'],
+      });
+    }
+    return { ref, contactRef };
+  }
+
+  /**
+   * A waybill on references (`InternetDocument.save`, warehouse to warehouse):
+   * the account's sender, contact person, city and warehouse, and the
+   * recipient made by {@link createRecipient}. A write that may outlive our
+   * timeout — see {@link NovaPoshtaRequestError.refused}.
+   */
+  async createWaybill(input: NovaPoshtaWaybillInput): Promise<NovaPoshtaWaybill> {
+    const props: Record<string, unknown> = {
+      PayerType: input.payer,
+      PaymentMethod: 'Cash',
+      DateTime: input.date,
+      CargoType: 'Parcel',
+      ServiceType: 'WarehouseWarehouse',
+      Weight: decimal(input.weightKg),
+      VolumeGeneral: decimal(input.volumeM3),
+      SeatsAmount: String(input.seats),
+      Description: input.description,
+      Cost: String(input.declaredUah),
+      CitySender: input.sender.cityRef,
+      Sender: input.sender.counterpartyRef,
+      SenderAddress: input.sender.warehouseRef,
+      ContactSender: input.sender.contactRef,
+      SendersPhone: input.sender.phone,
+      CityRecipient: input.recipient.cityRef,
+      Recipient: input.recipient.counterpartyRef,
+      RecipientAddress: input.recipient.warehouseRef,
+      ContactRecipient: input.recipient.contactRef,
+      RecipientsPhone: input.recipient.phone,
+    };
+    if (input.clientNumber) props.InfoRegClientBarcodes = input.clientNumber;
+    if (input.cod?.kind === 'money_transfer') {
+      props.BackwardDeliveryData = [{ PayerType: 'Recipient', CargoType: 'Money', RedeliveryString: input.cod.amount }];
+    } else if (input.cod?.kind === 'payment_control') {
+      props.AfterpaymentOnGoodsCost = input.cod.amount;
+    }
+    const result = await this.request('InternetDocument', 'save', props, { timeoutMs: NOVAPOSHTA_WRITE_TIMEOUT_MS });
+    const row = Array.isArray(result) ? result[0] : null;
+    const ref = text(row?.Ref);
+    const number = text(row?.IntDocNumber) || text(row?.Number);
+    if (!ref || !number) {
+      // It answered `success` and named nothing: a document may still exist.
+      throw new NovaPoshtaRequestError('Nova Poshta answered without a waybill number');
+    }
+    const cost = Number(row?.CostOnSite);
+    return {
+      ref,
+      number,
+      costUah: Number.isFinite(cost) && row?.CostOnSite != null ? cost : null,
+      estimatedDelivery: text(row?.EstimatedDeliveryDate) || null,
+    };
+  }
+
+  /** Delete a waybill not yet handed in (`InternetDocument.delete`). */
+  async deleteWaybill(ref: string): Promise<void> {
+    await this.request('InternetDocument', 'delete', { DocumentRefs: ref });
+  }
+
+  /**
+   * The waybill's sticker as a PDF. The address carries the key, so it is
+   * fetched here and never handed to a browser, and never logged.
+   */
+  async waybillLabel(number: string): Promise<Buffer> {
+    try {
+      const response = await axios.get<ArrayBuffer>(
+        `${LABEL_URL}/${encodeURIComponent(number)}/type/pdf/apiKey/${encodeURIComponent(this.apiKey)}`,
+        { responseType: 'arraybuffer', timeout: NOVAPOSHTA_TIMEOUT_MS }
+      );
+      const bytes = Buffer.from(response.data);
+      if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
+        throw new NovaPoshtaRequestError('Nova Poshta sent no PDF for the sticker', 'not_pdf', response.status);
+      }
+      return bytes;
+    } catch (error) {
+      const failure = requestFailure(error);
+      logger.error('Nova Poshta sticker failed', { message: failure.message, code: failure.code, status: failure.status });
+      throw failure;
+    }
   }
 
   /**

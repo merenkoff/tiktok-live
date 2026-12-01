@@ -270,6 +270,7 @@ export const POS_MIGRATIONS = [
   '129_pos_store_billing_launch.sql',
   '130_pos_delivery_settings.sql',
   '131_pos_online_store.sql',
+  '132_pos_online_order_waybill.sql',
 ] as const;
 
 export function readMigration(file: string): string {

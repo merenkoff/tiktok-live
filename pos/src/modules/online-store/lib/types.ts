@@ -54,6 +54,12 @@ export interface OnlineOrder {
   sale_id: number | null;
   paid_at: string | null;
   ttn: string | null;
+  /**
+   * ІМ3-Б: whether `ttn` was made through Nova Poshta's API here (its sticker
+   * and «Видалити ТТН»), whether a request is under way, and when the last one
+   * got no answer (the waybill may exist). Absent from a server before ІМ3-Б.
+   */
+  waybill?: { api: boolean; pending: boolean; uncertain_at: string | null };
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
@@ -90,3 +96,18 @@ export interface OnlineStoreSettings {
 }
 
 export type ListFilter = 'active' | 'new' | 'confirmed' | 'packed' | 'shipped' | 'done' | 'cancelled' | 'expired' | '';
+
+/** The card's «Створити ТТН» sheet, as `POST /online-orders/:id/waybill` reads it. */
+export interface WaybillRequest {
+  first_name: string;
+  last_name: string;
+  middle_name?: string;
+  weight_kg: string;
+  size_cm?: { length: number; width: number; height: number } | null;
+  seats: number;
+  description: string;
+  payer: 'recipient' | 'sender';
+  cod: 'none' | 'money_transfer' | 'payment_control';
+  declared_uah?: number | null;
+  confirm_retry?: boolean;
+}

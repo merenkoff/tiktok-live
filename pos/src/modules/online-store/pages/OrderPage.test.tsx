@@ -5,7 +5,7 @@
 // One website order on the till: the reserve said in words with «Зняти резерв»
 // (Д16), the sale sent with the order's id and no price, a sale that got no
 // answer replayed under the SAME key, and «Відправлено» offered only once the
-// order is sold.
+// order is sold; and the Nova Poshta waybill made from the card (ІМ3-Б).
 
 import { Route, Routes } from 'react-router-dom';
 import { screen, waitFor } from '@testing-library/react';
@@ -133,5 +133,64 @@ describe('OrderPage', () => {
     current = order({ status: 'packed', sale_id: 77, reserve: { held: false, until: null, released_at: null } });
     renderPage();
     expect(await screen.findByRole('button', { name: 'Відправлено' })).toBeInTheDocument();
+  });
+
+  it('makes the Nova Poshta waybill from the card: names apart, payment on delivery for a cash-on-delivery order, a long wait', async () => {
+    let sent: { body?: Record<string, unknown>; options?: { timeout?: number } } = {};
+    posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>, options?: { timeout?: number }) => {
+      if (method === 'get' && path === '/online-orders/7') return current;
+      if (method === 'post' && path === '/online-orders/7/waybill') {
+        sent = { body, options };
+        current = order({ ttn: '20450000000123', waybill: { api: true, pending: false, uncertain_at: null } });
+        return current;
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Створити ТТН' }));
+    const sheet = await screen.findByTestId('online-order-waybill');
+    expect(sheet).toHaveTextContent('Малин, Відділення №1');
+    await userEvent.click(screen.getByRole('button', { name: 'Поміняти імʼя й прізвище місцями' }));
+    await userEvent.click(screen.getAllByRole('button', { name: 'Створити ТТН' }).at(-1)!);
+    expect(await screen.findByText(/ТТН 20450000000123 створено/)).toBeInTheDocument();
+    expect(sent.body).toMatchObject({ first_name: 'Коваль', last_name: 'Олена', cod: 'money_transfer', payer: 'recipient', size_cm: null });
+    expect(sent.body).not.toHaveProperty('confirm_retry');
+    expect(sent.options?.timeout).toBeGreaterThan(60_000);
+    expect(screen.getByTestId('online-order-ttn')).toHaveTextContent('Створено тут через Нову Пошту');
+    expect(screen.getByRole('button', { name: 'Видалити ТТН' })).toBeInTheDocument();
+  });
+
+  it('after Nova Poshta did not answer, asks the clerk to check its cabinet before a second waybill', async () => {
+    current = order({ waybill: { api: false, pending: false, uncertain_at: new Date().toISOString() } });
+    let sent: Record<string, unknown> | undefined;
+    posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'get' && path === '/online-orders/7') return current;
+      if (method === 'post' && path === '/online-orders/7/waybill') {
+        sent = body;
+        return order({ ttn: '20450000000124', waybill: { api: true, pending: false, uncertain_at: null } });
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    renderPage();
+    expect(await screen.findByText(/накладна могла створитися/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Створити ТТН' }));
+    const make = screen.getAllByRole('button', { name: 'Створити ТТН' }).at(-1)!;
+    expect(make).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox'));
+    await userEvent.click(make);
+    await waitFor(() => expect(sent).toMatchObject({ confirm_retry: true }));
+  });
+
+  it('offers no waybill for a pickup and no delete for a number typed by hand', async () => {
+    current = order({ delivery: { method: 'pickup' } });
+    const { unmount } = renderPage();
+    await screen.findByText('Олена Коваль');
+    expect(screen.queryByRole('button', { name: 'Створити ТТН' })).not.toBeInTheDocument();
+    unmount();
+    current = order({ ttn: '20450000000999', waybill: { api: false, pending: false, uncertain_at: null } });
+    renderPage();
+    expect(await screen.findByText('Вписано вручну')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Видалити ТТН' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Наклейка/ })).toBeInTheDocument();
   });
 });

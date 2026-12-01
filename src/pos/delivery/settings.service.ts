@@ -234,6 +234,11 @@ export async function novaPoshtaKey(storeId: number): Promise<string | null> {
   }
 }
 
+/** The store's Nova Poshta sender as saved, `{}` when none. */
+export async function novaPoshtaSenderOf(storeId: number): Promise<NovaPoshtaSenderSettings> {
+  return (await readRow(storeId, 'novaposhta'))?.sender ?? {};
+}
+
 /** A client on the store's own key, or null when the store has none. */
 export async function novaPoshtaForStore(
   storeId: number,
