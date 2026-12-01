@@ -104,4 +104,4 @@ cd pos && npm run dev    # http://localhost:3002
 
 ## Where to read more
 
-`TechDocs/` holds the open design documents: the module platform (`POS_MODULE_*.md`), `POS_API_VERSIONING.md`, `POS_DESKTOP.md`, `POS_PWA.md`, `POS_LICENSING.md`, `POS_SUPER_ADMIN.md`, `POS_ONBOARDING.md`, `RAILWAY_POS.md` (deployment), `POS_CLOTHING.md`, `POS_CASH_ROUNDING.md`, the GTIN pipeline (`POS_GTIN_*.md`), and `guides/` — the owner's and cashier's manuals the site publishes. `TechDocs/archive/` is the single-user MVP's documentation, kept as history only.
+`TechDocs/` holds the open design documents: the module platform (`POS_MODULE_*.md`), `POS_API_VERSIONING.md`, `POS_DESKTOP.md`, `POS_PWA.md`, `POS_LICENSING.md`, `POS_SUPER_ADMIN.md` (the operator's back office as it is: rules, sections, every `/super` route, env vars, jobs), `POS_ONBOARDING.md`, `RAILWAY_POS.md` (deployment), `POS_CLOTHING.md`, `POS_CASH_ROUNDING.md`, the GTIN pipeline (`POS_GTIN_*.md`), and `guides/` — the owner's and cashier's manuals the site publishes. `TechDocs/archive/` is the single-user MVP's documentation, kept as history only.
