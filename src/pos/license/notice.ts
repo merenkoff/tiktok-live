@@ -149,6 +149,24 @@ export async function noteClientLaunch(): Promise<LicenseNotice | null> {
   }
 }
 
+/**
+ * Is the copy's own notice what a client launch gets right now? Only READS —
+ * nothing is counted. The super admin's ledger asks (СА8): the session answer
+ * carries one strip, the copy's notice comes first, and an operator who sends
+ * a store a notice must be told when it waits behind this one.
+ */
+export async function licenceNoticeShown(): Promise<boolean> {
+  if (!counting || licensedLocally()) return false;
+  try {
+    const result = await pool.query(`SELECT client_launches, notice_policy FROM pos_license_state WHERE id = 1`);
+    const row = result.rows[0] as { client_launches: number; notice_policy: unknown } | undefined;
+    if (!row) return false;
+    return noticeFor({ licensed: false, launches: Number(row.client_launches), policy: cleanPolicy(row.notice_policy) }) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** Keep what the author's server answered. Called by the heartbeat. */
 export async function storeNoticePolicy(policy: NoticePolicy, now = new Date()): Promise<void> {
   await pool.query(

@@ -18,14 +18,19 @@ import { listStores, getStore, type SuperStoreRow } from './super.service.js';
 import { leadOfStore } from '../crm/leads.service.js';
 import { verticalOrDefault } from './verticals/index.js';
 import { getDeviceAttention, getStoreDevices, type SuperDevice } from './super-devices.service.js';
+import { getBillingAttention, type BillingSummary } from './super-billing.service.js';
 
 /** One line of the overview's «потребують уваги». */
 export interface AttentionItem {
   store_id: number;
   name: string;
   slug: string;
-  /** `health` — the store's own band; `fiscal` — ПРРО work stuck; `pin` — the till's PIN login is locked. */
-  kind: 'health' | 'fiscal' | 'pin' | 'devices';
+  /**
+   * `health` — the store's own band; `fiscal` — ПРРО work stuck; `pin` — the
+   * till's PIN login is locked; `devices` — tills that miss a module;
+   * `billing` — the store is over its account (СА8).
+   */
+  kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing';
   tone: 'warn' | 'danger';
   text: string;
 }
@@ -45,6 +50,8 @@ export interface SuperOverview {
   onboarding: Array<{ store_id: number; name: string; slug: string; days: number; reason: string }>;
   /** Other queues of the super admin with something waiting in them. */
   inbox: { leads_new: number; printer_reports: number };
+  /** The ledger's sums (СА8); null — it could not be read, or the server keeps none. */
+  billing: BillingSummary | null;
 }
 
 const plural = (n: number, one: string, few: string, many: string) => {
@@ -79,6 +86,8 @@ export function buildOverview(
     printerReports?: number;
     /** Per store: tills it works on that do not load a module it runs (СА6). */
     devices?: ReadonlyMap<number, string>;
+    /** The ledger: its sums, and per store what it is over (СА8). */
+    billing?: { summary: BillingSummary; lines: ReadonlyMap<number, string> } | null;
   } = {}
 ): SuperOverview {
   const by_status: Record<string, number> = {};
@@ -113,6 +122,8 @@ export function buildOverview(
     }
     const tills = extra.devices?.get(s.id);
     if (tills) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'devices', tone: 'warn', text: tills });
+    const owed = extra.billing?.lines.get(s.id);
+    if (owed) attention.push({ store_id: s.id, name: s.name, slug: s.slug, kind: 'billing', tone: 'warn', text: owed });
   }
 
   attention.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || a.name.localeCompare(b.name, 'uk'));
@@ -133,11 +144,12 @@ export function buildOverview(
     attention,
     onboarding,
     inbox: { leads_new: extra.leadsNew ?? 0, printer_reports: extra.printerReports ?? 0 },
+    billing: extra.billing?.summary ?? null,
   };
 }
 
 export async function getOverview(): Promise<SuperOverview> {
-  const [stores, locked, leads, printers, devices] = await Promise.all([
+  const [stores, locked, leads, printers, devices, billing] = await Promise.all([
     listStores(),
     pool.query(`SELECT id FROM pos_stores WHERE pin_locked_until IS NOT NULL AND pin_locked_until > NOW()`),
     pool.query(`SELECT count(*)::int AS n FROM crm_leads WHERE status = 'new'`),
@@ -147,12 +159,14 @@ export async function getOverview(): Promise<SuperOverview> {
         WHERE NOT EXISTS (SELECT 1 FROM pos_printer_profiles p WHERE p.driver = r.driver)`
     ),
     getDeviceAttention(),
+    getBillingAttention(),
   ]);
   return buildOverview(stores, {
     pinLocked: new Set(locked.rows.map((r) => Number(r.id))),
     leadsNew: Number(leads.rows[0]?.n ?? 0),
     printerReports: Number(printers.rows[0]?.n ?? 0),
     devices,
+    billing,
   });
 }
 

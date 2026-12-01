@@ -290,13 +290,142 @@ export interface SuperOverview {
     store_id: number;
     name: string;
     slug: string;
-    /** `devices` — tills that do not load a module the store runs (СА6). */
-    kind: 'health' | 'fiscal' | 'pin' | 'devices';
+    /** `devices` — tills that do not load a module the store runs (СА6); `billing` — over its account (СА8). */
+    kind: 'health' | 'fiscal' | 'pin' | 'devices' | 'billing';
     tone: 'warn' | 'danger';
     text: string;
   }>;
   onboarding: Array<{ store_id: number; name: string; slug: string; days: number; reason: string }>;
   inbox: { leads_new: number; printer_reports: number };
+  /** The ledger's sums (СА8); absent on an older server, null when it could not be read. */
+  billing?: SuperBillingSummary | null;
+}
+
+/** `super-billing.ts` on the server is the source of these shapes (СА8). */
+export type SuperBillingState = 'untracked' | 'free' | 'undated' | 'paid' | 'due_soon' | 'overdue';
+export type SuperAddonPeriod = 'month' | 'once';
+export type SuperNoticeAudience = 'owner' | 'staff';
+
+export interface SuperBillingIssue {
+  kind: 'overdue' | 'tills' | 'addon';
+  text: string;
+  hint: string;
+  module_id?: string;
+}
+
+export interface SuperAddonPrice {
+  module_id: string;
+  title: string;
+  price_cents: number;
+  period: SuperAddonPeriod;
+  /** Devices the extra adds to the tariff while it is on an account («Роздача»: 4); absent on an older server. */
+  extra_devices?: number;
+}
+
+export interface SuperBillingPlan {
+  id: string;
+  title: string;
+  /** A month, in kopecks; null — the operator types it. */
+  price_cents: number | null;
+}
+
+export interface SuperStoreNotice {
+  text: string;
+  audience: SuperNoticeAudience;
+  /** What the store was over when it was sent; empty — the operator's own word. Absent on an older server. */
+  issue_keys?: string[];
+  created_at: string;
+}
+
+export interface SuperBillingSummary {
+  mrr_cents: number;
+  tracked: number;
+  untracked: number;
+  paying: number;
+  overdue: number;
+  due_soon: number;
+  over: number;
+  notices: number;
+  stale_notices: number;
+}
+
+/** One store in the operator's ledger: its account, where it stands, what it is told. */
+export interface SuperBillingRow {
+  store_id: number;
+  name: string;
+  slug: string;
+  status: SuperStoreStatus;
+  measured: boolean;
+  account: {
+    plan: string;
+    plan_title: string;
+    price_cents: number;
+    tills_included: number;
+    paid_until: string | null;
+    note: string | null;
+    created_at: string;
+  } | null;
+  addons: Array<SuperAddonPrice & { connected: boolean }>;
+  unbilled: SuperAddonPrice[];
+  usage: { tills: number; tablets: number };
+  /** Devices the account covers: the tariff's and what its extras add; absent on an older server. */
+  devices_included?: number;
+  state: SuperBillingState;
+  monthly_cents: number;
+  days_left: number | null;
+  issues: SuperBillingIssue[];
+  notice: SuperStoreNotice | null;
+  suggested_notice: string;
+}
+
+export interface SuperBillingPayment {
+  id: number;
+  amount_cents: number;
+  paid_on: string;
+  paid_until: string | null;
+  method: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface SuperBillingOverview {
+  today: string;
+  stores: SuperBillingRow[];
+  summary: SuperBillingSummary;
+  prices: SuperAddonPrice[];
+  plans: SuperBillingPlan[];
+  defaults: { tills_included: number; due_soon_days: number; active_days: number };
+  /** This copy shows its licence notice, so no store sees the operator's notice for now. */
+  licence_notice?: boolean;
+}
+
+export interface SuperStoreBilling extends SuperBillingRow {
+  today: string;
+  payments: SuperBillingPayment[];
+  prices: SuperAddonPrice[];
+  plans: SuperBillingPlan[];
+  /** This copy shows its licence notice in the same strip: the store does not see this one for now. */
+  licence_notice?: boolean;
+  /** A write's answer: the notice was taken back because none of what it was sent for is left. */
+  notice_lifted?: boolean;
+  /** Deleting a payment: what happened to «paid until». */
+  paid_until_change?: 'restored' | 'kept' | 'none';
+}
+
+export interface SuperAccountInput {
+  plan?: string;
+  price_cents?: number;
+  tills_included?: number;
+  paid_until?: string | null;
+  note?: string | null;
+}
+
+export interface SuperPaymentInput {
+  amount_cents: number;
+  paid_on?: string;
+  paid_until?: string | null;
+  method?: string | null;
+  note?: string | null;
 }
 
 export interface SuperOnboardingStep {
@@ -906,6 +1035,70 @@ export class SuperApi {
   async devices(): Promise<SuperDeviceFleet> {
     const { data } = await this.client.get<SuperDeviceFleet>('/devices');
     return data;
+  }
+
+  // ── The ledger (СА8). Every read throws a 404 on a server older than it. ──
+
+  async billing(): Promise<SuperBillingOverview> {
+    const { data } = await this.client.get<SuperBillingOverview>('/billing');
+    return data;
+  }
+
+  async storeBilling(storeId: number): Promise<SuperStoreBilling> {
+    const { data } = await this.client.get<SuperStoreBilling>(`/stores/${storeId}/billing`);
+    return data;
+  }
+
+  /** Start keeping a store's account, or change it; an absent field keeps what is stored. */
+  async saveAccount(storeId: number, input: SuperAccountInput): Promise<SuperStoreBilling> {
+    const { data } = await this.client.put<SuperStoreBilling>(`/stores/${storeId}/billing`, input);
+    return data;
+  }
+
+  async stopAccount(storeId: number): Promise<SuperStoreBilling> {
+    const { data } = await this.client.delete<SuperStoreBilling>(`/stores/${storeId}/billing`);
+    return data;
+  }
+
+  async setStoreAddon(storeId: number, moduleId: string, input: { price_cents?: number; period?: SuperAddonPeriod } = {}): Promise<SuperStoreBilling> {
+    const { data } = await this.client.put<SuperStoreBilling>(`/stores/${storeId}/billing/addons/${moduleId}`, input);
+    return data;
+  }
+
+  async removeStoreAddon(storeId: number, moduleId: string): Promise<SuperStoreBilling> {
+    const { data } = await this.client.delete<SuperStoreBilling>(`/stores/${storeId}/billing/addons/${moduleId}`);
+    return data;
+  }
+
+  async addPayment(storeId: number, input: SuperPaymentInput): Promise<SuperStoreBilling> {
+    const { data } = await this.client.post<SuperStoreBilling>(`/stores/${storeId}/billing/payments`, input);
+    return data;
+  }
+
+  async deletePayment(storeId: number, paymentId: number): Promise<SuperStoreBilling> {
+    const { data } = await this.client.delete<SuperStoreBilling>(`/stores/${storeId}/billing/payments/${paymentId}`);
+    return data;
+  }
+
+  /** «Натяк»: one line the store's own screens show as a strip. */
+  async setStoreNotice(storeId: number, input: { text: string; audience: SuperNoticeAudience }): Promise<SuperStoreBilling> {
+    const { data } = await this.client.put<SuperStoreBilling>(`/stores/${storeId}/notice`, input);
+    return data;
+  }
+
+  async clearStoreNotice(storeId: number): Promise<SuperStoreBilling> {
+    const { data } = await this.client.delete<SuperStoreBilling>(`/stores/${storeId}/notice`);
+    return data;
+  }
+
+  async setAddonPrice(moduleId: string, input: { price_cents: number; period: SuperAddonPeriod }): Promise<SuperAddonPrice[]> {
+    const { data } = await this.client.put<{ prices: SuperAddonPrice[] }>(`/billing/addons/${moduleId}`, input);
+    return data.prices;
+  }
+
+  async deleteAddonPrice(moduleId: string): Promise<SuperAddonPrice[]> {
+    const { data } = await this.client.delete<{ prices: SuperAddonPrice[] }>(`/billing/addons/${moduleId}`);
+    return data.prices;
   }
 
   /** One store's 360 card; throws a 404 on a server older than СА2. */
