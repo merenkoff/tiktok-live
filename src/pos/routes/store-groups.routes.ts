@@ -62,7 +62,8 @@ export async function registerStoreGroupRoutes(fastify: FastifyInstance): Promis
     if (!(await ensureSuper(request, reply))) return;
     const id = idParam((request.params as { id?: string }).id);
     if (id === null) return reply.code(400).send({ error: 'bad store group id' });
-    const body = (request.body ?? {}) as groups.StoreGroupPatch;
+    const body = (request.body ?? {}) as groups.StoreGroupPatch & { reason?: unknown };
+    if (reasonMissing(body)) return reply.code(400).send({ error: 'Вкажіть причину: хто попросив змінити мережу' });
     try {
       const group = await groups.patchStoreGroup(id, body);
       if (!group) return reply.code(404).send({ error: NOT_FOUND });

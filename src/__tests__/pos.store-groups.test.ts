@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { firstVerified } from '../pos/auth.service.js';
 import { hashPassword } from '../pos/core/crypto.js';
 import {
   applyPosMigrations,
@@ -27,6 +28,25 @@ const IP = '10.84.0.1';
 const NEW_PASSWORD = 'group-new-pass-77';
 /** Every test store's owner has the same password; B's gets its own, so «B's old password» means something. */
 const B_PASSWORD = 'b-own-pass-99';
+
+describe('the owner login’s password check (pure)', () => {
+  it('compares each distinct hash once, however many rows share it, and keeps the rows’ order', async () => {
+    const calls: string[] = [];
+    const verify = async (password: string, hash: string) => {
+      calls.push(hash);
+      return hash === `ok:${password}`;
+    };
+    // Fifty tied rows carry one person's hash: a wrong guess is one comparison.
+    const tied = Array.from({ length: 50 }, (_, i) => ({ id: i, hash: 'person' }));
+    expect(await firstVerified(tied, 'guess', verify)).toBeNull();
+    expect(calls).toEqual(['person']);
+    // The first row the password opens wins; a row with no hash is skipped; another hash is compared once too.
+    calls.length = 0;
+    const rows = [{ id: 1, hash: null }, { id: 2, hash: 'person' }, { id: 3, hash: 'ok:pw' }, { id: 4, hash: 'person' }, { id: 5, hash: 'ok:pw' }];
+    expect(await firstVerified(rows, 'pw', verify)).toEqual({ id: 3, hash: 'ok:pw' });
+    expect(calls).toEqual(['person', 'ok:pw']);
+  });
+});
 
 describe.skipIf(!hasDb)('store groups (СК1)', () => {
   let app: FastifyInstance;
@@ -301,11 +321,18 @@ describe.skipIf(!hasDb)('store groups (СК1)', () => {
   });
 
   it('patches the name, mark and note; refuses an unknown mark', async () => {
-    const res = await call('PATCH', `/store-groups/${groups[0]}`, { name: `Перейменована ${run}`, plan: 'network', note: 'пілот' });
+    // Every write of a group is journalled with its reason, a rename too.
+    expect((await call('PATCH', `/store-groups/${groups[0]}`, { name: 'Без причини' })).statusCode).toBe(400);
+    const res = await call('PATCH', `/store-groups/${groups[0]}`, {
+      name: `Перейменована ${run}`,
+      plan: 'network',
+      note: 'пілот',
+      reason: 'власник перейменував заклад',
+    });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ name: `Перейменована ${run}`, plan: 'network', note: 'пілот' });
-    expect((await call('PATCH', `/store-groups/${groups[0]}`, { plan: 'gold' })).statusCode).toBe(400);
-    expect((await call('PATCH', '/store-groups/999999999', { name: 'x' })).statusCode).toBe(404);
+    expect((await call('PATCH', `/store-groups/${groups[0]}`, { plan: 'gold', reason: 'перевірка' })).statusCode).toBe(400);
+    expect((await call('PATCH', '/store-groups/999999999', { name: 'x', reason: 'перевірка' })).statusCode).toBe(404);
     const list = await call('GET', '/store-groups');
     expect(list.json().groups.map((g: { id: number }) => g.id)).toEqual(expect.arrayContaining(groups));
   });
@@ -324,8 +351,12 @@ describe.skipIf(!hasDb)('store groups (СК1)', () => {
     expect(removed.changes).toEqual(expect.arrayContaining([expect.objectContaining({ field: `store:${b.storeId}` })]));
     const [password] = await journal('store_group.owner_password');
     expect(JSON.stringify(password)).not.toContain(NEW_PASSWORD);
+    // A group's new password is every store's event: each one's history shows it.
+    const members = [a.storeId, c.storeId].sort((x, y) => x - y);
+    expect(password.store_ids.map(Number)).toEqual(members);
     const [cardReset] = await journal('store.owner_password');
     expect(cardReset.details).toMatchObject({ store_group_id: groups[0], stores: 2 });
+    expect(cardReset.store_ids.map(Number)).toEqual(members);
 
     const page = await call('GET', `/audit?store_group_id=${groups[0]}&limit=50`);
     const actions = page.json().items.map((r: { action: string }) => r.action);
@@ -344,5 +375,53 @@ describe.skipIf(!hasDb)('store groups (СК1)', () => {
     for (const row of section.json().items) expect(row.action.startsWith('store_group.')).toBe(true);
     const stores = await call('GET', '/audit?group=store&limit=200');
     for (const row of stores.json().items) expect(row.action.startsWith('store.')).toBe(true);
+  });
+
+  it('without a store code, prefers the group’s stores to one that left it — a sold store keeps the old password', async () => {
+    const low = await createTestStore('sg_low');
+    const high = await createTestStore('sg_high');
+    extraStores.push(low.storeId, high.storeId);
+    const res = await call('POST', '/store-groups', {
+      name: `Продаж ${run}`,
+      members: [{ store_id: low.storeId }, { store_id: high.storeId }],
+      source_store_id: low.storeId,
+      reason: 'перевірка продажу точки',
+    });
+    expect(res.statusCode).toBe(201);
+    groups.push(res.json().id);
+    // The store the person entered last — the one with the lower row — is sold and taken out.
+    expect((await call('DELETE', `/store-groups/${res.json().id}/stores/${low.storeId}`, { reason: 'продали точку' })).statusCode).toBe(200);
+    expect(res.json().person.last_store_id).toBe(low.storeId);
+    const bare = await ownerLogin(low.ownerLogin, low.ownerPassword);
+    expect(bare.statusCode).toBe(200);
+    expect(bare.json().store.id).toBe(high.storeId);
+    // With its own code the sold store still opens, until its card gives it a new password.
+    expect((await ownerLogin(low.ownerLogin, low.ownerPassword, low.slug)).json().store.id).toBe(low.storeId);
+  });
+
+  it('cuts a long owner name to the person’s, and refuses a login too long to be one', async () => {
+    const named = await createTestStore('sg_named');
+    const longLogin = await createTestStore('sg_longlogin');
+    extraStores.push(named.storeId, longLogin.storeId);
+    await pool.query(`UPDATE pos_staff SET display_name = $2 WHERE id = $1`, [named.ownerId, 'Я'.repeat(100)]);
+    const res = await call('POST', '/store-groups', {
+      name: `Довга назва ${run}`,
+      members: [{ store_id: named.storeId }],
+      source_store_id: named.storeId,
+      reason: 'перевірка довгого імені',
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    groups.push(res.json().id);
+    expect(res.json().person.display_name).toHaveLength(80);
+
+    await pool.query(`UPDATE pos_staff SET login = $2 WHERE id = $1`, [longLogin.ownerId, `${'l'.repeat(130)}-${run}`]);
+    const refused = await call('POST', '/store-groups', {
+      name: `Довгий логін ${run}`,
+      members: [{ store_id: longLogin.storeId }],
+      source_store_id: longLogin.storeId,
+      reason: 'перевірка довгого логіна',
+    });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().error).toContain('довший за 120');
   });
 });
