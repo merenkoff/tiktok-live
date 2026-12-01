@@ -100,8 +100,14 @@ CREATE TABLE IF NOT EXISTS pos_store_notices (
   text       VARCHAR(300) NOT NULL,
   -- 'owner' — only the owner's sessions; 'staff' — everybody who signs in.
   audience   VARCHAR(8) NOT NULL DEFAULT 'owner',
+  -- What the store was over when the notice was sent (`overdue`, `tills`,
+  -- `addon:<module>`): a write that leaves none of them takes it back by
+  -- itself. Empty — the operator's own word, which stays until taken back.
+  issue_keys TEXT[] NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- A database that booted an earlier draft of this file has the table without it.
+ALTER TABLE pos_store_notices ADD COLUMN IF NOT EXISTS issue_keys TEXT[] NOT NULL DEFAULT '{}';
 
 COMMENT ON TABLE pos_store_billing IS
   'The operator''s ledger of a store''s tariff (СА8). Never read by a store session; never blocks anything.';

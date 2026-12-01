@@ -16,6 +16,7 @@ import { logger } from '../../logger.js';
 import { ensureSuper } from '../core/superAuth.js';
 import { clearStoreNotice, setStoreNotice, StoreNoticeError } from '../store-notice.js';
 import * as billing from '../super-billing.service.js';
+import { issueKey } from '../super-billing.js';
 
 function storeIdOf(request: FastifyRequest, reply: FastifyReply): number | null {
   const id = Number((request.params as { id?: string }).id);
@@ -141,14 +142,16 @@ export function registerSuperBillingRoutes(fastify: FastifyInstance): void {
   });
 
   // «Натяк»: one line the store's own screens show as a strip. Text only —
-  // it changes nothing about how the store works.
+  // it changes nothing about how the store works. It remembers what the store
+  // is over as it is sent, so that a write leaving none of that takes it back.
   fastify.put('/super/stores/:id/notice', async (request, reply) => {
     if (!(await ensureSuper(request, reply))) return;
     const storeId = storeIdOf(request, reply);
     if (storeId === null) return;
     try {
-      if (!(await billing.getStoreBilling(storeId))) return reply.code(404).send({ error: 'Store not found' });
-      await setStoreNotice(storeId, bodyOf(request));
+      const now = await billing.getStoreBilling(storeId);
+      if (!now) return reply.code(404).send({ error: 'Store not found' });
+      await setStoreNotice(storeId, bodyOf(request), now.issues.map(issueKey));
       logger.info('pos super: store notice set', { ip: request.ip, storeId });
       return await billing.getStoreBilling(storeId);
     } catch (error) {

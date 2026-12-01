@@ -66,17 +66,26 @@ export function addMonths(day: string, months: number): string {
   return iso(target);
 }
 
+/** The calendar day `by` days from `day`. */
+function shiftDay(day: string, by: number): string {
+  const m = DAY_RE.exec(day)!;
+  return iso(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + by)));
+}
+
 /**
  * The day a payment for `months` months pays until — a proposal the operator
- * may retype. An account that has a paid day goes on from it, late or not, so
- * a client who pays a week late does not get that week free; an account with
- * none starts today, and today is its first paid day.
+ * may retype. The paid time starts on its first day and ends the day before
+ * the same date `months` later. An account that has a paid day goes on from
+ * the day AFTER it, late or not, so a client who pays a week late does not get
+ * that week free; an account with none starts today. Counting from the first
+ * day, not from the last paid one, is what keeps a month whole: paid until
+ * 30 November, a month runs to 31 December, and a day clamped to the 28th of
+ * February never sticks to the months after it.
  */
 export function nextPaidUntil(paidUntil: string | null, today: string, months: number): string {
-  if (paidUntil) return addMonths(paidUntil, months);
-  const end = addMonths(today, months);
-  const m = DAY_RE.exec(end)!;
-  return iso(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1)));
+  if (!DAY_RE.test(paidUntil ?? today)) return paidUntil ?? today;
+  const first = paidUntil ? shiftDay(paidUntil, 1) : today;
+  return shiftDay(addMonths(first, months), -1);
 }
 
 const plural = (n: number, one: string, few: string, many: string): string => {
@@ -229,3 +238,69 @@ export function summaryLine(summary: SuperBillingSummary): string {
 
 /** What taking a notice back by itself is said as, after a write. */
 export const NOTICE_LIFTED = 'Перевищень більше немає — натяк магазину знято.';
+
+// ── The tariff form's draft ────────────────────────────────────────────────
+
+/** The «Тариф» form as typed: text, so a price can be typed digit by digit. */
+export interface AccountDraft {
+  plan: string;
+  price: string;
+  tills: string;
+  paidUntil: string;
+  note: string;
+}
+
+export const ACCOUNT_FIELD_WORD: Record<keyof AccountDraft, string> = {
+  plan: 'Тариф',
+  price: 'Ціна',
+  tills: 'Пристроїв у тарифі',
+  paidUntil: 'Оплачено до',
+  note: 'Нотатка',
+};
+
+const ACCOUNT_FIELDS = Object.keys(ACCOUNT_FIELD_WORD) as Array<keyof AccountDraft>;
+
+/** The form as the stored account fills it; a store with no account starts on the free tariff. */
+export function accountDraftOf(account: SuperBillingRow['account'], tillsDefault = 4): AccountDraft {
+  return {
+    plan: account?.plan ?? 'launch',
+    price: uahInput(account?.price_cents ?? 0),
+    tills: String(account?.tills_included ?? tillsDefault),
+    paidUntil: account?.paid_until ?? '',
+    note: account?.note ?? '',
+  };
+}
+
+/** The same value, however it is typed: «200» and «200,00» are one price, « 4 » and «4» one number. */
+function sameValue(field: keyof AccountDraft, a: string, b: string): boolean {
+  if (field === 'price') {
+    const [x, y] = [parseUah(a), parseUah(b)];
+    return x !== null && y !== null ? x === y : a.trim() === b.trim();
+  }
+  return a.trim() === b.trim();
+}
+
+/**
+ * The stored account changed under the form — a payment moved «оплачено до»,
+ * another tab saved. A field the operator has not touched follows the stored
+ * one; a field they typed keeps their typing, because throwing it away
+ * without a word is the one thing the form must not do. `conflicts` — typed
+ * fields whose stored value changed to something else meanwhile: saving
+ * writes the typed value over it, and the form says so.
+ */
+export function rebaseAccountDraft(
+  draft: AccountDraft,
+  base: AccountDraft,
+  stored: AccountDraft
+): { draft: AccountDraft; conflicts: Array<keyof AccountDraft> } {
+  const next = { ...draft };
+  const conflicts: Array<keyof AccountDraft> = [];
+  for (const field of ACCOUNT_FIELDS) {
+    if (sameValue(field, draft[field], base[field])) {
+      next[field] = stored[field];
+    } else if (!sameValue(field, stored[field], base[field]) && !sameValue(field, stored[field], draft[field])) {
+      conflicts.push(field);
+    }
+  }
+  return { draft: next, conflicts };
+}

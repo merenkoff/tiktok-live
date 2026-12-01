@@ -5,10 +5,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import axios from 'axios';
 import {
+  ACCOUNT_FIELD_WORD,
   AUDIENCE_WORD,
   NOTICE_LIFTED,
   STATE_TONE,
   STATE_WORD,
+  accountDraftOf,
   addonPriceText,
   devicesIncluded,
   extraDevicesText,
@@ -16,9 +18,11 @@ import {
   noticeIsStale,
   paidUntilText,
   parseUah,
+  rebaseAccountDraft,
   uaDay,
   uah,
   uahInput,
+  type AccountDraft,
 } from '../lib/billing';
 import { superApi, superErrorText, type SuperAccountInput, type SuperStoreBilling, type SuperStoreRow } from '../superApi';
 import { Button } from '../ui/Button';
@@ -183,9 +187,8 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
         )}
       </Card>
 
-      {/* `key`: the form starts from the account as it stands after every write. */}
+      {/* Follows the account after every write, keeping what the operator typed. */}
       <AccountForm
-        key={`${account?.plan ?? 'none'}:${account?.price_cents ?? 0}:${account?.tills_included ?? 0}:${account?.paid_until ?? ''}:${account?.note ?? ''}`}
         billing={billing}
         busy={busy}
         onSave={(input) => run(() => superApi.saveAccount(store.id, input), account ? 'Тариф збережено.' : 'Облік розпочато.')}
@@ -282,8 +285,10 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
           <>
             <NoticePreview text={billing.notice.text} />
             <p className="text-[14px] text-sq-secondary">
-              Магазин бачить цю смугу з {new Date(billing.notice.created_at).toLocaleDateString('uk-UA')} · {AUDIENCE_WORD[billing.notice.audience]}.
+              {billing.licence_notice ? 'Надіслано' : 'Магазин бачить цю смугу'} з {new Date(billing.notice.created_at).toLocaleDateString('uk-UA')} ·{' '}
+              {AUDIENCE_WORD[billing.notice.audience]}.
             </p>
+            {billing.licence_notice && <LicenceNoticeFirst />}
             {noticeIsStale(billing) && (
               <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="notice-stale">
                 За обліком магазин зараз нічого не перевищує, а натяк висить. Зніміть його, якщо він був про оплату.
@@ -301,6 +306,7 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
             <p className="text-[15px] text-sq-secondary">
               Магазину нічого не показується. Натяк — один рядок тексту смугою вгорі його екранів, яку не можна закрити; більше він нічого не робить.
             </p>
+            {billing.licence_notice && <LicenceNoticeFirst />}
             <div>
               <Button onClick={() => setDialog('notice')}>Написати натяк…</Button>
             </div>
@@ -312,14 +318,26 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
         <PaymentDialog billing={billing} onDone={(next) => applied(next, 'Платіж записано.')} onClose={() => setDialog(null)} />
       )}
       {dialog === 'notice' && (
-        <NoticeDialog billing={billing} onDone={(next) => applied(next, 'Магазин побачить натяк із наступним входом.')} onClose={() => setDialog(null)} />
+        <NoticeDialog
+          billing={billing}
+          onDone={(next) =>
+            applied(next, next.licence_notice ? 'Натяк збережено. Магазин побачить його, коли копія матиме ліцензійний ключ.' : 'Магазин побачить натяк із наступним входом.')
+          }
+          onClose={() => setDialog(null)}
+        />
       )}
       {confirmSheet}
     </div>
   );
 }
 
-/** The tariff: plan, agreed price, tills it includes, the last paid day, the operator's note. */
+/**
+ * The tariff: plan, agreed price, tills it includes, the last paid day, the
+ * operator's note. The form keeps a draft: when the stored account changes
+ * under it (a payment moved «оплачено до»), a field the operator has not
+ * touched follows, a typed one stays, and a typed one whose stored value
+ * changed meanwhile is named — saving writes the typed value over it.
+ */
 function AccountForm({
   billing,
   busy,
@@ -332,18 +350,31 @@ function AccountForm({
   onStop: () => void;
 }) {
   const account = billing.account;
-  const [plan, setPlan] = useState(account?.plan ?? 'launch');
-  const [price, setPrice] = useState(uahInput(account?.price_cents ?? 0));
-  const [tills, setTills] = useState(String(account?.tills_included ?? 4));
-  const [paidUntil, setPaidUntil] = useState(account?.paid_until ?? '');
-  const [note, setNote] = useState(account?.note ?? '');
+  const stored = accountDraftOf(account);
+  const storedKey = JSON.stringify(stored);
+  const [draft, setDraft] = useState(stored);
+  const [base, setBase] = useState(stored);
+  const [baseKey, setBaseKey] = useState(storedKey);
+  const [conflicts, setConflicts] = useState<Array<keyof AccountDraft>>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // The stored account moved: rebase the draft on it during render, so the
+  // form never shows a frame with the old values.
+  if (storedKey !== baseKey) {
+    const rebased = rebaseAccountDraft(draft, base, stored);
+    setBaseKey(storedKey);
+    setBase(stored);
+    setDraft(rebased.draft);
+    setConflicts(rebased.conflicts);
+  }
+
+  const set = (field: keyof AccountDraft) => (value: string) => setDraft((d) => ({ ...d, [field]: value }));
+  const { plan, price, tills, paidUntil, note } = draft;
+
   function pickPlan(next: string) {
-    setPlan(next);
     // A tariff with a listed price brings it; «своя домовленість» keeps what is typed.
     const listed = billing.plans.find((p) => p.id === next)?.price_cents;
-    if (typeof listed === 'number') setPrice(uahInput(listed));
+    setDraft((d) => ({ ...d, plan: next, ...(typeof listed === 'number' ? { price: uahInput(listed) } : {}) }));
   }
 
   function save() {
@@ -358,6 +389,7 @@ function AccountForm({
       return;
     }
     setError(null);
+    setConflicts([]);
     onSave({ plan, price_cents: cents, tills_included: count, paid_until: paidUntil || null, note: note.trim() || null });
   }
 
@@ -383,18 +415,25 @@ function AccountForm({
         </Field>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Ціна на місяць, ₴" hint="Зафіксована за цим магазином.">
-            <input aria-label="Ціна тарифу" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} className={INPUT} />
+            <input aria-label="Ціна тарифу" inputMode="decimal" value={price} onChange={(e) => set('price')(e.target.value)} className={INPUT} />
           </Field>
           <Field label="Пристроїв у тарифі" hint={devicesHint(billing)}>
-            <input aria-label="Пристроїв у тарифі" inputMode="numeric" value={tills} onChange={(e) => setTills(e.target.value)} className={INPUT} />
+            <input aria-label="Пристроїв у тарифі" inputMode="numeric" value={tills} onChange={(e) => set('tills')(e.target.value)} className={INPUT} />
           </Field>
           <Field label="Оплачено до" hint="Останній оплачений день.">
-            <input aria-label="Оплачено до" type="date" value={paidUntil} onChange={(e) => setPaidUntil(e.target.value)} className={INPUT} />
+            <input aria-label="Оплачено до" type="date" value={paidUntil} onChange={(e) => set('paidUntil')(e.target.value)} className={INPUT} />
           </Field>
         </div>
         <Field label="Нотатка" hint="Про домовленість із клієнтом. Магазин її ніколи не бачить.">
-          <textarea aria-label="Нотатка про оплату" rows={2} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} className={`${INPUT} resize-y`} />
+          <textarea aria-label="Нотатка про оплату" rows={2} value={note} maxLength={1000} onChange={(e) => set('note')(e.target.value)} className={`${INPUT} resize-y`} />
         </Field>
+        {conflicts.length > 0 && (
+          <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="account-conflict">
+            Поки ви редагували, у записі змінилось:{' '}
+            {conflicts.map((field) => `«${ACCOUNT_FIELD_WORD[field]}» — тепер ${storedWord(field, stored, billing.plans)}`).join('; ')}. «Зберегти тариф»
+            запише значення з форми.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-[15px] text-sq-danger">
             {error}
@@ -413,6 +452,30 @@ function AccountForm({
       </form>
     </Card>
   );
+}
+
+/**
+ * The copy has no valid licence key and its own notice is due: the session
+ * answer carries one strip, that one comes first, and the store's notice
+ * waits behind it until the copy has a key.
+ */
+function LicenceNoticeFirst() {
+  return (
+    <p className="rounded-sq bg-amber-50 px-3 py-2 text-[14px] text-amber-900" data-testid="notice-licence-first">
+      Зараз магазини бачать у цій смузі попередження копії без ліцензійного ключа, а не натяк: смуга одна, і попередження йде першим. Натяк
+      з’явиться, щойно копія матиме дійсний ключ.
+    </p>
+  );
+}
+
+/** A stored value as the conflict line says it. */
+function storedWord(field: keyof AccountDraft, stored: AccountDraft, plans: SuperStoreBilling['plans']): string {
+  const value = stored[field];
+  if (!value.trim()) return '—';
+  if (field === 'plan') return plans.find((p) => p.id === value)?.title ?? value;
+  if (field === 'paidUntil') return uaDay(value);
+  if (field === 'price') return `${value} ₴`;
+  return value;
 }
 
 /** The tariff field's hint: what counts, and what the account's extras add on top. */

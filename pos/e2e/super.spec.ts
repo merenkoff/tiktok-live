@@ -1306,12 +1306,12 @@ test('«Білінг»: a store over its account is seen, told one line, and the
   await standing.getByRole('button', { name: 'Записати платіж' }).click();
   const payment = page.getByTestId('payment-dialog');
   await expect(payment.getByLabel('Сума платежу')).toHaveValue('350');
-  await expect(payment.getByLabel('Оплачено до')).toHaveValue('2026-12-30');
+  await expect(payment.getByLabel('Оплачено до')).toHaveValue('2026-12-31');
   await payment.getByRole('button', { name: 'Записати' }).click();
   await expect(page.getByText('Платіж записано. Перевищень більше немає — натяк магазину знято.')).toBeVisible();
   await expect(standing).toContainText('Перевищень немає.');
   await expect(standing).toContainText('оплачено');
   await expect(told.getByRole('button', { name: 'Написати натяк…' })).toBeVisible();
-  await expect(page.getByTestId('payments')).toContainText('оплачено до 30.12.2026');
-  expect(calls.find((c) => c.path === '/stores/1/billing/payments')?.body).toMatchObject({ amount_cents: 35000, paid_until: '2026-12-30', method: 'transfer' });
+  await expect(page.getByTestId('payments')).toContainText('оплачено до 31.12.2026');
+  expect(calls.find((c) => c.path === '/stores/1/billing/payments')?.body).toMatchObject({ amount_cents: 35000, paid_until: '2026-12-31', method: 'transfer' });
 });

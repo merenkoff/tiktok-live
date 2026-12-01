@@ -240,6 +240,23 @@ export function suggestedNotice(issues: readonly BillingIssue[]): string {
   return `${HINT_HEAD}${parts.join('; ')}${HINT_TAIL}`.slice(0, STORE_NOTICE_MAX);
 }
 
+/** An issue as a notice remembers it: `overdue`, `tills` or `addon:<module>`. */
+export function issueKey(issue: Pick<BillingIssue, 'kind' | 'module_id'>): string {
+  return issue.kind === 'addon' ? `addon:${issue.module_id ?? ''}` : issue.kind;
+}
+
+/**
+ * Has a notice outlived what it was sent for? Only a notice sent BECAUSE of
+ * issues can be — and only once none of the ones it named remain: one about
+ * a late payment stays while that payment is still late, whatever else
+ * changed. A notice sent with nothing to be over is the operator's own word.
+ */
+export function noticeOutlived(sentFor: readonly string[], issues: readonly BillingIssue[]): boolean {
+  if (sentFor.length === 0) return false;
+  const now = new Set(issues.map(issueKey));
+  return !sentFor.some((key) => now.has(key));
+}
+
 /** One line for the overview: the issues, the first three. */
 export function issuesLine(issues: readonly BillingIssue[]): string {
   const shown = issues.slice(0, 3).map((i) => i.text);

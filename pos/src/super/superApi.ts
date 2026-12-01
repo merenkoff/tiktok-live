@@ -332,6 +332,8 @@ export interface SuperBillingPlan {
 export interface SuperStoreNotice {
   text: string;
   audience: SuperNoticeAudience;
+  /** What the store was over when it was sent; empty — the operator's own word. Absent on an older server. */
+  issue_keys?: string[];
   created_at: string;
 }
 
@@ -393,6 +395,8 @@ export interface SuperBillingOverview {
   prices: SuperAddonPrice[];
   plans: SuperBillingPlan[];
   defaults: { tills_included: number; due_soon_days: number; active_days: number };
+  /** This copy shows its licence notice, so no store sees the operator's notice for now. */
+  licence_notice?: boolean;
 }
 
 export interface SuperStoreBilling extends SuperBillingRow {
@@ -400,7 +404,9 @@ export interface SuperStoreBilling extends SuperBillingRow {
   payments: SuperBillingPayment[];
   prices: SuperAddonPrice[];
   plans: SuperBillingPlan[];
-  /** A write's answer: the notice was taken back because the store is over nothing now. */
+  /** This copy shows its licence notice in the same strip: the store does not see this one for now. */
+  licence_notice?: boolean;
+  /** A write's answer: the notice was taken back because none of what it was sent for is left. */
   notice_lifted?: boolean;
   /** Deleting a payment: what happened to «paid until». */
   paid_until_change?: 'restored' | 'kept' | 'none';

@@ -35,12 +35,28 @@ export type NoticeAudience = (typeof NOTICE_AUDIENCES)[number];
 export interface StoreNotice {
   text: string;
   audience: NoticeAudience;
+  /**
+   * What the store was over when it was sent (`issueKey`): a ledger write that
+   * leaves none of them takes the notice back by itself. Empty — the
+   * operator's own word, which stays until the operator takes it back.
+   */
+  issue_keys: string[];
   created_at: string;
 }
 
 export class StoreNoticeError extends Error {}
 
 const audienceOf = (value: unknown): NoticeAudience => (value === 'staff' ? 'staff' : 'owner');
+const keysOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
+
+function noticeOf(row: Record<string, unknown>): StoreNotice {
+  return {
+    text: String(row.text),
+    audience: audienceOf(row.audience),
+    issue_keys: keysOf(row.issue_keys),
+    created_at: new Date(row.created_at as string).toISOString(),
+  };
+}
 
 /** Does a session of this role see a notice meant for this audience? Pure. */
 export function noticeVisibleTo(audience: NoticeAudience, role: PosRole): boolean {
@@ -66,32 +82,31 @@ export async function storeNoticeFor(storeId: number, role: PosRole): Promise<Li
 }
 
 export async function getStoreNotice(storeId: number): Promise<StoreNotice | null> {
-  const result = await pool.query(`SELECT text, audience, created_at FROM pos_store_notices WHERE store_id = $1`, [storeId]);
+  const result = await pool.query(`SELECT text, audience, issue_keys, created_at FROM pos_store_notices WHERE store_id = $1`, [storeId]);
   const row = result.rows[0];
-  if (!row) return null;
-  return { text: String(row.text), audience: audienceOf(row.audience), created_at: new Date(row.created_at).toISOString() };
+  return row ? noticeOf(row) : null;
 }
 
 /** Every store's notice, by store. */
 export async function listStoreNotices(): Promise<Map<number, StoreNotice>> {
-  const result = await pool.query(`SELECT store_id, text, audience, created_at FROM pos_store_notices`);
+  const result = await pool.query(`SELECT store_id, text, audience, issue_keys, created_at FROM pos_store_notices`);
   const out = new Map<number, StoreNotice>();
-  for (const row of result.rows) {
-    out.set(Number(row.store_id), {
-      text: String(row.text),
-      audience: audienceOf(row.audience),
-      created_at: new Date(row.created_at).toISOString(),
-    });
-  }
+  for (const row of result.rows) out.set(Number(row.store_id), noticeOf(row));
   return out;
 }
 
 /**
  * Say it to the store, or say it differently. One paragraph of plain text:
  * cut of control characters here and escaped again by whoever draws it. The
- * day it was first said is kept when only the wording changes.
+ * day it was first said is kept when only the wording changes, and so is who
+ * sees it when the request does not say. `issueKeys` — what the store is over
+ * as it is said (the caller reads the ledger); every send says it anew.
  */
-export async function setStoreNotice(storeId: number, input: { text?: unknown; audience?: unknown }): Promise<StoreNotice> {
+export async function setStoreNotice(
+  storeId: number,
+  input: { text?: unknown; audience?: unknown },
+  issueKeys: readonly string[] = []
+): Promise<StoreNotice> {
   const text = cleanNoticeText(input.text);
   if (!text) throw new StoreNoticeError('Напишіть текст, який побачить магазин');
   if (typeof input.text === 'string' && input.text.trim().length > STORE_NOTICE_MAX) {
@@ -100,11 +115,16 @@ export async function setStoreNotice(storeId: number, input: { text?: unknown; a
   if (input.audience !== undefined && !(NOTICE_AUDIENCES as readonly unknown[]).includes(input.audience)) {
     throw new StoreNoticeError('Кому показати — «owner» (власник) або «staff» (усі співробітники)');
   }
+  // An absent audience is the stored one, or the owner for a new notice.
+  const audience = input.audience === undefined ? null : audienceOf(input.audience);
   await pool.query(
-    `INSERT INTO pos_store_notices (store_id, text, audience)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (store_id) DO UPDATE SET text = EXCLUDED.text, audience = EXCLUDED.audience`,
-    [storeId, text, audienceOf(input.audience)]
+    `INSERT INTO pos_store_notices (store_id, text, audience, issue_keys)
+     VALUES ($1, $2, COALESCE($3::varchar, 'owner'), $4::text[])
+     ON CONFLICT (store_id) DO UPDATE
+       SET text = EXCLUDED.text,
+           audience = COALESCE($3::varchar, pos_store_notices.audience),
+           issue_keys = EXCLUDED.issue_keys`,
+    [storeId, text, audience, [...issueKeys]]
   );
   const saved = await getStoreNotice(storeId);
   if (!saved) throw new Error(`store notice ${storeId} vanished after it was written`);

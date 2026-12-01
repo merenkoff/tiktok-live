@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { billingRow, overdueIssue, summary, tablesIssue, untracked } from '../testing/billing';
 import {
+  accountDraftOf,
   addMonths,
   addonPriceText,
   billingLines,
@@ -17,6 +18,7 @@ import {
   noticeIsStale,
   paidUntilText,
   parseUah,
+  rebaseAccountDraft,
   summaryLine,
   uaDay,
   uah,
@@ -62,10 +64,20 @@ describe('days', () => {
   });
 
   it('proposes «paid until»: on from the paid day, late or not; from today when there is none', () => {
-    // Paid until the 30th, paying a day late: no free day.
-    expect(nextPaidUntil('2026-11-30', '2026-12-01', 1)).toBe('2026-12-30');
+    // Paid until 30 November: the month paid next is the whole of December.
+    expect(nextPaidUntil('2026-11-30', '2026-12-01', 1)).toBe('2026-12-31');
+    // Paying late gives no free day: it still goes on from the paid one.
+    expect(nextPaidUntil('2026-11-30', '2026-12-20', 1)).toBe('2026-12-31');
     // Paying early extends from the paid day too.
     expect(nextPaidUntil('2026-12-31', '2026-12-01', 3)).toBe('2027-03-31');
+    // A day clamped to the end of February does not stick to the months after it.
+    expect(nextPaidUntil('2027-01-31', '2027-01-20', 1)).toBe('2027-02-28');
+    expect(nextPaidUntil('2027-02-28', '2027-02-20', 1)).toBe('2027-03-31');
+    expect(nextPaidUntil('2027-03-31', '2027-03-20', 1)).toBe('2027-04-30');
+    // Mid-month: the 15th to the 14th, whatever the month's length.
+    expect(nextPaidUntil('2027-01-14', '2027-01-10', 1)).toBe('2027-02-14');
+    // A year from a leap day's neighbour.
+    expect(nextPaidUntil('2027-02-28', '2027-02-01', 12)).toBe('2028-02-29');
     // A first payment: today is the first paid day, so a month ends the day before the same date.
     expect(nextPaidUntil(null, '2026-12-01', 1)).toBe('2026-12-31');
     expect(nextPaidUntil(null, '2026-12-15', 12)).toBe('2027-12-14');
@@ -116,5 +128,41 @@ describe('the views of «Білінг»', () => {
     expect(summaryLine(summary({ mrr_cents: 140_000, overdue: 2, due_soon: 1, over: 1, notices: 1 }))).toBe(
       `${uah(140_000)} на місяць · прострочено: 2 · спливає за тиждень: 1 · понад тариф: 1 · з натяком: 1`
     );
+  });
+});
+
+describe('the tariff form', () => {
+  const account = { plan: 'external-prro', plan_title: '', price_cents: 20_000, tills_included: 4, paid_until: '2026-11-30', note: null, created_at: '' };
+  const base = accountDraftOf(account);
+
+  it('fills itself from the account, and from the free tariff with none', () => {
+    expect(base).toEqual({ plan: 'external-prro', price: '200', tills: '4', paidUntil: '2026-11-30', note: '' });
+    expect(accountDraftOf(null)).toEqual({ plan: 'launch', price: '0', tills: '4', paidUntil: '', note: '' });
+  });
+
+  it('lets an untouched field follow the account, and keeps what the operator typed', () => {
+    // A payment moved «оплачено до» while a new price and a note were being typed.
+    const typed = { ...base, price: '175', note: 'знижка на рік' };
+    const stored = accountDraftOf({ ...account, paid_until: '2026-12-31' });
+    expect(rebaseAccountDraft(typed, base, stored)).toEqual({
+      draft: { ...typed, paidUntil: '2026-12-31' },
+      conflicts: [],
+    });
+  });
+
+  it('names a typed field whose stored value changed to something else meanwhile', () => {
+    const typed = { ...base, paidUntil: '2027-01-15' };
+    const stored = accountDraftOf({ ...account, paid_until: '2026-12-31' });
+    expect(rebaseAccountDraft(typed, base, stored)).toEqual({ draft: typed, conflicts: ['paidUntil'] });
+  });
+
+  it('after its own save follows the account again: «200,00» typed is the «200» stored', () => {
+    const typed = { ...base, price: '199,5', tills: ' 6 ' };
+    const stored = accountDraftOf({ ...account, price_cents: 19_950, tills_included: 6 });
+    const saved = rebaseAccountDraft(typed, base, stored);
+    expect(saved.conflicts).toEqual([]);
+    // The next change of the account replaces the fields that are now the same as stored.
+    const later = accountDraftOf({ ...account, price_cents: 19_950, tills_included: 6, paid_until: '2026-12-31' });
+    expect(rebaseAccountDraft(saved.draft, stored, later).draft).toEqual(later);
   });
 });

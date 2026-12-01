@@ -14,7 +14,9 @@
 // (`store-notice.ts`).
 
 import { pool } from '../db.js';
+import { logger } from '../logger.js';
 import { DEVICE_ACTIVE_DAYS } from './devices.service.js';
+import { licenceNoticeShown } from './license/notice.js';
 import { clearStoreNotice, listStoreNotices, type StoreNotice } from './store-notice.js';
 import {
   ADDON_EXTRA_DEVICES,
@@ -25,6 +27,7 @@ import {
   dayOf,
   isBillingPlan,
   issuesLine,
+  noticeOutlived,
   planTitle,
   standingOf,
   suggestedNotice,
@@ -128,6 +131,11 @@ export interface BillingOverview {
   prices: AddonPrice[];
   plans: typeof BILLING_PLANS;
   defaults: { tills_included: number; due_soon_days: number; active_days: number };
+  /**
+   * This copy has no valid licence key and its own notice is due: that strip
+   * is what every store sees, and the operator's notices wait behind it.
+   */
+  licence_notice: boolean;
 }
 
 export interface StoreBilling extends BillingRow {
@@ -135,6 +143,8 @@ export interface StoreBilling extends BillingRow {
   payments: BillingPayment[];
   prices: AddonPrice[];
   plans: typeof BILLING_PLANS;
+  /** As on the overview: the copy's licence notice takes the strip, so this store's notice is not seen. */
+  licence_notice: boolean;
 }
 
 // ── Reading ────────────────────────────────────────────────────────────────
@@ -304,7 +314,7 @@ export function summarize(rows: readonly BillingRow[]): BillingSummary {
 }
 
 export async function getBillingOverview(): Promise<BillingOverview> {
-  const { today: day, rows, prices } = await loadRows();
+  const [{ today: day, rows, prices }, licence] = await Promise.all([loadRows(), licenceNoticeShown()]);
   return {
     today: day,
     stores: rows,
@@ -312,6 +322,7 @@ export async function getBillingOverview(): Promise<BillingOverview> {
     prices,
     plans: BILLING_PLANS,
     defaults: { tills_included: DEFAULT_TILLS_INCLUDED, due_soon_days: DUE_SOON_DAYS, active_days: DEVICE_ACTIVE_DAYS },
+    licence_notice: licence,
   };
 }
 
@@ -325,7 +336,10 @@ export async function getBillingAttention(): Promise<{ summary: BillingSummary; 
     const lines = new Map<number, string>();
     for (const row of rows) if (row.measured && row.issues.length > 0) lines.set(row.store_id, issuesLine(row.issues));
     return { summary: summarize(rows), lines };
-  } catch {
+  } catch (error) {
+    logger.warn('pos super billing: the overview cannot read the ledger', {
+      error: error instanceof Error ? error.message : 'db_error',
+    });
     return null;
   }
 }
@@ -352,7 +366,8 @@ export async function getStoreBilling(storeId: number): Promise<StoreBilling | n
   const { today: day, rows, prices } = await loadRows(storeId);
   const row = rows[0];
   if (!row) return null;
-  return { ...row, today: day, payments: await listPayments(storeId), prices, plans: BILLING_PLANS };
+  const [payments, licence] = await Promise.all([listPayments(storeId), licenceNoticeShown()]);
+  return { ...row, today: day, payments, prices, plans: BILLING_PLANS, licence_notice: licence };
 }
 
 // ── Writing ────────────────────────────────────────────────────────────────
@@ -395,20 +410,21 @@ export interface BillingWrite extends StoreBilling {
 }
 
 /**
- * Run a write and answer the account as it stands after it. A notice that
- * hung because the store was over its account is taken back when the write
- * leaves it over nothing — a payment written down, an extra added — so a
- * client who paid does not keep reading that they have not. A notice sent to a
- * store that was over nothing is the operator's own word and stays.
+ * Run a write and answer the account as it stands after it. A notice sent
+ * BECAUSE the store was over its account is taken back once the write leaves
+ * none of the issues it was sent for — a payment written down, an extra added
+ * — so a client who paid does not keep reading that they have not. A notice
+ * sent with nothing to be over is the operator's own word and stays, and so
+ * does one whose issue is still there. `liftNotice: false` — the write ends
+ * the measuring itself («Припинити облік»), which says nothing about whether
+ * the store paid.
  */
-async function written(storeId: number, write: () => Promise<void>): Promise<BillingWrite> {
-  const before = await getStoreBilling(storeId);
-  if (!before) throw new BillingError('Магазину немає', 404);
+async function written(storeId: number, write: () => Promise<void>, opts: { liftNotice?: boolean } = {}): Promise<BillingWrite> {
   await write();
   let after = await getStoreBilling(storeId);
   if (!after) throw new BillingError('Магазину немає', 404);
   let lifted = false;
-  if (before.issues.length > 0 && after.issues.length === 0 && after.notice) {
+  if (opts.liftNotice !== false && after.notice && noticeOutlived(after.notice.issue_keys, after.issues)) {
     lifted = await clearStoreNotice(storeId);
     after = { ...after, notice: null };
   }
@@ -427,7 +443,8 @@ export interface AccountInput {
  * Start keeping a store's account, or change it. An absent field keeps what is
  * stored; a new account takes the tariff's own price and the usual number of
  * tills. The price is THIS store's: a later change of the price list does not
- * move it.
+ * move it, and neither does a request that names the tariff the store is
+ * already on — only another tariff brings its own price.
  */
 export async function saveAccount(storeId: number, input: AccountInput): Promise<BillingWrite> {
   await assertStore(storeId);
@@ -446,7 +463,7 @@ export async function saveAccount(storeId: number, input: AccountInput): Promise
   const price =
     input.price_cents !== undefined
       ? centsOf(input.price_cents, 'Ціна тарифу')
-      : current && input.plan === undefined
+      : current && (input.plan === undefined || input.plan === current.plan)
         ? Number(current.price_cents)
         : (listed ?? Number(current?.price_cents ?? 0));
   let tills = Number(current?.tills_included ?? DEFAULT_TILLS_INCLUDED);
@@ -473,14 +490,20 @@ export async function saveAccount(storeId: number, input: AccountInput): Promise
 /**
  * Stop keeping a store's account: the tariff and its extras go, the payments
  * stay — money that was taken is not forgotten with a mis-click. The store is
- * «облік не ведеться» again and is measured against nothing.
+ * «облік не ведеться» again and is measured against nothing. A notice it was
+ * shown stays: no longer measuring a store is not the store having paid, and
+ * taking the notice back is the operator's own button.
  */
 export async function stopAccount(storeId: number): Promise<BillingWrite> {
   await assertStore(storeId);
-  return written(storeId, async () => {
-    await pool.query(`DELETE FROM pos_store_billing_addons WHERE store_id = $1`, [storeId]);
-    await pool.query(`DELETE FROM pos_store_billing WHERE store_id = $1`, [storeId]);
-  });
+  return written(
+    storeId,
+    async () => {
+      await pool.query(`DELETE FROM pos_store_billing_addons WHERE store_id = $1`, [storeId]);
+      await pool.query(`DELETE FROM pos_store_billing WHERE store_id = $1`, [storeId]);
+    },
+    { liftNotice: false }
+  );
 }
 
 function moduleIdOf(value: unknown): string {
@@ -609,6 +632,18 @@ export async function deletePayment(
       if (deleted.rows.length === 0) throw new BillingError('Такого платежу в цього магазину немає', 404);
       const gave = deleted.rows[0].paid_until as string | null;
       if (gave) {
+        // The payment leaves the chain of days: the next one that moved the
+        // day from where this one put it now remembers the day before this
+        // one — so deleting that one later puts back a day that still stands,
+        // never one a deleted payment gave.
+        await client.query(
+          `UPDATE pos_store_payments SET paid_until_before = $3::date
+            WHERE id = (SELECT id FROM pos_store_payments
+                         WHERE store_id = $1 AND id > $2 AND paid_until IS NOT NULL
+                         ORDER BY id LIMIT 1)
+              AND paid_until_before IS NOT DISTINCT FROM $4::date`,
+          [storeId, paymentId, deleted.rows[0].paid_until_before, gave]
+        );
         if (account.rows.length > 0 && account.rows[0].paid_until === gave) {
           await client.query(`UPDATE pos_store_billing SET paid_until = $2::date, updated_at = NOW() WHERE store_id = $1`, [
             storeId,
@@ -632,7 +667,10 @@ export async function deletePayment(
 
 // ── The price list of extras ───────────────────────────────────────────────
 
-/** Make a module a paid extra, or change what it costs. Accounts that already hold it keep their agreed price. */
+/**
+ * Make a module a paid extra, or change what it costs. Accounts that already
+ * hold it keep their agreed price; an absent `period` keeps the stored one.
+ */
 export async function setAddonPrice(moduleIdRaw: unknown, input: { price_cents?: unknown; period?: unknown }): Promise<AddonPrice[]> {
   const moduleId = moduleIdOf(moduleIdRaw);
   const known = await pool.query(`SELECT 1 FROM pos_module_catalog WHERE id = $1`, [moduleId]);
@@ -641,11 +679,17 @@ export async function setAddonPrice(moduleIdRaw: unknown, input: { price_cents?:
   if (input.period !== undefined && !(ADDON_PERIODS as readonly unknown[]).includes(input.period)) {
     throw new BillingError('Період — «month» (щомісяця) або «once» (один раз)');
   }
+  // An absent period is the stored one — a new price for «Борги» must not make
+  // a single payment monthly — or `month` for a module priced the first time.
+  const period = input.period === undefined ? null : periodOf(input.period);
   await pool.query(
     `INSERT INTO pos_billing_addon_prices (module_id, price_cents, period)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (module_id) DO UPDATE SET price_cents = EXCLUDED.price_cents, period = EXCLUDED.period, updated_at = NOW()`,
-    [moduleId, price, periodOf(input.period)]
+     VALUES ($1, $2, COALESCE($3::varchar, 'month'))
+     ON CONFLICT (module_id) DO UPDATE
+       SET price_cents = EXCLUDED.price_cents,
+           period = COALESCE($3::varchar, pos_billing_addon_prices.period),
+           updated_at = NOW()`,
+    [moduleId, price, period]
   );
   return listAddonPrices();
 }
