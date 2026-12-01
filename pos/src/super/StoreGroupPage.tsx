@@ -253,11 +253,12 @@ export function StoreGroupPage() {
   );
 }
 
-/** Name, tariff mark and note — one draft, one save. */
+/** Name, tariff mark and note — one draft, one save, with the reason the journal keeps. */
 function GroupForm({ group, onSaved }: { group: SuperStoreGroup; onSaved: (group: SuperStoreGroup) => void }) {
   const [name, setName] = useState(group.name);
   const [plan, setPlan] = useState<SuperStoreGroupPlan | ''>(group.plan ?? '');
   const [note, setNote] = useState(group.note ?? '');
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -265,16 +266,25 @@ function GroupForm({ group, onSaved }: { group: SuperStoreGroup; onSaved: (group
     setName(group.name);
     setPlan(group.plan ?? '');
     setNote(group.note ?? '');
+    setReason('');
   }, [group]);
 
   const dirty = name.trim() !== group.name || (plan || null) !== group.plan || (note.trim() || null) !== group.note;
+  const ready = dirty && name.trim() !== '' && reason.trim().length >= 3;
 
   async function save() {
-    if (!dirty || busy || !name.trim()) return;
+    if (!ready || busy) return;
     setBusy(true);
     setError(null);
     try {
-      onSaved(await superApi.patchStoreGroup(group.id, { name: name.trim(), plan: plan || null, note: note.trim() || null }));
+      onSaved(
+        await superApi.patchStoreGroup(group.id, {
+          name: name.trim(),
+          plan: plan || null,
+          note: note.trim() || null,
+          reason: reason.trim(),
+        })
+      );
       toast('Збережено');
     } catch (err) {
       setError(superErrorText(err));
@@ -308,8 +318,13 @@ function GroupForm({ group, onSaved }: { group: SuperStoreGroup; onSaved: (group
       <Field label="Примітка" className="sm:col-span-2">
         <textarea aria-label="Примітка" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={4000} className={INPUT} />
       </Field>
+      {dirty && (
+        <Field label="Причина" hint="Хто попросив змінити мережу. Потрапить у журнал." className="sm:col-span-2">
+          <input aria-label="Причина" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} className={INPUT} />
+        </Field>
+      )}
       <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-        <Button type="submit" variant="primary" disabled={!dirty || busy || !name.trim()}>
+        <Button type="submit" variant="primary" disabled={!ready || busy}>
           {busy ? 'Зберігаю…' : 'Зберегти'}
         </Button>
         {group.plan && <Pill tone="info">{STORE_GROUP_PLAN[group.plan]}</Pill>}

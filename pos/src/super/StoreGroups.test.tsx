@@ -187,7 +187,7 @@ describe('a group’s page', () => {
     expect(await screen.findByText(/сеансів: 4/)).toBeInTheDocument();
   });
 
-  it('saves the name and the tariff mark', async () => {
+  it('saves the name and the tariff mark, with a reason for the journal', async () => {
     const user = userEvent.setup();
     vi.spyOn(superApi, 'storeGroup').mockResolvedValue(storeGroup());
     const patch = vi.spyOn(superApi, 'patchStoreGroup').mockResolvedValue(storeGroup({ name: 'Пульчинелла Груп', plan: 'pilot' }));
@@ -196,8 +196,13 @@ describe('a group’s page', () => {
     await user.clear(form.getByLabelText('Назва'));
     await user.type(form.getByLabelText('Назва'), 'Пульчинелла Груп');
     await user.selectOptions(form.getByLabelText('Тариф'), 'pilot');
+    // The journal keeps why: no reason, no save.
+    expect(form.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+    await user.type(form.getByLabelText('Причина'), 'пілот погоджено');
     await user.click(form.getByRole('button', { name: 'Зберегти' }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith(5, { name: 'Пульчинелла Груп', plan: 'pilot', note: null }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(5, { name: 'Пульчинелла Груп', plan: 'pilot', note: null, reason: 'пілот погоджено' })
+    );
   });
 
   it('opens a new store straight into the group, with no login or password to type', async () => {

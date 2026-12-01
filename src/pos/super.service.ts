@@ -715,7 +715,9 @@ export async function createStore(input: CreateStoreInput): Promise<SuperStoreRo
       const currency = await client.query(`SELECT currency FROM pos_stores WHERE id = $1`, [storeId]);
       if (person.currency && currency.rows[0].currency !== person.currency) {
         throw new SuperValidationError(
-          `У мережі валюта ${person.currency}, а шаблон дає ${currency.rows[0].currency} — оберіть інший шаблон`
+          templateId === null
+            ? `У мережі валюта ${person.currency}, а магазин без шаблону відкривається в ${currency.rows[0].currency} — оберіть шаблон у валюті мережі`
+            : `У мережі валюта ${person.currency}, а шаблон дає ${currency.rows[0].currency} — оберіть інший шаблон`
         );
       }
       // Tied from the start: the person's login, no password of its own.
@@ -770,7 +772,7 @@ export interface OwnerPasswordReset {
    * changed is the person's, it opens every store of the group, and the
    * sessions ended are those of every store. Absent for a store's own owner.
    */
-  store_group?: { id: number; name: string; stores: number };
+  store_group?: { id: number; name: string; stores: number; store_ids: number[] };
 }
 
 /**
@@ -788,37 +790,61 @@ export async function resetOwnerPassword(storeId: number, staffId: number, passw
   if (value.length < MIN_OWNER_PASSWORD || value.length > 200) {
     throw new SuperValidationError(`Пароль власника — щонайменше ${MIN_OWNER_PASSWORD} символів`);
   }
-  const found = await pool.query(
-    `SELECT st.id, st.login, st.person_id, p.login AS person_login, g.id AS group_id, g.name AS group_name
-       FROM pos_staff st
-       LEFT JOIN pos_people p ON p.id = st.person_id
-       LEFT JOIN pos_store_groups g ON g.id = p.store_group_id
-      WHERE st.id = $1 AND st.store_id = $2 AND st.role = 'owner' AND st.is_active`,
-    [staffId, storeId]
-  );
-  if (found.rows.length === 0) return null;
-  const row = found.rows[0];
+  // bcrypt holds no lock: hash first, then read and write under the locks.
   const hash = await hashPassword(value);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Whether the row is tied decides WHICH password changes, so it is read
+    // under the locks the group acts take, in their order — group, person,
+    // then the row — and a store leaving or joining a group meanwhile is
+    // either waited for or refused, never written past.
+    const peek = await client.query(`SELECT person_id FROM pos_staff WHERE id = $1 AND store_id = $2`, [staffId, storeId]);
+    const peekPerson = peek.rows[0]?.person_id == null ? null : Number(peek.rows[0].person_id);
+    if (peekPerson !== null) {
+      await client.query(
+        `SELECT g.id FROM pos_store_groups g JOIN pos_people p ON p.store_group_id = g.id WHERE p.id = $1 FOR UPDATE OF g`,
+        [peekPerson]
+      );
+      await client.query(`SELECT id FROM pos_people WHERE id = $1 FOR UPDATE`, [peekPerson]);
+    }
+    const found = await client.query(
+      `SELECT st.id, st.login, st.person_id, p.login AS person_login, g.id AS group_id, g.name AS group_name
+         FROM pos_staff st
+         LEFT JOIN pos_people p ON p.id = st.person_id
+         LEFT JOIN pos_store_groups g ON g.id = p.store_group_id
+        WHERE st.id = $1 AND st.store_id = $2 AND st.role = 'owner' AND st.is_active
+        FOR UPDATE OF st`,
+      [staffId, storeId]
+    );
+    if (found.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const row = found.rows[0];
+    const person = row.person_id == null ? null : Number(row.person_id);
+    if (person !== peekPerson) {
+      throw new SuperConflictError('Магазин щойно увійшов у мережу або вийшов із неї — відкрийте картку ще раз і повторіть');
+    }
     let out: OwnerPasswordReset;
-    if (row.person_id != null) {
+    if (person !== null) {
       // A row tied to a person keeps no password (migration 128): writing one
       // here would be refused by the CHECK, and nobody would read it. The
       // person's password is the one this owner types, in every store.
-      await client.query(`UPDATE pos_people SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [
-        row.person_id,
-        hash,
-      ]);
-      const rows = await client.query(`SELECT id FROM pos_staff WHERE person_id = $1`, [row.person_id]);
+      await client.query(`UPDATE pos_people SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [person, hash]);
+      const rows = await client.query(`SELECT id, store_id FROM pos_staff WHERE person_id = $1 ORDER BY store_id`, [person]);
       const ids = rows.rows.map((r) => Number(r.id));
       const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = ANY($1::bigint[])`, [ids]);
       out = {
         staff_id: staffId,
         login: (row.person_login as string | null) ?? null,
         sessions_ended: ended.rowCount ?? 0,
-        store_group: { id: Number(row.group_id), name: String(row.group_name), stores: ids.length },
+        store_group: {
+          id: Number(row.group_id),
+          name: String(row.group_name),
+          stores: ids.length,
+          store_ids: rows.rows.map((r) => Number(r.store_id)),
+        },
       };
     } else {
       await client.query(`UPDATE pos_staff SET password_hash = $2 WHERE id = $1`, [staffId, hash]);

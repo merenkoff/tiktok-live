@@ -1104,7 +1104,7 @@ export class SuperApi {
 
   async patchStoreGroup(
     id: number,
-    body: { name?: string; plan?: SuperStoreGroupPlan | null; note?: string | null }
+    body: { name?: string; plan?: SuperStoreGroupPlan | null; note?: string | null; reason: string }
   ): Promise<SuperStoreGroup> {
     const { data } = await this.client.patch<SuperStoreGroup>(`/store-groups/${id}`, body);
     return data;

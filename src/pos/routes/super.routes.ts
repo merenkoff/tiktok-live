@@ -219,6 +219,9 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
       if (error instanceof superService.SuperValidationError) {
         return reply.code(400).send({ error: errorMessage(error) });
       }
+      if (error instanceof superService.SuperConflictError) {
+        return reply.code(409).send({ error: errorMessage(error) });
+      }
       throw error;
     }
   });

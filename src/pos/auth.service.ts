@@ -352,7 +352,14 @@ function toAuthResponse(
  * against the person's password — the row keeps none of its own, so the CASE
  * below never falls back to it: a row whose person is gone or switched off
  * lets nobody in. Without a store code such a person lands in the store they
- * last entered.
+ * last entered, and otherwise in one of the group's stores before a row that
+ * left the group: a store taken out of it keeps the person's login and a copy
+ * of the hash, and may by now be someone else's (sold).
+ *
+ * Every tied row carries the SAME hash — the person's — so a wrong password is
+ * compared once per distinct hash, never once per store (`firstVerified`): the
+ * owner's login is unauthenticated and unlimited, and a group of fifty stores
+ * must not turn one guess into fifty bcrypt rounds.
  */
 export async function loginOwner(
   login: string,
@@ -373,13 +380,15 @@ export async function loginOwner(
        AND st.is_active = TRUE
        AND lower(CASE WHEN st.person_id IS NULL THEN st.login ELSE p.login END) = $1
        AND ($2::text IS NULL OR lower(store.slug) = $2)
-     ORDER BY (p.last_store_id IS NOT NULL AND p.last_store_id = st.store_id) DESC, st.id`,
+     ORDER BY (p.last_store_id IS NOT NULL AND p.last_store_id = st.store_id) DESC,
+              (st.person_id IS NOT NULL) DESC,
+              st.id`,
     [normalized, slug]
   );
 
-  for (const staff of result.rows) {
-    if (!staff.hash) continue;
-    if (!(await verifyPassword(password, staff.hash))) continue;
+  type Candidate = { id: string; store_id: string; person_id: string | null; hash: string | null };
+  const staff = await firstVerified(result.rows as Candidate[], password);
+  if (staff) {
     if (staff.person_id != null) {
       await pool.query(`UPDATE pos_people SET last_store_id = $2 WHERE id = $1`, [staff.person_id, staff.store_id]);
     }
@@ -390,6 +399,30 @@ export async function loginOwner(
       storeGroup: staff.person_id != null,
     });
     return createSession(Number(staff.store_id), Number(staff.id));
+  }
+  return null;
+}
+
+/**
+ * The first row, in the given order, whose hash the password opens — each
+ * distinct hash compared at most once, so rows sharing one (a store group's
+ * tied rows, a row that left the group with a copy) cost one bcrypt between
+ * them. A row with no hash is skipped.
+ */
+export async function firstVerified<T extends { hash: string | null }>(
+  rows: readonly T[],
+  password: string,
+  verify: (password: string, hash: string) => Promise<boolean> = verifyPassword
+): Promise<T | null> {
+  const checked = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!row.hash) continue;
+    let ok = checked.get(row.hash);
+    if (ok === undefined) {
+      ok = await verify(password, row.hash);
+      checked.set(row.hash, ok);
+    }
+    if (ok) return row;
   }
   return null;
 }

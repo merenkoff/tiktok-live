@@ -314,6 +314,15 @@ const groupOfBody = (ctx: Ctx): Record<string, unknown> => {
   return id === null ? {} : { store_group_id: id };
 };
 /** A tied owner's reset changes the group's password. */
+/**
+ * The stores a password act reached: every store of the group when the
+ * password is a group person's (СК1), so each store's «Історія дій» shows
+ * that its owner's password changed and its sessions ended.
+ */
+const storesReached = (value: unknown): unknown[] => {
+  const ids = (value as { store_ids?: unknown } | null | undefined)?.store_ids;
+  return Array.isArray(ids) ? ids : [];
+};
 const groupOfReset = (ctx: Ctx): Record<string, unknown> => {
   const group = ctx.result?.store_group as { id?: unknown; stores?: unknown } | undefined;
   return group && typeof group === 'object' ? { store_group_id: idOf(group.id), stores: group.stores } : {};
@@ -347,7 +356,7 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   },
   'POST /super/stores/:id/staff/:staffId/password': {
     action: 'store.owner_password',
-    stores: (ctx) => [storeParam(ctx)],
+    stores: (ctx) => [storeParam(ctx), ...storesReached(ctx.result?.store_group)],
     // A tied owner's password is the group's (СК1): the row says which group, and how many stores it opens.
     extra: (ctx) => ({
       staff_id: ctx.result?.staff_id,
@@ -441,6 +450,7 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   },
   'POST /super/store-groups/:id/owner/password': {
     action: 'store_group.owner_password',
+    stores: (ctx) => storesReached(ctx.result),
     state: (ctx) => storeGroupState(idOf(ctx.params.id)),
     extra: (ctx) => ({ ...groupOfParams(ctx), login: ctx.result?.login, sessions_ended: ctx.result?.sessions_ended }),
   },

@@ -32,6 +32,9 @@ export const STORE_GROUP_PLANS = ['pilot', 'network'] as const;
 export type StoreGroupPlan = (typeof STORE_GROUP_PLANS)[number];
 
 const MIN_PASSWORD = 10;
+/** `pos_people.login` / `display_name` (migration 128). */
+const PERSON_LOGIN_MAX = 120;
+const PERSON_NAME_MAX = 80;
 const MAX_MEMBERS = 50;
 const NAME_MAX = 120;
 const NOTE_MAX = 4000;
@@ -102,7 +105,7 @@ function noteOf(value: unknown): string | null {
 
 function loginOf(value: unknown): string {
   const login = text(value);
-  if (login.length < 3 || login.length > 120 || /\s/.test(login)) {
+  if (login.length < 3 || login.length > PERSON_LOGIN_MAX || /\s/.test(login)) {
     throw new SuperValidationError('Логін мережі — email або слово без пробілів, від 3 до 120 символів');
   }
   return login;
@@ -387,7 +390,7 @@ export async function createStoreGroup(input: CreateStoreGroupInput): Promise<St
       ? {
           login: loginOf(input.login),
           hash: await hashPassword(passwordOf(input.new_password)),
-          name: text(input.display_name).slice(0, 80),
+          name: text(input.display_name).slice(0, PERSON_NAME_MAX),
         }
       : null;
 
@@ -408,7 +411,7 @@ export async function createStoreGroup(input: CreateStoreGroupInput): Promise<St
     if (fresh) {
       login = fresh.login;
       hash = fresh.hash;
-      displayName = fresh.name || rows.get(members[0].storeId)!.display_name;
+      displayName = fresh.name || rows.get(members[0].storeId)!.display_name.slice(0, PERSON_NAME_MAX);
     } else {
       const source = rows.get(sourceId!)!;
       const sourceStore = stores.get(sourceId!)!;
@@ -417,9 +420,17 @@ export async function createStoreGroup(input: CreateStoreGroupInput): Promise<St
           `У власника магазину «${sourceStore.name}» немає логіна з паролем — задайте мережі новий логін і пароль`
         );
       }
+      // A store row's login and name may be longer than a person's columns
+      // (255 against 120 and 80): a login is refused in words — it is what the
+      // owner types — and a name is cut, as «Новий магазин» cuts one.
+      if (source.login.length > PERSON_LOGIN_MAX) {
+        throw new SuperValidationError(
+          `Логін власника магазину «${sourceStore.name}» довший за ${PERSON_LOGIN_MAX} символів — задайте мережі новий логін і пароль`
+        );
+      }
       login = source.login;
       hash = source.password_hash;
-      displayName = source.display_name;
+      displayName = source.display_name.slice(0, PERSON_NAME_MAX);
     }
     await loginTaken(client, login);
 
@@ -569,6 +580,8 @@ export interface StoreGroupPasswordReset {
   sessions_ended: number;
   /** In how many stores the new password opens the owner's cabinet. */
   stores: number;
+  /** Which stores — the journal names each, so every store's history shows the reset. */
+  store_ids: number[];
 }
 
 /**
@@ -585,10 +598,17 @@ export async function resetGroupPassword(groupId: number, password: unknown): Pr
       group.person.id,
       hash,
     ]);
-    const rows = await client.query(`SELECT id FROM pos_staff WHERE person_id = $1`, [group.person.id]);
+    const rows = await client.query(`SELECT id, store_id FROM pos_staff WHERE person_id = $1 ORDER BY store_id`, [
+      group.person.id,
+    ]);
     const ids = rows.rows.map((r) => Number(r.id));
     const ended = await client.query(`DELETE FROM pos_sessions WHERE staff_id = ANY($1::bigint[])`, [ids]);
-    return { login: group.person.login, sessions_ended: ended.rowCount ?? 0, stores: ids.length };
+    return {
+      login: group.person.login,
+      sessions_ended: ended.rowCount ?? 0,
+      stores: ids.length,
+      store_ids: rows.rows.map((r) => Number(r.store_id)),
+    };
   });
   if (out) logger.info('pos super: store group password reset', { storeGroupId: groupId, stores: out.stores });
   return out;
