@@ -7,7 +7,7 @@
 // comes back to the same view), and the reserve of each in words. Read again
 // every 30 s while the page is open — a new order appears without a reload.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatUah } from '@pos/platform';
 import { PageHeader, Segmented } from '@pos/platform/ui';
@@ -47,10 +47,14 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
   const [total, setTotal] = useState(0);
   const [shown, setShown] = useState(PAGE);
   const [error, setError] = useState<string | null>(null);
+  // Only the newest read may fill the list: a slow answer for the filter the
+  // cashier just left must not land over the one they chose.
+  const readSeq = useRef(0);
 
   // The first `shown` orders, read a page of at most 100 at a time (the
   // server's cap), so «Показати ще» and the 30-second re-read agree.
   const load = useCallback(async () => {
+    const seq = ++readSeq.current;
     try {
       const filter: ListFilter = status === 'all' ? '' : status;
       const got: OnlineOrder[] = [];
@@ -61,10 +65,12 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
         all = page.total;
         if (page.orders.length === 0 || got.length >= page.total) break;
       }
+      if (seq !== readSeq.current) return;
       setOrders(got);
       setTotal(all);
       setError(null);
     } catch (e) {
+      if (seq !== readSeq.current) return;
       setError(serverMessage(e, 'Не вдалося прочитати замовлення.'));
     }
   }, [status, q, shown]);

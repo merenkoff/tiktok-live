@@ -14,6 +14,7 @@ import { Link } from 'react-router-dom';
 import { useOfflineStatus } from '@pos/platform';
 import { ShoppingBag } from '@pos/platform/ui';
 import { listOrders } from '../lib/ordersApi';
+import { statusOf } from '../lib/hostPlatform';
 
 const POLL_MS = 30_000;
 
@@ -55,12 +56,19 @@ export default function NewOrdersBanner() {
         if (seen.current != null && page.total > seen.current) chime();
         seen.current = page.total;
         setCount(page.total);
-      } catch {
-        if (alive) setCount(0);
+      } catch (error) {
+        if (!alive) return;
+        setCount(0);
+        // The section closed for this seller (403) or the store not running
+        // the module (404) will not change by asking again every 30 s: stop
+        // until the till is reopened. Anything else (no network, a 5xx) is
+        // worth another try.
+        const status = statusOf(error);
+        if (status === 403 || status === 404) window.clearInterval(timer);
       }
     };
-    void read();
     const timer = window.setInterval(() => void read(), POLL_MS);
+    void read();
     return () => {
       alive = false;
       window.clearInterval(timer);
