@@ -215,7 +215,7 @@ const FIELD: Record<string, string> = {
   kitchen_store_id: 'Кухня',
   billing_plan: 'Тариф',
   billing_price: 'Ціна на місяць',
-  billing_tills: 'Кас у тарифі',
+  billing_tills: 'Пристроїв у тарифі',
   billing_paid_until: 'Оплачено до',
   billing_note: 'Нотатка про оплату',
   payments: 'Платежів записано',

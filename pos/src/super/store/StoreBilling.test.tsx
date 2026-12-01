@@ -78,10 +78,10 @@ describe('a store’s «Білінг» tab', () => {
     const save = vi.spyOn(superApi, 'saveAccount');
     open(storeBilling());
     const tariff = within(await screen.findByRole('region', { name: 'Тариф' }));
-    await user.clear(tariff.getByLabelText('Кас у тарифі'));
-    await user.type(tariff.getByLabelText('Кас у тарифі'), '0');
+    await user.clear(tariff.getByLabelText('Пристроїв у тарифі'));
+    await user.type(tariff.getByLabelText('Пристроїв у тарифі'), '0');
     await user.click(tariff.getByRole('button', { name: 'Зберегти тариф' }));
-    expect(tariff.getByRole('alert')).toHaveTextContent('Кас у тарифі — ціле число від 1.');
+    expect(tariff.getByRole('alert')).toHaveTextContent('Пристроїв у тарифі — ціле число від 1.');
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -94,7 +94,8 @@ describe('a store’s «Білінг» tab', () => {
     const standing = within(await screen.findByRole('region', { name: 'Стан' }));
     expect(standing.getByText('прострочено')).toBeInTheDocument();
     expect(within(standing.getByTestId('billing-issues')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([overdueIssue.text, tablesIssue.text]);
-    expect(standing.getByText('2 з 4')).toBeInTheDocument();
+    // A tablet is a device of the tariff too: two tills and one tablet are three of four.
+    expect(standing.getByText('3 з 4')).toBeInTheDocument();
 
     const extras = card('Платні допи');
     expect(within(extras.getByTestId('unbilled-tables')).getByText('підключено, а в тарифі немає')).toBeInTheDocument();

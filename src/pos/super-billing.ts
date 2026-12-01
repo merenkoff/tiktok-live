@@ -12,7 +12,9 @@
 // The ledger is kept by hand; what is COUNTED here is only whether a store
 // uses more than its account says:
 //   * `overdue` — the last paid day has passed;
-//   * `tills`   — more desktop tills at work than the tariff includes;
+//   * `tills`   — more devices at work than the tariff includes: desktop
+//                 tills AND tablets or phones (the owner's decision Д19 of
+//                 2026-12-01 — a waiter's tablet is a till of the store too);
 //   * `addon`   — a paid module is connected that is not on the account.
 // None of it blocks, limits or slows anything (decision Д2). It is what the
 // operator sees, and what a «натяк» to the store may be worded from.
@@ -38,7 +40,10 @@ export function planTitle(id: string): string {
 export const ADDON_PERIODS = ['month', 'once'] as const;
 export type AddonPeriod = (typeof ADDON_PERIODS)[number];
 
-/** Desktop tills a tariff includes unless the account says otherwise (the site's «до 4 кас»). */
+/**
+ * Devices a tariff includes unless the account says otherwise (the site's
+ * «до 4 кас»): desktop tills and tablets or phones together (Д19).
+ */
 export const DEFAULT_TILLS_INCLUDED = 4;
 /** «Paid until» this close is worth a line on the overview. */
 export const DUE_SOON_DAYS = 7;
@@ -75,6 +80,8 @@ export interface StandingInput {
   connected: ReadonlyArray<{ module_id: string; title: string }>;
   /** Desktop tills seen at work lately. */
   tills: number;
+  /** Tablets and phones (the waiter's PWA) seen at work lately — counted against the tariff too (Д19). */
+  tablets: number;
   /** Today on the operator's calendar, `YYYY-MM-DD`. */
   today: string;
 }
@@ -162,11 +169,16 @@ export function standingOf(input: StandingInput): Standing {
     }
   }
 
-  if (input.tills > account.tills_included) {
+  const devices = input.tills + input.tablets;
+  if (devices > account.tills_included) {
+    const parts = [
+      input.tills > 0 ? `${input.tills} ${plural(input.tills, 'каса', 'каси', 'кас')}` : null,
+      input.tablets > 0 ? `${input.tablets} ${plural(input.tablets, 'планшет', 'планшети', 'планшетів')}` : null,
+    ].filter(Boolean).join(', ');
     issues.push({
       kind: 'tills',
-      text: `кас у роботі ${input.tills}, у тарифі ${account.tills_included}`,
-      hint: `у роботі ${input.tills} ${plural(input.tills, 'каса', 'каси', 'кас')}, а тариф розрахований на ${account.tills_included}`,
+      text: `пристроїв у роботі ${devices} (${parts}), у тарифі ${account.tills_included}`,
+      hint: `у роботі ${devices} ${plural(devices, 'пристрій', 'пристрої', 'пристроїв')} (${parts}), а тариф розрахований на ${account.tills_included}`,
     });
   }
 

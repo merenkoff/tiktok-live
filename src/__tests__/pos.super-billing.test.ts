@@ -42,6 +42,7 @@ const input = (over: Partial<StandingInput> = {}): StandingInput => ({
   addons: [],
   connected: [],
   tills: 1,
+  tablets: 0,
   today: TODAY,
   ...over,
 });
@@ -98,7 +99,7 @@ describe('where a store stands with its tariff (pure)', () => {
     expect(standingOf(input({ account: account({ paid_until: '2026-11-28' }) })).issues[0].text).toMatch(/на 3 дні /);
   });
 
-  it('counts tills against the tariff and paid modules against the account', () => {
+  it('counts every device against the tariff — tills and tablets alike — and paid modules against the account', () => {
     const s = standingOf(
       input({
         tills: 6,
@@ -111,19 +112,31 @@ describe('where a store stands with its tariff (pure)', () => {
     );
     expect(s.state).toBe('paid');
     expect(s.issues.map((i) => [i.kind, i.text])).toEqual([
-      ['tills', 'кас у роботі 6, у тарифі 4'],
+      ['tills', 'пристроїв у роботі 6 (6 кас), у тарифі 4'],
       ['addon', 'модуль «Борги» підключено, а в тарифі його немає'],
     ]);
     expect(s.issues[1].module_id).toBe('debts');
-    // Exactly as many tills as the tariff includes is not over it.
+    // Exactly as many devices as the tariff includes is not over it — two tills and two tablets are four.
     expect(standingOf(input({ tills: 4 })).issues).toEqual([]);
+    expect(standingOf(input({ tills: 2, tablets: 2 })).issues).toEqual([]);
+    // A waiter's tablet is a till of the store too (Д19): one more is over.
+    const mixed = standingOf(input({ tills: 2, tablets: 3 })).issues[0];
+    expect(mixed).toMatchObject({
+      kind: 'tills',
+      text: 'пристроїв у роботі 5 (2 каси, 3 планшети), у тарифі 4',
+      hint: 'у роботі 5 пристроїв (2 каси, 3 планшети), а тариф розрахований на 4',
+    });
+    expect(standingOf(input({ tills: 0, tablets: 5 })).issues[0].text).toBe('пристроїв у роботі 5 (5 планшетів), у тарифі 4');
+    expect(standingOf(input({ tills: 1, tablets: 1, account: account({ tills_included: 1 }) })).issues[0].hint).toBe(
+      'у роботі 2 пристрої (1 каса, 1 планшет), а тариф розрахований на 1'
+    );
   });
 
   it('suggests a notice that says only what the issues say, and nothing with no issues', () => {
     expect(suggestedNotice([])).toBe('');
     const s = standingOf(input({ tills: 5, account: account({ paid_until: '2026-11-30' }), connected: [{ module_id: 'tables', title: 'Столи' }] }));
     expect(suggestedNotice(s.issues)).toBe(
-      'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026; у роботі 5 кас, а тариф розрахований на 4; модуль «Столи» не входить у тариф. Будь ласка, зв’яжіться з підтримкою.'
+      'Каса працює понад оплачений тариф: оплату прострочено з 01.12.2026; у роботі 5 пристроїв (5 кас), а тариф розрахований на 4; модуль «Столи» не входить у тариф. Будь ласка, зв’яжіться з підтримкою.'
     );
     // Too many facts for one line of a till: the first ones whole, never half a sentence.
     const many = standingOf(
@@ -329,19 +342,20 @@ describe.skipIf(!hasDb)('the operator’s ledger', () => {
     expect((await call('PUT', '/billing/addons/no-such-module', { price_cents: 100 })).statusCode).toBe(404);
   });
 
-  it('counts desktop tills only, against what the account includes', async () => {
+  it('counts tablets as well as desktop tills against what the account includes, and only the ones at work', async () => {
     await addTills(store.storeId, 3, 'tablet');
     let b = await billingOf(store.storeId);
     expect(b.usage).toEqual({ tills: 6, tablets: 3 });
-    expect(b.issues).toEqual([expect.objectContaining({ kind: 'tills', text: 'кас у роботі 6, у тарифі 4' })]);
+    expect(b.issues).toEqual([expect.objectContaining({ kind: 'tills', text: 'пристроїв у роботі 9 (6 кас, 3 планшети), у тарифі 4' })]);
     // A till nobody has seen for over a month is not at work.
     await pool.query(
       `UPDATE pos_devices SET last_seen_at = NOW() - INTERVAL '40 days'
-        WHERE id IN (SELECT id FROM pos_devices WHERE store_id = $1 AND shell = 'cashier' ORDER BY id LIMIT 2)`,
+        WHERE id IN (SELECT id FROM pos_devices WHERE store_id = $1 AND shell = 'cashier' ORDER BY id LIMIT 5)`,
       [store.storeId]
     );
     b = await billingOf(store.storeId);
-    expect(b.usage.tills).toBe(4);
+    expect(b.usage).toEqual({ tills: 1, tablets: 3 });
+    // One till and three tablets are the four the tariff includes.
     expect(b.issues).toEqual([]);
   });
 

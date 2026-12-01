@@ -109,7 +109,7 @@ export interface BillingSummary {
   paying: number;
   overdue: number;
   due_soon: number;
-  /** Over the tariff by tills or by an extra (an overdue store is counted in `overdue`). */
+  /** Over the tariff by devices or by an extra (an overdue store is counted in `overdue`). */
   over: number;
   notices: number;
   /** A notice hangs on a store that is over nothing. */
@@ -233,6 +233,7 @@ async function loadRows(storeId?: number): Promise<{ today: string; rows: Billin
       addons: own,
       connected: connected.map((p) => ({ module_id: p.module_id, title: p.title })),
       tills: usage.tills,
+      tablets: usage.tablets,
       today: day,
     });
     const onAccount = new Set(own.map((a) => a.module_id));

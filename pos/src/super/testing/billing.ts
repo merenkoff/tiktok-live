@@ -37,7 +37,7 @@ export function billingRow(over: Partial<SuperBillingRow> = {}): SuperBillingRow
     },
     addons: [],
     unbilled: [],
-    usage: { tills: 2, tablets: 3 },
+    usage: { tills: 2, tablets: 1 },
     state: 'paid',
     monthly_cents: 20_000,
     days_left: 30,

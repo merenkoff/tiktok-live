@@ -144,9 +144,10 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
         </div>
         {account ? (
           <>
-            <dl className="grid grid-cols-3 gap-3">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Fact label="На місяць" value={uah(billing.monthly_cents)} />
-              <Fact label="Кас у роботі" value={`${billing.usage.tills} з ${account.tills_included}`} />
+              <Fact label="Пристроїв у роботі" value={`${billing.usage.tills + billing.usage.tablets} з ${account.tills_included}`} />
+              <Fact label="Кас" value={String(billing.usage.tills)} />
               <Fact label="Планшетів" value={String(billing.usage.tablets)} />
             </dl>
             {billing.issues.length > 0 ? (
@@ -170,7 +171,7 @@ export function StoreBilling({ store }: { store: SuperStoreRow }) {
               )}
             </div>
             <p className="text-[13px] text-sq-muted">
-              Каси рахуються за останні 30 днів і лише комп’ютерні; планшети й телефони офіціантів у тариф не входять. Нічого з цього магазин не блокує.
+              У тариф рахуються всі пристрої магазину, що виходили на зв’язок за останні 30 днів: комп’ютерні каси, планшети й телефони офіціантів. Веб-кабінет у браузері не рахується. Нічого з цього магазин не блокує.
             </p>
           </>
         ) : (
@@ -348,7 +349,7 @@ function AccountForm({
       return;
     }
     if (!Number.isInteger(count) || count < 1) {
-      setError('Кас у тарифі — ціле число від 1.');
+      setError('Пристроїв у тарифі — ціле число від 1.');
       return;
     }
     setError(null);
@@ -379,8 +380,8 @@ function AccountForm({
           <Field label="Ціна на місяць, ₴" hint="Зафіксована за цим магазином.">
             <input aria-label="Ціна тарифу" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} className={INPUT} />
           </Field>
-          <Field label="Кас у тарифі">
-            <input aria-label="Кас у тарифі" inputMode="numeric" value={tills} onChange={(e) => setTills(e.target.value)} className={INPUT} />
+          <Field label="Пристроїв у тарифі" hint="Каси, планшети й телефони разом.">
+            <input aria-label="Пристроїв у тарифі" inputMode="numeric" value={tills} onChange={(e) => setTills(e.target.value)} className={INPUT} />
           </Field>
           <Field label="Оплачено до" hint="Останній оплачений день.">
             <input aria-label="Оплачено до" type="date" value={paidUntil} onChange={(e) => setPaidUntil(e.target.value)} className={INPUT} />

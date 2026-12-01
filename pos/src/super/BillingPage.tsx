@@ -120,7 +120,7 @@ export function BillingPage() {
                 <Tile label="На місяць (MRR)" value={uah(data.summary.mrr_cents)} note={`платять: ${data.summary.paying} з ${data.summary.tracked}`} />
                 <Tile label="Прострочено" value={String(data.summary.overdue)} alarm={data.summary.overdue > 0} onClick={() => patch({ view: 'overdue' })} />
                 <Tile label="Спливає за тиждень" value={String(data.summary.due_soon)} onClick={() => patch({ view: 'due_soon' })} />
-                <Tile label="Понад тариф" value={String(data.summary.over)} alarm={data.summary.over > 0} onClick={() => patch({ view: 'attention' })} note="каси або модулі" />
+                <Tile label="Понад тариф" value={String(data.summary.over)} alarm={data.summary.over > 0} onClick={() => patch({ view: 'attention' })} note="пристрої або модулі" />
                 <Tile
                   label="З натяком"
                   value={String(data.summary.notices)}
@@ -219,8 +219,8 @@ export function BillingPage() {
               </TableFrame>
 
               <p className="text-[13px] text-sq-muted">
-                У сумах — магазини, що працюють або підключаються; демо, призупинені й ті, що пішли, не рахуються. Каси — комп’ютерні, які виходили на
-                зв’язок за останні {data.defaults.active_days} днів. «Понад оплачене» рахується лише для магазинів, чий облік ведеться.
+                У сумах — магазини, що працюють або підключаються; демо, призупинені й ті, що пішли, не рахуються. Пристрої — комп’ютерні каси, планшети й
+                телефони, що виходили на зв’язок за останні {data.defaults.active_days} днів. «Понад оплачене» рахується лише для магазинів, чий облік ведеться.
               </p>
 
               <PriceList prices={data.prices} onChanged={() => void load()} />
