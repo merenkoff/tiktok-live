@@ -23,6 +23,7 @@ import type {
   HandoverConfirmResponse,
   HolderResponse,
   OfflineSessionView,
+  RegisterResetResponse,
   ServiceReceiptRequest,
   ShiftCloseResponse,
   ShiftOpenResponse,
@@ -117,6 +118,15 @@ function postFor<T>(path: string, registerNo: number): Promise<T> {
 
 export function testFiscalConnection(registerNo = 1): Promise<FiscalProbe> {
   return postFor('/fiscal/test-connection', registerNo);
+}
+
+/**
+ * «Скинути стан ПРРО» — the provider forgets its own copy of the register and
+ * reads it again from the tax office (Cashalot's `Cleanup`). Owner only, and
+ * the server refuses it without `confirm: true`.
+ */
+export function resetFiscalRegisterState(registerNo = 1): Promise<RegisterResetResponse> {
+  return posRequest('post', '/fiscal/register-state/reset', { confirm: true, ...registerBody(registerNo) });
 }
 
 export function openFiscalShift(registerNo = 1): Promise<ShiftOpenResponse> {

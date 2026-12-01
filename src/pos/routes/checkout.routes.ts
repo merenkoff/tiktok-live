@@ -357,7 +357,7 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
         return reply.code(409).send({
           error: 'register_held',
           code: fiscal.providerCode,
-          message: cashierMessage(fiscal.kind),
+          message: cashierMessage(fiscal.kind, fiscal.providerCode),
           holder: holderFromError(fiscal),
           support_code: supportCode(fiscal),
         });
@@ -365,7 +365,7 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
       return reply.code(503).send({
         error: 'fiscal_unavailable',
         code: fiscal.kind,
-        message: cashierMessage(fiscal.kind),
+        message: cashierMessage(fiscal.kind, fiscal.providerCode),
         support_code: supportCode(fiscal),
       });
     }
@@ -876,7 +876,7 @@ function preflightRefusal(reply: FastifyReply, error: unknown) {
     return reply.code(409).send({
       error: 'register_held',
       code: fiscal.providerCode,
-      message: cashierMessage(fiscal.kind),
+      message: cashierMessage(fiscal.kind, fiscal.providerCode),
       holder: holderFromError(fiscal),
       support_code: supportCode(fiscal),
     });
@@ -884,7 +884,7 @@ function preflightRefusal(reply: FastifyReply, error: unknown) {
   return reply.code(503).send({
     error: 'fiscal_unavailable',
     code: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: cashierMessage(fiscal.kind, fiscal.providerCode),
     support_code: supportCode(fiscal),
   });
 }
@@ -1103,7 +1103,7 @@ function replyStampRefused(
     return reply.code(409).send({
       error: 'register_held',
       code: fiscal.providerCode,
-      message: cashierMessage(fiscal.kind),
+      message: cashierMessage(fiscal.kind, fiscal.providerCode),
       holder: holderFromError(fiscal),
       support_code: supportCode(fiscal),
       sale_id: saleId,
@@ -1113,7 +1113,7 @@ function replyStampRefused(
     return reply.code(409).send({
       error: 'offline_stamp_rejected',
       code: fiscal.kind,
-      message: cashierMessage(fiscal.kind),
+      message: cashierMessage(fiscal.kind, fiscal.providerCode),
       support_code: supportCode(fiscal),
       sale_id: saleId,
     });
@@ -1121,7 +1121,7 @@ function replyStampRefused(
   return reply.code(503).send({
     error: 'fiscal_unavailable',
     code: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: cashierMessage(fiscal.kind, fiscal.providerCode),
     support_code: supportCode(fiscal),
   });
 }
@@ -1171,7 +1171,7 @@ async function finishFailedSale(
   return reply.code(502).send({
     error: 'fiscal_failed',
     code: error.cause.kind,
-    message: cashierMessage(error.cause.kind),
+    message: cashierMessage(error.cause.kind, error.cause.providerCode),
     support_code: supportCode(error.cause),
     sale_id: sale.id,
     sale_voided: voided,
@@ -1288,7 +1288,7 @@ async function completeSplit(
         return reply.code(409).send({
           error: 'register_held',
           code: error.providerCode,
-          message: cashierMessage(error.kind),
+          message: cashierMessage(error.kind, error.providerCode),
           holder: holderFromError(error),
           support_code: supportCode(error),
         });
@@ -1296,7 +1296,7 @@ async function completeSplit(
       return reply.code(503).send({
         error: 'fiscal_unavailable',
         code: error.kind,
-        message: cashierMessage(error.kind),
+        message: cashierMessage(error.kind, error.providerCode),
         support_code: supportCode(error),
       });
     }
@@ -1340,7 +1340,7 @@ function sendSplitRefusal(reply: FastifyReply, error: splitSale.SplitSaleRefusal
     error: 'split_part_failed',
     stage: detail.stage,
     code: fiscal?.kind ?? 'unknown',
-    message: `${fiscal ? cashierMessage(fiscal.kind) : errorMessage(detail.cause)} Чек каси ${detail.registerNo} не пробито — поверніть гостю ${formatUah(detail.notTakenCents)}.`,
+    message: `${fiscal ? cashierMessage(fiscal.kind, fiscal.providerCode) : errorMessage(detail.cause)} Чек каси ${detail.registerNo} не пробито — поверніть гостю ${formatUah(detail.notTakenCents)}.`,
     support_code: fiscal ? supportCode(fiscal) : 'FS-INTERNAL',
     register_no: detail.registerNo,
     sale_id: detail.saleId,

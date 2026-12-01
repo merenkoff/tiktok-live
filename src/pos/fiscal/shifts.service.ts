@@ -35,6 +35,7 @@ import type {
   FiscalCallCtx,
   FiscalCredentials,
   FiscalProvider,
+  FiscalRegisterReset,
   FiscalReport,
   FiscalShiftClosed,
   FiscalShiftState,
@@ -345,6 +346,69 @@ export async function closeShift(
     }
     throw fiscal;
   }
+}
+
+/**
+ * «Скинути стан ПРРО» — the provider forgets its own copy of the register and
+ * reads it again from the tax office (`FiscalProvider.resetRegister`, Cashalot's
+ * `Cleanup`). The cure for `InconsistentRegistrarState`, which the owner meets
+ * when the same register was used on another device too.
+ *
+ * Works on a register that is not switched on yet — that is exactly when a
+ * new client tries its keys — so it reads the credentials the way the
+ * connection test does. Afterwards no shift is open at the provider: our
+ * mirror is closed the same way `closeShift` closes it, and whatever the
+ * closed shift never fiscalised is swept, because a document registered after
+ * that Z-report would land in the wrong shift.
+ */
+export async function resetRegisterState(
+  storeId: number,
+  registerNo: number,
+  signal: AbortSignal
+): Promise<FiscalRegisterReset> {
+  const creds = await getFiscalCredentials(storeId, { requireEnabled: false, registerNo });
+  if (!creds) {
+    throw new FiscalError('Оберіть провайдера і збережіть дані доступу', 'not_configured');
+  }
+  const provider = getProvider(creds.provider);
+  if (!provider.resetRegister) {
+    throw new FiscalError(`${provider.title} не має команди скидання стану ПРРО`, 'not_configured', {
+      providerCode: 'reset_unsupported',
+    });
+  }
+  const registerKey = registerKeyOf(registerNo, creds.config);
+  const ref = { storeId, registerNo };
+  const liveRow = await getLiveShiftRow(storeId, registerKey);
+  let reset: FiscalRegisterReset;
+  try {
+    reset = await provider.resetRegister(creds, signal);
+  } catch (error) {
+    throw asFiscalError(error, 'Не вдалося скинути стан ПРРО');
+  } finally {
+    // Whatever happened, what we cached about this register is not to be trusted.
+    runtime.invalidateShift(ref);
+    runtime.invalidateSession(ref);
+  }
+  runtime.markProviderOk(ref);
+  await mirrorClosedShift(storeId, registerKey, {
+    providerShiftId: liveRow?.provider_shift_id ?? '',
+    status: 'closed',
+    openedAt: null,
+    autoCloseAt: null,
+    closedAt: null,
+    zReport: reset.zReport,
+    zReportText: reset.zReportText,
+    raw: reset.raw,
+  });
+  await sweepShiftDocuments(liveRow);
+  logger.warn('Fiscal register state reset by the owner', {
+    storeId,
+    registerNo,
+    provider: creds.provider,
+    shiftClosed: reset.shiftClosed,
+    hadLiveShift: Boolean(liveRow),
+  });
+  return reset;
 }
 
 /**

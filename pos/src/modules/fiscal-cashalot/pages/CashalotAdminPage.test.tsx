@@ -27,6 +27,7 @@ vi.mock('../../fiscal-core/data/fiscalApi', () => ({
   saveFiscalConfig: (c: Record<string, unknown>, d?: string | null) => saveFiscalConfig(c, d),
   testFiscalConnection: () => testFiscalConnection(),
   listFiscalAttention: () => listFiscalAttention(),
+  resetFiscalRegisterState: vi.fn(),
 }));
 
 const { CashalotAdminPage } = await import('./CashalotAdminPage');

@@ -183,6 +183,14 @@ export interface ShiftCloseResponse {
   z_report_text: string | null;
 }
 
+/** `POST /fiscal/register-state/reset` */
+export interface RegisterResetResponse {
+  /** A shift was open at the tax office and the reset closed it. */
+  shift_closed: boolean;
+  z_report: unknown;
+  z_report_text: string | null;
+}
+
 /** `POST /fiscal/x-report` */
 export interface FiscalReport {
   text: string | null;

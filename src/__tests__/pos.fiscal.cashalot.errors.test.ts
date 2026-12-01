@@ -10,6 +10,7 @@
 // sale whose receipt may exist.
 
 import { describe, expect, it } from 'vitest';
+import { cashierMessage, isRegisterStateDrift, supportCode } from '../pos/fiscal/errors.js';
 import { CashalotApiError } from '../pos/fiscal/providers/cashalot/client.js';
 import { classifyCashalotError } from '../pos/fiscal/providers/cashalot/errors.js';
 import { normalizeCashalotConfig, readConfig } from '../pos/fiscal/providers/cashalot/config.js';
@@ -34,6 +35,19 @@ describe('classifyCashalotError', () => {
     ['ShiftAlreadyOpened', 200, 'unknown'],
   ])('%s → %s', (code, status, kind) => {
     expect(classifyCashalotError(api(status, code)).kind).toBe(kind);
+  });
+
+  it('tells the owner what to do about a drifted register rather than «try again»', () => {
+    // 2026-11-30: a partner's register answered this on the connection test,
+    // and «Помилка ПРРО — спробуйте ще раз» sent them round in circles.
+    const error = classifyCashalotError(api(200, 'InconsistentRegistrarState', 'Стан не відповідає'));
+    expect(supportCode(error)).toBe('FS-UNKNOWN-INCONSISTENTREGISTRARSTATE');
+    expect(isRegisterStateDrift(error.providerCode)).toBe(true);
+    expect(cashierMessage(error.kind, error.providerCode)).toMatch(/Скинути стан ПРРО/);
+    expect(cashierMessage('unknown', 'CheckLocalNumberInvalid')).toMatch(/іншому пристрої/);
+    // Any other code keeps the kind's own sentence.
+    expect(cashierMessage('unknown', 'Something')).toBe(cashierMessage('unknown'));
+    expect(cashierMessage('unknown', null)).toBe('Помилка ПРРО — спробуйте ще раз');
   });
 
   it('reads a refused credential out of InvalidQueryParameter, as the live register answers it', () => {

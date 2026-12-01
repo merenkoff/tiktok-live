@@ -11,7 +11,8 @@
 //               reach even when this bundle fails to load)
 //   this page:  the three credentials, the tax table + test mode (Cashalot's
 //               `config`) with the default rate chosen FROM that table,
-//               «Перевірити з'єднання», «Потребують уваги»
+//               «Перевірити з'єднання», «Скинути стан ПРРО» (Cashalot's
+//               `Cleanup`), «Потребують уваги»
 //
 // No print-source switch (Cashalot renders no receipt text, so the host card
 // hides it) and no offline or register panels (the adapter has no `offline`).
@@ -34,6 +35,7 @@ import { SecretsForm } from '../../fiscal-core/components/SecretsForm';
 import { FiscalErrorCard } from '../../fiscal-core/components/FiscalErrorCard';
 import { AttentionList } from '../../fiscal-core/components/AttentionList';
 import { ProbeSection } from '../../fiscal-core/components/ProbeSection';
+import { ResetRegisterSection } from '../components/ResetRegisterSection';
 import { TaxTableForm } from '../components/TaxTableForm';
 import { CASHALOT_SECRET_SPECS } from '../secretSpecs';
 import { registerTitle } from '../lib/registerTitle';
@@ -185,6 +187,8 @@ function RegisterSettings({
       </section>
 
       <ProbeSection registerNo={registerNo} />
+
+      <ResetRegisterSection registerNo={registerNo} />
 
       <section>
         <SectionHead title="Потребують уваги" />

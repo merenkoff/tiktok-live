@@ -50,6 +50,12 @@ export class FakeCashalot {
   loseNextAnswer = false;
   /** Leave `Url` out of answers — the adapter then builds the tax link itself. */
   omitUrl = false;
+  /**
+   * The API module's copy of the register drifted from the tax office (the
+   * same ФН used on another device): every command but `Cleanup` answers
+   * `InconsistentRegistrarState` until a `Cleanup` clears it.
+   */
+  drifted = false;
 
   commands(name: string): FakeCashalotCall[] {
     return this.calls.filter((c) => c.Command === name);
@@ -70,7 +76,26 @@ export class FakeCashalot {
       return json(200, { ErrorCode: 'InvalidQueryParameter', ErrorMessage: "Некоректне значення параметру 'KeyGuid'" });
     }
 
+    if (this.drifted && needsAuth && command !== 'Cleanup') {
+      return json(200, {
+        ErrorCode: 'InconsistentRegistrarState',
+        ErrorMessage: 'Локальний стан ПРРО не відповідає стану ПРРО на фіскальному сервері',
+      });
+    }
+
     switch (command) {
+      case 'Cleanup': {
+        this.drifted = false;
+        if (!this.shiftOpen) return json(200, {});
+        this.shiftOpen = false;
+        this.local += 1;
+        return json(200, {
+          ZRepAutoInfo: { NumFiscal: String(700 + this.local) },
+          CloseShiftAutoInfo: { NumFiscal: String(701 + this.local) },
+          Visualization: b64('Z-ЗВІТ (Cleanup)'),
+        });
+      }
+
       case 'ServerState':
         return json(200, { Available: true, Version: 'fake' });
 

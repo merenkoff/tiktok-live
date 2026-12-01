@@ -57,7 +57,7 @@ function replyFiscalError(reply: FastifyReply, error: unknown, fallback: string)
       : 502;
   return reply.code(status).send({
     error: fiscal.kind,
-    message: cashierMessage(fiscal.kind),
+    message: cashierMessage(fiscal.kind, fiscal.providerCode),
     detail: fiscal.message,
     support_code: supportCode(fiscal),
     ...(fiscal.kind === 'register_held' ? { holder: holder.holderFromError(fiscal) } : {}),
@@ -238,6 +238,39 @@ export function registerFiscalRoutes(fastify: FastifyInstance): void {
       return probe;
     } catch (error) {
       return replyFiscalError(reply, error, 'Не вдалося перевірити з\'єднання з ПРРО');
+    }
+  });
+
+  /**
+   * «Скинути стан ПРРО» — owner only, and only on an explicit `confirm: true`:
+   * the provider deletes its unsent offline documents and closes an open shift
+   * with a Z-report (`shifts.resetRegisterState`). Like the connection test it
+   * does not require the store to fiscalise yet. Closed to a support visit by
+   * default (`core/support.ts`): it closes a shift at the tax office.
+   */
+  fastify.post('/fiscal/register-state/reset', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth) return;
+    const registerNo = readRegister(request, reply);
+    if (registerNo === null) return;
+    const body = (request.body ?? {}) as { confirm?: unknown };
+    if (body.confirm !== true) {
+      return reply.code(400).send({ error: 'confirm_required', message: 'Підтвердьте скидання стану ПРРО' });
+    }
+    try {
+      const reset = await shifts.resetRegisterState(
+        auth.storeId,
+        registerNo,
+        AbortSignal.timeout(SHIFT_TIMEOUT_MS)
+      );
+      request.log.warn({ storeId: auth.storeId, staffId: auth.staffId, registerNo }, 'Fiscal register state reset');
+      return {
+        shift_closed: reset.shiftClosed,
+        z_report: reset.zReport,
+        z_report_text: reset.zReportText,
+      };
+    } catch (error) {
+      return replyFiscalError(reply, error, 'Не вдалося скинути стан ПРРО');
     }
   });
 

@@ -193,8 +193,31 @@ const CASHIER_MESSAGES: Record<FiscalErrorKind, string> = {
   duplicate: 'Чек уже зареєстровано в ПРРО',
 };
 
-export function cashierMessage(kind: FiscalErrorKind): string {
-  return CASHIER_MESSAGES[kind];
+/**
+ * A few provider codes say more than their kind, and what to do differs.
+ * `InconsistentRegistrarState` (Cashalot / ДПС) is `unknown` — a document may
+ * or may not exist — but the cure is one the owner can apply: the register is
+ * used on another device too, and its state must be reset (`resetRegister`,
+ * «Скинути стан ПРРО» on `/admin/fiscal`). «Помилка ПРРО — спробуйте ще раз»
+ * would send them round in circles (2026-11-30, a partner's register).
+ */
+const REGISTER_STATE_DRIFT =
+  'Стан каси ПРРО розійшовся з податковою — найчастіше ця каса (той самий фіскальний номер) працює ще на іншому пристрої чи в іншій програмі. Закрийте її там, а власник хай натисне «Скинути стан ПРРО» на сторінці «Фіскалізація»';
+
+const PROVIDER_CODE_MESSAGES: Readonly<Record<string, string>> = {
+  InconsistentRegistrarState: REGISTER_STATE_DRIFT,
+  CheckLocalNumberInvalid: REGISTER_STATE_DRIFT,
+};
+
+/** The cashier's sentence for a kind — or for the provider's code, where that says more. */
+export function cashierMessage(kind: FiscalErrorKind, providerCode?: string | null): string {
+  const byCode = providerCode ? PROVIDER_CODE_MESSAGES[providerCode] : undefined;
+  return byCode ?? CASHIER_MESSAGES[kind];
+}
+
+/** Whether the provider's code means its view of the register drifted — the reset is the cure. */
+export function isRegisterStateDrift(providerCode: string | null | undefined): boolean {
+  return providerCode === 'InconsistentRegistrarState' || providerCode === 'CheckLocalNumberInvalid';
 }
 
 /**

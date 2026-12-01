@@ -297,6 +297,37 @@ export function closeShift(
   );
 }
 
+export interface CashalotCleanup {
+  /** The Z-report the reset made, when a shift was open and one was due. */
+  ZRepAutoInfo?: unknown;
+  /** The document that closed the shift, when one was open. */
+  CloseShiftAutoInfo?: unknown;
+  Visualization?: string | null;
+}
+
+/**
+ * `Cleanup` (spec «Приведення локального стану ПРРО у відповідність…»): the
+ * API module forgets what it kept about the register — offline documents not
+ * yet sent included — closes a shift that is open at the tax office and reads
+ * the state again. `Remove: false` always: `true` is for a register that is
+ * never used again, and would leave nothing to read back.
+ */
+export function cleanup(
+  creds: CashalotCreds,
+  opts: CashalotCallOpts & { visualization?: boolean; uid?: string }
+): Promise<CashalotCleanup> {
+  return command(
+    'Cleanup',
+    {
+      ...(opts.uid ? { UID: opts.uid } : {}),
+      ...credentialFields(creds),
+      Remove: false,
+      ...(opts.visualization ? { Visualization: true } : {}),
+    },
+    opts
+  );
+}
+
 /** `UID` in the root is what Cashalot refuses a repeat by (support answer 8). */
 export function registerCheck(
   creds: CashalotCreds,
