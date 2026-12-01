@@ -26,6 +26,7 @@ import { registerBottleRoutes } from './routes/bottles.routes.js';
 import { registerReceiptPrintRoutes } from './routes/receipt-print.routes.js';
 import { registerRoundPrintRoutes } from './routes/round-print.routes.js';
 import { registerDeviceRoutes } from './routes/devices.routes.js';
+import { registerDeliveryRoutes } from './routes/delivery.routes.js';
 import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.js';
 import { registerTablesRoutes } from './routes/tables.routes.js';
 import { registerFiscalRoutes } from './routes/fiscal.routes.js';
@@ -94,6 +95,10 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   { moduleId: null, register: registerRoundPrintRoutes },
   // A till says which program it runs (СА6) — whatever modules the store has.
   { moduleId: null, register: registerDeviceRoutes },
+  // «Доставка» (track ДС): the Nova Poshta account of a store that ships —
+  // core for the reason `registerLiveRoutes` gives; the gate is the store
+  // running `tiktok-live` or `online-store`.
+  { moduleId: null, register: registerDeliveryRoutes },
   // Shared printer profiles (TechDocs/POS_PRINTER_PROFILES.md): every store
   // prints, so a core group — the till reports, and reads what was approved.
   { moduleId: null, register: registerPrinterProfileRoutes },

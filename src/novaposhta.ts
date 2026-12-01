@@ -13,6 +13,41 @@ import axios from 'axios';
 import { logger } from './logger.js';
 
 const NOVAPOSHTA_API_URL = 'https://api.novaposhta.ua/v2.0/json/';
+const NOVAPOSHTA_TIMEOUT_MS = 10_000;
+
+/** A settlement Nova Poshta delivers to, as the address search returns it. */
+export interface NovaPoshtaCity {
+  /** `DeliveryCity` — the city reference `getWarehouses` takes. */
+  ref: string;
+  /** «м. Малин, Коростенський р-н, Житомирська обл.» — the search's own wording. */
+  name: string;
+  warehouses: number;
+}
+
+/** Where a parcel is picked up: a branch, a parcel locker or a shop counter. */
+export interface NovaPoshtaWarehouse {
+  ref: string;
+  number: string;
+  name: string;
+  kind: 'branch' | 'postomat' | 'store';
+}
+
+/** A sender of the account, with the people who may send in its name. */
+export interface NovaPoshtaSender {
+  ref: string;
+  name: string;
+  contacts: Array<{ ref: string; name: string; phone: string }>;
+}
+
+function warehouseKind(category: unknown): NovaPoshtaWarehouse['kind'] {
+  if (category === 'Postomat') return 'postomat';
+  if (category === 'Store') return 'store';
+  return 'branch';
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
 
 /** The slice of `UserSettings` this client needs. */
 export interface NovaPoshtaCredentials {
@@ -63,7 +98,9 @@ export class NovaPoshtaClient {
     try {
       const response = await axios.post<NovaPoshtaResponse>(
         NOVAPOSHTA_API_URL,
-        payload
+        payload,
+        // A carrier that does not answer must not hold a till's request open.
+        { timeout: NOVAPOSHTA_TIMEOUT_MS }
       );
 
       if (!response.data.success) {
@@ -231,6 +268,85 @@ export class NovaPoshtaClient {
       logger.error('Failed to get print form', { error, documentRef });
       return null;
     }
+  }
+
+  /**
+   * Settlements whose name starts with `query` (`Address.searchSettlements`).
+   * Only those Nova Poshta actually delivers to — a settlement without a
+   * `DeliveryCity` has no warehouse to send to.
+   */
+  async searchCities(query: string, limit = 20): Promise<NovaPoshtaCity[]> {
+    const result = await this.request('Address', 'searchSettlements', {
+      CityName: query,
+      Limit: String(limit),
+      Page: '1',
+    });
+    const addresses = Array.isArray(result?.[0]?.Addresses) ? result[0].Addresses : [];
+    return addresses
+      .map((a: any) => ({
+        ref: text(a.DeliveryCity),
+        name: text(a.Present) || text(a.MainDescription),
+        warehouses: Number(a.Warehouses) || 0,
+      }))
+      .filter((c: NovaPoshtaCity) => c.ref && c.name);
+  }
+
+  /**
+   * Warehouses of one city (`Address.getWarehouses`), optionally narrowed by
+   * the words or the number the buyer typed and by kind.
+   */
+  async findWarehouses(
+    cityRef: string,
+    query = '',
+    kind?: NovaPoshtaWarehouse['kind'],
+    limit = 50
+  ): Promise<NovaPoshtaWarehouse[]> {
+    const result = await this.request('Address', 'getWarehouses', {
+      CityRef: cityRef,
+      FindByString: query,
+      Limit: String(limit),
+      Page: '1',
+    });
+    const rows: NovaPoshtaWarehouse[] = (Array.isArray(result) ? result : [])
+      .map((w: any) => ({
+        ref: text(w.Ref),
+        number: text(w.Number),
+        name: text(w.Description),
+        kind: warehouseKind(w.CategoryOfWarehouse),
+      }))
+      .filter((w: NovaPoshtaWarehouse) => w.ref && w.name);
+    return kind ? rows.filter((w) => w.kind === kind) : rows;
+  }
+
+  /**
+   * The account's senders and their contact people
+   * (`Counterparty.getCounterparties` / `getCounterpartyContactPersons`) —
+   * what the owner picks themselves from, so a waybill names a reference Nova
+   * Poshta knows rather than a typed name. Also the cheapest proof that a key
+   * works: a wrong key is refused here.
+   */
+  async getSenders(): Promise<NovaPoshtaSender[]> {
+    const result = await this.request('Counterparty', 'getCounterparties', {
+      CounterpartyProperty: 'Sender',
+      Page: '1',
+    });
+    const senders: NovaPoshtaSender[] = [];
+    for (const c of Array.isArray(result) ? result : []) {
+      const ref = text(c?.Ref);
+      if (!ref) continue;
+      const people = await this.request('Counterparty', 'getCounterpartyContactPersons', {
+        Ref: ref,
+        Page: '1',
+      });
+      senders.push({
+        ref,
+        name: text(c.Description) || text(c.FirstName),
+        contacts: (Array.isArray(people) ? people : [])
+          .map((p: any) => ({ ref: text(p.Ref), name: text(p.Description), phone: text(p.Phones) }))
+          .filter((p: { ref: string }) => p.ref),
+      });
+    }
+    return senders;
   }
 
   /**

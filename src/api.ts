@@ -39,6 +39,7 @@ import { getUserSettings } from './users/users.service.js';
 import { ensureAuth, isUnauthorizedError } from './core/auth.js';
 import { POS_UPLOADS_PREFIX } from './pos/uploads.service.js';
 import { moduleUploadRoutes, registerModuleDeliveryRoutes } from './pos/license/moduleDelivery.routes.js';
+import { liveNovaPoshtaCredentials } from './pos/delivery/settings.service.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const siteDistDir = join(__dirname, '..', 'site', 'dist');
@@ -564,7 +565,10 @@ export async function createServer(): Promise<FastifyInstance> {
     if (!auth) return null;
 
     const settings = await getUserSettings(auth.userId);
-    const np = createNovaPoshtaClient(settings ?? {});
+    // The store's own key first (track ДС), else the one on this LIVE user.
+    const np = createNovaPoshtaClient(
+      await liveNovaPoshtaCredentials(auth.userId, settings ?? {})
+    );
 
     if (!np.isConfigured()) {
       reply.status(503).send({ error: 'Nova Poshta not configured' });
