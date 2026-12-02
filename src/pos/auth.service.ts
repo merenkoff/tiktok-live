@@ -16,14 +16,14 @@ import {
 } from './core/crypto.js';
 import { getAuthByToken, sessionExpiresAt } from './core/auth.js';
 import { effectiveEnabledModules } from './core/modules.js';
-import { getVertical, publicConfigOf, verticalOffersRole } from './verticals/index.js';
+import { getVertical, publicConfigOf, verticalOffersRole, verticalOrDefault } from './verticals/index.js';
 import { ROLE_UNAVAILABLE } from './core/roles.js';
 import { SUPPORT_SESSION_MINUTES } from './core/support.js';
 import { insertAudit } from './super-audit.js';
 import { normalizeBlockedSections, readBlockedSections, StaffSectionsError } from './core/staffSections.js';
 import { clearPinMisses, reservePinAttempt, type PinLock } from './pin-attempts.js';
 import { moduleRemotesForTill } from './license/moduleToken.js';
-import { noteClientLaunch, type LicenseNotice } from './license/notice.js';
+import { launchNoticeNow, noteClientLaunch, type LicenseNotice } from './license/notice.js';
 import { storeNoticeFor } from './store-notice.js';
 import type { VerticalPublicConfig } from './verticals/types.js';
 import type {
@@ -35,6 +35,18 @@ import type {
   QrPaymentPublicConfig,
 } from './types.js';
 
+/**
+ * The stores the owner of a store group may switch between (СК2,
+ * TechDocs/POS_STORE_GROUPS.md): the group's stores where their person has an
+ * active owner row, the session's own among them. Names, codes and the type of
+ * business — the cabinet calls the list «Мої заклади» or «Мої магазини» by it.
+ */
+export interface StoreGroupInfo {
+  id: number;
+  name: string;
+  stores: Array<{ id: number; name: string; slug: string; vertical: string }>;
+}
+
 export interface AuthResponse {
   token: string;
   expires_at: string;
@@ -44,6 +56,12 @@ export interface AuthResponse {
    * countdown from it; every other session has no such key at all.
    */
   support?: { expires_at: string; seconds_left: number };
+  /**
+   * The owner's stores of a store group (СК2), or null — every seller, an owner
+   * of a store outside any group, and a support visit, which stays in the one
+   * store it was opened for.
+   */
+  store_group: StoreGroupInfo | null;
   staff: {
     id: number;
     display_name: string;
@@ -185,16 +203,154 @@ async function createSession(storeId: number, staffId: number): Promise<AuthResp
     throw new Error('Failed to create session');
   }
 
-  return toAuthResponse(
+  return sessionAnswer(
     auth,
     expiresAt,
-    { bottles: await storeHasBottles(storeId), remoteKitchen: await storeIsRemoteKitchen(storeId) },
-    await moduleRemotesForTill(auth.moduleRemotes),
     // A sign-in is a client launch: counted while the copy has no valid key.
     // The copy's own notice comes first; otherwise the operator's word to this
     // store, if there is one (СА8) — the same strip, one line of text.
     (await noteClientLaunch()) ?? (await storeNoticeFor(storeId, auth.role))
   );
+}
+
+/** Everything a session answer reads besides the session itself. */
+async function sessionAnswer(
+  auth: PosAuthContext,
+  expiresAt: Date,
+  licenseNotice: LicenseNotice | null
+): Promise<AuthResponse> {
+  return toAuthResponse(
+    auth,
+    expiresAt,
+    { bottles: await storeHasBottles(auth.storeId), remoteKitchen: await storeIsRemoteKitchen(auth.storeId) },
+    await moduleRemotesForTill(auth.moduleRemotes),
+    licenseNotice,
+    await storeGroupOf(auth)
+  );
+}
+
+/**
+ * The stores a group owner's session may switch to (СК2): the group's stores
+ * where the person has an active owner row, ordered by name. Null for every
+ * session that is not a tied owner's, and for a support visit.
+ */
+async function storeGroupOf(auth: PosAuthContext): Promise<StoreGroupInfo | null> {
+  if (auth.personId == null || auth.role !== 'owner' || auth.support) return null;
+  const result = await pool.query(
+    `SELECT g.id AS group_id, g.name AS group_name, s.id, s.name, s.slug, s.vertical
+       FROM pos_people p
+       JOIN pos_store_groups g ON g.id = p.store_group_id
+       JOIN pos_staff st ON st.person_id = p.id AND st.role = 'owner' AND st.is_active
+       JOIN pos_stores s ON s.id = st.store_id AND s.store_group_id = p.store_group_id
+      WHERE p.id = $1 AND p.is_active
+      ORDER BY lower(s.name), s.id`,
+    [auth.personId]
+  );
+  if (result.rows.length === 0) return null;
+  const first = result.rows[0];
+  return {
+    id: Number(first.group_id),
+    name: String(first.group_name),
+    stores: result.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      slug: String(row.slug),
+      vertical: verticalOrDefault(row.vertical as string | null).id,
+    })),
+  };
+}
+
+/** What `POST /auth/switch` answers (СК2). */
+export type SwitchOutcome =
+  | { kind: 'ok'; auth: AuthResponse }
+  /** Not a store this person may switch to — one answer for every reason. */
+  | { kind: 'not_found' }
+  /** The session was already given up — another tab switched with the same token. */
+  | { kind: 'gone' };
+
+/**
+ * Move a group owner's session to another store of the group (СК2,
+ * TechDocs/POS_STORE_GROUPS.md §4): the one new act of trust across stores.
+ * The target must be a store of the person's group where they have an active
+ * owner row; the old token is deleted (one browser, one token) and the new
+ * session keeps its `expires_at`, so switching never extends a session without
+ * a password. Not a client launch: nothing is counted. The person is read
+ * before the row — the order the super admin's group acts lock in — so a store
+ * leaving the group meanwhile is either waited for or not found.
+ */
+export async function switchOwnerStore(auth: PosAuthContext, targetStoreId: number): Promise<SwitchOutcome> {
+  if (auth.personId == null || auth.role !== 'owner' || auth.support) return { kind: 'not_found' };
+  if (targetStoreId === auth.storeId) {
+    return { kind: 'ok', auth: await sessionAnswer(auth, await sessionEnd(auth), await noticeWithoutLaunch(auth)) };
+  }
+
+  const token = generateSessionToken();
+  let expiresAt: Date;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const person = await client.query(
+      `SELECT store_group_id FROM pos_people WHERE id = $1 AND is_active FOR SHARE`,
+      [auth.personId]
+    );
+    if (person.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { kind: 'not_found' };
+    }
+    const row = await client.query(
+      `SELECT st.id
+         FROM pos_staff st
+         JOIN pos_stores s ON s.id = st.store_id
+        WHERE st.person_id = $1 AND st.store_id = $2 AND st.role = 'owner' AND st.is_active
+          AND s.store_group_id = $3
+        FOR SHARE OF st`,
+      [auth.personId, targetStoreId, person.rows[0].store_group_id]
+    );
+    if (row.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { kind: 'not_found' };
+    }
+    const old = await client.query(
+      `DELETE FROM pos_sessions WHERE token = $1 AND support_session_id IS NULL RETURNING expires_at`,
+      [auth.token]
+    );
+    if (old.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { kind: 'gone' };
+    }
+    expiresAt = new Date(old.rows[0].expires_at);
+    await client.query(
+      `INSERT INTO pos_sessions (store_id, staff_id, token, expires_at) VALUES ($1, $2, $3, $4)`,
+      [targetStoreId, row.rows[0].id, token, expiresAt]
+    );
+    await client.query(`UPDATE pos_people SET last_store_id = $2 WHERE id = $1`, [auth.personId, targetStoreId]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  const next = await getAuthByToken(token);
+  if (!next) throw new Error('Failed to switch store');
+  logger.info('POS owner switched store', {
+    personId: auth.personId,
+    fromStoreId: auth.storeId,
+    toStoreId: targetStoreId,
+  });
+  return { kind: 'ok', auth: await sessionAnswer(next, expiresAt, await noticeWithoutLaunch(next)) };
+}
+
+/** When the session behind `auth` ends — what `/me` and a no-op switch answer. */
+async function sessionEnd(auth: PosAuthContext): Promise<Date> {
+  const result = await pool.query(`SELECT expires_at FROM pos_sessions WHERE token = $1`, [auth.token]);
+  return result.rows[0]?.expires_at ? new Date(result.rows[0].expires_at) : sessionExpiresAt();
+}
+
+/** The strip a session answer carries when it is not a client launch. */
+async function noticeWithoutLaunch(auth: PosAuthContext): Promise<LicenseNotice | null> {
+  return (await launchNoticeNow()) ?? (await storeNoticeFor(auth.storeId, auth.role));
 }
 
 /** What the journal's `support.start` row says, written with the visit itself. */
@@ -272,14 +428,8 @@ export async function createSupportSession(
   if (!auth) throw new Error('Failed to create support session');
   return {
     supportId,
-    auth: toAuthResponse(
-      auth,
-      expiresAt,
-      { bottles: await storeHasBottles(storeId), remoteKitchen: await storeIsRemoteKitchen(storeId) },
-      await moduleRemotesForTill(auth.moduleRemotes),
-      // Not a client's launch: the operator opening a cabinet is not counted.
-      null
-    ),
+    // Not a client's launch: the operator opening a cabinet is not counted.
+    auth: await sessionAnswer(auth, expiresAt, null),
   };
 }
 
@@ -293,11 +443,13 @@ function toAuthResponse(
   expiresAt: Date,
   facts: { bottles: boolean; remoteKitchen: boolean },
   moduleRemotes: AuthResponse['store']['module_remotes'],
-  licenseNotice: LicenseNotice | null
+  licenseNotice: LicenseNotice | null,
+  storeGroup: StoreGroupInfo | null
 ): AuthResponse {
   return {
     token: auth.token,
     expires_at: expiresAt.toISOString(),
+    store_group: storeGroup,
     // The strip counts down from `seconds_left` — the server's clock, not the
     // operator's, which may be minutes off.
     ...(auth.support
@@ -519,17 +671,9 @@ export async function logout(token: string): Promise<void> {
 }
 
 export async function me(auth: PosAuthContext): Promise<AuthResponse> {
-  const result = await pool.query(`SELECT expires_at FROM pos_sessions WHERE token = $1`, [
-    auth.token,
-  ]);
-  const expiresAt = result.rows[0]?.expires_at
-    ? new Date(result.rows[0].expires_at)
-    : sessionExpiresAt();
-  return toAuthResponse(
+  return sessionAnswer(
     auth,
-    expiresAt,
-    { bottles: await storeHasBottles(auth.storeId), remoteKitchen: await storeIsRemoteKitchen(auth.storeId) },
-    await moduleRemotesForTill(auth.moduleRemotes),
+    await sessionEnd(auth),
     // The app restoring its session when it opens is a client launch too —
     // unless it is the operator's own visit.
     auth.support ? null : (await noteClientLaunch()) ?? (await storeNoticeFor(auth.storeId, auth.role))
