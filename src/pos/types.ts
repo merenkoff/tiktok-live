@@ -140,6 +140,14 @@ export interface PosAuthContext {
    */
   support?: { id: number; expiresAt: Date } | null;
   /**
+   * The person of a store group this staff row is tied to (migration 128,
+   * TechDocs/POS_STORE_GROUPS.md), or null — every row that is not a group
+   * owner's. What `POST /auth/switch` crosses stores by.
+   */
+  personId: number | null;
+  /** The store's group (`pos_stores.store_group_id`), or null. */
+  storeGroupId: number | null;
+  /**
    * The till's sections the owner closed for this person (migration 111,
    * `core/staffSections.ts`): module ids. Always empty for the owner.
    */

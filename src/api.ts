@@ -105,6 +105,10 @@ export async function createServer(): Promise<FastifyInstance> {
       // Desktop cashier identity — the ПРРО register holder is keyed on it
       // (src/pos/routes/_shared.ts readDeviceId). Same preflight trap.
       'X-POS-Device-ID',
+      // The store a web tab started with (src/pos/core/auth.ts tabStoreMismatch,
+      // TechDocs/POS_STORE_GROUPS.md СК2). The API must list it BEFORE a POS web
+      // that sends it goes live, or every request of that web fails its preflight.
+      'X-POS-Store',
     ],
     // What a cross-origin page may READ off an answer. The leads' export
     // (`/api/pos/super/leads/export.csv`) says its file name and how many rows

@@ -63,6 +63,8 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
        st.display_name,
        st.blocked_sections,
        st.is_active AS staff_active,
+       st.person_id,
+       store.store_group_id,
        store.name AS store_name,
        store.slug AS store_slug,
        store.currency,
@@ -128,6 +130,8 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
     support: row.support_session_id
       ? { id: Number(row.support_session_id), expiresAt: new Date(row.session_expires_at) }
       : null,
+    personId: row.person_id == null ? null : Number(row.person_id),
+    storeGroupId: row.store_group_id == null ? null : Number(row.store_group_id),
     // The owner is never limited, whatever the column holds.
     blockedSections: row.role === 'owner' ? [] : readBlockedSections(row.blocked_sections),
     storeName: row.store_name,
@@ -195,6 +199,32 @@ function extractBearer(request: FastifyRequest): string | null {
  */
 export interface GuardOptions {
   allow?: StaffCapability;
+  /**
+   * Skip the `X-POS-Store` check below. Only for signing out: a tab that still
+   * shows the store it started with must be able to end the session it holds,
+   * or that session would outlive the device's sign-out unseen.
+   */
+  anyStore?: boolean;
+}
+
+/** The header a web tab sends: the store it started with (СК2). */
+const TAB_STORE_HEADER = 'x-pos-store';
+
+export const STORE_SWITCHED_MESSAGE = 'Цю вкладку відкрито для іншого магазину — оновіть сторінку.';
+
+/**
+ * Does the request's tab think it works in another store than its session's?
+ * The device's token is one for every tab (`localStorage`), so once the owner
+ * switches store in one tab — or signs in to another store there — every other
+ * tab would silently read and write the new store (TechDocs/POS_STORE_GROUPS.md,
+ * СК2). A tab says which store it started with; a request without the header
+ * (an older client, the desktop till, a script) is not judged at all.
+ */
+export function tabStoreMismatch(request: FastifyRequest, storeId: number): boolean {
+  const raw = request.headers[TAB_STORE_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (value === undefined) return false;
+  return value.trim() !== String(storeId);
 }
 
 export async function ensurePosAuth(
@@ -211,6 +241,13 @@ export async function ensurePosAuth(
   const auth = await getAuthByToken(token);
   if (!auth) {
     await reply.code(401).send({ error: 'Invalid or expired session' });
+    return null;
+  }
+
+  // Before anything else is judged or journalled: a tab that started with
+  // another store reads and writes nothing in this one (СК2).
+  if (!opts.anyStore && tabStoreMismatch(request, auth.storeId)) {
+    await reply.code(409).send({ error: STORE_SWITCHED_MESSAGE, code: 'store_switched' });
     return null;
   }
 

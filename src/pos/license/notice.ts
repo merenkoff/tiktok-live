@@ -156,14 +156,28 @@ export async function noteClientLaunch(): Promise<LicenseNotice | null> {
  * a store a notice must be told when it waits behind this one.
  */
 export async function licenceNoticeShown(): Promise<boolean> {
-  if (!counting || licensedLocally()) return false;
+  return (await launchNoticeNow()) !== null;
+}
+
+/**
+ * The copy's own notice as a launch would get it right now, counting nothing.
+ * For a session answer that is not a client launch — the owner moving to
+ * another store of the group (СК2) keeps the strip it had without adding one.
+ */
+export async function launchNoticeNow(): Promise<LicenseNotice | null> {
+  if (!counting || licensedLocally()) return null;
   try {
     const result = await pool.query(`SELECT client_launches, notice_policy FROM pos_license_state WHERE id = 1`);
     const row = result.rows[0] as { client_launches: number; notice_policy: unknown } | undefined;
-    if (!row) return false;
-    return noticeFor({ licensed: false, launches: Number(row.client_launches), policy: cleanPolicy(row.notice_policy) }) !== null;
+    if (!row) return null;
+    const notice = noticeFor({
+      licensed: false,
+      launches: Number(row.client_launches),
+      policy: cleanPolicy(row.notice_policy),
+    });
+    return notice ? { text: notice.text } : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

@@ -8,6 +8,7 @@ import * as authService from '../auth.service.js';
 import { pinLockMessage, type PinLock } from '../pin-attempts.js';
 import { SUPPORT_JOURNAL_DOWN } from '../core/support.js';
 import { journalSupportPinLogin } from '../super-audit.js';
+import { readDeviceId } from './_shared.js';
 
 /**
  * A closed PIN login, in the cashier's words (`pin-attempts.ts`): 429 while it
@@ -65,10 +66,40 @@ export function registerAuthRoutes(fastify: FastifyInstance): void {
   });
 
   fastify.post('/auth/logout', async (request, reply) => {
-    const auth = await ensurePosAuth(request, reply, { allow: 'session' });
+    // Any tab may sign the device out, whichever store it still shows (СК2).
+    const auth = await ensurePosAuth(request, reply, { allow: 'session', anyStore: true });
     if (!auth) return;
     await authService.logout(auth.token);
     return { ok: true };
+  });
+
+  // The owner of a store group moves this session to another store of the group
+  // (TechDocs/POS_STORE_GROUPS.md, СК2). No `allow`: a marketer never passes, and
+  // a support visit stays in its store — the route is not in `SUPPORT_WRITES`.
+  fastify.post('/auth/switch', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth) return;
+    if (auth.role !== 'owner') {
+      return reply.code(403).send({ error: 'Перемикати магазини може лише власник' });
+    }
+    // The desktop's offline tables know no store (СК8): it changes store by
+    // signing out and in with the other store's code.
+    if (readDeviceId(request)) {
+      return reply.code(409).send({
+        error: 'На касі магазин змінюють виходом і входом з кодом іншого магазину',
+        code: 'switch_on_till',
+      });
+    }
+    const storeId = Number((request.body as { store_id?: unknown } | undefined)?.store_id);
+    if (!Number.isInteger(storeId) || storeId <= 0) {
+      return reply.code(400).send({ error: 'store_id required' });
+    }
+    const outcome = await authService.switchOwnerStore(auth, storeId);
+    if (outcome.kind === 'not_found') return reply.code(404).send({ error: 'Магазин не знайдено' });
+    if (outcome.kind === 'gone') {
+      return reply.code(401).send({ error: 'Сесію вже змінено в іншій вкладці — оновіть сторінку' });
+    }
+    return outcome.auth;
   });
 
   fastify.get('/me', async (request, reply) => {
