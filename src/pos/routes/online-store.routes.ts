@@ -29,6 +29,7 @@ import {
   type ShopStore,
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
+import { takeDirectorySlot } from '../online-store/np-limit.js';
 import {
   cancelOnlineOrder,
   createOnlineOrder,
@@ -37,6 +38,7 @@ import {
   listOnlineOrders,
   listReservedByVariant,
   OnlineOrderError,
+  markAttentionSeen,
   releaseReserve,
   restoreReserve,
   updateOnlineOrder,
@@ -130,10 +132,21 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
   });
 
   // Nova Poshta's address book, through the store's own key (ДС1) and the
-  // shared cache — the key never reaches a browser.
+  // shared cache — the key never reaches a browser. Limited per store (Д25).
+  function directorySlot(storeId: number, reply: FastifyReply): boolean {
+    const wait = takeDirectorySlot(storeId);
+    if (wait === null) return true;
+    void reply
+      .code(429)
+      .header('Retry-After', String(wait))
+      .send({ error: 'Забагато запитів до довідника Нової Пошти. Спробуйте за хвилину.', code: 'np_limit' });
+    return false;
+  }
+
   fastify.get('/public/shop/:key/np/cities', async (request, reply) => {
     const store = await shopOf(request, reply);
     if (!store) return;
+    if (!directorySlot(store.id, reply)) return;
     const query = directoryQuery((request.query as { q?: unknown }).q);
     if (query.length < 2) return { cities: [] };
     const np = await novaPoshtaForStore(store.id);
@@ -149,6 +162,7 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/public/shop/:key/np/warehouses', async (request, reply) => {
     const store = await shopOf(request, reply);
     if (!store) return;
+    if (!directorySlot(store.id, reply)) return;
     const q = request.query as { city?: unknown; q?: unknown; kind?: unknown };
     const city = typeof q.city === 'string' ? q.city.trim() : '';
     if (!REF_RE.test(city)) return reply.code(400).send({ error: 'Спершу оберіть місто зі списку.' });
@@ -244,6 +258,17 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
       return await releaseReserve(auth.storeId, idOf(request), auth.staffId);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  // Д27: «Зрозуміло» on an order sold after it was cancelled or had lapsed.
+  fastify.post('/online-orders/:id/attention/seen', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await markAttentionSeen(auth.storeId, idOf(request), auth.staffId);
     } catch (error) {
       return sendOrderError(reply, error);
     }

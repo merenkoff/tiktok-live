@@ -37,6 +37,11 @@ export function releaseReserve(id: number): Promise<OnlineOrder> {
   return posRequest<OnlineOrder>('post', `/online-orders/${id}/release`);
 }
 
+/** «Зрозуміло» on an order sold after it was closed (Д27). */
+export function markAttentionSeen(id: number): Promise<OnlineOrder> {
+  return posRequest<OnlineOrder>('post', `/online-orders/${id}/attention/seen`);
+}
+
 /** «Повернути резерв»: only while every line is still free. */
 export function restoreReserve(id: number): Promise<OnlineOrder> {
   return posRequest<OnlineOrder>('post', `/online-orders/${id}/reserve`);

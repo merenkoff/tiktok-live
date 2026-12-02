@@ -53,6 +53,7 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /online-orders/:id/cancel',
     'POST /online-orders/:id/release',
     'POST /online-orders/:id/reserve',
+    'POST /online-orders/:id/attention/seen',
     'POST /online-orders/:id/waybill',
     'DELETE /online-orders/:id/waybill',
     'GET /online-orders/:id/waybill/label',

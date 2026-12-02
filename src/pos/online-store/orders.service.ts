@@ -227,6 +227,12 @@ export interface OnlineOrder {
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  /**
+   * Д27 (migration 133): the order was sold after it had been cancelled or
+   * had lapsed — a till's offline sale arriving late. `seen` once somebody
+   * pressed «Зрозуміло»; until then it is on «Потребують уваги».
+   */
+  sold_after_close: { at: string; seen: boolean } | null;
   created_at: string;
   updated_at: string;
   items: OnlineOrderItem[];
@@ -312,6 +318,10 @@ function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): Onlin
     confirmed_at: iso(row.confirmed_at),
     cancelled_at: iso(row.cancelled_at),
     cancel_reason: (row.cancel_reason as string | null) ?? null,
+    sold_after_close:
+      row.sold_after_close_at == null
+        ? null
+        : { at: iso(row.sold_after_close_at)!, seen: row.attention_seen_at != null },
     created_at: iso(row.created_at)!,
     updated_at: iso(row.updated_at)!,
     items,
@@ -721,13 +731,18 @@ const LIST_FILTERS: Record<string, readonly string[]> = {
   expired: ['expired'],
 };
 
+/** «Потребують уваги» (Д27): sold after it was closed, and nobody said «Зрозуміло» yet. */
+const ATTENTION_SQL = `(o.sold_after_close_at IS NOT NULL AND o.attention_seen_at IS NULL)`;
+
 export async function listOnlineOrders(
   storeId: number,
   query: { status?: unknown; q?: unknown; limit?: unknown; offset?: unknown }
 ): Promise<{ orders: OnlineOrder[]; total: number }> {
   const params: unknown[] = [storeId];
   const where = ['o.store_id = $1'];
-  if (query.status !== undefined && query.status !== '') {
+  if (query.status === 'attention') {
+    where.push(ATTENTION_SQL);
+  } else if (query.status !== undefined && query.status !== '') {
     const statuses = LIST_FILTERS[String(query.status)];
     if (!statuses) throw new OnlineOrderError('Невідомий фільтр статусу');
     params.push([...statuses]);
@@ -1025,6 +1040,8 @@ export async function expireOnlineOrders(): Promise<number> {
 
 export interface OrderSaleLines {
   customerId: number | null;
+  /** Д27: an offline sale of an order cancelled or lapsed meanwhile — accepted, and marked. */
+  afterClose: boolean;
   lines: Array<{
     variant_id: number;
     quantity: number;
@@ -1039,11 +1056,21 @@ export interface OrderSaleLines {
  * takes, the order locked for the sale's transaction. Refused in words for an
  * order that is closed or already sold.
  */
-export async function lockedOrderLines(client: DbClient, storeId: number, orderId: number): Promise<OrderSaleLines> {
+export async function lockedOrderLines(
+  client: DbClient,
+  storeId: number,
+  orderId: number,
+  options: { offlineReplay?: boolean } = {}
+): Promise<OrderSaleLines> {
   const row = await readOrder(client, storeId, orderId, true);
   const status = row.status as OrderStatus;
   if (row.sale_id != null) throw conflict('Замовлення вже продано.', 'sold');
-  if (!(LIVE as readonly string[]).includes(status)) {
+  // Д27: a till that rang the order offline replays it after the order was
+  // cancelled or ran out. The goods left with the buyer hours ago, so the sale
+  // stands — refusing it would lose a receipt, not the goods — and the order
+  // is marked for the owner instead.
+  const afterClose = options.offlineReplay === true && (status === 'cancelled' || status === 'expired');
+  if (!afterClose && !(LIVE as readonly string[]).includes(status)) {
     throw conflict(`Замовлення ${STATUS_WORDS[status]} — продати його не можна.`, 'closed');
   }
   const items = (await itemsOf(client, [orderId])).get(orderId) ?? [];
@@ -1053,6 +1080,7 @@ export async function lockedOrderLines(client: DbClient, storeId: number, orderI
   }
   return {
     customerId: row.customer_id == null ? null : Number(row.customer_id),
+    afterClose,
     lines: items.map((item) => ({
       variant_id: item.variant_id!,
       quantity: item.quantity,
@@ -1069,14 +1097,35 @@ export async function markOrderSoldTx(
   storeId: number,
   orderId: number,
   saleId: number,
-  staffId: number
+  staffId: number,
+  afterClose = false
 ): Promise<void> {
-  await client.query(
-    `UPDATE pos_online_orders SET sale_id = $3, paid_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND store_id = $2`,
-    [orderId, storeId, saleId]
+  const updated = await client.query(
+    `UPDATE pos_online_orders
+     SET sale_id = $3, paid_at = NOW(), updated_at = NOW(),
+         sold_after_close_at = CASE WHEN $4 THEN NOW() ELSE sold_after_close_at END,
+         attention_seen_at = CASE WHEN $4 THEN NULL ELSE attention_seen_at END
+     WHERE id = $1 AND store_id = $2
+     RETURNING status`,
+    [orderId, storeId, saleId, afterClose]
   );
-  await addEvent(client, storeId, orderId, 'paid', staffId, { sale_id: saleId });
+  await addEvent(client, storeId, orderId, afterClose ? 'sold_after_close' : 'paid', staffId, {
+    sale_id: saleId,
+    ...(afterClose ? { status: updated.rows[0]?.status } : {}),
+  });
+}
+
+/** «Зрозуміло» on an order sold after it was closed (Д27): it leaves «Потребують уваги». */
+export async function markAttentionSeen(storeId: number, orderId: number, staffId: number): Promise<OnlineOrder> {
+  await inTransaction(async (client) => {
+    const row = await readOrder(client, storeId, orderId, true);
+    if (row.sold_after_close_at == null || row.attention_seen_at != null) return;
+    await client.query(`UPDATE pos_online_orders SET attention_seen_at = NOW(), updated_at = NOW() WHERE id = $1`, [
+      orderId,
+    ]);
+    await addEvent(client, storeId, orderId, 'attention_seen', staffId);
+  });
+  return getOnlineOrder(storeId, orderId);
 }
 
 /**
@@ -1101,7 +1150,16 @@ export async function onSaleVoidedTx(
      RETURNING id`,
     [storeId, saleId]
   );
-  for (const row of rows.rows) {
+  // An order sold after it was closed (Д27) keeps its closed status: the
+  // voided receipt only takes the sale (and the mark) off it again.
+  const closed = await client.query(
+    `UPDATE pos_online_orders
+     SET sale_id = NULL, paid_at = NULL, sold_after_close_at = NULL, attention_seen_at = NULL, updated_at = NOW()
+     WHERE store_id = $1 AND sale_id = $2 AND status IN ('cancelled', 'expired') AND sold_after_close_at IS NOT NULL
+     RETURNING id`,
+    [storeId, saleId]
+  );
+  for (const row of [...rows.rows, ...closed.rows]) {
     await addEvent(client, storeId, Number(row.id), 'sale_voided', staffId, { sale_id: saleId });
   }
 }

@@ -629,13 +629,17 @@ export async function completeSaleTx(
   // A website order is a receipt of its own: its lines at the prices the
   // buyer saw, its buyer as the customer.
   let onlineLines: onlineOrders.OrderSaleLines['lines'] = [];
+  let onlineAfterClose = false;
   if (params.online_order_id) {
     if (params.items?.length || params.preorder_id || params.bill_part || params.debt_part) {
       throw new onlineOrders.OnlineOrderError(
         'Замовлення з сайту — окремий чек: без інших товарів, замовлень і рахунків'
       );
     }
-    const order = await onlineOrders.lockedOrderLines(client, params.storeId, params.online_order_id);
+    const order = await onlineOrders.lockedOrderLines(client, params.storeId, params.online_order_id, {
+      offlineReplay: params.offline_replay === true,
+    });
+    onlineAfterClose = order.afterClose;
     onlineLines = order.lines;
     if (params.customer_id == null && order.customerId != null) {
       params = { ...params, customer_id: order.customerId };
@@ -1157,7 +1161,14 @@ export async function completeSaleTx(
   // The website order this receipt closes (ІМ2): sold in the same
   // transaction, so it stops holding the goods the sale is about to move.
   if (params.online_order_id) {
-    await onlineOrders.markOrderSoldTx(client, params.storeId, params.online_order_id, saleId, params.staffId);
+    await onlineOrders.markOrderSoldTx(
+      client,
+      params.storeId,
+      params.online_order_id,
+      saleId,
+      params.staffId,
+      onlineAfterClose
+    );
   }
 
   // A remote-kitchen order this receipt pays (РК2): its lines are matched to

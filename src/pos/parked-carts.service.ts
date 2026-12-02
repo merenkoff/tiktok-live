@@ -258,6 +258,18 @@ export async function parkCart(input: ParkCartInput): Promise<{ cart: ParkedCart
       }
     }
 
+    // Lock the shelves before holding them (Д26), in the order a website
+    // order locks them: an order that read «є» on the last dress waits for
+    // this cart to commit and then reads it as taken, instead of both holding
+    // it. The cart itself still never refuses anything.
+    if (held.size > 0) {
+      await client.query(
+        `SELECT variant_id FROM pos_stock WHERE store_id = $1 AND variant_id = ANY($2::bigint[])
+         ORDER BY variant_id FOR UPDATE`,
+        [input.storeId, [...held.keys()]]
+      );
+    }
+
     for (const [variantId, quantity] of held) {
       await client.query(
         `INSERT INTO pos_stock_reservations (store_id, cart_id, variant_id, quantity)

@@ -193,4 +193,21 @@ describe('OrderPage', () => {
     expect(screen.queryByRole('button', { name: 'Видалити ТТН' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Наклейка/ })).toBeInTheDocument();
   });
+
+  it('says an order sold after it was cancelled and takes it off the list with «Зрозуміло» (Д27)', async () => {
+    current = order({ status: 'cancelled', sale_id: 31, sold_after_close: { at: new Date().toISOString(), seen: false } });
+    posRequest.mockImplementation(async (method: string, path: string) => {
+      if (method === 'get' && path === '/online-orders/7') return current;
+      if (method === 'post' && path === '/online-orders/7/attention/seen') {
+        current = { ...current, sold_after_close: { ...current.sold_after_close!, seen: true } };
+        return current;
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    renderPage();
+    const box = await screen.findByTestId('online-order-attention');
+    expect(box).toHaveTextContent('після того, як його скасували');
+    await userEvent.click(screen.getByRole('button', { name: 'Зрозуміло' }));
+    await waitFor(() => expect(screen.queryByTestId('online-order-attention')).toBeNull());
+  });
 });
