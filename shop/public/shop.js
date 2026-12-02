@@ -119,9 +119,9 @@
   // ── fresh prices for what is in the cart ──────────────────────
   /** The cart re-read from the server: price and «є / немає» now; lines whose goods left the site dropped. */
   function refreshCart() {
-    var lines = cart();
-    if (lines.length === 0) return Promise.resolve({ lines: [], problems: [] });
-    var ids = lines.map(function (l) { return l.product_id; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    var asked = cart();
+    if (asked.length === 0) return Promise.resolve({ lines: [], problems: [] });
+    var ids = asked.map(function (l) { return l.product_id; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
     return getJson(root + '/api/cart?products=' + ids.join(',')).then(function (res) {
       if (res.status !== 200) throw new Error((res.body && res.body.error) || 'Магазин не відповів.');
       var byVariant = {};
@@ -130,7 +130,10 @@
       });
       var problems = [];
       var kept = [];
-      lines.forEach(function (l) {
+      // The cart as it is NOW: a tap made while this request was out (a line
+      // removed, one more added) stays; only prices and names come from here.
+      cart().forEach(function (l) {
+        if (ids.indexOf(l.product_id) < 0) { kept.push(l); return; }
         var found = byVariant[l.variant_id];
         if (!found) { problems.push(l.name + (l.label ? ' · ' + l.label : '') + ' — більше не продається'); return; }
         l.price_cents = found.variant.price_cents;
@@ -199,14 +202,41 @@
       warn.textContent = problems.join('. ') + (problems.length ? '.' : '');
       next.hidden = lines.length === 0 || blocked;
     }
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       draw(cart(), []);
-      refreshCart().then(function (r) { draw(r.lines, r.problems); }).catch(function (e) {
+      refreshCart().then(function (r) { if (seq === loadSeq) draw(r.lines, r.problems); }).catch(function (e) {
+        if (seq !== loadSeq) return;
         warn.hidden = false;
         warn.textContent = e.message;
       });
     }
     load();
+  }
+
+  // ── the order's key ───────────────────────────────────────────
+  // Kept until a definite answer, and only for the order it was made for: the
+  // same body after no answer replays the same key (the server returns that
+  // order); a changed cart or address gets a new key, so a replay can never
+  // hand back an order the buyer has since changed. Storage may be blocked —
+  // then this page keeps it.
+  var keyMemory = null;
+  function readOrderKey() {
+    try { var raw = window.sessionStorage.getItem(UUID_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return keyMemory; }
+  }
+  function orderKey(payload) {
+    var sig = JSON.stringify(payload);
+    var stored = readOrderKey();
+    if (stored && stored.key && stored.sig === sig) return stored.key;
+    var fresh = { key: uuid(), sig: sig };
+    keyMemory = fresh;
+    try { window.sessionStorage.setItem(UUID_KEY, JSON.stringify(fresh)); } catch (e) { /* this page keeps it */ }
+    return fresh.key;
+  }
+  function dropOrderKey() {
+    keyMemory = null;
+    try { window.sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ }
   }
 
   // ── the checkout ──────────────────────────────────────────────
@@ -269,7 +299,7 @@
             whInput.focus();
             loadWarehouses();
           });
-        });
+        }).catch(function () { if (seq === citySeq) fail('Немає зв’язку з Новою Поштою. Спробуйте ще раз.'); });
       }, 300);
     });
     var whTimer = 0;
@@ -288,7 +318,7 @@
           warehouse = w;
           whInput.value = w.name;
         });
-      });
+      }).catch(function () { if (seq === whSeq) fail('Немає зв’язку з Новою Поштою. Спробуйте ще раз.'); });
     }
     whInput.addEventListener('input', function () {
       warehouse = null;
@@ -339,10 +369,8 @@
         if (!warehouse) return fail(m === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
       }
       if (cart().length === 0) return fail('Кошик порожній.');
-      var key = sessionStorage.getItem(UUID_KEY);
-      if (!key) { key = uuid(); try { sessionStorage.setItem(UUID_KEY, key); } catch (e) { /* keep in this page */ } }
       var payload = {
-        client_uuid: key,
+        client_uuid: '',
         buyer: { name: name, phone: phone },
         delivery: m === 'pickup' ? { method: m } : { method: m, city_ref: city.ref, city_name: city.name, warehouse_ref: warehouse.ref, warehouse_name: warehouse.name },
         payment: String(data.get('payment') || ''),
@@ -350,19 +378,21 @@
         items: cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; }),
         website: String(data.get('website') || ''),
       };
+      var key = orderKey(payload);
+      payload.client_uuid = key;
       submit.disabled = true;
       submit.textContent = 'Надсилаємо…';
       fetch(root + '/api/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
         .then(function (res) {
           if (res.status === 200 || res.status === 201) {
-            try { sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ }
+            dropOrderKey();
             saveCart([]);
             window.location.href = root + '/order/' + key;
             return;
           }
           // A definite refusal: the next attempt is a new order.
-          if (res.status >= 400 && res.status < 500) { try { sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ } }
+          if (res.status >= 400 && res.status < 500) dropOrderKey();
           fail((res.body && res.body.error) || 'Не вдалося оформити замовлення. Спробуйте ще раз.');
           submit.disabled = false;
           submit.textContent = 'Підтвердити замовлення';

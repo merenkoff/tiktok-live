@@ -150,6 +150,28 @@ describe('storefront pages', () => {
     expect(res.body).toContain('<loc>https://shop.example.test/evelin/c/2</loc>');
   });
 
+  it('builds a sitemap once an hour, not on every request, and names it in robots.txt', async () => {
+    const { server, calls } = app();
+    expect((await server.inject({ url: '/robots.txt' })).body).not.toContain('Sitemap:');
+    await server.inject({ url: '/evelin/sitemap.xml' });
+    const reads = calls.filter((c) => c.url.includes('/catalog')).length;
+    expect(reads).toBeGreaterThan(0);
+    await server.inject({ url: '/evelin/sitemap.xml' });
+    expect(calls.filter((c) => c.url.includes('/catalog')).length).toBe(reads);
+    expect((await server.inject({ url: '/robots.txt' })).body).toContain(
+      'Sitemap: https://shop.example.test/evelin/sitemap.xml'
+    );
+  });
+
+  it('never takes a path the server uses itself for a store code', async () => {
+    const { server, calls } = app();
+    for (const url of ['/assets/', '/healthz/', '/api/', '/assets/cart', '/healthz/p/1']) {
+      expect((await server.inject({ url })).statusCode, url).toBe(404);
+    }
+    expect((await server.inject({ url: '/healthz' })).json()).toEqual({ ok: true });
+    expect(calls.some((c) => /shop\/(assets|healthz|api)\b/.test(c.url))).toBe(false);
+  });
+
   it('serves the store\'s theme as a stylesheet and the default to anyone else', async () => {
     const { server } = app();
     expect((await server.inject({ url: '/assets/theme/evelin.css' })).body).toContain('--accent:#b5677d');

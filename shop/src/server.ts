@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { ApiError, CODE_RE, StorefrontApi } from './api.js';
+import { ApiError, CODE_RE, isStoreCode, StorefrontApi } from './api.js';
 import type { ShopConfig } from './config.js';
 import type { Html } from './html.js';
 import {
@@ -37,6 +37,8 @@ const ASSETS: Record<string, string> = {
   'shop.css': 'text/css; charset=utf-8',
   'shop.js': 'text/javascript; charset=utf-8',
 };
+/** How long a store's sitemap is kept: each one walks up to 40 catalogue pages. */
+const SITEMAP_TTL_MS = 60 * 60_000;
 /** Products the cart may ask about at once — an order takes at most 30 lines. */
 const CART_MAX_PRODUCTS = 30;
 
@@ -63,6 +65,8 @@ export interface BuildOptions {
   config: ShopConfig;
   api?: StorefrontApi;
   logger?: boolean;
+  /** Test seam: the clock the sitemap cache reads. */
+  now?: () => number;
 }
 
 export function buildServer(options: BuildOptions): FastifyInstance {
@@ -70,6 +74,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   const api = options.api ?? new StorefrontApi(config.apiBase);
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 8192, trustProxy: true });
   const assetCache = new Map<string, Buffer>();
+  const sitemaps = new Map<string, { at: number; xml: string }>();
+  const now = options.now ?? Date.now;
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -88,7 +94,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   async function storeOf(code: string, reply: FastifyReply): Promise<PageCtx | null> {
     let shop: Shop | null;
     try {
-      shop = CODE_RE.test(code) ? await api.shop(code) : null;
+      shop = isStoreCode(code) ? await api.shop(code) : null;
     } catch (error) {
       app.log.warn({ code, error: error instanceof Error ? error.message : String(error) }, 'storefront: API unavailable');
       await send(reply, unavailablePage(), 503, 'no-store');
@@ -118,7 +124,10 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   app.get('/healthz', async () => ({ ok: true }));
 
   app.get('/robots.txt', async (_request, reply) =>
-    reply.header('Cache-Control', 'public, max-age=3600').type('text/plain; charset=utf-8').send(robotsTxt())
+    reply
+      .header('Cache-Control', 'public, max-age=300')
+      .type('text/plain; charset=utf-8')
+      .send(robotsTxt(api.knownShops().map((code) => `${config.publicBase}/${code}/sitemap.xml`)))
   );
 
   app.get('/', async (_request, reply) => reply.redirect('https://the-live.shop/pos', 302));
@@ -146,7 +155,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   app.get('/:code', async (request, reply) => {
     const code = (request.params as { code: string }).code;
-    if (!CODE_RE.test(code)) return send(reply, bareNotFound(), 404, 'no-store');
+    if (!isStoreCode(code)) return send(reply, bareNotFound(), 404, 'no-store');
     return reply.redirect(`/${code}/`, 301);
   });
 
@@ -246,9 +255,15 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     const code = (request.params as { code: string }).code;
     let shop: Shop | null;
     try {
-      shop = CODE_RE.test(code) ? await api.shop(code) : null;
+      shop = isStoreCode(code) ? await api.shop(code) : null;
       if (!shop) return reply.code(404).type('text/plain').send('Not found');
-      const xml = await sitemapXml(api, shop, `${config.publicBase}/${shop.code}`);
+      const cached = sitemaps.get(shop.code);
+      let xml: string;
+      if (cached && now() - cached.at < SITEMAP_TTL_MS) xml = cached.xml;
+      else {
+        xml = await sitemapXml(api, shop, `${config.publicBase}/${shop.code}`);
+        sitemaps.set(shop.code, { at: now(), xml });
+      }
       return reply.header('Cache-Control', 'public, max-age=3600').type('application/xml; charset=utf-8').send(xml);
     } catch (error) {
       app.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'storefront: sitemap failed');
@@ -270,7 +285,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   app.post('/:code/api/orders', async (request, reply) => {
     const code = (request.params as { code: string }).code;
-    if (!CODE_RE.test(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
+    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
     return relay(reply, () =>
       api.raw(code, '/orders', {
         method: 'POST',
@@ -282,14 +297,14 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   app.get('/:code/api/np/cities', async (request, reply) => {
     const code = (request.params as { code: string }).code;
-    if (!CODE_RE.test(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
+    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
     const q = String((request.query as { q?: string }).q ?? '').slice(0, 60);
     return relay(reply, () => api.raw(code, `/np/cities?${new URLSearchParams({ q })}`));
   });
 
   app.get('/:code/api/np/warehouses', async (request, reply) => {
     const code = (request.params as { code: string }).code;
-    if (!CODE_RE.test(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
+    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
     const query = request.query as { city?: string; q?: string; kind?: string };
     const params = new URLSearchParams({ city: String(query.city ?? '').slice(0, 40) });
     if (query.q) params.set('q', String(query.q).slice(0, 60));
@@ -300,7 +315,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   /** The cart's products as they are now: price and «є / немає» per size, missing ones named. */
   app.get('/:code/api/cart', async (request, reply) => {
     const code = (request.params as { code: string }).code;
-    if (!CODE_RE.test(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
+    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
     const ids = [
       ...new Set(
         String((request.query as { products?: string }).products ?? '')

@@ -5,9 +5,22 @@ import type { StorefrontApi } from './api.js';
 import { escapeHtml } from './html.js';
 import type { Shop } from './types.js';
 
-/** Pages no search result should lead to: a buyer's own cart, order and searches. */
-export function robotsTxt(): string {
-  return ['User-agent: *', 'Disallow: /*/cart', 'Disallow: /*/checkout', 'Disallow: /*/order/', 'Disallow: /*/search', 'Disallow: /*/api/', ''].join('\n');
+/**
+ * Pages no search result should lead to: a buyer's own cart, order and
+ * searches. The host serves every store, so it names the sitemap of every
+ * store it knows (`sitemaps`, absolute addresses).
+ */
+export function robotsTxt(sitemaps: string[] = []): string {
+  return [
+    'User-agent: *',
+    'Disallow: /*/cart',
+    'Disallow: /*/checkout',
+    'Disallow: /*/order/',
+    'Disallow: /*/search',
+    'Disallow: /*/api/',
+    ...(sitemaps.length ? ['', ...sitemaps.map((url) => `Sitemap: ${url}`)] : []),
+    '',
+  ].join('\n');
 }
 
 /** Pages of the catalogue the sitemap walks at most — 48 products each. */

@@ -16,6 +16,15 @@ const TIMEOUT_MS = 8_000;
 const SHOP_TTL_MS = 30_000;
 /** A store code as the POS writes it — anything else is a 404 before any request. */
 export const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+/**
+ * First path segments this server uses itself: a store with such a code would
+ * be shadowed by the route, so it is no store here (404 before any request).
+ */
+export const RESERVED_CODES: ReadonlySet<string> = new Set(['assets', 'healthz', 'api', 'robots', 'sitemap']);
+/** A path segment that may name a store. */
+export function isStoreCode(code: string): boolean {
+  return CODE_RE.test(code) && !RESERVED_CODES.has(code);
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class ApiError extends Error {
@@ -46,6 +55,11 @@ export class StorefrontApi {
   /** Test seam: forget the cached shops. */
   forget(): void {
     this.shops.clear();
+  }
+
+  /** The codes of stores this process has found (for robots.txt's `Sitemap:` lines). */
+  knownShops(): string[] {
+    return [...this.shops.entries()].filter(([, v]) => v.shop).map(([code]) => code).sort();
   }
 
   private url(code: string, path: string): string {
@@ -86,7 +100,7 @@ export class StorefrontApi {
 
   /** The shop, or null when there is none (no store, no module, switched off — the API's one 404). */
   async shop(code: string): Promise<Shop | null> {
-    if (!CODE_RE.test(code)) return null;
+    if (!isStoreCode(code)) return null;
     const cached = this.shops.get(code);
     if (cached && this.now() - cached.at < SHOP_TTL_MS) return cached.shop;
     const shop = await this.json<Shop>(code, '');
