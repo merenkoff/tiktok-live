@@ -214,7 +214,16 @@ export interface OnlineOrder {
    * whether `ttn` is such a waybill (its sticker and «Видалити ТТН»), whether a
    * request to Nova Poshta is under way, and when the last one got no answer.
    */
-  waybill: { api: boolean; pending: boolean; uncertain_at: string | null };
+  waybill: {
+    api: boolean;
+    pending: boolean;
+    uncertain_at: string | null;
+    /**
+     * One order's card only: the store ticked a contract with Nova Poshta on
+     * «Доставка», so the waybill sheet may offer «Контроль оплати» (Ф10).
+     */
+    payment_control?: boolean;
+  };
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
@@ -682,8 +691,15 @@ export async function getOnlineOrder(storeId: number, orderId: number): Promise<
      ORDER BY e.id`,
     [orderId, storeId]
   );
+  const contract = await pool.query(
+    `SELECT sender->>'payment_control' = 'true' AS on
+     FROM pos_delivery_settings WHERE store_id = $1 AND carrier = 'novaposhta'`,
+    [storeId]
+  );
+  const order = mapOrder(row, items);
   return {
-    ...mapOrder(row, items),
+    ...order,
+    waybill: { ...order.waybill, payment_control: contract.rows[0]?.on === true },
     events: events.rows.map((e) => ({
       kind: String(e.kind),
       staff_id: e.staff_id == null ? null : Number(e.staff_id),

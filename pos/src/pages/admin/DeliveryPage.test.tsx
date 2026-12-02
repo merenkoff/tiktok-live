@@ -26,7 +26,7 @@ const CONTACT = '7e9acced-d072-11e3-95eb-0050568046cd';
 const CITY = 'db5c88f5-391c-11dd-90d9-001a92567626';
 const WAREHOUSE = '1ec09d88-e1c2-11e3-8c4a-0050568002cf';
 
-type View = { novaposhta: { secrets_set: boolean; sender: Record<string, string> } };
+type View = { novaposhta: { secrets_set: boolean; sender: Record<string, string | boolean> } };
 
 let view: View;
 const puts: unknown[] = [];
@@ -47,7 +47,7 @@ function route(method: string, path: string, body?: unknown): unknown {
   }
   if (method === 'put' && path === '/delivery/novaposhta') {
     puts.push(body);
-    const b = body as { api_key?: string | null; sender?: Record<string, string> };
+    const b = body as { api_key?: string | null; sender?: Record<string, string | boolean> };
     view = {
       novaposhta: {
         secrets_set: b.api_key === undefined ? view.novaposhta.secrets_set : b.api_key !== null,
@@ -106,6 +106,22 @@ describe('DeliveryPage', () => {
       },
     });
     expect(await screen.findByText('Відправника збережено.')).toBeInTheDocument();
+  });
+
+  it('keeps the contract with Nova Poshta as a tick on the sender, sent only when ticked', async () => {
+    view = { novaposhta: { secrets_set: true, sender: { name: 'ФОП Коваль' } } };
+    renderWithProviders(<DeliveryPage />);
+    const tick = await screen.findByRole('checkbox', { name: /Є договір з Новою Поштою/ });
+    expect(tick).not.toBeChecked();
+    await userEvent.click(tick);
+    await userEvent.click(screen.getByRole('button', { name: 'Зберегти відправника' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ sender: { name: 'ФОП Коваль', payment_control: true } });
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Є договір з Новою Поштою/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Зберегти відправника' }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toEqual({ sender: { name: 'ФОП Коваль' } });
   });
 
   it('says what a waybill still lacks', async () => {

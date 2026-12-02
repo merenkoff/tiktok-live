@@ -50,6 +50,12 @@ export interface NovaPoshtaSenderSettings {
   phone?: string;
   city_name?: string;
   warehouse_name?: string;
+  /**
+   * The store has a contract with Nova Poshta, so a waybill may carry
+   * «Контроль оплати» (money straight to the account). Absent = no contract:
+   * only «Грошовий переказ», which any account may send.
+   */
+  payment_control?: boolean;
 }
 
 export interface DeliverySettingsView {
@@ -58,7 +64,8 @@ export interface DeliverySettingsView {
 
 const REF_FIELDS = ['counterparty_ref', 'contact_ref', 'city_ref', 'warehouse_ref'] as const;
 const TEXT_FIELDS = ['name', 'phone', 'city_name', 'warehouse_name'] as const;
-const SENDER_FIELDS = new Set<string>([...REF_FIELDS, ...TEXT_FIELDS]);
+const FLAG_FIELDS = ['payment_control'] as const;
+const SENDER_FIELDS = new Set<string>([...REF_FIELDS, ...TEXT_FIELDS, ...FLAG_FIELDS]);
 /** Nova Poshta's references are UUIDs. */
 const REF_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MASK_PLACEHOLDER = '***';
@@ -101,6 +108,11 @@ export function normalizeSender(input: unknown): NovaPoshtaSenderSettings {
       throw new DeliveryInputError(`Невідоме поле відправника: ${key}.`);
     }
     if (raw === null || raw === undefined || raw === '') continue;
+    if ((FLAG_FIELDS as readonly string[]).includes(key)) {
+      if (typeof raw !== 'boolean') throw new DeliveryInputError(`Поле відправника ${key} — так або ні.`);
+      if (raw) (out as Record<string, boolean>)[key] = true;
+      continue;
+    }
     if (typeof raw !== 'string') {
       throw new DeliveryInputError(`Поле відправника ${key} має бути текстом.`);
     }

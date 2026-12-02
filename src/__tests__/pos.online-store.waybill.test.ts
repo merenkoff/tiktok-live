@@ -299,7 +299,7 @@ describe.skipIf(!hasDb)('online store — the Nova Poshta waybill (ІМ3-Б)', (
     const res = await make(id);
     expect(res.statusCode).toBe(504);
     expect(res.json().code).toBe('np_no_answer');
-    expect((await read(id)).waybill).toEqual({ api: false, pending: false, uncertain_at: null });
+    expect((await read(id)).waybill).toEqual({ api: false, pending: false, uncertain_at: null, payment_control: false });
   });
 
   it('refuses a second request while one is under way, and treats a stale mark as doubt', async () => {
@@ -327,7 +327,16 @@ describe.skipIf(!hasDb)('online store — the Nova Poshta waybill (ІМ3-Б)', (
     });
     expect(sold.statusCode, sold.body).toBe(201);
     const calls = stubNovaPoshta({ 'Counterparty.save': RECIPIENT_OK, 'InternetDocument.save': SAVE_OK });
-    await make(id, { ...SHEET, cod: 'payment_control', payer: 'sender', size_cm: { length: 30, width: 20, height: 10 } });
+    const controlled = { ...SHEET, cod: 'payment_control', payer: 'sender', size_cm: { length: 30, width: 20, height: 10 } };
+    // «Контроль оплати» needs the contract the owner ticks on «Доставка».
+    const noContract = await make(id, controlled);
+    expect(noContract.statusCode).toBe(409);
+    expect(noContract.json().code).toBe('no_contract');
+    expect(calls).toHaveLength(0);
+    expect((await read(id)).waybill.payment_control).toBe(false);
+    await saveNovaPoshta(store.storeId, { sender: { ...SENDER, payment_control: true } });
+    expect((await read(id)).waybill.payment_control).toBe(true);
+    await make(id, controlled);
     expect(calls[1].props).toMatchObject({ AfterpaymentOnGoodsCost: '1501', PayerType: 'Sender', VolumeGeneral: '0.006' });
     expect(calls[1].props.BackwardDeliveryData).toBeUndefined();
 
@@ -379,6 +388,39 @@ describe.skipIf(!hasDb)('online store — the Nova Poshta waybill (ІМ3-Б)', (
 
     await app.inject({ method: 'PATCH', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken), payload: { ttn: '20450000000777' } });
     expect((await del()).json().code).toBe('not_api_waybill');
+  });
+
+  it('a second «Видалити ТТН» while Nova Poshta is asked is refused, and no answer leaves the waybill', async () => {
+    const id = await newOrder();
+    stubNovaPoshta({ 'Counterparty.save': RECIPIENT_OK, 'InternetDocument.save': SAVE_OK });
+    expect((await make(id)).statusCode).toBe(200);
+    const del = () => app.inject({ method: 'DELETE', url: `/api/pos/online-orders/${id}/waybill`, headers: auth(store.sellerToken) });
+
+    // The second tap lands while the first waits for Nova Poshta.
+    let second: { statusCode: number; json: () => any } | null = null;
+    let deletes = 0;
+    vi.spyOn(axios, 'post').mockImplementation(async (_url: unknown, body: any) => {
+      if (`${body.modelName}.${body.calledMethod}` !== 'InternetDocument.delete') throw new Error('unexpected call');
+      deletes += 1;
+      if (!second) second = await del();
+      return { data: { success: true, data: [{ Ref: DOC_REF }] } };
+    });
+    const first = await del();
+    expect(first.statusCode, first.body).toBe(200);
+    expect(second!.statusCode).toBe(409);
+    expect(second!.json().code).toBe('waybill_in_progress');
+    expect(deletes).toBe(1);
+    const { rows } = await pool.query(`SELECT np_pending_at FROM pos_online_orders WHERE id = $1`, [id]);
+    expect(rows[0].np_pending_at).toBeNull();
+
+    // No answer: the number stays, the mark is lifted, the words say to look.
+    const id2 = await newOrder();
+    stubNovaPoshta({ 'Counterparty.save': RECIPIENT_OK, 'InternetDocument.save': SAVE_OK, 'InternetDocument.delete': timeout });
+    expect((await make(id2)).statusCode).toBe(200);
+    const lost = await app.inject({ method: 'DELETE', url: `/api/pos/online-orders/${id2}/waybill`, headers: auth(store.sellerToken) });
+    expect(lost.statusCode).toBe(504);
+    expect(lost.json().error).toMatch(/могла видалитися/);
+    expect(await read(id2)).toMatchObject({ ttn: '20450000000123', waybill: { api: true, pending: false } });
   });
 
   it('is part of the «Інтернет-магазин» section: a seller it is closed for gets 403', async () => {

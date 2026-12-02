@@ -7,7 +7,7 @@
 // delivery. A per-device convenience (browser storage may be empty or blocked),
 // never the store's setting — the next parcel just starts from the defaults.
 
-import type { WaybillRequest } from './types';
+import type { OnlineOrder, WaybillRequest } from './types';
 
 const KEY = 'online-store:waybill';
 
@@ -69,4 +69,23 @@ export function sizeOf(d: Pick<WaybillDefaults, 'length' | 'width' | 'height'>):
   const nums = sides.map((v) => Number(v));
   if (nums.some((n) => !Number.isInteger(n) || n < 1)) return 'Розміри — три цілі числа в сантиметрах, або залиште всі три порожніми.';
   return { length: nums[0], width: nums[1], height: nums[2] };
+}
+
+export type Cod = WaybillRequest['cod'];
+
+const COD_CHOICES: ReadonlyArray<{ value: Cod; label: string; hint: string }> = [
+  { value: 'money_transfer', label: 'Грошовий переказ', hint: 'Покупець платить на відділенні, гроші надсилає Нова Пошта.' },
+  { value: 'payment_control', label: 'Контроль оплати', hint: 'Гроші на рахунок — потрібен договір з Новою Поштою.' },
+  { value: 'none', label: 'Без накладеного платежу', hint: 'Замовлення вже оплачене.' },
+];
+
+/** The kinds this store may send — «Контроль оплати» only with a contract. */
+export function codChoices(contract: boolean) {
+  return COD_CHOICES.filter((c) => contract || c.value !== 'payment_control');
+}
+
+/** What the sheet opens on: the last kind used on this device, when it is still allowed. */
+export function initialCod(payment: OnlineOrder['payment'], remembered: Cod, contract: boolean): Cod {
+  if (payment !== 'cod_np') return 'none';
+  return remembered === 'payment_control' && !contract ? 'money_transfer' : remembered;
 }

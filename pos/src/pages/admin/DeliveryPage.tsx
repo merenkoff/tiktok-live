@@ -410,6 +410,22 @@ function SenderSection({
 
       <PlacePicker draft={draft} patch={patch} />
 
+      <label className="mt-4 flex items-start gap-2 text-[14px]">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={draft.payment_control === true}
+          onChange={(e) => patch({ payment_control: e.target.checked || undefined })}
+        />
+        <span>
+          <span className="font-semibold text-sq-heading">Є договір з Новою Поштою</span>
+          <span className="block text-[13px] text-sq-muted">
+            Тоді в ТТН можна обрати «Контроль оплати» — гроші за накладений платіж ідуть на рахунок. Без договору —
+            лише «Грошовий переказ».
+          </span>
+        </span>
+      </label>
+
       <p className={`mt-5 text-[14px] ${gaps.length ? 'text-sq-secondary' : 'text-sq-success-ink'}`} data-testid="delivery-readiness">
         {gaps.length
           ? `Для ТТН ще потрібно: ${gaps.join(', ')}.`
@@ -436,11 +452,12 @@ function SenderSection({
 
 /** Drop empty fields: the server's sender has no blanks, so neither does the comparison or the save. */
 function clean(sender: NovaPoshtaSender): NovaPoshtaSender {
-  const out: NovaPoshtaSender = {};
-  for (const [key, value] of Object.entries(sender) as Array<[keyof NovaPoshtaSender, string | undefined]>) {
+  const out: Record<string, string | boolean> = {};
+  for (const [key, value] of Object.entries(sender)) {
     if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+    if (value === true) out[key] = true;
   }
-  return out;
+  return out as NovaPoshtaSender;
 }
 
 /** The city, then the warehouse parcels are handed in at — both from Nova Poshta's address book. */

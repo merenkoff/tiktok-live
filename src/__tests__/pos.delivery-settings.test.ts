@@ -182,6 +182,22 @@ describe.skipIf(!hasDb)('«Доставка» — the store\'s Nova Poshta accou
     });
     expect(cleared.json().novaposhta).toEqual({ secrets_set: false, sender: { name: 'Магазин' } });
     expect(await novaPoshtaKey(store.storeId)).toBeNull();
+
+    // The contract is a tick on the sender: kept when true, dropped when false.
+    const contract = await app.inject({
+      method: 'PUT',
+      url: SAVE,
+      headers: auth(store.ownerToken),
+      payload: { sender: { name: 'Магазин', payment_control: true } },
+    });
+    expect(contract.json().novaposhta.sender).toEqual({ name: 'Магазин', payment_control: true });
+    const none = await app.inject({
+      method: 'PUT',
+      url: SAVE,
+      headers: auth(store.ownerToken),
+      payload: { sender: { name: 'Магазин', payment_control: false } },
+    });
+    expect(none.json().novaposhta.sender).toEqual({ name: 'Магазин' });
   });
 
   it('refuses a malformed sender or key in words, writing nothing', async () => {
@@ -189,6 +205,7 @@ describe.skipIf(!hasDb)('«Доставка» — the store\'s Nova Poshta accou
       { sender: { colour: 'red' } },
       { sender: { city_ref: 'Малин' } },
       { sender: { phone: 'call me' } },
+      { sender: { payment_control: 'так' } },
       { sender: 'Магазин' },
       { api_key: 'two words' },
       { api_key: 42 },

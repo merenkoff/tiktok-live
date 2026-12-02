@@ -7,6 +7,10 @@
 // payment on delivery — and nothing else: the sender comes from «Доставка», the
 // city and warehouse from the order, the sum from the server.
 //
+// «Контроль оплати» is offered only where the owner ticked a contract with
+// Nova Poshta on «Доставка» (`order.waybill.payment_control`, Ф10): without
+// one Nova Poshta refuses it, and the server does too.
+//
 // A waybill is a paid document. When Nova Poshta did not answer the last time,
 // the sheet says so and sends `confirm_retry` only after the clerk ticks that
 // they looked in Nova Poshta's cabinet and found none — the server refuses a
@@ -18,8 +22,16 @@ import { Sheet } from './Sheet';
 import { createWaybill } from '../lib/ordersApi';
 import { serverCode, serverMessage } from '../lib/hostPlatform';
 import { splitBuyerName } from '../lib/words';
-import { readWaybillDefaults, sizeOf, writeWaybillDefaults, type WaybillDefaults } from '../lib/waybillDefaults';
-import type { OnlineOrder, WaybillRequest } from '../lib/types';
+import {
+  codChoices,
+  initialCod,
+  readWaybillDefaults,
+  sizeOf,
+  writeWaybillDefaults,
+  type Cod,
+  type WaybillDefaults,
+} from '../lib/waybillDefaults';
+import type { OnlineOrder } from '../lib/types';
 
 interface Props {
   order: OnlineOrder;
@@ -27,22 +39,16 @@ interface Props {
   onMade: (order: OnlineOrder) => void;
 }
 
-type Cod = WaybillRequest['cod'];
-
-const COD_CHOICES: ReadonlyArray<{ value: Cod; label: string; hint: string }> = [
-  { value: 'money_transfer', label: 'Грошовий переказ', hint: 'Покупець платить на відділенні, гроші надсилає Нова Пошта.' },
-  { value: 'payment_control', label: 'Контроль оплати', hint: 'Гроші на рахунок — потрібен договір з Новою Поштою.' },
-  { value: 'none', label: 'Без накладеного платежу', hint: 'Замовлення вже оплачене.' },
-];
-
 export function WaybillSheet({ order, onClose, onMade }: Props) {
+  const contract = order.waybill?.payment_control === true;
+  const choices = codChoices(contract);
   const name = splitBuyerName(order.buyer_name);
   const [first, setFirst] = useState(name.first);
   const [last, setLast] = useState(name.last);
   const [middle, setMiddle] = useState(name.middle);
   const [parcel, setParcel] = useState<WaybillDefaults>(readWaybillDefaults);
   const [seats, setSeats] = useState('1');
-  const [cod, setCod] = useState<Cod>(() => (order.payment === 'cod_np' ? readWaybillDefaults().cod_kind : 'none'));
+  const [cod, setCod] = useState<Cod>(() => initialCod(order.payment, readWaybillDefaults().cod_kind, contract));
   const [declared, setDeclared] = useState('');
   const [doubt, setDoubt] = useState(order.waybill?.uncertain_at != null);
   const [checked, setChecked] = useState(false);
@@ -85,7 +91,7 @@ export function WaybillSheet({ order, onClose, onMade }: Props) {
   }
 
   const where = [order.delivery.city_name, order.delivery.warehouse_name].filter(Boolean).join(', ');
-  const codHint = COD_CHOICES.find((c) => c.value === cod)?.hint;
+  const codHint = choices.find((c) => c.value === cod)?.hint;
 
   return (
     <Sheet title={`ТТН для ${order.number_text}`} onClose={busy ? () => undefined : onClose} wide testId="online-order-waybill">
@@ -167,7 +173,7 @@ export function WaybillSheet({ order, onClose, onMade }: Props) {
       <fieldset className="mb-2">
         <legend className="text-[13px] text-sq-muted mb-1">Накладений платіж · {formatUah(order.total_cents)}</legend>
         <div className="flex flex-wrap gap-2">
-          {COD_CHOICES.map((c) => (
+          {choices.map((c) => (
             <button
               key={c.value}
               type="button"
@@ -180,6 +186,11 @@ export function WaybillSheet({ order, onClose, onMade }: Props) {
           ))}
         </div>
         {codHint && <p className="mt-1 text-[13px] text-sq-muted">{codHint}</p>}
+        {!contract && (
+          <p className="mt-1 text-[13px] text-sq-muted">
+            «Контроль оплати» з’явиться тут, коли власник відмітить договір з Новою Поштою на сторінці «Доставка».
+          </p>
+        )}
       </fieldset>
       <label className="block mb-4">
         <span className="block text-[13px] text-sq-muted mb-1">Оголошена вартість, грн (необовʼязково)</span>
