@@ -154,6 +154,15 @@ contact?, note?}`) у власну таблицю `pos_super_store_cards`; не�
   [POS_LICENSING.md](POS_LICENSING.md), «Атрибуція в магазині»). Перед зміною типу бізнесу й
   відключенням модуля — запитання, перед виходом із незбереженим — теж.
 - **Білінг** — облік цього магазину (див. «Білінг»).
+- **Інтернет-магазин** (лише магазин із модулем `online-store`) — домени вітрини: які хости відкривають
+  вітрину магазину і який із них **основний** (`/super/stores/:id/domains*`, міграція `135`). Хост
+  зберігається як `normalizeHost` його лишає (нижній регістр, ASCII, без схеми, порту, шляху й крапки в
+  кінці), належить одному магазину (чужий — 409 з назвою), наші власні адреси (`the-live.shop` і все під
+  ним) не приймаються. Поки основного немає, вітрина живе на `shop.the-live.shop/<код>`, а домен
+  відкриває її як є з канонічною спільною адресою — так домен перевіряють до перемикання; основний —
+  один на магазин, і тоді спільна адреса та інші домени ведуть на нього (302). Прибраний основний
+  нічого не підвищує сам. DNS і сертифікат — поза цією сторінкою (Railway і Cloudflare), кроки
+  розгорнуто під «Як підключити домен». Власник доменів не пише.
 - **Віддалена кухня** (лише заклад із кухнею) — зв'язки цього магазину з кухнею чи точками.
 - **Імпорт меню** (лише заклад із кухнею) — імпорт меню з ChoiceQR.
 
@@ -466,6 +475,8 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 | `GET /super/stores/:id` | картка 360 | — |
 | `PATCH /super/stores/:id` | модулі, тип, атрибуція, статус, контакт, нотатка | магазини |
 | `PUT · DELETE /super/stores/:id/pins/:moduleId` | закріпити / зняти версію | магазини |
+| `GET · POST /super/stores/:id/domains` | домени вітрини; додати | магазини |
+| `PATCH · DELETE /super/stores/:id/domains/:domainId` | основний / ні; прибрати | магазини |
 | `POST /super/stores/:id/import/choiceqr` | імпорт меню з ChoiceQR | магазини |
 | `POST /super/stores/:id/staff/:staffId/password` | новий пароль власника | магазини |
 | `POST /super/stores/:id/staff/:staffId/support-session` | «Увійти як власник» | підтримка (сам) |
@@ -514,7 +525,9 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 | `POST /super/store-groups/:id/owner/password` | новий пароль мережі | мережі |
 
 Поза `/super`, але для оператора: `POST /api/modules/register/:id/:version` і
-`/api/modules/upload/…` (під `MODULE_UPLOAD_SECRET`, для CI), `POST /api/pos/devices/hello` (каса).
+`/api/modules/upload/…` (під `MODULE_UPLOAD_SECRET`, для CI), `POST /api/pos/devices/hello` (каса),
+`GET /api/pos/public/shop-domain/:host` (вітрина питає, чий домен; відповідає лише поки вітрина магазину
+увімкнена, інакше той самий 404).
 
 ## Змінні середовища
 
@@ -558,6 +571,7 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 | `127` | `pos_billing_addon_prices`, `pos_store_billing`, `pos_store_billing_addons`, `pos_store_payments`, `pos_store_notices` |
 | `128` | `pos_store_groups`, `pos_people` |
 | `129` | безкоштовний запуск на рахунку (`launch_free`, `launch_until`), рішення про разовий доп (`settled`, `settled_at`) |
+| `135` | `pos_store_domains` — домени вітрини магазину |
 
 Міграції перезапускаються на кожному старті, тож одноразові засіви (демо-статуси, каталог модулів,
 прайс допів) живуть усередині блоку, що створює таблицю.
@@ -581,6 +595,7 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 - `src/pos/super-devices.service.ts` (погляд оператора) і `src/pos/devices.service.ts` (реєстр).
 - `src/pos/super-billing.ts` (чисті правила) і `src/pos/super-billing.service.ts`; `src/pos/store-notice.ts`.
 - `src/pos/store-groups.service.ts` — мережі магазинів.
+- `src/pos/store-domains.service.ts` і `routes/store-domains.routes.ts` — домени вітрини.
 - `src/crm/` — ліди (`leads.service.ts`, `journey.ts`, `sources.ts`, `limits.ts`, `funnel.ts`, `export.ts`,
   `notify.ts`); `src/pos/super-digest.ts` — ранковий список.
 - `src/pos/import/{choiceqr,menu-import.service}.ts` — імпорт меню.

@@ -45,6 +45,9 @@ const ACTION: Record<string, string> = {
   'store.owner_password': 'Новий пароль власника',
   'store.pin': 'Закріплено версію модуля',
   'store.unpin': 'Знято закріплення версії модуля',
+  'store.domain_add': 'Додано домен вітрини',
+  'store.domain_primary': 'Змінено основний домен вітрини',
+  'store.domain_remove': 'Прибрано домен вітрини',
   'store_group.create': 'Створено мережу магазинів',
   'store_group.update': 'Змінено мережу магазинів',
   'store_group.store_add': 'Магазин додано в мережу',
@@ -318,6 +321,13 @@ export function changeWords(change: SuperAuditChange, names: AuditNames, action 
     const label = `${prefix}Версія ${moduleName(key)}`;
     if (to === null) return { label, text: 'закріплення знято' };
     return { label, text: to === 'закріплено' ? 'закріплено' : `закріплено: ${String(to)}` };
+  }
+  // A storefront domain (ІМ6): «основний» / «додатковий», or none.
+  if (kind === 'domain') {
+    const label = `${prefix}Домен ${key}`;
+    if (from === null) return { label, text: `додано · ${String(to)}` };
+    if (to === null) return { label, text: 'прибрано' };
+    return { label, text: `${String(from)} → ${String(to)}` };
   }
   // A store came into a store group or left it (СК1): its field is «member».
   if (kind === 'store' && action.startsWith('store_group.')) {
