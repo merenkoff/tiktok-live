@@ -8,6 +8,7 @@ import { pool } from '../../db.js';
 import { CompositeError, listTechCards, productsUsingIngredient, replaceIngredient } from '../composites.service.js';
 import type { ReplaceIngredientInput } from '../composites.service.js';
 import * as productsService from '../products.service.js';
+import * as saleCodes from '../sale-codes.service.js';
 import { invalidatePublicMenu } from '../public-menu/menu.service.js';
 import * as markdownsService from '../markdowns.service.js';
 import * as tagsService from '../tags.service.js';
@@ -286,8 +287,8 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
     return { series: await productsService.listSkuSeries(auth.storeId, tagIds) };
   });
 
-  // The broadcast's «код продажу» numbering (ІМ1): read back out of the codes
-  // already given out, like the article's.
+  // The broadcast's «код продажу» numbering (ІМ1, ЕФ1): read back out of the
+  // codes already given out, like the article's.
   fastify.get('/variants/sale-code-series', async (request, reply) => {
     const auth = await ensureModule(request, reply, 'products', { owner: true });
     if (!auth) return;
@@ -300,7 +301,47 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
     if (tagIds.some((id) => !Number.isInteger(id))) {
       return reply.code(400).send({ error: 'Некоректна мітка' });
     }
-    return { series: await productsService.listSaleCodeSeries(auth.storeId, tagIds) };
+    return { series: await saleCodes.listSaleCodeSeries(auth.storeId, tagIds) };
+  });
+
+  // A product's «коди продажу» (ЕФ1, migration 138): each names a set of its
+  // variants — the model, a colour, one variant. Read with the card; written
+  // whole by the owner, journalled as the card's field.
+  fastify.get('/products/:id/sale-codes', async (request, reply) => {
+    const auth = await ensureModule(request, reply, 'products', { owner: true });
+    if (!auth) return;
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid product id' });
+    return { codes: await saleCodes.listProductSaleCodes(auth.storeId, id) };
+  });
+
+  fastify.put('/products/:id/sale-codes', { bodyLimit: 16384 }, async (request, reply) => {
+    const auth = await ensureModule(request, reply, 'products', { owner: true });
+    if (!auth) return;
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid product id' });
+    try {
+      const codes = await withMenuJournal(auth, [id], () =>
+        saleCodes.replaceProductSaleCodes(auth.storeId, id, (request.body as { codes?: unknown } | null)?.codes)
+      );
+      return { codes };
+    } catch (error) {
+      if (error instanceof saleCodes.SaleCodesError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // What a buyer's comment asks for (ЕФ1): the code, the size, the quantity,
+  // and the variant it resolves to against what is free now. Reads only —
+  // the broadcast desk holds nothing through it (ЕФ2 writes the claims).
+  fastify.get('/sale-codes/resolve', async (request, reply) => {
+    const auth = await ensureModule(request, reply, 'products', { owner: true });
+    if (!auth) return;
+    const q = (request.query as { q?: unknown }).q;
+    if (typeof q !== 'string' || q.trim() === '' || q.length > 200) {
+      return reply.code(400).send({ error: 'Вкажіть коментар (до 200 знаків)' });
+    }
+    return saleCodes.resolveComment(auth.storeId, q);
   });
 
   fastify.patch('/variants/:id', async (request, reply) => {

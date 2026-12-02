@@ -72,6 +72,7 @@ export const SUPPORT_WRITES: ReadonlySet<string> = new Set([
   'POST /products/:id/variants/batch',
   'PUT /products/:id/tags',
   'PUT /products/:id/modifier-groups',
+  'PUT /products/:id/sale-codes',
   'POST /products/components/replace',
   'POST /products/tech-cards/import',
   'POST /products/till-home',

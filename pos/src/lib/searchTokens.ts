@@ -60,6 +60,8 @@ interface Searchable {
   barcode: string | null;
   /** The broadcast's «код продажу» (ІМ1), as the server stores it. */
   sale_code?: string | null;
+  /** Every code covering the variant (ЕФ1): a code names a set — a colour, the model. */
+  sale_codes?: readonly string[] | null;
   attributes?: Record<string, unknown> | null;
 }
 
@@ -74,10 +76,11 @@ export function matchesToken(item: Searchable, token: SearchToken, searchKeys: r
     const value = item.attributes?.[key];
     if (value != null && fold(String(value)).includes(text)) return true;
   }
-  // A «код продажу» matches whole, folded as stored («к7» finds «K7», never «K70»).
-  if (item.sale_code) {
+  // A «код продажу» matches whole, folded as stored («к7» finds «K7», never «K70»);
+  // any of the codes covering the variant finds it (ЕФ1).
+  if (item.sale_code || (item.sale_codes && item.sale_codes.length > 0)) {
     const code = saleCodeKey(text);
-    if (code !== '' && code === item.sale_code) return true;
+    if (code !== '' && (code === item.sale_code || (item.sale_codes ?? []).includes(code))) return true;
   }
   const sku = item.sku ?? '';
   const barcode = item.barcode ?? '';

@@ -33,6 +33,7 @@ import { ProductSide } from '../components/ProductSide';
 import { ProductHistory } from '../components/ProductHistory';
 import { VariantMatrix, type MatrixResult } from '../components/VariantMatrix';
 import { VariantSheet } from '../components/VariantSheet';
+import { SaleCodesSection } from '../components/SaleCodesSection';
 import { VariantsSection } from '../components/VariantsSection';
 import { productFormScope } from '../components/productFormScope';
 import { flattenTags } from '../components/tagLabels';
@@ -112,7 +113,7 @@ function ProductCard({ id }: { id: string | undefined }) {
   const sellsOnline = useAuthStore((s) =>
     Object.prototype.hasOwnProperty.call(s.auth?.store.module_remotes ?? {}, 'online-store')
   );
-  // «Код продажу» (ІМ1) where the store sells on a broadcast or online.
+  // «Коди продажу» (ІМ1, ЕФ1) where the store sells on a broadcast or online.
   const saleCodes = useAuthStore((s) => {
     const remotes = s.auth?.store.module_remotes ?? {};
     return ['tiktok-live', 'online-store'].some((id) => Object.prototype.hasOwnProperty.call(remotes, id));
@@ -614,7 +615,15 @@ function ProductCard({ id }: { id: string | undefined }) {
                     onOpen={setSheet}
                     onAdd={() => setAdding(true)}
                     addLabel={useMatrix ? 'Додати варіанти' : 'Додати варіант'}
-                    saleCodes={saleCodes}
+                  />
+                )}
+                {/* The broadcast's codes (ЕФ1): a code per colour by default, saved by
+                    their own button — they are the card's list, not a variant's field. */}
+                {mode === 'edit' && saleCodes && !menuOnly && (
+                  <SaleCodesSection
+                    productId={productId}
+                    variants={draft.variants.map((v) => ({ id: v.id, label: v.label, attributes: v.attributes }))}
+                    tagIds={draft.tagIds}
                   />
                 )}
                 {/* The recipe on the card itself, a tab per size — not behind
@@ -711,7 +720,6 @@ function ProductCard({ id }: { id: string | undefined }) {
           vertical={vertical}
           colours={colours}
           tagIds={draft.tagIds}
-          saleCodes={saleCodes}
           bottle={
             menuOnly
               ? undefined

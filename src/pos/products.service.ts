@@ -8,7 +8,14 @@ import { thumbUrlOf } from './uploads.service.js';
 import { pool } from '../db.js';
 import { buildInternalBarcode } from './gtin/internal-code.js';
 import { skuSeries, type SkuSeries } from './sku-series.js';
-import { normalizeSaleCode, SaleCodeError } from './sale-code.js';
+import { normalizeSaleCode } from './sale-code.js';
+import {
+  archiveProductSaleCodes,
+  restoreProductSaleCodes,
+  saleCodeMatchSql,
+  saleCodesByProduct,
+  saleCodesSql,
+} from './sale-codes.service.js';
 import type { CatalogItem, ProductKind, ProductStockMode } from './types.js';
 
 export type { ProductKind, ProductStockMode };
@@ -54,8 +61,9 @@ export interface VariantInput {
   sku?: string | null;
   barcode?: string | null;
   /**
-   * The «код продажу» a broadcast names this variant by (ІМ1, migration 134).
-   * Folded by `normalizeSaleCode`; unique among the store's active variants.
+   * ІМ1's «код продажу» of one variant (migration 134). IGNORED since ЕФ1:
+   * codes are the card's own list (`PUT /products/:id/sale-codes`, migration
+   * 138); an older client still sends the field with every variant save.
    */
   sale_code?: string | null;
   price_cents: number;
@@ -418,7 +426,8 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
                 WHERE f.store_id = v.store_id AND f.variant_id = v.id
               ), 0)
               ELSE COALESCE(s.quantity, 0)
-            END::int AS quantity
+            END::int AS quantity,
+            ${saleCodesSql('v')} AS sale_codes
      FROM pos_variants v
      JOIN pos_products p ON p.id = v.product_id
      LEFT JOIN pos_stock s ON s.variant_id = v.id
@@ -446,7 +455,10 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
       unit: row.unit ?? '',
       sku: row.sku,
       barcode: row.barcode,
-      sale_code: row.sale_code ?? null,
+      // The codes covering this variant, most specific first (ЕФ1, migration 138);
+      // `sale_code` is the first, as ІМ1's single field read.
+      sale_code: (row.sale_codes as string[])[0] ?? null,
+      sale_codes: row.sale_codes as string[],
       price_cents: Number(row.price_cents),
       cost_cents: Number(row.cost_cents),
       cost_milli: Number(row.cost_milli),
@@ -473,6 +485,7 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
   const productIds = products.rows.map((p) => Number(p.id));
   const tagMap = await getProductTagIds(storeId, productIds);
   const groupMap = await listProductGroupIds(storeId, productIds);
+  const codeMap = await saleCodesByProduct(storeId, ids);
 
   return products.rows.map((p) => ({
     id: Number(p.id),
@@ -504,6 +517,8 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
     stop_listed_on: dateOnly(p.stop_listed_on),
     tag_ids: tagMap.get(Number(p.id)) ?? [],
     modifier_group_ids: groupMap.get(Number(p.id)) ?? [],
+    // The broadcast's codes (ЕФ1, migration 138): each names a set of the variants.
+    sale_codes: codeMap.get(Number(p.id)) ?? [],
     variants: byProduct.get(Number(p.id)) ?? [],
   }));
 }
@@ -554,8 +569,8 @@ async function insertVariantTx(
   const variantResult = await client.query(
     `INSERT INTO pos_variants
        (store_id, product_id, attributes, label, unit, sku, barcode, price_cents, cost_milli, compare_at_cents,
-        pack_qty, pack_label, price_per, bottle_ml, prep_loss_bps, recipe_yield, sale_code)
-     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        pack_qty, pack_label, price_per, bottle_ml, prep_loss_bps, recipe_yield)
+     VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
      RETURNING id`,
     [
       storeId,
@@ -576,7 +591,6 @@ async function insertVariantTx(
       bottleMl,
       normalizePrepLoss(variant.prep_loss_bps, null),
       recipeYield,
-      saleCodeOf(variant.sale_code),
     ]
   );
   const variantId = Number(variantResult.rows[0].id);
@@ -1020,20 +1034,6 @@ export async function addVariants(storeId: number, productId: number, variants: 
 }
 
 /**
- * A variant's «код продажу» as stored (`sale-code.ts`), or null. A code that
- * cannot be one is refused in the owner's words — a plain Error, which every
- * product route answers as a 400 with its message.
- */
-function saleCodeOf(raw: unknown): string | null {
-  try {
-    return normalizeSaleCode(raw);
-  } catch (error) {
-    if (error instanceof SaleCodeError) throw new Error(error.message);
-    throw error;
-  }
-}
-
-/**
  * A unique-index violation on an article or a barcode, in the owner's words and
  * naming the value; anything else comes back unchanged. The index is the
  * authority (`idx_pos_variants_store_sku` / `_barcode`) — this only reads its
@@ -1145,7 +1145,6 @@ export async function updateVariant(
          bottle_ml = $15,
          prep_loss_bps = $16,
          recipe_yield = $17,
-         sale_code = $18,
          updated_at = NOW()
        WHERE id = $12 AND store_id = $13
        RETURNING product_id`,
@@ -1171,7 +1170,6 @@ export async function updateVariant(
         bottleMl,
         normalizePrepLoss(input.prep_loss_bps, row.prep_loss_bps == null ? null : Number(row.prep_loss_bps)),
         recipeYield,
-        input.sale_code === undefined ? (row.sale_code ?? null) : saleCodeOf(input.sale_code),
       ]
     );
     productId = Number(result.rows[0].product_id);
@@ -1208,6 +1206,8 @@ export async function archiveProduct(storeId: number, productId: number) {
      WHERE product_id = $1 AND store_id = $2`,
     [productId, storeId]
   );
+  // An archived card gives its «коди продажу» back (ЕФ1, migration 138).
+  await archiveProductSaleCodes(pool, storeId, productId);
   return getProduct(storeId, productId);
 }
 
@@ -1235,11 +1235,12 @@ export async function restoreProduct(storeId: number, productId: number) {
        WHERE product_id = $1 AND store_id = $2 AND is_active = FALSE`,
       [productId, storeId]
     );
+    await restoreProductSaleCodes(client, storeId, productId);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
-    // An archived variant gave its «код продажу» back (134); if another took
-    // it meanwhile, bringing this one back says which code, never a pg error.
+    // An archived card gave its «коди продажу» back (138); if another took one
+    // meanwhile, bringing this one back says which code, never a pg error.
     throw describeUniqueViolation(error);
   } finally {
     client.release();
@@ -1388,34 +1389,6 @@ export async function listSkuSeries(
 }
 
 /**
- * The shop's «код продажу» numbering (ІМ1, Д19): the same reading of the codes
- * already given out as the article's, over ACTIVE variants only — an archived
- * variant gave its code back (migration 134), so it may be handed out again.
- */
-export async function listSaleCodeSeries(
-  storeId: number,
-  tagIds: number[] = [],
-  db: DbClient = pool
-): Promise<SkuSeries[]> {
-  const inTag =
-    tagIds.length === 0
-      ? 'FALSE'
-      : 'EXISTS (SELECT 1 FROM pos_product_tags pt ' +
-        'WHERE pt.product_id = p.id AND pt.tag_id = ANY($2))';
-  const result = await db.query<{ sale_code: string; name: string; in_tag: boolean }>(
-    `SELECT v.sale_code, p.name, ${inTag} AS in_tag
-       FROM pos_variants v
-       JOIN pos_products p ON p.id = v.product_id
-      WHERE v.store_id = $1 AND v.is_active
-        AND v.sale_code ~ '^[^0-9]*[0-9]+$'`,
-    tagIds.length === 0 ? [storeId] : [storeId, tagIds]
-  );
-  return skuSeries(
-    result.rows.map((row) => ({ sku: row.sale_code, productName: row.name, inTag: row.in_tag }))
-  );
-}
-
-/**
  * A DATE column as `YYYY-MM-DD`, whether pg handed it over as text (a `::text`
  * cast) or as the local-midnight Date its default parser makes of a DATE.
  */
@@ -1519,7 +1492,9 @@ export async function getCatalog(
       }
       params.push(saleCode);
       const codeIdx = params.length;
-      const bySaleCode = `OR ($${codeIdx} <> '' AND COALESCE(v.sale_code, '') = $${codeIdx})
+      // A code names a set of the card's variants (ЕФ1, migration 138): every
+      // variant in it is found.
+      const bySaleCode = `OR ($${codeIdx} <> '' AND ${saleCodeMatchSql(codeIdx)})
         `;
       let codes: string;
       if (token.shortNumber) {
@@ -1591,7 +1566,7 @@ export async function getCatalog(
        v.bottle_ml,
        v.sku,
        v.barcode,
-       v.sale_code,
+       ${saleCodesSql('v')} AS sale_codes,
        v.price_cents,
        v.compare_at_cents,
        -- 1000 for a weighed variant: the price is per kg/l over whole grams
@@ -1721,8 +1696,11 @@ export async function getCatalog(
     unit: row.unit ?? '',
     sku: row.sku,
     barcode: row.barcode,
-    // The broadcast's code for this variant (ІМ1) — the till finds a thing by it.
-    sale_code: row.sale_code ?? null,
+    // The broadcast's codes covering this variant, most specific first (ЕФ1,
+    // migration 138) — the till finds a thing by any of them; `sale_code` is the
+    // first, as ІМ1's single field read.
+    sale_code: (row.sale_codes as string[])[0] ?? null,
+    sale_codes: row.sale_codes as string[],
     price_cents: Number(row.price_cents),
     compare_at_cents:
       row.compare_at_cents == null ? null : Number(row.compare_at_cents),

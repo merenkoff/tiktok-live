@@ -36,6 +36,8 @@ const FIELDS: Record<string, { label: string; kind: Kind }> = {
   fiscal_uktzed: { label: 'УКТ ЗЕД', kind: 'text' },
   tags: { label: 'Мітки', kind: 'list' },
   modifier_groups: { label: 'Модифікатори', kind: 'list' },
+  // The card's broadcast codes as «A12 (біла)» (ЕФ1, migration 138).
+  sale_codes: { label: 'Коди продажу', kind: 'list' },
   'variant.label': { label: 'Назва варіанта', kind: 'text' },
   'variant.unit': { label: 'Одиниця', kind: 'text' },
   'variant.price_cents': { label: 'Ціна', kind: 'money' },
