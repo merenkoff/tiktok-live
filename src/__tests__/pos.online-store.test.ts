@@ -383,6 +383,37 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect(shop).toMatchObject({ name: 'Evelin kids', hold_hours: 12, delivery_methods: ['np_warehouse', 'pickup'] });
   });
 
+  it('takes payment in the shop only with a pickup, and reads «накладений платіж» at a pickup as it (Д21)', async () => {
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: '/api/pos/online-store/settings', headers: auth(store.ownerToken), payload });
+    const noPickup = await patch({ delivery_methods: ['np_warehouse'], payment_methods: ['cod_np', 'pay_on_pickup'] });
+    expect(noPickup.statusCode).toBe(400);
+    expect(noPickup.json().error).toMatch(/самовивозом/);
+    // A Nova Poshta buyer must have something other than «в магазині» to choose.
+    const onlyInShop = await patch({ delivery_methods: ['np_warehouse', 'pickup'], payment_methods: ['pay_on_pickup'] });
+    expect(onlyInShop.statusCode).toBe(400);
+    expect(onlyInShop.json().error).toMatch(/Новою Поштою/);
+    const ok = await patch({ delivery_methods: ['np_warehouse', 'pickup'], payment_methods: ['cod_np', 'pay_on_pickup'] });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json().payment_methods).toEqual(['cod_np', 'pay_on_pickup']);
+
+    const hat = await seedProduct(store.storeId, { name: 'Капелюх', quantity: 5 });
+    const inShop = { ...order(hat.variantId), delivery: { method: 'pickup' }, payment: 'pay_on_pickup' };
+    expect((await place(inShop)).statusCode).toBe(201);
+    const seen = (await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/orders/${inShop.client_uuid}` })).json();
+    expect(seen).toMatchObject({ payment: 'pay_on_pickup', prepay_details: null, delivery: { method: 'pickup' } });
+
+    const byPost = await place({ ...order(hat.variantId), payment: 'pay_on_pickup' });
+    expect(byPost.statusCode).toBe(400);
+    expect(byPost.json().error).toMatch(/лише при самовивозі/);
+
+    // An older page that still says «накладений платіж» for a pickup.
+    const legacy = { ...order(hat.variantId), delivery: { method: 'pickup' }, payment: 'cod_np' };
+    expect((await place(legacy)).statusCode).toBe(201);
+    const { rows } = await pool.query(`SELECT payment FROM pos_online_orders WHERE client_uuid = $1`, [legacy.client_uuid]);
+    expect(rows[0].payment).toBe('pay_on_pickup');
+  });
+
   it('writes nothing for a bot that filled the hidden field, and says what is wrong in words', async () => {
     const belt = await seedProduct(store.storeId, { name: 'Ремінь', quantity: 5 });
     const body = order(belt.variantId);

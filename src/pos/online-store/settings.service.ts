@@ -24,9 +24,15 @@ export type DeliveryMethod = (typeof DELIVERY_METHODS)[number];
  *   cod_np                  — cash on delivery through Nova Poshta: the
  *                             seller's receipt before the parcel leaves;
  *   iban_bank               — a transfer to the shop's bank IBAN: no ПРРО;
- *   card_or_payment_account — to a card number or a non-bank IBAN: ПРРО.
+ *   card_or_payment_account — to a card number or a non-bank IBAN: ПРРО;
+ *   pay_on_pickup           — the buyer collects the order in the shop and
+ *                             pays there, cash or card: an ordinary receipt at
+ *                             the till when the goods are handed over (Д21).
+ *                             Only with `pickup`, as `cod_np` is only by post.
  */
-export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account'] as const;
+export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account', 'pay_on_pickup'] as const;
+/** Paid when the goods are handed over — nothing to pay before, no details to show. */
+export const PAID_ON_HANDOVER: readonly PaymentMethod[] = ['cod_np', 'pay_on_pickup'];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const TEXT_KEYS = ['delivery', 'payment', 'returns'] as const;
@@ -183,9 +189,23 @@ export async function updateOnlineStoreSettings(
     next.hold_minutes = minutes;
   }
 
+  if (next.payment_methods.includes('pay_on_pickup') && !next.delivery_methods.includes('pickup')) {
+    throw new OnlineStoreInputError('«Оплата в магазині» — лише разом із самовивозом: увімкніть і його.');
+  }
+  // The other half: a buyer who chose Nova Poshta must have a way to pay that
+  // is not «в магазині», or the storefront offers them none at all.
+  if (
+    next.delivery_methods.some((d) => d !== 'pickup') &&
+    !next.payment_methods.some((m) => m !== 'pay_on_pickup')
+  ) {
+    throw new OnlineStoreInputError(
+      'Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».'
+    );
+  }
+
   // A transfer is paid before the parcel leaves, so the buyer must be told
   // where to — said here rather than discovered by a buyer with nowhere to pay.
-  const prepaid = next.payment_methods.some((m) => m !== 'cod_np');
+  const prepaid = next.payment_methods.some((m) => !PAID_ON_HANDOVER.includes(m));
   if (next.enabled && prepaid && !next.prepay_details) {
     throw new OnlineStoreInputError(
       'Для оплати переказом вкажіть реквізити (IBAN або картку), які покупець побачить після замовлення.'

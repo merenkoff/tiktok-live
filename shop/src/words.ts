@@ -12,12 +12,13 @@ export const PAYMENT_WORDS: Record<PaymentMethod, string> = {
   cod_np: 'Накладений платіж — оплата при отриманні на Новій Пошті',
   iban_bank: 'Передоплата на рахунок',
   card_or_payment_account: 'Передоплата на картку',
+  pay_on_pickup: 'Оплата при отриманні в магазині',
 };
 
 /**
- * `cod_np` when the buyer collects the order in the shop: paid on collection,
- * at the till. The server keeps the one code (there is no fourth method yet —
- * a question for the end of the track).
+ * `cod_np` at a pickup, for a store that offers no `pay_on_pickup`: the
+ * buyer pays on collection, at the till, and the server files the order as
+ * `pay_on_pickup` (Д21). Also how an older order of that kind reads.
  */
 export const COD_AT_PICKUP = 'Оплата при отриманні в магазині';
 

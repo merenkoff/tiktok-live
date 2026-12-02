@@ -8,7 +8,7 @@
 
 export type OrderStatus = 'new' | 'confirmed' | 'packed' | 'shipped' | 'done' | 'cancelled' | 'expired';
 export type DeliveryMethod = 'np_warehouse' | 'np_postomat' | 'pickup';
-export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account';
+export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' | 'pay_on_pickup';
 
 export interface OrderDelivery {
   method: DeliveryMethod;

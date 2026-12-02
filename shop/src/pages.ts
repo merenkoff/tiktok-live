@@ -409,12 +409,19 @@ export function checkoutPage(ctx: PageCtx): Html {
   </section>
   <section class="box">
     <h2>Оплата</h2>
-    ${payments.map(
-      (p, i) =>
-        html`<label class="radio"><input type="radio" name="payment" value="${p}"${i === 0 ? raw(' checked') : ''}> <span${
-          p === 'cod_np' ? html` data-pickup-words="${COD_AT_PICKUP}" data-post-words="${PAYMENT_WORDS[p]}"` : ''
-        }>${PAYMENT_WORDS[p]}</span></label>`
-    )}
+    ${payments.map((p, i) => {
+      // Paying on receipt depends on where the buyer receives it (Д21):
+      // «накладений платіж» by post, «в магазині» at a pickup. A store that
+      // offers no `pay_on_pickup` keeps the one option, re-worded.
+      const only =
+        p === 'pay_on_pickup' ? 'pickup' : p === 'cod_np' && payments.includes('pay_on_pickup') ? 'post' : '';
+      const reword = p === 'cod_np' && !only;
+      return html`<label class="radio"${only ? html` data-only="${only}"` : ''}><input type="radio" name="payment" value="${p}"${
+        i === 0 ? raw(' checked') : ''
+      }> <span${reword ? html` data-pickup-words="${COD_AT_PICKUP}" data-post-words="${PAYMENT_WORDS[p]}"` : ''}>${
+        PAYMENT_WORDS[p]
+      }</span></label>`;
+    })}
   </section>
   <section class="box">
     <label>Коментар (необов’язково)<textarea name="comment" maxlength="500" rows="3"></textarea></label>

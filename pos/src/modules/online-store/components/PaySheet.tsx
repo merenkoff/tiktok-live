@@ -32,7 +32,7 @@ interface Props {
 
 export function PaySheet({ order, onClose, onSold }: Props) {
   const step = storeCashRounding(useAuthStore((s) => s.auth?.store.cash_rounding));
-  const [method, setMethod] = useState<Method>(order.payment === 'cod_np' ? 'cash' : 'card');
+  const [method, setMethod] = useState<Method>(order.payment === 'cod_np' || order.payment === 'pay_on_pickup' ? 'cash' : 'card');
   const [uuid, setUuid] = useState(() => newUuid());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

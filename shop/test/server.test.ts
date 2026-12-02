@@ -112,6 +112,22 @@ describe('storefront pages', () => {
     expect(robots.body).toContain('Disallow: /*/checkout');
   });
 
+  it('ties payment on receipt to the delivery: by post «накладений платіж», at a pickup «в магазині» (Д21)', async () => {
+    const both = app({
+      '/api/pos/public/shop/evelin': { status: 200, body: { ...SHOP, payment_methods: ['cod_np', 'pay_on_pickup', 'iban_bank'] } },
+    });
+    const checkout = (await both.server.inject({ url: '/evelin/checkout' })).body;
+    expect(checkout).toMatch(/<label class="radio" data-only="post"><input type="radio" name="payment" value="cod_np"/);
+    expect(checkout).toMatch(/<label class="radio" data-only="pickup"><input type="radio" name="payment" value="pay_on_pickup"/);
+    expect(checkout).toContain('Оплата при отриманні в магазині');
+    expect(checkout).not.toContain('data-pickup-words');
+
+    // A store without the fourth method keeps one option, re-worded at a pickup.
+    const legacy = (await app().server.inject({ url: '/evelin/checkout' })).body;
+    expect(legacy).toContain('data-pickup-words="Оплата при отриманні в магазині"');
+    expect(legacy).not.toContain('data-only=');
+  });
+
   it('shows the buyer\'s order with the prepayment details and the TTN', async () => {
     const uuid = '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f';
     const { server } = app({
