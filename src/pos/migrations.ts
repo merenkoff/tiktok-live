@@ -273,6 +273,9 @@ export const POS_MIGRATIONS = [
   '132_pos_online_order_waybill.sql',
   '133_pos_online_order_sold_after_close.sql',
   '134_pos_variant_sale_code.sql',
+  // A store's guests to the transport project's people base, per store, by the
+  // super admin's switch (TechDocs/POS_PEOPLE_SHARE.md).
+  '135_pos_people_share.sql',
 ] as const;
 
 export function readMigration(file: string): string {

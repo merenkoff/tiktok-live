@@ -29,6 +29,7 @@ import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
+import { runPeopleExport } from './pos/people-share/export.js';
 import { sessionManager } from './sessions/sessions.manager.js';
 
 /**
@@ -117,6 +118,18 @@ async function main(): Promise<void> {
         }
       } catch (error) {
         logger.error('Reservation cleanup error', { error });
+      }
+    });
+
+    // Guests of the stores that share them, to the transport project's people
+    // base (TechDocs/POS_PEOPLE_SHARE.md). Does nothing without
+    // PEOPLE_INGEST_URL and PEOPLE_INGEST_SECRET.
+    cron.schedule('* * * * *', async () => {
+      try {
+        const done = await runPeopleExport();
+        if (done && done.sent > 0) logger.info(`👥 Sent ${done.sent} guest events to the people base`);
+      } catch (error) {
+        logger.error('People export cron error', { error });
       }
     });
 

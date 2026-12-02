@@ -32,6 +32,7 @@ import { findMenuStore, findMenuTable, listMenuTables, loadPublicMenu, menuOgIma
 import { menuOgImage } from './og-image.js';
 import { logger } from '../../logger.js';
 import { recordMenuOpen } from '../menu-opens.service.js';
+import { guestForMenuOpen } from '../people-share/guest-cookie.js';
 import { guestNoticeText } from '../license/notice.js';
 import { getTableKeys, verifyPrintLink, verifyTableKey } from './table-keys.js';
 import {
@@ -60,7 +61,8 @@ function countOpen(
   key: string,
   table: { id: number } | null,
   keyed: boolean,
-  page: 'menu' | 'dish'
+  page: 'menu' | 'dish',
+  guestId: string | null
 ): void {
   recordMenuOpen({
     storeId,
@@ -70,6 +72,7 @@ function countOpen(
     page,
     query: request.query,
     userAgent: request.headers['user-agent'],
+    guestId,
   });
 }
 
@@ -95,7 +98,10 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     if (!found) return sendPage(reply, 404, renderUnavailable());
     const table = await findMenuTable(found.store.id, queryParam(request, 't'));
     const keyed = table !== null && (await verifyTableKey(found.store.id, table.id, queryParam(request, 'k')));
-    countOpen(request, found.store.id, token, table, keyed, 'menu');
+    // A store that shares its guests (migration 135) sets the guest's cookie —
+    // nothing on the page changes for the guest.
+    const guestId = await guestForMenuOpen(request, reply, found.store.id);
+    countOpen(request, found.store.id, token, table, keyed, 'menu', guestId);
     return sendPage(
       reply,
       200,
@@ -146,7 +152,10 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
         : found.menu.categories.flatMap((c) => c.products).find((p) => p.id === productId) ?? null;
     const table = await findMenuTable(found.store.id, queryParam(request, 't'));
     const keyed = table !== null && (await verifyTableKey(found.store.id, table.id, queryParam(request, 'k')));
-    countOpen(request, found.store.id, token, table, keyed, 'dish');
+    // A store that shares its guests (migration 135) sets the guest's cookie —
+    // nothing on the page changes for the guest.
+    const guestId = await guestForMenuOpen(request, reply, found.store.id);
+    countOpen(request, found.store.id, token, table, keyed, 'dish', guestId);
     return sendPage(
       reply,
       200,

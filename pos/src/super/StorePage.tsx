@@ -15,6 +15,7 @@ import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { ModulesForm } from './store/ModulesForm';
+import { PeopleShareForm } from './store/PeopleShareForm';
 import { StoreBilling } from './store/StoreBilling';
 import { StoreOverview } from './store/StoreOverview';
 import { superApi, type SuperStoreCard, type SuperStoreRow } from './superApi';
@@ -161,6 +162,7 @@ export function StorePage() {
       {/* `key`: another store's page is another draft, never this one carried over. */}
       <Panel shown={tab === 'modules'}>
         <ModulesForm key={store.id} store={store} onSaved={onSaved} />
+        <PeopleShareForm key={`people-${store.id}`} storeId={store.id} />
       </Panel>
       {/* Read when first opened, then kept: the ledger is one request the other tabs do not need. */}
       <LazyPanel shown={tab === 'billing'}>

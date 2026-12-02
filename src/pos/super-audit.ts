@@ -346,6 +346,14 @@ const printerName = (ctx: Ctx): Record<string, unknown> => ({ driver: ctx.result
  * journalled. A `/super` route that writes and is not here must be in
  * `NOT_JOURNALLED` — the sweep test holds the two lists to the routes that exist.
  */
+/** Whether a store's guests go to the transport project's people base (migration 135). Never a guest. */
+async function peopleShareState(storeId: number | null): Promise<State> {
+  if (storeId === null) return {};
+  const found = await pool.query(`SELECT people_share, people_city FROM pos_stores WHERE id = $1`, [storeId]);
+  if (found.rows.length === 0) return {};
+  return { people_share: found.rows[0].people_share === true, people_city: found.rows[0].people_city ?? null };
+}
+
 export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
   'POST /super/stores': {
     action: 'store.create',
@@ -357,6 +365,11 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     action: 'store.update',
     stores: (ctx) => [storeParam(ctx)],
     state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'PUT /super/stores/:id/people': {
+    action: 'store.people',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => peopleShareState(storeParam(ctx)),
   },
   'POST /super/stores/:id/import/choiceqr': {
     action: 'store.import',
