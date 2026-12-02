@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/__tests__/pos.people-share.test.ts — a store's guests to the transport
-// project's people base (TechDocs/POS_PEOPLE_SHARE.md, migration 135): the
+// project's people base (TechDocs/POS_PEOPLE_SHARE.md, migration 136): the
 // guest's cookie on the QR menu of a store that shares and of one that does
 // not, the super admin's switch, and what the sender posts and when its cursor
 // moves.

@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/__tests__/pos.people-hop.test.ts — the guest's one quiet trip through
-// malin.kiev.ua (src/pos/people-share/hop.ts, migration 136): out once, back
+// malin.kiev.ua (src/pos/people-share/hop.ts, migration 137): out once, back
 // to the clean address, the pair kept and sent as `webId`; never for a
 // preview, a pasted link, another domain, or a store that does not share.
 

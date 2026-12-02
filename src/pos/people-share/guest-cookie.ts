@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/pos/people-share/guest-cookie.ts — the guest's own cookie on the QR menu
-// of a store that shares its guests (TechDocs/POS_PEOPLE_SHARE.md, migration 135).
+// of a store that shares its guests (TechDocs/POS_PEOPLE_SHARE.md, migration 136).
 //
 // `ls_guest` is a random id and nothing else: no name, no phone, no table. It
 // is set — and its life renewed — only by a store whose `people_share` the super

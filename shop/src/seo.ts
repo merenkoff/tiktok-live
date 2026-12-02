@@ -7,17 +7,20 @@ import type { Shop } from './types.js';
 
 /**
  * Pages no search result should lead to: a buyer's own cart, order and
- * searches. The host serves every store, so it names the sitemap of every
- * store it knows (`sitemaps`, absolute addresses).
+ * searches. The shared host serves every store, so it closes them under any
+ * first segment and names the sitemap of every store it knows (`sitemaps`,
+ * absolute addresses); a store's own domain (`ownDomain`, ІМ6) is one store,
+ * its pages at the root.
  */
-export function robotsTxt(sitemaps: string[] = []): string {
+export function robotsTxt(sitemaps: string[] = [], opts: { ownDomain?: boolean } = {}): string {
+  const under = opts.ownDomain ? '' : '/*';
   return [
     'User-agent: *',
-    'Disallow: /*/cart',
-    'Disallow: /*/checkout',
-    'Disallow: /*/order/',
-    'Disallow: /*/search',
-    'Disallow: /*/api/',
+    `Disallow: ${under}/cart`,
+    `Disallow: ${under}/checkout`,
+    `Disallow: ${under}/order/`,
+    `Disallow: ${under}/search`,
+    `Disallow: ${under}/api/`,
     ...(sitemaps.length ? ['', ...sitemaps.map((url) => `Sitemap: ${url}`)] : []),
     '',
   ].join('\n');

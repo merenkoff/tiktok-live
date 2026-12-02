@@ -18,7 +18,7 @@ const KYIV = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: 'n
  * Its own section with its own save, apart from the modules' draft: the switch
  * is the operator's word that the store's house rules tell guests they take
  * part in its promotions, and it is written at once, journalled as
- * `store.people`. A server older than migration 135 answers 404 and the
+ * `store.people`. A server older than migration 136 answers 404 and the
  * section is not shown.
  */
 export function PeopleShareForm({ storeId }: { storeId: number }) {

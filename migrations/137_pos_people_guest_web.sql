@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 136: a menu guest and the transport site's browser are one person
+-- 137: a menu guest and the transport site's browser are one person
 -- (TechDocs/POS_PEOPLE_SHARE.md, «Склейка»; src/pos/people-share/hop.ts).
 --
 --   pos_people_guest_web — one row per guest cookie (`ls_guest`), written once

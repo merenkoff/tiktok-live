@@ -99,7 +99,7 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     if (!found) return sendPage(reply, 404, renderUnavailable());
     const table = await findMenuTable(found.store.id, queryParam(request, 't'));
     const keyed = table !== null && (await verifyTableKey(found.store.id, table.id, queryParam(request, 'k')));
-    // A store that shares its guests (migration 135) sets the guest's cookie —
+    // A store that shares its guests (migration 136) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
     // Its first open in this browser goes once through malin.kiev.ua and back
@@ -156,7 +156,7 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
         : found.menu.categories.flatMap((c) => c.products).find((p) => p.id === productId) ?? null;
     const table = await findMenuTable(found.store.id, queryParam(request, 't'));
     const keyed = table !== null && (await verifyTableKey(found.store.id, table.id, queryParam(request, 'k')));
-    // A store that shares its guests (migration 135) sets the guest's cookie —
+    // A store that shares its guests (migration 136) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
     // Its first open in this browser goes once through malin.kiev.ua and back

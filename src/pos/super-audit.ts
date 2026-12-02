@@ -127,6 +127,9 @@ async function storeState(storeId: number | null, prefix = ''): Promise<State> {
   for (const [id, url] of remotesOf(row.module_remotes)) state[`${prefix}remote:${id}`] = url;
   const pins = await pool.query(`SELECT module_id, reason FROM pos_module_pins WHERE store_id = $1`, [storeId]);
   for (const pin of pins.rows) state[`${prefix}pin:${pin.module_id}`] = pin.reason || 'закріплено';
+  // The storefront's own domains (ІМ6): which hosts answer for the store, and which one it lives at.
+  const domains = await pool.query(`SELECT host, is_primary FROM pos_store_domains WHERE store_id = $1`, [storeId]);
+  for (const domain of domains.rows) state[`${prefix}domain:${domain.host}`] = domain.is_primary ? 'основний' : 'додатковий';
   return state;
 }
 
@@ -346,7 +349,7 @@ const printerName = (ctx: Ctx): Record<string, unknown> => ({ driver: ctx.result
  * journalled. A `/super` route that writes and is not here must be in
  * `NOT_JOURNALLED` — the sweep test holds the two lists to the routes that exist.
  */
-/** Whether a store's guests go to the transport project's people base (migration 135). Never a guest. */
+/** Whether a store's guests go to the transport project's people base (migration 136). Never a guest. */
 async function peopleShareState(storeId: number | null): Promise<State> {
   if (storeId === null) return {};
   const found = await pool.query(`SELECT people_share, people_city FROM pos_stores WHERE id = $1`, [storeId]);
@@ -387,6 +390,21 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
       sessions_ended: ctx.result?.sessions_ended,
       ...groupOfReset(ctx),
     }),
+  },
+  'POST /super/stores/:id/domains': {
+    action: 'store.domain_add',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'PATCH /super/stores/:id/domains/:domainId': {
+    action: 'store.domain_primary',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => storeState(storeParam(ctx)),
+  },
+  'DELETE /super/stores/:id/domains/:domainId': {
+    action: 'store.domain_remove',
+    stores: (ctx) => [storeParam(ctx)],
+    state: (ctx) => storeState(storeParam(ctx)),
   },
   'PUT /super/stores/:id/pins/:moduleId': {
     action: 'store.pin',

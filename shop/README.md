@@ -16,5 +16,13 @@ npm run build && npm start
 ```
 
 Environment: `SHOP_API_BASE` (default `https://the-live.shop`), `SHOP_PUBLIC_BASE` (default
-`https://shop.the-live.shop`), `PORT`. Railway: a service whose root directory is `shop/`, built from
+`https://shop.the-live.shop`), `SHOP_SHARED_HOSTS` (more hosts that serve every store by path, comma separated),
+`PORT`.
+
+A store's own domain (ІМ6): any host that is not shared (the public base's, `SHOP_SHARED_HOSTS`, `*.up.railway.app`,
+`localhost`) is looked up in the API (`/api/pos/public/shop-domain/:host`, a minute in memory) and serves that store at
+the root — `rewriteUrl` moves it under the internal `/_h/<host>` prefix, and every store route is registered under both
+`/:code` and `/_h/:host`. Once the super admin makes a domain primary, the shared address and the store's other domains
+send pages there (302) and every canonical link points at it. Domains are written only on the super admin's store page,
+tab «Інтернет-магазин»; DNS and the certificate are Railway's and Cloudflare's. Railway: a service whose root directory is `shop/`, built from
 `shop/Dockerfile`. A store's own look is `src/theme.ts`.

@@ -50,7 +50,7 @@ export function registerSuperRoutes(fastify: FastifyInstance): void {
   // below names it.
   registerSuperAudit(fastify);
 
-  // «Гості → база людей транспорту», per store (migration 135).
+  // «Гості → база людей транспорту», per store (migration 136).
   registerSuperPeopleShareRoutes(fastify);
 
   // Wrong passwords are counted per ADDRESS in the database (`super-login.ts`):

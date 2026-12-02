@@ -1,18 +1,34 @@
-// The storefront server (track ІМ, phase ІМ4): one service for every store,
-// a store found by the first segment of the path — `shop.the-live.shop/<code>`
-// (Д14). A store's own domain is ІМ6; `PageCtx.root` is what will change then.
+// The storefront server (track ІМ, phases ІМ4 and ІМ6): one service for every
+// store. On the shared address a store is the first segment of the path —
+// `shop.the-live.shop/<code>` (Д14); on a store's own domain (ІМ6) the whole
+// host is that store and its pages are at the root.
 //
-// The buyer's browser talks only to this server. `/<code>/api/*` passes the
-// few calls the cart and the checkout make (the order, Nova Poshta's address
-// book, the cart's fresh prices) on to the POS API, so the browser needs no
-// CORS and never learns where the API lives.
+// How one set of routes serves both: `rewriteUrl` (synchronous, before
+// routing) moves a request on a host that is not shared under an internal
+// prefix — `/_h/<host>/…` — and every store route is registered twice, under
+// `/:code` and under `/_h/:host` (`STORE_PREFIXES`). The handler then asks
+// `where()` which store and which addresses: the API says whose a host is
+// (`GET /public/shop-domain/:host`, a minute in memory). `_h` can never be a
+// store code (a code starts with a letter or digit).
+//
+// Where a store lives (`canonicalBase`): its PRIMARY domain once the super
+// admin has made one — then the shared address and the store's other domains
+// send a page there (302: the operator may change the primary; the canonical
+// link is what search engines keep) — else the shared address, and a domain
+// still being tried answers for itself with the shared address as canonical.
+// The browser's calls (`…/api/*`) are never redirected.
+//
+// The buyer's browser talks only to this server. `…/api/*` passes the few
+// calls the cart and the checkout make (the order, Nova Poshta's address book,
+// the cart's fresh prices) on to the POS API, so the browser needs no CORS and
+// never learns where the API lives.
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { ApiError, CODE_RE, isStoreCode, StorefrontApi } from './api.js';
-import type { ShopConfig } from './config.js';
+import { hostOf, isSharedHost, type ShopConfig } from './config.js';
 import type { Html } from './html.js';
 import {
   bareNotFound,
@@ -41,6 +57,12 @@ const ASSETS: Record<string, string> = {
 const SITEMAP_TTL_MS = 60 * 60_000;
 /** Products the cart may ask about at once — an order takes at most 30 lines. */
 const CART_MAX_PRODUCTS = 30;
+/** The internal prefix a store's own domain is routed under (see the header). */
+const OWN = '/_h';
+/** Every store route is registered under both. */
+const STORE_PREFIXES = ['/:code', `${OWN}/:host`] as const;
+/** Paths that are the same on every host and never rewritten. */
+const HOST_WIDE = /^\/(?:healthz|assets\/)/;
 
 function csp(apiBase: string): string {
   return [
@@ -69,10 +91,40 @@ export interface BuildOptions {
   now?: () => number;
 }
 
+/** Which store a request is for, as the route says it: a code on the shared host, or a host of its own. */
+type Asked = { code: string; host?: undefined } | { host: string; code?: undefined };
+
+/** A store a request resolved to, with the path under the store's root (query included). */
+interface Where {
+  shop: Shop;
+  /** `/evelin` on the shared host, '' on the store's own domain. */
+  root: string;
+  canonicalBase: string;
+  /** The request's path under the store root, with its query: `/p/7?x=1`. */
+  rest: string;
+  /** Set on an own domain only. */
+  host?: string;
+}
+
 export function buildServer(options: BuildOptions): FastifyInstance {
   const { config } = options;
   const api = options.api ?? new StorefrontApi(config.apiBase);
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 8192, trustProxy: true });
+  const app = Fastify({
+    logger: options.logger ?? false,
+    bodyLimit: 8192,
+    trustProxy: true,
+    // A store's own domain is routed under `/_h/<host>` (see the header).
+    rewriteUrl: (req) => {
+      const url = req.url ?? '/';
+      const host = hostOf(req.headers.host);
+      if (HOST_WIDE.test(url)) return url;
+      if (isSharedHost(config, host)) {
+        // The internal prefix is not an address: asked by hand on the shared host, it is no store.
+        return url === OWN || url.startsWith(`${OWN}/`) ? '/_' : url;
+      }
+      return `${OWN}/${host}${url.startsWith('/') ? url : `/${url}`}`;
+    },
+  });
   const assetCache = new Map<string, Buffer>();
   const sitemaps = new Map<string, { at: number; xml: string }>();
   const now = options.now ?? Date.now;
@@ -90,27 +142,106 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     return reply.code(status).header('Cache-Control', cache).type('text/html; charset=utf-8').send(page.value);
   }
 
-  /** The store and the page context, or null after answering 404/503 itself. */
-  async function storeOf(code: string, reply: FastifyReply): Promise<PageCtx | null> {
-    let shop: Shop | null;
+  function askedOf(request: FastifyRequest): Asked {
+    const params = request.params as { code?: string; host?: string };
+    return params.host !== undefined ? { host: params.host } : { code: params.code ?? '' };
+  }
+
+  /** The request's path under `prefix` (the rewritten URL), query included. */
+  function restOf(request: FastifyRequest, prefix: string): string {
+    const rest = request.url.slice(prefix.length);
+    return rest.startsWith('/') ? rest : `/${rest}`;
+  }
+
+  /** The shared address of a store's page. */
+  const sharedBase = (code: string) => `${config.publicBase}/${code}`;
+
+  /**
+   * The store and its addresses, or null after answering itself: 404 for no
+   * such store or domain, 503 when the API does not answer, and — when
+   * `follow` is set, for a page — 302 to the store's primary domain when the
+   * page was asked anywhere else.
+   */
+  async function where(request: FastifyRequest, reply: FastifyReply, follow = true): Promise<Where | null> {
+    const asked = askedOf(request);
     try {
-      shop = isStoreCode(code) ? await api.shop(code) : null;
+      if (asked.host !== undefined) {
+        const domain = await api.domain(asked.host);
+        const shop = domain ? await api.shop(domain.code) : null;
+        if (!domain || !shop) {
+          await send(reply, bareNotFound(), 404, 'no-store');
+          return null;
+        }
+        const rest = restOf(request, `${OWN}/${asked.host}`);
+        if (follow && domain.primary_host && domain.primary_host !== asked.host) {
+          await reply.redirect(`https://${domain.primary_host}${rest}`, 302);
+          return null;
+        }
+        return {
+          shop,
+          root: '',
+          canonicalBase: domain.primary_host ? `https://${domain.primary_host}` : sharedBase(shop.code),
+          rest,
+          host: asked.host,
+        };
+      }
+      const shop = isStoreCode(asked.code) ? await api.shop(asked.code) : null;
+      if (!shop) {
+        await send(reply, bareNotFound(), 404, 'no-store');
+        return null;
+      }
+      const rest = restOf(request, `/${asked.code}`);
+      if (follow && shop.domain) {
+        await reply.redirect(`https://${shop.domain}${rest}`, 302);
+        return null;
+      }
+      return { shop, root: `/${shop.code}`, canonicalBase: shop.domain ? `https://${shop.domain}` : sharedBase(shop.code), rest };
     } catch (error) {
-      app.log.warn({ code, error: error instanceof Error ? error.message : String(error) }, 'storefront: API unavailable');
+      app.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'storefront: API unavailable');
       await send(reply, unavailablePage(), 503, 'no-store');
       return null;
     }
-    if (!shop) {
-      await send(reply, bareNotFound(), 404, 'no-store');
+  }
+
+  /** The page context of a resolved store. */
+  function ctxOf(at: Where): PageCtx {
+    return {
+      shop: at.shop,
+      root: at.root,
+      publicBase: config.publicBase,
+      canonicalBase: at.canonicalBase,
+      apiBase: config.apiBase,
+      headingFont: themeFor(at.shop.code).headingFont,
+    };
+  }
+
+  /** A page: resolve the store (following its primary domain), then draw. */
+  async function storeOf(request: FastifyRequest, reply: FastifyReply): Promise<PageCtx | null> {
+    const at = await where(request, reply);
+    return at ? ctxOf(at) : null;
+  }
+
+  /**
+   * The store code a browser call is for, never redirected: the path's code on
+   * the shared host (checked, not looked up — the API answers its own 404),
+   * the domain's store on an own domain. Null after answering itself.
+   */
+  async function codeFor(request: FastifyRequest, reply: FastifyReply): Promise<string | null> {
+    const asked = askedOf(request);
+    if (asked.code !== undefined) {
+      if (isStoreCode(asked.code)) return asked.code;
+      await reply.code(404).send({ error: 'Магазин не знайдено' });
       return null;
     }
-    return {
-      shop,
-      root: `/${shop.code}`,
-      publicBase: config.publicBase,
-      apiBase: config.apiBase,
-      headingFont: themeFor(shop.code).headingFont,
-    };
+    try {
+      const domain = await api.domain(asked.host);
+      if (domain) return domain.code;
+      await reply.code(404).send({ error: 'Магазин не знайдено' });
+      return null;
+    } catch {
+      await reply.code(503).header('Cache-Control', 'no-store').send({ error: 'Магазин не відповів. Спробуйте ще раз.' });
+      return null;
+    }
   }
 
   /** A read that failed at the API: the store is there, the page is not right now. */
@@ -127,8 +258,18 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     reply
       .header('Cache-Control', 'public, max-age=300')
       .type('text/plain; charset=utf-8')
-      .send(robotsTxt(api.knownShops().map((code) => `${config.publicBase}/${code}/sitemap.xml`)))
+      .send(robotsTxt(api.knownShops().map((code) => `${sharedBase(code)}/sitemap.xml`)))
   );
+
+  // A store's own domain: one store, its pages at the root, its sitemap there.
+  app.get(`${OWN}/:host/robots.txt`, async (request, reply) => {
+    const at = await where(request, reply, false);
+    if (!at) return;
+    return reply
+      .header('Cache-Control', 'public, max-age=300')
+      .type('text/plain; charset=utf-8')
+      .send(robotsTxt([`${at.canonicalBase}/sitemap.xml`], { ownDomain: true }));
+  });
 
   app.get('/', async (_request, reply) => reply.redirect('https://the-live.shop/pos', 302));
 
@@ -153,125 +294,178 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   // ── a store ────────────────────────────────────────────────────
 
+  // The shared address without its slash (an own domain's root is always `/`).
   app.get('/:code', async (request, reply) => {
     const code = (request.params as { code: string }).code;
     if (!isStoreCode(code)) return send(reply, bareNotFound(), 404, 'no-store');
     return reply.redirect(`/${code}/`, 301);
   });
 
-  app.get('/:code/', async (request, reply) => {
-    const ctx = await storeOf((request.params as { code: string }).code, reply);
-    if (!ctx) return;
-    const page = positiveInt((request.query as { page?: string }).page) ?? 1;
-    try {
-      const found = await api.catalog(ctx.shop.code, { page });
-      if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-      return send(reply, homePage(ctx, found));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-      return failed(reply, error);
-    }
-  });
-
-  app.get('/:code/c/:id', async (request, reply) => {
-    const params = request.params as { code: string; id: string };
-    const ctx = await storeOf(params.code, reply);
-    if (!ctx) return;
-    const id = positiveInt(params.id);
-    const category = ctx.shop.categories.find((c) => c.id === id);
-    if (!category) return send(reply, missingPage(ctx, 'Категорію не знайдено'), 404);
-    const page = positiveInt((request.query as { page?: string }).page) ?? 1;
-    try {
-      const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
-      if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-      return send(reply, categoryPage(ctx, category, found));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-      return failed(reply, error);
-    }
-  });
-
-  app.get('/:code/search', async (request, reply) => {
-    const ctx = await storeOf((request.params as { code: string }).code, reply);
-    if (!ctx) return;
-    const query = request.query as { q?: string; page?: string };
-    const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
-    try {
-      const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
-      return send(reply, searchPage(ctx, q, found), 200, 'no-store');
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 400) return send(reply, searchPage(ctx, q, null), 200, 'no-store');
-      return failed(reply, error);
-    }
-  });
-
-  app.get('/:code/p/:id', async (request, reply) => {
-    const params = request.params as { code: string; id: string };
-    const ctx = await storeOf(params.code, reply);
-    if (!ctx) return;
-    const id = positiveInt(params.id);
-    if (!id) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
-    try {
-      const product = await api.product(ctx.shop.code, id);
-      if (!product) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
-      return send(reply, productPage(ctx, product));
-    } catch (error) {
-      return failed(reply, error);
-    }
-  });
-
-  app.get('/:code/info', async (request, reply) => {
-    const ctx = await storeOf((request.params as { code: string }).code, reply);
-    if (!ctx) return;
-    return send(reply, infoPage(ctx), 200, 'public, max-age=60');
-  });
-
-  app.get('/:code/cart', async (request, reply) => {
-    const ctx = await storeOf((request.params as { code: string }).code, reply);
-    if (!ctx) return;
-    return send(reply, cartPage(ctx), 200, 'no-store');
-  });
-
-  app.get('/:code/checkout', async (request, reply) => {
-    const ctx = await storeOf((request.params as { code: string }).code, reply);
-    if (!ctx) return;
-    return send(reply, checkoutPage(ctx), 200, 'no-store');
-  });
-
-  app.get('/:code/order/:uuid', async (request, reply) => {
-    const params = request.params as { code: string; uuid: string };
-    const ctx = await storeOf(params.code, reply);
-    if (!ctx) return;
-    try {
-      const order = await api.order(ctx.shop.code, params.uuid);
-      if (!order) return send(reply, missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
-      return send(reply, orderPage(ctx, order), 200, 'no-store');
-    } catch (error) {
-      return failed(reply, error);
-    }
-  });
-
-  app.get('/:code/sitemap.xml', async (request, reply) => {
-    const code = (request.params as { code: string }).code;
-    let shop: Shop | null;
-    try {
-      shop = isStoreCode(code) ? await api.shop(code) : null;
-      if (!shop) return reply.code(404).type('text/plain').send('Not found');
-      const cached = sitemaps.get(shop.code);
-      let xml: string;
-      if (cached && now() - cached.at < SITEMAP_TTL_MS) xml = cached.xml;
-      else {
-        xml = await sitemapXml(api, shop, `${config.publicBase}/${shop.code}`);
-        sitemaps.set(shop.code, { at: now(), xml });
+  for (const prefix of STORE_PREFIXES) {
+    app.get(`${prefix}/`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const page = positiveInt((request.query as { page?: string }).page) ?? 1;
+      try {
+        const found = await api.catalog(ctx.shop.code, { page });
+        if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return send(reply, homePage(ctx, found));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return failed(reply, error);
       }
-      return reply.header('Cache-Control', 'public, max-age=3600').type('application/xml; charset=utf-8').send(xml);
-    } catch (error) {
-      app.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'storefront: sitemap failed');
-      return reply.code(503).type('text/plain').send('Unavailable');
-    }
-  });
+    });
 
-  // ── what the browser asks through us ───────────────────────────
+    app.get(`${prefix}/c/:id`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const id = positiveInt((request.params as { id: string }).id);
+      const category = ctx.shop.categories.find((c) => c.id === id);
+      if (!category) return send(reply, missingPage(ctx, 'Категорію не знайдено'), 404);
+      const page = positiveInt((request.query as { page?: string }).page) ?? 1;
+      try {
+        const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
+        if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return send(reply, categoryPage(ctx, category, found));
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return failed(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/search`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const query = request.query as { q?: string; page?: string };
+      const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
+      try {
+        const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
+        return send(reply, searchPage(ctx, q, found), 200, 'no-store');
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 400) return send(reply, searchPage(ctx, q, null), 200, 'no-store');
+        return failed(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/p/:id`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const id = positiveInt((request.params as { id: string }).id);
+      if (!id) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
+      try {
+        const product = await api.product(ctx.shop.code, id);
+        if (!product) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
+        return send(reply, productPage(ctx, product));
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/info`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      return send(reply, infoPage(ctx), 200, 'public, max-age=60');
+    });
+
+    app.get(`${prefix}/cart`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      return send(reply, cartPage(ctx), 200, 'no-store');
+    });
+
+    app.get(`${prefix}/checkout`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      return send(reply, checkoutPage(ctx), 200, 'no-store');
+    });
+
+    app.get(`${prefix}/order/:uuid`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      try {
+        const order = await api.order(ctx.shop.code, (request.params as { uuid: string }).uuid);
+        if (!order) return send(reply, missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
+        return send(reply, orderPage(ctx, order), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/sitemap.xml`, async (request, reply) => {
+      const asked = askedOf(request);
+      if (asked.code !== undefined && !isStoreCode(asked.code)) return reply.code(404).type('text/plain').send('Not found');
+      // The sitemap is the store's at its canonical address, wherever it is asked.
+      const at = await where(request, reply, false);
+      if (!at) return;
+      try {
+        const key = `${at.shop.code} ${at.canonicalBase}`;
+        const cached = sitemaps.get(key);
+        let xml: string;
+        if (cached && now() - cached.at < SITEMAP_TTL_MS) xml = cached.xml;
+        else {
+          xml = await sitemapXml(api, at.shop, at.canonicalBase);
+          sitemaps.set(key, { at: now(), xml });
+        }
+        return reply.header('Cache-Control', 'public, max-age=3600').type('application/xml; charset=utf-8').send(xml);
+      } catch (error) {
+        app.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'storefront: sitemap failed');
+        return reply.code(503).type('text/plain').send('Unavailable');
+      }
+    });
+
+    // ── what the browser asks through us ─────────────────────────
+
+    app.post(`${prefix}/api/orders`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      return relay(reply, () =>
+        api.raw(code, '/orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request.body ?? {}),
+        })
+      );
+    });
+
+    app.get(`${prefix}/api/np/cities`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const q = String((request.query as { q?: string }).q ?? '').slice(0, 60);
+      return relay(reply, () => api.raw(code, `/np/cities?${new URLSearchParams({ q })}`));
+    });
+
+    app.get(`${prefix}/api/np/warehouses`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const query = request.query as { city?: string; q?: string; kind?: string };
+      const params = new URLSearchParams({ city: String(query.city ?? '').slice(0, 40) });
+      if (query.q) params.set('q', String(query.q).slice(0, 60));
+      if (query.kind) params.set('kind', String(query.kind).slice(0, 20));
+      return relay(reply, () => api.raw(code, `/np/warehouses?${params}`));
+    });
+
+    /** The cart's products as they are now: price and «є / немає» per size, missing ones named. */
+    app.get(`${prefix}/api/cart`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const ids = [
+        ...new Set(
+          String((request.query as { products?: string }).products ?? '')
+            .split(',')
+            .map(positiveInt)
+            .filter((n): n is number => n != null)
+        ),
+      ].slice(0, CART_MAX_PRODUCTS);
+      try {
+        const found = await Promise.all(ids.map((id) => api.product(code, id)));
+        const products = found.filter((p): p is ShopProduct => !!p);
+        const missing = ids.filter((id) => !products.some((p) => p.id === id));
+        return reply.header('Cache-Control', 'no-store').send({ products, missing });
+      } catch {
+        return reply.code(503).header('Cache-Control', 'no-store').send({ error: 'Магазин не відповів. Спробуйте ще раз.' });
+      }
+    });
+  }
 
   /** Pass an answer on as it came; a missing API is a 503 in words. */
   async function relay(reply: FastifyReply, work: () => Promise<{ status: number; body: unknown }>) {
@@ -282,57 +476,6 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return reply.code(503).header('Cache-Control', 'no-store').send({ error: 'Магазин не відповів. Спробуйте ще раз.' });
     }
   }
-
-  app.post('/:code/api/orders', async (request, reply) => {
-    const code = (request.params as { code: string }).code;
-    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
-    return relay(reply, () =>
-      api.raw(code, '/orders', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(request.body ?? {}),
-      })
-    );
-  });
-
-  app.get('/:code/api/np/cities', async (request, reply) => {
-    const code = (request.params as { code: string }).code;
-    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
-    const q = String((request.query as { q?: string }).q ?? '').slice(0, 60);
-    return relay(reply, () => api.raw(code, `/np/cities?${new URLSearchParams({ q })}`));
-  });
-
-  app.get('/:code/api/np/warehouses', async (request, reply) => {
-    const code = (request.params as { code: string }).code;
-    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
-    const query = request.query as { city?: string; q?: string; kind?: string };
-    const params = new URLSearchParams({ city: String(query.city ?? '').slice(0, 40) });
-    if (query.q) params.set('q', String(query.q).slice(0, 60));
-    if (query.kind) params.set('kind', String(query.kind).slice(0, 20));
-    return relay(reply, () => api.raw(code, `/np/warehouses?${params}`));
-  });
-
-  /** The cart's products as they are now: price and «є / немає» per size, missing ones named. */
-  app.get('/:code/api/cart', async (request, reply) => {
-    const code = (request.params as { code: string }).code;
-    if (!isStoreCode(code)) return reply.code(404).send({ error: 'Магазин не знайдено' });
-    const ids = [
-      ...new Set(
-        String((request.query as { products?: string }).products ?? '')
-          .split(',')
-          .map(positiveInt)
-          .filter((n): n is number => n != null)
-      ),
-    ].slice(0, CART_MAX_PRODUCTS);
-    try {
-      const found = await Promise.all(ids.map((id) => api.product(code, id)));
-      const products = found.filter((p): p is ShopProduct => !!p);
-      const missing = ids.filter((id) => !products.some((p) => p.id === id));
-      return reply.header('Cache-Control', 'no-store').send({ products, missing });
-    } catch {
-      return reply.code(503).header('Cache-Control', 'no-store').send({ error: 'Магазин не відповів. Спробуйте ще раз.' });
-    }
-  });
 
   return app;
 }
