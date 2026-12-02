@@ -401,14 +401,18 @@ describe('the deployment’s delivery token', () => {
   let stub: http.Server;
   let base = '';
   let answer: { status: number; body: unknown } = { status: 200, body: {} };
+  let delayMs = 0;
   const env = { LICENSE_KEY: process.env.LICENSE_KEY, LICENSE_SERVER_URL: process.env.LICENSE_SERVER_URL };
   let seenKey: string | undefined;
 
   beforeAll(async () => {
     stub = http.createServer((req, res) => {
       seenKey = req.headers['x-license-key'] as string | undefined;
-      res.writeHead(answer.status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(answer.body));
+      const reply = answer; // what was asked is what is answered, however slowly
+      setTimeout(() => {
+        res.writeHead(reply.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(reply.body));
+      }, delayMs);
     });
     await new Promise<void>((r) => stub.listen(0, '127.0.0.1', () => r()));
     const addr = stub.address();
@@ -474,6 +478,24 @@ describe('the deployment’s delivery token', () => {
     seenKey = undefined;
     expect(await moduleTokenForUpdate()).toBe(token);
     expect(seenKey).toBeUndefined(); // held and fresh: the author's server is not asked again
+  });
+
+  it('a refresh still in flight when the cache is reset writes nothing — a stale token never lands after a test cleared it', async () => {
+    process.env.LICENSE_KEY = 'licence-token-of-this-copy';
+    answer = { status: 200, body: { token: 'v1.staletoken0001.mac0123456789abcdefghijk', scope: 'all', expires_at: new Date(Date.now() + 40 * DAY).toISOString() } };
+    delayMs = 150;
+    try {
+      const late = refreshModuleToken(); // a background refresh one test left behind
+      await pool.query(`UPDATE pos_license_state SET module_token = NULL, module_token_expires_at = NULL WHERE id = 1`);
+      resetModuleTokenCacheForTests();
+      await late;
+    } finally {
+      delayMs = 0;
+      delete process.env.LICENSE_KEY;
+    }
+    const { rows } = await pool.query(`SELECT module_token FROM pos_license_state WHERE id = 1`);
+    expect(rows[0].module_token).toBeNull();
+    expect(await currentModuleToken()).toBeNull();
   });
 
   it('the update check says null — and does not hang — when this copy has no key to ask with', async () => {

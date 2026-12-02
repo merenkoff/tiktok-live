@@ -31,12 +31,20 @@ export interface StoredModuleToken {
 let cached: StoredModuleToken | null | undefined; // undefined = not read yet
 let lastRefreshAt = 0;
 const REFRESH_THROTTLE_MS = 60_000;
+// Bumped by the test seam: a refresh started before a reset keeps none of what
+// it learns, so a background refresh one test fired cannot write its token
+// into the row (and the cache) after the next test cleared both.
+let generation = 0;
 
-/** Test seam: forget the in-memory copy so the next read goes to the row. */
+/**
+ * Test seam: forget the in-memory copy so the next read goes to the row, and
+ * disown every refresh still in flight — its answer is written nowhere.
+ */
 export function resetModuleTokenCacheForTests(): void {
   cached = undefined;
   lastRefreshAt = 0;
   inflight = null;
+  generation += 1;
 }
 
 function usable(t: StoredModuleToken | null | undefined, now = Date.now()): StoredModuleToken | null {
@@ -74,6 +82,7 @@ export type ModuleTokenRefresh = 'refreshed' | 'no_key' | 'refused' | 'unreachab
  */
 export async function refreshModuleToken(): Promise<ModuleTokenRefresh> {
   lastRefreshAt = Date.now();
+  const started = generation;
   const key = licenseKey();
   if (!key) return 'no_key';
   let res: Response;
@@ -90,7 +99,7 @@ export async function refreshModuleToken(): Promise<ModuleTokenRefresh> {
     return 'unreachable';
   }
   if (res.status === 403) {
-    await store(null);
+    await store(null, started);
     logger.warn('module token: licence refused by the author server');
     return 'refused';
   }
@@ -105,7 +114,7 @@ export async function refreshModuleToken(): Promise<ModuleTokenRefresh> {
       logger.warn('module token: malformed answer');
       return 'unreachable';
     }
-    await store({ token: body.token, expires_at: expires });
+    await store({ token: body.token, expires_at: expires }, started);
     return 'refreshed';
   } catch (error) {
     logger.warn('module token: unreadable answer', { error: error instanceof Error ? error.message : 'parse_failed' });
@@ -143,7 +152,8 @@ export async function moduleTokenForUpdate(): Promise<string | null> {
   return usable(cached)?.token ?? null;
 }
 
-async function store(t: StoredModuleToken | null): Promise<void> {
+async function store(t: StoredModuleToken | null, started: number): Promise<void> {
+  if (started !== generation) return; // disowned by a reset (tests only)
   cached = t;
   try {
     await pool.query(
