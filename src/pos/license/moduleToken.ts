@@ -35,6 +35,9 @@ const REFRESH_THROTTLE_MS = 60_000;
 // it learns, so a background refresh one test fired cannot write its token
 // into the row (and the cache) after the next test cleared both.
 let generation = 0;
+// Every refresh not yet finished — its answer written or dropped. Read only by
+// `settleModuleTokenRefreshesForTests`.
+const pending = new Set<Promise<unknown>>();
 
 /**
  * Test seam: forget the in-memory copy so the next read goes to the row, and
@@ -45,6 +48,19 @@ export function resetModuleTokenCacheForTests(): void {
   lastRefreshAt = 0;
   inflight = null;
   generation += 1;
+}
+
+/**
+ * Test seam: wait until every refresh started so far has finished, its write
+ * included. `currentModuleToken` starts one without awaiting it, so a test that
+ * ends on a read can leave one running into the next test. Disowning it
+ * (`generation`) stops a refresh that gets its answer after the reset, but not
+ * one whose UPDATE is already on its way when the next test clears the row —
+ * that one could still land after the clear. Awaiting this in `afterEach`
+ * means no test ever starts with a refresh of another test still running.
+ */
+export async function settleModuleTokenRefreshesForTests(): Promise<void> {
+  while (pending.size > 0) await Promise.allSettled([...pending]);
 }
 
 function usable(t: StoredModuleToken | null | undefined, now = Date.now()): StoredModuleToken | null {
@@ -80,7 +96,15 @@ export type ModuleTokenRefresh = 'refreshed' | 'no_key' | 'refused' | 'unreachab
  * Never throws. A refusal (403 — a forged or unknown licence) clears the kept
  * token; an unreachable server keeps it.
  */
-export async function refreshModuleToken(): Promise<ModuleTokenRefresh> {
+export function refreshModuleToken(): Promise<ModuleTokenRefresh> {
+  const run = askAuthorServer();
+  pending.add(run);
+  const done = () => pending.delete(run);
+  run.then(done, done);
+  return run;
+}
+
+async function askAuthorServer(): Promise<ModuleTokenRefresh> {
   lastRefreshAt = Date.now();
   const started = generation;
   const key = licenseKey();

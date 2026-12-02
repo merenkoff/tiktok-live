@@ -38,6 +38,7 @@ import {
   moduleTokenForUpdate,
   refreshModuleToken,
   resetModuleTokenCacheForTests,
+  settleModuleTokenRefreshesForTests,
   withModuleToken,
   withModuleTokens,
 } from '../pos/license/moduleToken.js';
@@ -58,6 +59,11 @@ function ephemeralKey() {
 
 const SECRET = Buffer.from('test-module-token-secret');
 const DAY = 24 * 60 * 60 * 1000;
+
+// A read that finds no token starts a refresh it does not await. Let every test
+// finish its own refreshes, writes included, before the next one clears the
+// row — or one could land after that clear (PR #518's flake).
+afterEach(() => settleModuleTokenRefreshesForTests());
 
 describe('delivery token (pure)', () => {
   const k = ephemeralKey();
