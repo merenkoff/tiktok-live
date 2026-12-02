@@ -389,6 +389,10 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     const noPickup = await patch({ delivery_methods: ['np_warehouse'], payment_methods: ['cod_np', 'pay_on_pickup'] });
     expect(noPickup.statusCode).toBe(400);
     expect(noPickup.json().error).toMatch(/самовивозом/);
+    // A Nova Poshta buyer must have something other than «в магазині» to choose.
+    const onlyInShop = await patch({ delivery_methods: ['np_warehouse', 'pickup'], payment_methods: ['pay_on_pickup'] });
+    expect(onlyInShop.statusCode).toBe(400);
+    expect(onlyInShop.json().error).toMatch(/Новою Поштою/);
     const ok = await patch({ delivery_methods: ['np_warehouse', 'pickup'], payment_methods: ['cod_np', 'pay_on_pickup'] });
     expect(ok.statusCode, ok.body).toBe(200);
     expect(ok.json().payment_methods).toEqual(['cod_np', 'pay_on_pickup']);

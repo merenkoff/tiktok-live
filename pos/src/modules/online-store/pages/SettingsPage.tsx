@@ -158,6 +158,12 @@ export function SettingsPage() {
                 «Оплата в магазині» працює лише разом із самовивозом — увімкніть його в «Доставці» вище.
               </p>
             )}
+            {draft.delivery_methods.some((d) => d !== 'pickup') &&
+              !draft.payment_methods.some((m) => m !== 'pay_on_pickup') && (
+                <p className="mt-2 text-[13px] text-sq-danger">
+                  Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».
+                </p>
+              )}
             {prepaid && (
               <label className="block mt-3">
                 <span className="block text-[13px] text-sq-muted mb-1">

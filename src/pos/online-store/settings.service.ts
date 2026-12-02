@@ -192,6 +192,16 @@ export async function updateOnlineStoreSettings(
   if (next.payment_methods.includes('pay_on_pickup') && !next.delivery_methods.includes('pickup')) {
     throw new OnlineStoreInputError('«Оплата в магазині» — лише разом із самовивозом: увімкніть і його.');
   }
+  // The other half: a buyer who chose Nova Poshta must have a way to pay that
+  // is not «в магазині», or the storefront offers them none at all.
+  if (
+    next.delivery_methods.some((d) => d !== 'pickup') &&
+    !next.payment_methods.some((m) => m !== 'pay_on_pickup')
+  ) {
+    throw new OnlineStoreInputError(
+      'Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».'
+    );
+  }
 
   // A transfer is paid before the parcel leaves, so the buyer must be told
   // where to — said here rather than discovered by a buyer with nowhere to pay.
