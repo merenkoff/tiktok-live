@@ -16,6 +16,8 @@ export interface MyStoresWords {
   list: string;
   /** One of them, in the accusative after «в»: «заклад» / «магазин». */
   one: string;
+  /** The group's day for all of them together (СК3): «Усі заклади» / «Усі магазини». */
+  all: string;
 }
 
 /**
@@ -26,7 +28,9 @@ export interface MyStoresWords {
  */
 export function myStoresWords(stores: ReadonlyArray<{ vertical: string }>): MyStoresWords {
   const places = stores.length > 0 && stores.every((store) => PLACE_VERTICALS.has(store.vertical));
-  return places ? { list: 'Мої заклади', one: 'заклад' } : { list: 'Мої магазини', one: 'магазин' };
+  return places
+    ? { list: 'Мої заклади', one: 'заклад', all: 'Усі заклади' }
+    : { list: 'Мої магазини', one: 'магазин', all: 'Усі магазини' };
 }
 
 /** Does the session have another store to switch to? */
@@ -56,3 +60,9 @@ export function switchTargetPath(pathname: string): string {
   }
   return `/${kept.join('/')}`;
 }
+
+/** The online module with the group's day — the panel on «Сьогодні» and the page «Усі магазини» (СК3). */
+export const STORE_GROUP_MODULE_ID = 'store-group';
+
+/** Where the module draws the group's day in the cabinet. */
+export const ALL_STORES_PATH = '/admin/stores';

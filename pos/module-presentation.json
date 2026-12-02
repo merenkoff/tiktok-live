@@ -72,6 +72,15 @@
     "requires": [],
     "description": "Замовлення з сайту магазину: резерв товару, продаж на касі, відправлення."
   },
+  "store-group": {
+    "title": "Усі магазини",
+    "routePath": "/stores",
+    "nav": [{ "label": "Усі магазини", "location": "admin-sidebar", "order": 11, "icon": "Store" }],
+    "icon": "Store",
+    "verticals": [],
+    "requires": [],
+    "description": "Зведений день для власника кількох магазинів: виторг разом і кожен магазин окремо."
+  },
   "stocktake": {
     "title": "Інвентаризація",
     "routePath": "/stocktake",

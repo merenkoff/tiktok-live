@@ -3,9 +3,16 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { isNetworkError, useAuthStore, usePosShell } from '@pos/platform';
 import { Check, ChevronDown } from '../platform/glyphs';
-import { canSwitchStore, myStoresWords } from '../lib/myStores';
+import { ALL_STORES_PATH, STORE_GROUP_MODULE_ID, canSwitchStore, myStoresWords } from '../lib/myStores';
+import { allModules } from '../modules/registry';
+
+/** Did the group's day (СК3) load this boot? A pending placeholder is not it. */
+function groupDayLoaded(): boolean {
+  return allModules().some((m) => m.id === STORE_GROUP_MODULE_ID && !(m as { pending?: boolean }).pending);
+}
 
 /** The server's own sentence, else ours. */
 function switchError(error: unknown): string {
@@ -19,6 +26,10 @@ function switchError(error: unknown): string {
  * a store group with more than one store, the switcher (СК2,
  * TechDocs/POS_STORE_GROUPS.md): «Мої заклади» / «Мої магазини», the current
  * one ticked, a tap moves the session there and reloads on the same section.
+ * Where the `store-group` module loaded this boot, the list ends with
+ * «Усі заклади» / «Усі магазини» — the group's day (СК3). Loaded, not merely
+ * named in `module_remotes`: on the web a module that failed to load leaves no
+ * route, and the link would land on the start page.
  * Only the web cabinet switches: the desktop till's offline tables know no
  * store, and the tablet is a till too.
  */
@@ -126,6 +137,16 @@ export function StoreSwitcher() {
               );
             })}
           </ul>
+          {groupDayLoaded() && (
+            <Link
+              to={ALL_STORES_PATH}
+              onClick={() => setOpen(false)}
+              data-testid="store-switcher-all"
+              className="mt-1 min-h-10 px-2.5 rounded-lg flex items-center text-[15px] font-semibold text-sq-blue hover:bg-sq-sidebar shadow-[0_-1px_0_rgb(var(--sq-divider-rgb))]"
+            >
+              {words.all}
+            </Link>
+          )}
           {target && (
             <p role="status" className="px-2.5 py-2 text-[13px] text-sq-secondary">
               Переходимо в «{target.name}»…

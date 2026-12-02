@@ -11,7 +11,8 @@
     "debts",
     "pass",
     "remote-kitchen",
-    "online-store"
+    "online-store",
+    "store-group"
   ],
   "libraries": ["fiscal-core"]
 }

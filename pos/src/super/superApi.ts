@@ -103,6 +103,18 @@ export interface SuperStoreGroupMember {
   owner: { staff_id: number; display_name: string; login: string | null } | null;
   /** Active owners of the store not tied to the person — they keep their own password. */
   other_owners: number;
+  /** The online modules the store has connected (СК3); absent from an older server. */
+  modules?: string[];
+}
+
+/** What «Підключити на всіх» did (СК3, `POST /super/store-groups/:id/connect`). */
+export interface SuperStoreGroupConnect {
+  module_id: string;
+  connected: Array<{ store_id: number; name: string }>;
+  already: Array<{ store_id: number; name: string }>;
+  /** Refused after the check passed — the others were kept. */
+  failed: Array<{ store_id: number; name: string; error: string }>;
+  group: SuperStoreGroup;
 }
 
 /**
@@ -1217,6 +1229,12 @@ export class SuperApi {
 
   async removeStoreFromGroup(id: number, storeId: number, reason: string): Promise<SuperStoreGroup> {
     const { data } = await this.client.delete<SuperStoreGroup>(`/store-groups/${id}/stores/${storeId}`, { data: { reason } });
+    return data;
+  }
+
+  /** «Підключити на всіх» (СК3): a module from the catalog in every store of the group that lacks it. */
+  async connectStoreGroupModule(id: number, body: { module_id: string; reason: string }): Promise<SuperStoreGroupConnect> {
+    const { data } = await this.client.post<SuperStoreGroupConnect>(`/store-groups/${id}/connect`, body);
     return data;
   }
 
