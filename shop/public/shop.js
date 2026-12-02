@@ -267,6 +267,20 @@
       form.querySelectorAll('[data-pickup-words]').forEach(function (node) {
         node.textContent = node.getAttribute(byPost ? 'data-post-words' : 'data-pickup-words');
       });
+      // Payment on receipt follows the delivery: by post or in the shop.
+      var lost = false;
+      form.querySelectorAll('[data-only]').forEach(function (label) {
+        var off = label.getAttribute('data-only') === (byPost ? 'pickup' : 'post');
+        label.hidden = off;
+        var input = label.querySelector('input');
+        if (off && input.checked) { input.checked = false; lost = true; }
+      });
+      if (lost || !form.querySelector('input[name="payment"]:checked')) {
+        var first = Array.prototype.find.call(form.querySelectorAll('input[name="payment"]'), function (r) {
+          return !r.closest('label').hidden;
+        });
+        if (first) first.checked = true;
+      }
       if (city && byPost) loadWarehouses();
     }
     form.querySelectorAll('input[name="delivery"]').forEach(function (r) { r.addEventListener('change', syncDelivery); });

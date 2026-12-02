@@ -13,11 +13,11 @@ import { PageHeader } from '@pos/platform/ui';
 import { getSettings, saveSettings } from '../lib/ordersApi';
 import { storefrontUrl } from '../lib/paths';
 import { serverMessage } from '../lib/hostPlatform';
-import { DELIVERY_WORDS, PAYMENT_WORDS } from '../lib/words';
+import { DELIVERY_WORDS, PAID_ON_HANDOVER, PAYMENT_WORDS } from '../lib/words';
 import type { DeliveryMethod, OnlineStoreSettings, PaymentMethod, TextKey } from '../lib/types';
 
 const DELIVERY: DeliveryMethod[] = ['np_warehouse', 'np_postomat', 'pickup'];
-const PAYMENT: PaymentMethod[] = ['cod_np', 'iban_bank', 'card_or_payment_account'];
+const PAYMENT: PaymentMethod[] = ['cod_np', 'pay_on_pickup', 'iban_bank', 'card_or_payment_account'];
 const TEXTS: Array<{ key: TextKey; label: string }> = [
   { key: 'delivery', label: 'Доставка' },
   { key: 'payment', label: 'Оплата' },
@@ -70,7 +70,7 @@ export function SettingsPage() {
   }
 
   const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
-  const prepaid = draft?.payment_methods.some((m) => m !== 'cod_np') ?? false;
+  const prepaid = draft?.payment_methods.some((m) => !PAID_ON_HANDOVER.includes(m)) ?? false;
 
   return (
     <div className="max-w-3xl text-sq-text">
@@ -153,6 +153,11 @@ export function SettingsPage() {
                 {PAYMENT_WORDS[method]}
               </label>
             ))}
+            {draft.payment_methods.includes('pay_on_pickup') && !draft.delivery_methods.includes('pickup') && (
+              <p className="mt-2 text-[13px] text-sq-danger">
+                «Оплата в магазині» працює лише разом із самовивозом — увімкніть його в «Доставці» вище.
+              </p>
+            )}
             {prepaid && (
               <label className="block mt-3">
                 <span className="block text-[13px] text-sq-muted mb-1">

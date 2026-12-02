@@ -33,6 +33,7 @@ import { nextCounterValue } from '../core/counters.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   DELIVERY_METHODS,
+  PAID_ON_HANDOVER,
   type DeliveryMethod,
   type PaymentMethod,
   type ShopStore,
@@ -415,9 +416,16 @@ function cleanOrder(store: ShopStore, input: OrderInput): CleanOrder {
     delivery.warehouse_name = place(d.warehouse_name, method === 'np_postomat' ? 'поштомат' : 'відділення');
   }
 
-  const payment = String(input.payment ?? '');
-  if (!(store.settings.payment_methods as readonly string[]).includes(payment)) {
-    throw new OnlineOrderError('Оберіть спосіб оплати.');
+  let payment = String(input.payment ?? '');
+  // Paying on receipt means the till when the buyer collects it (Д21): a
+  // page that still offers «накладений платіж» for a pickup is taken at its
+  // word, as payment in the shop.
+  if (method === 'pickup' && payment === 'cod_np') payment = 'pay_on_pickup';
+  const offered = store.settings.payment_methods as readonly string[];
+  const known = offered.includes(payment) || (payment === 'pay_on_pickup' && offered.includes('cod_np'));
+  if (!known) throw new OnlineOrderError('Оберіть спосіб оплати.');
+  if (payment === 'pay_on_pickup' && method !== 'pickup') {
+    throw new OnlineOrderError('Оплата в магазині — лише при самовивозі. Оберіть інший спосіб оплати.');
   }
 
   let comment: string | null = null;
@@ -467,7 +475,7 @@ async function buyerView(client: DbClient, store: ShopStore, row: Record<string,
     hold_until: status === 'new' && row.reserve_held === true ? iso(row.reserved_until) : null,
     total_cents: Number(row.total_cents),
     payment: row.payment as PaymentMethod,
-    prepay_details: row.payment === 'cod_np' ? null : store.settings.prepay_details,
+    prepay_details: PAID_ON_HANDOVER.includes(row.payment as PaymentMethod) ? null : store.settings.prepay_details,
     delivery: {
       method: delivery.method,
       city_name: delivery.city_name ?? null,

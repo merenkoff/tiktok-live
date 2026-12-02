@@ -22,13 +22,18 @@ export const PAYMENT_WORDS: Record<PaymentMethod, string> = {
   cod_np: 'Накладений платіж (Нова Пошта)',
   iban_bank: 'Переказ на рахунок',
   card_or_payment_account: 'Переказ на картку',
+  pay_on_pickup: 'Оплата в магазині при самовивозі',
 };
+
+/** Paid when the goods are handed over — no details for the buyer (the server's `PAID_ON_HANDOVER`). */
+export const PAID_ON_HANDOVER: readonly PaymentMethod[] = ['cod_np', 'pay_on_pickup'];
 
 /** What the payment means for the receipt (§7.2 of the plan, the ДПС's own answers). */
 export const PAYMENT_RECEIPT_HINT: Record<PaymentMethod, string> = {
   cod_np: 'Чек пробивається до відправлення посилки — продайте замовлення перед тим, як віддати його Новій Пошті.',
   iban_bank: 'Переказ на банківський рахунок — чек ПРРО не потрібен; продаж усе одно списує товар.',
   card_or_payment_account: 'Переказ на картку — потрібен чек ПРРО: продайте замовлення, щойно гроші надійшли.',
+  pay_on_pickup: 'Покупець платить у магазині — продайте замовлення на касі, коли віддаєте товар.',
 };
 
 export const DELIVERY_WORDS: Record<DeliveryMethod, string> = {
