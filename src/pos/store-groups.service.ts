@@ -25,7 +25,9 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { hashPassword } from './core/crypto.js';
-import { SuperConflictError, SuperValidationError } from './super.service.js';
+import { getFiscalSettings } from './fiscal/settings.service.js';
+import { entriesForConnect, ModuleCatalogError } from './module-catalog.service.js';
+import { getStore, patchStoreModules, SuperConflictError, SuperValidationError } from './super.service.js';
 
 /** The operator's mark of the tariff (Д4) — read by nothing that switches anything. */
 export const STORE_GROUP_PLANS = ['pilot', 'network'] as const;
@@ -51,6 +53,8 @@ export interface StoreGroupMember {
   owner: { staff_id: number; display_name: string; login: string | null } | null;
   /** Active owners of the store NOT tied to the person — co-owners who keep their own password. */
   other_owners: number;
+  /** The online modules the store has connected — the keys of its `module_remotes` (СК3). */
+  modules: string[];
 }
 
 export interface StoreGroupView {
@@ -128,11 +132,16 @@ const GROUP_SELECT = `
     FROM pos_store_groups g
     LEFT JOIN pos_people p ON p.store_group_id = g.id AND p.is_group_owner`;
 
+function moduleIdsOf(remotes: unknown): string[] {
+  if (!remotes || typeof remotes !== 'object' || Array.isArray(remotes)) return [];
+  return Object.keys(remotes).sort();
+}
+
 async function membersOf(groupIds: number[]): Promise<Map<number, StoreGroupMember[]>> {
   const out = new Map<number, StoreGroupMember[]>();
   if (groupIds.length === 0) return out;
   const result = await pool.query(
-    `SELECT s.store_group_id, s.id, s.name, s.slug, s.currency, s.vertical,
+    `SELECT s.store_group_id, s.id, s.name, s.slug, s.currency, s.vertical, s.module_remotes,
             COALESCE(card.status, 'live') AS status,
             tied.id AS owner_id, tied.display_name AS owner_name, tied.login AS owner_login,
             (SELECT count(*)::int FROM pos_staff o
@@ -161,6 +170,7 @@ async function membersOf(groupIds: number[]): Promise<Map<number, StoreGroupMemb
           ? null
           : { staff_id: Number(row.owner_id), display_name: String(row.owner_name), login: row.owner_login ?? null },
       other_owners: Number(row.other_owners ?? 0),
+      modules: moduleIdsOf(row.module_remotes),
     });
     out.set(groupId, list);
   }
@@ -612,4 +622,85 @@ export async function resetGroupPassword(groupId: number, password: unknown): Pr
   });
   if (out) logger.info('pos super: store group password reset', { storeGroupId: groupId, stores: out.stores });
   return out;
+}
+
+// ── Connecting a module in every store of the group ─────────────────────────
+
+const MODULE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export interface StoreGroupModuleConnect {
+  module_id: string;
+  /** Stores this act connected the module in. */
+  connected: Array<{ store_id: number; name: string }>;
+  /** Stores that already had it — left as they were. */
+  already: Array<{ store_id: number; name: string }>;
+  /**
+   * Stores whose write was refused AFTER the check passed (another write got
+   * there first) — said in words, the others kept, so the journal row still
+   * records what did change.
+   */
+  failed: Array<{ store_id: number; name: string; error: string }>;
+  group: StoreGroupView;
+}
+
+/**
+ * «Підключити на всіх» (СК3): connect one module from the catalog in every
+ * store of the group that does not have it yet — the mechanism of the kitchen
+ * wizard's `connect_modules` (`linkStores` in `super-kitchens.service.ts`).
+ *
+ * The stores are separate rows with no transaction over them, so every store
+ * is CHECKED against the catalog first (no current release, another type of
+ * business, the module it works on missing — refused in words naming the
+ * store) and only then is anything written: a refusal leaves every store as it
+ * was. A store that already runs the module is skipped, so the same call
+ * repeated after a crash completes the rest.
+ */
+export async function connectModuleInGroup(groupId: number, moduleId: unknown): Promise<StoreGroupModuleConnect | null> {
+  const id = text(moduleId);
+  if (!MODULE_ID_RE.test(id)) throw new SuperValidationError('Вкажіть модуль, який підключити');
+  const group = await getStoreGroup(groupId);
+  if (!group) return null;
+  if (group.stores.length === 0) throw new SuperValidationError('У мережі немає жодного магазину');
+
+  const todo: Array<{ store_id: number; name: string }> = [];
+  const already: StoreGroupModuleConnect['already'] = [];
+  for (const member of group.stores) {
+    const store = await getStore(member.id);
+    if (!store) continue;
+    if (Object.prototype.hasOwnProperty.call(store.module_remotes, id)) {
+      already.push({ store_id: store.id, name: store.name });
+      continue;
+    }
+    const fiscal = await getFiscalSettings(store.id);
+    try {
+      await entriesForConnect([id], {
+        vertical: store.vertical,
+        fiscalProvider: fiscal?.provider ?? null,
+        remotes: store.module_remotes,
+      });
+    } catch (error) {
+      if (error instanceof ModuleCatalogError) throw new SuperValidationError(`«${store.name}»: ${error.message}`);
+      throw error;
+    }
+    todo.push({ store_id: store.id, name: store.name });
+  }
+
+  const connected: StoreGroupModuleConnect['connected'] = [];
+  const failed: StoreGroupModuleConnect['failed'] = [];
+  for (const store of todo) {
+    try {
+      if (await patchStoreModules(store.store_id, { connect: [id] })) connected.push(store);
+    } catch (error) {
+      if (!(error instanceof SuperValidationError)) throw error;
+      failed.push({ ...store, error: error.message });
+    }
+  }
+  if (connected.length > 0) {
+    logger.info('pos super: module connected across a store group', {
+      storeGroupId: groupId,
+      moduleId: id,
+      stores: connected.map((store) => store.store_id),
+    });
+  }
+  return { module_id: id, connected, already, failed, group: (await getStoreGroup(groupId)) ?? group };
 }

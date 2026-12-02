@@ -204,7 +204,7 @@ owner_name?, lead_id?, store_group_id?}`, [POS_ONBOARDING.md](POS_ONBOARDING.md)
 токен супер-адміна, з обов'язковою причиною. Кабінет відкривається в окремій вкладці: вхід лягає в її
 `sessionStorage`, адреса нічого не несе, а зв'язок вкладки з вікном супер-адміна обірвано. Угорі —
 незнімна смуга «Підтримка» з відліком і «Завершити». Сесія **читає** те, що власник (крім трьох черг
-друку), а **пише** лише маршрути зі списку `SUPPORT_WRITES` (`src/pos/core/support.ts`): товари й
+друку й зведеного дня мережі, що читає інші магазини власника), а **пише** лише маршрути зі списку `SUPPORT_WRITES` (`src/pos/core/support.ts`): товари й
 меню, склад, налаштування магазину, зали й столи, перемикачі QR-меню, співробітники (новий, PIN,
 роль), ключі й таблиця податків ПРРО. Усе інше — 403 `support_forbidden`: продажі, повернення, обміни,
 рахунки й борги, зміни й службові чеки ПРРО, кухня й бар, покупці, перевипуск адреси QR-меню, міст до
@@ -456,7 +456,13 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 - `POST /super/store-groups/:id/stores` / `DELETE /super/store-groups/:id/stores/:storeId` — додати /
   прибрати магазин (прибраний отримує копію хешу пароля назад і далі живе окремо);
 - `POST /super/store-groups/:id/owner/password` — новий пароль мережі: сесії всіх її магазинів
-  закриваються.
+  закриваються;
+- `POST /super/store-groups/:id/connect { module_id, reason }` — «Підключити на всіх»: модуль із каталогу
+  в кожен магазин мережі, де його ще немає. Спершу кожен такий магазин перевірено каталогом (немає
+  поточного релізу, інший тип бізнесу, немає модуля, від якого залежить, — 400 з назвою магазину, і нічого
+  не записано), потім записано по одному; магазин, що вже має модуль, лишається як був, тож повтор довершує
+  решту. Відповідь — `{ module_id, connected, already, failed, group }`, де `failed` — магазини, запис у
+  які відмовив уже після перевірки (решту не скасовано). Учасник мережі в поданні має `modules`.
 
 Після прив'язки старі паролі інших магазинів перестають діяти. Мітка мережі є в рядках магазинів, у
 картці й у мережі кухонь; екрани мережі в супер-адміні з'являться окремим кроком.
@@ -523,6 +529,7 @@ failed_logins}`. Рядок — дія, магазини, модуль, змін
 | `POST /super/store-groups`, `PATCH /super/store-groups/:id` | нова мережа; назва, тариф, примітка | мережі |
 | `POST /super/store-groups/:id/stores`, `DELETE /super/store-groups/:id/stores/:storeId` | додати / прибрати магазин | мережі |
 | `POST /super/store-groups/:id/owner/password` | новий пароль мережі | мережі |
+| `POST /super/store-groups/:id/connect` | модуль у всіх магазинах мережі | мережі |
 
 Поза `/super`, але для оператора: `POST /api/modules/register/:id/:version` і
 `/api/modules/upload/…` (під `MODULE_UPLOAD_SECRET`, для CI), `POST /api/pos/devices/hello` (каса),
@@ -621,7 +628,7 @@ guard, у `RouteErrorBoundary`):
 `pos.support-session.test.ts` (sweep: що відкрито підтримці), `pos.super-billing.test.ts` (облік не
 просочується в сесію магазину; ціни — як на сайті), `pos.module-rollout.test.ts`,
 `pos.import-choiceqr.test.ts`, `pos.super-health.test.ts`, `pos.super.overview.test.ts`,
-`pos.super.kitchens.test.ts`, `pos.devices.test.ts`, `pos.store-groups.test.ts`, `crm.*.test.ts`. Клієнт — тести поруч зі сторінками й у
+`pos.super.kitchens.test.ts`, `pos.devices.test.ts`, `pos.store-groups.test.ts`, `pos.store-group-summary.test.ts`, `crm.*.test.ts`. Клієнт — тести поруч зі сторінками й у
 `pos/src/super/lib/`, наскрізні — `pos/e2e/super.spec.ts` і `pos/e2e/menu-wall.spec.ts`.
 
 ## Як додати
