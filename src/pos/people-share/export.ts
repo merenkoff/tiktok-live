@@ -62,6 +62,8 @@ export interface PeopleEvent {
   detail?: Record<string, unknown>;
   phone?: string;
   name?: string;
+  /** The transport site's browser id, once the guest made the trip (hop.ts). */
+  webId?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -86,10 +88,11 @@ const STORE_COLUMNS = `s.slug AS store_slug, s.name AS store_name, s.people_city
 export const SOURCES: Source[] = [
   {
     name: 'menu_opens',
-    sql: `SELECT o.id, o.guest_id, o.page, o.tag, o.keyed, o.opened_at AS at, t.name AS table_name, ${STORE_COLUMNS}
+    sql: `SELECT o.id, o.guest_id, o.page, o.tag, o.keyed, o.opened_at AS at, t.name AS table_name, w.web_id, ${STORE_COLUMNS}
             FROM pos_menu_opens o
             JOIN pos_stores s ON s.id = o.store_id AND s.people_share
             LEFT JOIN pos_tables t ON t.id = o.table_id
+            LEFT JOIN pos_people_guest_web w ON w.guest_id = o.guest_id
            WHERE o.id > $1 AND o.guest_id IS NOT NULL AND o.opened_at < NOW() - ${LAG}
            ORDER BY o.id LIMIT $2`,
     event: (r) => ({
@@ -99,14 +102,16 @@ export const SOURCES: Source[] = [
       at: iso(r.at),
       place: place(r),
       detail: { table: text(r.table_name), tag: text(r.tag), keyed: r.keyed === true || undefined },
+      webId: text(r.web_id),
     }),
   },
   {
     name: 'guest_orders',
-    sql: `SELECT g.id, g.guest_id, g.created_at AS at, t.name AS table_name, ${STORE_COLUMNS}
+    sql: `SELECT g.id, g.guest_id, g.created_at AS at, t.name AS table_name, w.web_id, ${STORE_COLUMNS}
             FROM pos_guest_orders g
             JOIN pos_stores s ON s.id = g.store_id AND s.people_share
             LEFT JOIN pos_tables t ON t.id = g.table_id
+            LEFT JOIN pos_people_guest_web w ON w.guest_id = g.guest_id
            WHERE g.id > $1 AND g.guest_id IS NOT NULL AND g.created_at < NOW() - ${LAG}
            ORDER BY g.id LIMIT $2`,
     event: (r) => ({
@@ -116,6 +121,7 @@ export const SOURCES: Source[] = [
       at: iso(r.at),
       place: place(r),
       detail: { table: text(r.table_name) },
+      webId: text(r.web_id),
     }),
   },
   {

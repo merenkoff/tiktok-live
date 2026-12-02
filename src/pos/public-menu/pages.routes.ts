@@ -33,6 +33,7 @@ import { menuOgImage } from './og-image.js';
 import { logger } from '../../logger.js';
 import { recordMenuOpen } from '../menu-opens.service.js';
 import { guestForMenuOpen } from '../people-share/guest-cookie.js';
+import { hopForMenuOpen } from '../people-share/hop.js';
 import { guestNoticeText } from '../license/notice.js';
 import { getTableKeys, verifyPrintLink, verifyTableKey } from './table-keys.js';
 import {
@@ -101,6 +102,9 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     // A store that shares its guests (migration 135) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
+    // Its first open in this browser goes once through malin.kiev.ua and back
+    // (hop.ts): a 302 now, the open is counted when the page itself is sent.
+    if (await hopForMenuOpen(request, reply, guestId)) return reply;
     countOpen(request, found.store.id, token, table, keyed, 'menu', guestId);
     return sendPage(
       reply,
@@ -155,6 +159,9 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     // A store that shares its guests (migration 135) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
+    // Its first open in this browser goes once through malin.kiev.ua and back
+    // (hop.ts): a 302 now, the open is counted when the page itself is sent.
+    if (await hopForMenuOpen(request, reply, guestId)) return reply;
     countOpen(request, found.store.id, token, table, keyed, 'dish', guestId);
     return sendPage(
       reply,
