@@ -75,6 +75,10 @@ import { reportModuleEvent } from '../modules/telemetry';
 // Where this tab keeps its login: `localStorage`, or — in a support visit —
 // the tab's own `sessionStorage` (a dependency-free leaf, so no cycle).
 import { sessionKeyStore } from '../lib/sessionKeys';
+// The shell's offline mode (a dependency-free leaf in the same chunk): the
+// desktop till does not say its store — its offline tables know none (СК8).
+import { isOfflinePosEnabled } from '../offline/enabled';
+import { STORE_SWITCHED_EVENT } from '../lib/storeSwitched';
 
 const TOKEN_KEY = 'pos_token';
 const AUTH_KEY = 'pos_auth';
@@ -89,6 +93,11 @@ export function isUnauthorized(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401;
 }
 
+function isStoreSwitched(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 409) return false;
+  return (error.response.data as { code?: unknown } | undefined)?.code === 'store_switched';
+}
+
 class PosApi {
   private client: AxiosInstance;
   private warnedApiSkew = false;
@@ -99,6 +108,14 @@ class PosApi {
    * (TechDocs/prro/POS_FISCAL_OFFLINE.md §3а).
    */
   private deviceId: string | null = null;
+  /**
+   * The store this tab started with — what it says in `X-POS-Store` (СК2). Read
+   * from the stored login when the page loads and changed only by THIS tab's
+   * own sign-in or switch (`saveAuth`), never by another tab writing the shared
+   * `localStorage`: the token every tab sends is the device's, and a tab still
+   * showing store A must not read or write store B with it.
+   */
+  private tabStoreId: number | null = null;
 
   /** Identify this install to the backend on every request (cashier shell only). */
   setDeviceId(id: string | null): void {
@@ -110,6 +127,7 @@ class PosApi {
       baseURL: posApiBase(),
       timeout: 15000,
     });
+    this.tabStoreId = this.loadAuth()?.store?.id ?? null;
 
     this.client.interceptors.request.use((config) => {
       config.headers['X-POS-API-Version'] = String(POS_API_CLIENT_VERSION);
@@ -117,6 +135,11 @@ class PosApi {
       const token = sessionKeyStore().getItem(TOKEN_KEY);
       if (token && !token.startsWith('offline:')) {
         config.headers.Authorization = `Bearer ${token}`;
+        // The web cabinet and the tablet say which store they started with;
+        // the server refuses the request when the session is in another (СК2).
+        if (this.tabStoreId != null && !isOfflinePosEnabled()) {
+          config.headers['X-POS-Store'] = String(this.tabStoreId);
+        }
       }
       return config;
     });
@@ -137,7 +160,17 @@ class PosApi {
         });
       }
       return response;
+    }, (error: unknown) => {
+      if (isStoreSwitched(error) && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(STORE_SWITCHED_EVENT));
+      }
+      return Promise.reject(error);
     });
+  }
+
+  /** The store this tab started with (`X-POS-Store`), or null before any sign-in. */
+  storeOfTab(): number | null {
+    return this.tabStoreId;
   }
 
   hasLiveJwt(): boolean {
@@ -148,6 +181,7 @@ class PosApi {
   }
 
   saveAuth(auth: AuthResponse) {
+    this.tabStoreId = auth.store.id;
     sessionKeyStore().setItem(TOKEN_KEY, auth.token);
     sessionKeyStore().setItem(AUTH_KEY, JSON.stringify(auth));
     // The store's module-remote map is kept under its own key, because
@@ -217,6 +251,17 @@ class PosApi {
 
   async me(): Promise<AuthResponse> {
     const { data } = await this.client.get<AuthResponse>('/me');
+    this.saveAuth(data);
+    return data;
+  }
+
+  /**
+   * Move this session to another store of the owner's group (СК2). The old
+   * token dies on the server; the answer is a whole new login, saved here so
+   * the reload that follows boots into the new store.
+   */
+  async switchStore(storeId: number): Promise<AuthResponse> {
+    const { data } = await this.client.post<AuthResponse>('/auth/switch', { store_id: storeId });
     this.saveAuth(data);
     return data;
   }

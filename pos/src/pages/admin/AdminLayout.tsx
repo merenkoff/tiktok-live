@@ -9,6 +9,7 @@ import { useDragScroll } from '../../hooks/useDragScroll';
 import { Nav } from '../../components/Nav';
 import { SidebarSearch } from '../../components/SidebarSearch';
 import { AppIcon } from '../../components/AppIcon';
+import { StoreSwitcher } from '../../components/StoreSwitcher';
 import { LogOut } from '../../platform/glyphs';
 import { navCounts, useAttention } from './attention';
 
@@ -40,10 +41,8 @@ export function AdminLayout() {
       <aside className="bg-sq-sidebar md:border-r border-sq-divider/70 flex flex-col md:sticky md:top-[var(--lic-h,0px)] md:h-[calc(100vh-var(--lic-h,0px))]">
         <div className="px-4 pt-4 pb-2 flex items-center gap-2.5">
           <AppIcon size={32} className="shrink-0" />
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-bold leading-tight truncate">{auth?.store.name}</h1>
-            <p className="text-xs text-sq-muted truncate">{auth?.staff.display_name}</p>
-          </div>
+          {/* The store's name — the switcher too, for the owner of a store group (СК2). */}
+          <StoreSwitcher />
         </div>
         <SidebarSearch />
         <nav

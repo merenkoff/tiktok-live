@@ -266,9 +266,25 @@ export type StorePatch = Partial<
   /** write-only: non-empty string sets it, null/"" clears it, omitted keeps it */
 };
 
+/**
+ * The stores the owner of a store group may switch between (СК2,
+ * TechDocs/POS_STORE_GROUPS.md), the session's own among them.
+ */
+export interface StoreGroupInfo {
+  id: number;
+  name: string;
+  stores: Array<{ id: number; name: string; slug: string; vertical: string }>;
+}
+
 export interface AuthResponse {
   token: string;
   expires_at: string;
+  /**
+   * The owner's stores of a store group (СК2) — the cabinet's «Мої магазини».
+   * Null or absent for everyone else, for a support visit, and from an API
+   * older than СК2.
+   */
+  store_group?: StoreGroupInfo | null;
   /** Local PIN/owner session without a live JWT — cashier shell only. */
   offlineSession?: boolean;
   /**

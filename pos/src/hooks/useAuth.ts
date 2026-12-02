@@ -9,6 +9,7 @@ import { isOfflineReadsEnabled } from '../offline/enabled';
 import { OfflineAuthError } from '../offline/errors';
 import { getAppliedRemotes, sameRemoteMap } from '../modules/appliedRemotes';
 import { isSupportTab } from '../lib/sessionKeys';
+import { switchTargetPath } from '../lib/myStores';
 
 /**
  * True when a fresh server auth carries a `store.module_remotes` map that differs
@@ -106,6 +107,12 @@ interface AuthStore {
   loginOwner: (login: string, password: string, storeSlug?: string) => Promise<void>;
   loginPin: (storeSlug: string, pin: string) => Promise<void>;
   logout: () => Promise<void>;
+  /**
+   * Move the session to another store of the owner's group (СК2) and reload
+   * into it, on the same section of the cabinet. Throws what the server
+   * refused; on success the page is already leaving.
+   */
+  switchStore: (storeId: number) => Promise<void>;
   bootstrap: () => Promise<void>;
   role: () => PosRole | null;
 }
@@ -181,6 +188,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     } finally {
       set({ auth: null, isAuthenticated: false });
     }
+  },
+
+  switchStore: async (storeId) => {
+    const auth = await api.switchStore(storeId);
+    persistStoreSlug(auth.store.slug);
+    // A full reload is the one reset of everything that belongs to a store:
+    // its modules load at boot from `pos_module_remotes`, the cached login is
+    // read before React, and every store and cache in memory is this store's.
+    window.location.assign(switchTargetPath(window.location.pathname));
   },
 
   bootstrap: async () => {
