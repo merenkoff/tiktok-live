@@ -220,6 +220,13 @@ export async function createOrderWaybill(
     );
   }
 
+  if (req.cod === 'payment_control' && sender.payment_control !== true) {
+    throw conflict(
+      '«Контроль оплати» — лише з договором з Новою Поштою. Відмітьте договір на сторінці «Доставка» або оберіть «Грошовий переказ».',
+      'no_contract'
+    );
+  }
+
   // 1. Mark the order before anyone talks to Nova Poshta.
   const prepared = await inTransaction(async (client) => {
     const row = await readOrder(client, storeId, orderId, true);
@@ -364,31 +371,61 @@ export async function createOrderWaybill(
 /** Delete the waybill the API made, while the parcel has not left (`shipped`/`done` refuse). */
 export async function deleteOrderWaybill(storeId: number, orderId: number, staffId: number): Promise<OnlineOrder> {
   const np = await clientFor(storeId);
-  const row = await readOrder(pool, storeId, orderId);
-  const status = row.status as OrderStatus;
-  if (!row.np_document_ref) {
-    throw conflict('Цю ТТН вписано вручну — видаліть її в кабінеті Нової Пошти.', 'not_api_waybill');
-  }
-  if (status === 'shipped' || status === 'done') {
-    throw conflict(`Замовлення ${STATUS_WORDS[status]} — накладну вже не видалити.`, 'closed');
-  }
-  if (pendingNow(row)) throw conflict('Накладну саме змінюють — зачекайте хвилину.', 'waybill_in_progress');
+  // 1. Mark the order before Nova Poshta is asked, as creating does: a second
+  // tap (or a second till) meets «саме змінюють» instead of a second delete.
+  const row = await inTransaction(async (client) => {
+    const found = await readOrder(client, storeId, orderId, true);
+    const status = found.status as OrderStatus;
+    if (!found.np_document_ref) {
+      throw conflict('Цю ТТН вписано вручну — видаліть її в кабінеті Нової Пошти.', 'not_api_waybill');
+    }
+    if (status === 'shipped' || status === 'done') {
+      throw conflict(`Замовлення ${STATUS_WORDS[status]} — накладну вже не видалити.`, 'closed');
+    }
+    if (pendingNow(found)) throw conflict('Накладну саме змінюють — зачекайте хвилину.', 'waybill_in_progress');
+    await client.query(`UPDATE pos_online_orders SET np_pending_at = NOW() WHERE id = $1`, [orderId]);
+    return found;
+  });
+  const unmark = () =>
+    pool.query(`UPDATE pos_online_orders SET np_pending_at = NULL WHERE id = $1`, [orderId]).catch((error) => {
+      logger.error('Online order: the waybill mark could not be cleared', {
+        orderId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+
+  // 2. Nova Poshta — no transaction open.
   try {
     await np.deleteWaybill(String(row.np_document_ref));
   } catch (error) {
+    await unmark();
     if (error instanceof NovaPoshtaRequestError && error.refused) {
       throw new OnlineOrderError(refusalText(error), 502, 'np_refused');
     }
-    throw new OnlineOrderError('Нова Пошта не відповіла. Спробуйте ще раз.', 504, 'np_no_answer');
+    throw new OnlineOrderError(
+      'Нова Пошта не відповіла — накладна могла видалитися. Перевірте в кабінеті Нової Пошти й, якщо вона там є, спробуйте ще раз.',
+      504,
+      'np_no_answer'
+    );
   }
+
+  // 3. Write it down; the mark goes with the number.
   await inTransaction(async (client) => {
     await client.query(
       `UPDATE pos_online_orders
-       SET ttn = NULL, np_document_ref = NULL, np_uncertain_at = NULL, updated_at = NOW()
+       SET ttn = NULL, np_document_ref = NULL, np_uncertain_at = NULL, np_pending_at = NULL, updated_at = NOW()
        WHERE id = $1 AND store_id = $2 AND np_document_ref = $3`,
       [orderId, storeId, row.np_document_ref]
     );
     await addEvent(client, storeId, orderId, 'waybill_deleted', staffId, { ttn: row.ttn });
+  }).catch(async (error) => {
+    await unmark();
+    logger.error('Online order: Nova Poshta deleted the waybill but the order was not updated', {
+      orderId,
+      ttn: row.ttn,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
   });
   return getOnlineOrder(storeId, orderId);
 }

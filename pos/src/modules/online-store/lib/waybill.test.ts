@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eventText, splitBuyerName } from './words';
-import { FALLBACK, readWaybillDefaults, sizeOf, writeWaybillDefaults } from './waybillDefaults';
+import { FALLBACK, codChoices, initialCod, readWaybillDefaults, sizeOf, writeWaybillDefaults } from './waybillDefaults';
 
 describe('the waybill', () => {
   afterEach(() => {
@@ -46,5 +46,13 @@ describe('the waybill', () => {
       throw new Error('blocked');
     });
     expect(readWaybillDefaults()).toEqual(FALLBACK);
+  });
+
+  it('offers «Контроль оплати» only with a contract, and never opens on it without one', () => {
+    expect(codChoices(false).map((c) => c.value)).toEqual(['money_transfer', 'none']);
+    expect(codChoices(true).map((c) => c.value)).toEqual(['money_transfer', 'payment_control', 'none']);
+    expect(initialCod('cod_np', 'payment_control', false)).toBe('money_transfer');
+    expect(initialCod('cod_np', 'payment_control', true)).toBe('payment_control');
+    expect(initialCod('iban_bank', 'money_transfer', true)).toBe('none');
   });
 });

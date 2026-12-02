@@ -20,6 +20,8 @@ export interface NovaPoshtaSender {
   phone?: string;
   city_name?: string;
   warehouse_name?: string;
+  /** A contract with Nova Poshta: the waybill may carry «Контроль оплати» (Ф10). */
+  payment_control?: boolean;
 }
 
 export interface DeliverySettings {

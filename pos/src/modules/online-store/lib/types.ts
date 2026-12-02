@@ -58,8 +58,10 @@ export interface OnlineOrder {
    * ІМ3-Б: whether `ttn` was made through Nova Poshta's API here (its sticker
    * and «Видалити ТТН»), whether a request is under way, and when the last one
    * got no answer (the waybill may exist). Absent from a server before ІМ3-Б.
+   * `payment_control` — one order's card only: the store has a contract with
+   * Nova Poshta, so «Контроль оплати» may be offered (Ф10); absent = no.
    */
-  waybill?: { api: boolean; pending: boolean; uncertain_at: string | null };
+  waybill?: { api: boolean; pending: boolean; uncertain_at: string | null; payment_control?: boolean };
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;

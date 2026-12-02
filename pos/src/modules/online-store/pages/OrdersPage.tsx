@@ -27,6 +27,8 @@ const FILTERS: ReadonlyArray<{ value: FilterChoice; label: string }> = [
   { value: 'shipped', label: 'Відправлені' },
   { value: 'done', label: 'Виконані' },
   { value: 'cancelled', label: 'Скасовані' },
+  // Д16: an unpaid order whose 24 hours ran out — the goods went back on sale.
+  { value: 'expired', label: 'Протерміновані' },
   { value: 'all', label: 'Усі' },
 ];
 
