@@ -403,7 +403,7 @@ export async function deleteOrderWaybill(storeId: number, orderId: number, staff
       throw new OnlineOrderError(refusalText(error), 502, 'np_refused');
     }
     throw new OnlineOrderError(
-      'Нова Пошта не відповіла — накладна могла видалитися. Перевірте в кабінеті Нової Пошти й, якщо вона там є, спробуйте ще раз.',
+      'Нова Пошта не відповіла — накладна могла видалитися. Перевірте в кабінеті Нової Пошти: якщо вона там є, спробуйте ще раз; якщо її немає — зітріть номер ТТН у картці замовлення.',
       504,
       'np_no_answer'
     );
