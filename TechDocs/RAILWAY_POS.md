@@ -37,6 +37,7 @@ POS ділить **той самий Postgres**, що й LIVE API. UI каси �
 | `LICENSE_KEY` | *(опц.)* підписаний ліцензійний токен інсталяції — [POS_LICENSING.md](POS_LICENSING.md), фаза 2. Перевіряється локально; беззвучний пінг сумісності нічого не вимикає. Не задано → статус `unlicensed`, POS працює далі |
 | `LICENSE_SERVER_URL` | *(опц.)* сервер активації для пінга, типово `https://the-live.shop` |
 | `PEOPLE_INGEST_URL`, `PEOPLE_INGEST_SECRET` | *(опц.)* гості закладів з галочкою «Гості → база людей транспорту» йдуть у базу людей malin.kiev.ua ([POS_PEOPLE_SHARE.md](POS_PEOPLE_SHARE.md)). URL — `https://kyiv-malyn-booking-production.up.railway.app/people/events`, секрет — той самий, що в kyiv-malyn-booking. Не задано → мітки збираються, нічого не шлеться |
+| `PEOPLE_HOP_URL` | *(опц.)* `https://malin.kiev.ua/hop.html`: перше відкриття меню закладу з галочкою в браузері непомітно проходить через сайт транспорту, і база людей склеює гостя з відвідувачем зупинок ([POS_PEOPLE_SHARE.md](POS_PEOPLE_SHARE.md)). Потрібен ще `PEOPLE_INGEST_SECRET`. Не задано → без склейки |
 
 Решту LIVE-змінних не чіпай.
 

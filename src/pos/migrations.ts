@@ -277,6 +277,9 @@ export const POS_MIGRATIONS = [
   // A store's guests to the transport project's people base, per store, by the
   // super admin's switch (TechDocs/POS_PEOPLE_SHARE.md).
   '136_pos_people_share.sql',
+  // A menu guest linked to the transport site's browser by one quiet trip
+  // through malin.kiev.ua (src/pos/people-share/hop.ts).
+  '137_pos_people_guest_web.sql',
 ] as const;
 
 export function readMigration(file: string): string {
