@@ -1,0 +1,76 @@
+// The shapes the POS storefront API answers (`src/pos/online-store/
+// storefront.service.ts` and `orders.service.ts` there). Written out here: the
+// storefront is its own app and reads the wire, never the server's source.
+
+export type DeliveryMethod = 'np_warehouse' | 'np_postomat' | 'pickup';
+export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account';
+
+export interface ShopCategory {
+  id: number;
+  parent_id: number | null;
+  name: string;
+}
+
+export interface Shop {
+  code: string;
+  name: string;
+  currency: 'UAH';
+  logo_url: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  instagram: string | null;
+  facebook: string | null;
+  tiktok: string | null;
+  texts: Partial<Record<'delivery' | 'payment' | 'returns', string>>;
+  delivery_methods: DeliveryMethod[];
+  payment_methods: PaymentMethod[];
+  hold_hours: number;
+  categories: ShopCategory[];
+}
+
+export interface ShopVariant {
+  id: number;
+  label: string;
+  color: string | null;
+  size: string | null;
+  /** Absent from an API older than ІМ4. */
+  size_hint?: string | null;
+  price_cents: number;
+  compare_at_cents: number | null;
+  available: boolean;
+}
+
+export interface ShopProduct {
+  id: number;
+  name: string;
+  description: string | null;
+  image_url: string | null;
+  thumb_url: string | null;
+  tag_ids: number[];
+  price_from_cents: number;
+  available: boolean;
+  variants: ShopVariant[];
+}
+
+export interface ShopPage {
+  products: ShopProduct[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+export interface BuyerOrder {
+  client_uuid: string;
+  number: string;
+  status: string;
+  status_text: string;
+  created_at: string;
+  hold_until: string | null;
+  total_cents: number;
+  payment: PaymentMethod;
+  prepay_details: string | null;
+  delivery: { method: DeliveryMethod; city_name: string | null; warehouse_name: string | null };
+  ttn: string | null;
+  items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
+}

@@ -498,8 +498,11 @@ function privateMentions(repo, rules, file, files) {
   const found = [];
   for (const name of names) {
     if (exempt.has(name)) continue;
-    // not as the tail of a longer name: `NOTES.md` is not inside `POS_NOTES.md`
-    if (new RegExp(`(?<![\\w.-])${escapeRe(name)}`).test(text)) found.push(name);
+    // not as the tail of a longer name: `NOTES.md` is not inside `POS_NOTES.md`;
+    // and a top-level directory (`shop/`) not as a segment of another path —
+    // `/api/pos/public/shop/:key` is a route, not the private `shop/`
+    const topDir = /^[^/]+\/$/.test(name);
+    if (new RegExp(`(?<![\\w.${topDir ? '/' : ''}-])${escapeRe(name)}`).test(text)) found.push(name);
   }
   // said once: `TechDocs/prro/` covers `TechDocs/prro/README.md`, and
   // `TechDocs/POS_TABLES.md` covers its own bare `POS_TABLES.md`

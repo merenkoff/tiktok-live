@@ -22,6 +22,7 @@ import { pool } from '../../db.js';
 import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
 import { thumbUrlOf } from '../uploads.service.js';
 import { sortVariantRuns } from '../verticals/variantOrder.js';
+import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import type { ShopStore } from './settings.service.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
@@ -36,6 +37,11 @@ export interface PublicShopVariant {
   label: string;
   color: string | null;
   size: string | null;
+  /**
+   * The other name of a child's size from the till's ladder — «12–18 міс»
+   * under 86, «≈ 104 см» under «3–4 роки»; null for anything not on it.
+   */
+  size_hint: string | null;
   price_cents: number;
   /** The price before a markdown — only when it is higher. */
   compare_at_cents: number | null;
@@ -196,11 +202,13 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
       out.push(current);
     }
     const available = row.free > 0;
+    const size = attribute(row.attributes, 'size');
     current.variants.push({
       id: row.variant_id,
       label: row.label,
       color: attribute(row.attributes, 'color'),
-      size: attribute(row.attributes, 'size'),
+      size,
+      size_hint: size ? sizeHint(size) : null,
       price_cents: row.price_cents,
       compare_at_cents:
         row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,

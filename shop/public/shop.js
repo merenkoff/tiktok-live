@@ -1,0 +1,378 @@
+// The storefront's only script: the cart (kept in this browser, per store),
+// the product page's size picker, and the checkout. Everything else is HTML.
+//
+// Rules it keeps:
+// - The cart holds variant ids and how many; prices on screen are re-read from
+//   the server before the order, and the server prices the order itself.
+// - An order's client_uuid is made once and kept until a definite answer, so
+//   a submit that got no answer is sent again as the SAME order, never twice.
+// - Nothing a store or a buyer typed is put into the page as HTML.
+(function () {
+  'use strict';
+  var body = document.body;
+  var store = body.getAttribute('data-store');
+  var root = body.getAttribute('data-root') || '';
+  if (!store) return;
+  var CART_KEY = 'shop:cart:' + store;
+  var UUID_KEY = 'shop:order-uuid:' + store;
+  var MAX_QTY = 10;
+  var memory = {};
+
+  function read(key, fallback) {
+    try {
+      var raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return key in memory ? memory[key] : fallback;
+    }
+  }
+  function write(key, value) {
+    memory[key] = value;
+    try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked: this page keeps it */ }
+  }
+  function cart() { var c = read(CART_KEY, []); return Array.isArray(c) ? c : []; }
+  function saveCart(lines) { write(CART_KEY, lines); updateCount(); }
+
+  function uah(cents) {
+    var whole = Math.floor(Math.abs(cents) / 100);
+    var kop = Math.abs(cents) % 100;
+    var digits = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return (cents < 0 ? '−' : '') + digits + (kop ? ',' + String(kop).padStart(2, '0') : '') + ' ₴';
+  }
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === 'text') node.textContent = attrs[k];
+      else if (k === 'class') node.className = attrs[k];
+      else node.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+    return node;
+  }
+  function uuid() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    var b = new Uint8Array(16);
+    window.crypto.getRandomValues(b);
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    var h = Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  function getJson(url) {
+    return fetch(url, { headers: { accept: 'application/json' } }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; });
+    });
+  }
+
+  function updateCount() {
+    var n = cart().reduce(function (s, l) { return s + l.quantity; }, 0);
+    document.querySelectorAll('[data-cart-count]').forEach(function (node) {
+      node.textContent = String(n);
+      node.hidden = n === 0;
+    });
+  }
+  updateCount();
+
+  // ── the product page ──────────────────────────────────────────
+  var pick = document.querySelector('[data-pick]');
+  if (pick) {
+    var article = document.querySelector('[data-product]');
+    var priceBox = document.querySelector('[data-price]');
+    var avail = pick.querySelector('[data-avail]');
+    var added = pick.querySelector('[data-added]');
+    var add = pick.querySelector('[data-add]');
+    function chosen() { return pick.querySelector('input[name="variant"]:checked'); }
+    function show() {
+      var input = chosen();
+      if (!input) return;
+      var price = Number(input.getAttribute('data-price'));
+      var old = Number(input.getAttribute('data-old')) || 0;
+      priceBox.textContent = '';
+      priceBox.appendChild(el('span', { class: 'price' + (old ? ' sale' : ''), text: uah(price) }));
+      if (old) { priceBox.appendChild(document.createTextNode(' ')); priceBox.appendChild(el('s', { class: 'old', text: uah(old) })); }
+      avail.textContent = 'Є в наявності';
+    }
+    pick.addEventListener('change', function () { added.hidden = true; show(); });
+    show();
+    pick.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var input = chosen();
+      if (!input) { avail.textContent = 'Спершу оберіть розмір'; return; }
+      var id = Number(input.value);
+      var lines = cart();
+      var line = lines.find(function (l) { return l.variant_id === id; });
+      if (line) line.quantity = Math.min(MAX_QTY, line.quantity + 1);
+      else lines.push({
+        variant_id: id,
+        product_id: Number(article.getAttribute('data-product')),
+        name: article.getAttribute('data-name'),
+        label: input.getAttribute('data-label') || '',
+        price_cents: Number(input.getAttribute('data-price')),
+        image: article.getAttribute('data-image') || '',
+        quantity: 1,
+      });
+      saveCart(lines);
+      added.hidden = false;
+      if (add) add.blur();
+    });
+  }
+
+  // ── fresh prices for what is in the cart ──────────────────────
+  /** The cart re-read from the server: price and «є / немає» now; lines whose goods left the site dropped. */
+  function refreshCart() {
+    var lines = cart();
+    if (lines.length === 0) return Promise.resolve({ lines: [], problems: [] });
+    var ids = lines.map(function (l) { return l.product_id; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+    return getJson(root + '/api/cart?products=' + ids.join(',')).then(function (res) {
+      if (res.status !== 200) throw new Error((res.body && res.body.error) || 'Магазин не відповів.');
+      var byVariant = {};
+      (res.body.products || []).forEach(function (p) {
+        p.variants.forEach(function (v) { byVariant[v.id] = { product: p, variant: v }; });
+      });
+      var problems = [];
+      var kept = [];
+      lines.forEach(function (l) {
+        var found = byVariant[l.variant_id];
+        if (!found) { problems.push(l.name + (l.label ? ' · ' + l.label : '') + ' — більше не продається'); return; }
+        l.price_cents = found.variant.price_cents;
+        l.name = found.product.name;
+        l.label = found.variant.label;
+        l.available = found.variant.available;
+        if (!l.available) problems.push(l.name + (l.label ? ' · ' + l.label : '') + ' — немає в наявності');
+        kept.push(l);
+      });
+      saveCart(kept.map(function (l) { return { variant_id: l.variant_id, product_id: l.product_id, name: l.name, label: l.label, price_cents: l.price_cents, image: l.image, quantity: l.quantity }; }));
+      return { lines: kept, problems: problems };
+    });
+  }
+
+  // ── the cart page ─────────────────────────────────────────────
+  var cartBox = document.querySelector('[data-cart]');
+  if (cartBox) {
+    var list = cartBox.querySelector('[data-cart-lines]');
+    var empty = cartBox.querySelector('[data-cart-empty]');
+    var totalBox = cartBox.querySelector('[data-cart-total]');
+    var warn = cartBox.querySelector('[data-cart-warn]');
+    var next = cartBox.querySelector('[data-cart-next]');
+    function draw(lines, problems) {
+      list.textContent = '';
+      empty.hidden = lines.length > 0;
+      var total = 0;
+      var blocked = false;
+      lines.forEach(function (l) {
+        total += l.price_cents * l.quantity;
+        if (l.available === false) blocked = true;
+        var minus = el('button', { type: 'button', 'aria-label': 'Менше', text: '−' });
+        var plus = el('button', { type: 'button', 'aria-label': 'Більше', text: '+' });
+        var remove = el('button', { type: 'button', class: 'remove', text: 'Прибрати' });
+        function change(delta) {
+          var all = cart();
+          var it = all.find(function (x) { return x.variant_id === l.variant_id; });
+          if (!it) return;
+          it.quantity = Math.max(0, Math.min(MAX_QTY, it.quantity + delta));
+          saveCart(all.filter(function (x) { return x.quantity > 0; }));
+          load();
+        }
+        minus.addEventListener('click', function () { change(-1); });
+        plus.addEventListener('click', function () { change(1); });
+        remove.addEventListener('click', function () { change(-MAX_QTY); });
+        list.appendChild(el('li', null, [
+          el('span', { class: 'line-main' }, [
+            l.image ? el('img', { src: l.image, alt: '', width: '56', height: '56' }) : null,
+            el('span', null, [
+              el('span', { text: l.name }),
+              l.label ? el('span', { class: 'muted', text: ' · ' + l.label }) : null,
+              l.available === false ? el('span', { class: 'warn', text: ' — немає в наявності' }) : null,
+              el('br'),
+              el('span', { class: 'qty' }, [minus, el('span', { text: String(l.quantity) }), plus]),
+              document.createTextNode(' '),
+              remove,
+            ]),
+          ]),
+          el('span', { text: uah(l.price_cents * l.quantity) }),
+        ]));
+      });
+      totalBox.hidden = lines.length === 0;
+      totalBox.textContent = '';
+      totalBox.appendChild(el('span', { text: 'Разом' }));
+      totalBox.appendChild(el('strong', { text: uah(total) }));
+      warn.hidden = problems.length === 0;
+      warn.textContent = problems.join('. ') + (problems.length ? '.' : '');
+      next.hidden = lines.length === 0 || blocked;
+    }
+    function load() {
+      draw(cart(), []);
+      refreshCart().then(function (r) { draw(r.lines, r.problems); }).catch(function (e) {
+        warn.hidden = false;
+        warn.textContent = e.message;
+      });
+    }
+    load();
+  }
+
+  // ── the checkout ──────────────────────────────────────────────
+  var form = document.querySelector('[data-checkout]');
+  if (form) {
+    var summary = form.querySelector('[data-summary]');
+    var errorBox = form.querySelector('[data-checkout-error]');
+    var submit = form.querySelector('[data-submit]');
+    var npBox = form.querySelector('[data-np]');
+    var pickupBox = form.querySelector('[data-pickup]');
+    var cityInput = form.querySelector('[data-city]');
+    var cityList = form.querySelector('[data-city-list]');
+    var whInput = form.querySelector('[data-warehouse]');
+    var whList = form.querySelector('[data-warehouse-list]');
+    var city = null;
+    var warehouse = null;
+    var lines = [];
+
+    function fail(text) { errorBox.hidden = !text; errorBox.textContent = text || ''; }
+    function method() { var m = form.querySelector('input[name="delivery"]:checked'); return m ? m.value : ''; }
+    function syncDelivery() {
+      var byPost = method() !== 'pickup';
+      npBox.hidden = !byPost;
+      if (pickupBox) pickupBox.hidden = byPost;
+      warehouse = null;
+      whInput.value = '';
+      whList.textContent = '';
+      form.querySelectorAll('[data-pickup-words]').forEach(function (node) {
+        node.textContent = node.getAttribute(byPost ? 'data-post-words' : 'data-pickup-words');
+      });
+      if (city && byPost) loadWarehouses();
+    }
+    form.querySelectorAll('input[name="delivery"]').forEach(function (r) { r.addEventListener('change', syncDelivery); });
+
+    function suggestions(listNode, items, caption, onPick) {
+      listNode.textContent = '';
+      items.forEach(function (item) {
+        var b = el('button', { type: 'button', text: caption(item) });
+        b.addEventListener('click', function () { listNode.textContent = ''; onPick(item); });
+        listNode.appendChild(el('li', null, [b]));
+      });
+    }
+    var cityTimer = 0;
+    var citySeq = 0;
+    cityInput.addEventListener('input', function () {
+      city = null; warehouse = null;
+      whInput.disabled = true; whInput.value = ''; whList.textContent = '';
+      clearTimeout(cityTimer);
+      var q = cityInput.value.trim();
+      if (q.length < 2) { cityList.textContent = ''; return; }
+      var seq = ++citySeq;
+      cityTimer = setTimeout(function () {
+        getJson(root + '/api/np/cities?q=' + encodeURIComponent(q)).then(function (res) {
+          if (seq !== citySeq) return;
+          if (res.status !== 200) { fail(res.body.error || 'Нова Пошта не відповіла.'); return; }
+          suggestions(cityList, res.body.cities || [], function (c) { return c.name; }, function (c) {
+            city = c;
+            cityInput.value = c.name;
+            whInput.disabled = false;
+            whInput.focus();
+            loadWarehouses();
+          });
+        });
+      }, 300);
+    });
+    var whTimer = 0;
+    var whSeq = 0;
+    function loadWarehouses() {
+      if (!city) return;
+      var seq = ++whSeq;
+      var params = new URLSearchParams({ city: city.ref, kind: method() === 'np_postomat' ? 'postomat' : 'branch' });
+      if (whInput.value.trim() && !warehouse) params.set('q', whInput.value.trim());
+      getJson(root + '/api/np/warehouses?' + params).then(function (res) {
+        if (seq !== whSeq) return;
+        if (res.status !== 200) { fail(res.body.error || 'Нова Пошта не відповіла.'); return; }
+        var found = res.body.warehouses || [];
+        if (found.length === 0) { whList.textContent = ''; whList.appendChild(el('li', { class: 'muted', text: 'Нічого не знайдено' })); return; }
+        suggestions(whList, found, function (w) { return w.name; }, function (w) {
+          warehouse = w;
+          whInput.value = w.name;
+        });
+      });
+    }
+    whInput.addEventListener('input', function () {
+      warehouse = null;
+      clearTimeout(whTimer);
+      whTimer = setTimeout(loadWarehouses, 300);
+    });
+
+    function drawSummary(problems) {
+      summary.textContent = '';
+      if (lines.length === 0) {
+        summary.appendChild(el('p', null, [document.createTextNode('Кошик порожній. '), el('a', { href: root + '/', text: 'До каталогу' })]));
+        submit.disabled = true;
+        return;
+      }
+      var ul = el('ul', { class: 'lines' });
+      var total = 0;
+      lines.forEach(function (l) {
+        total += l.price_cents * l.quantity;
+        ul.appendChild(el('li', null, [
+          el('span', { text: l.name + (l.label ? ' · ' + l.label : '') + ' × ' + l.quantity }),
+          el('span', { text: uah(l.price_cents * l.quantity) }),
+        ]));
+      });
+      summary.appendChild(el('h2', { text: 'Ваше замовлення' }));
+      summary.appendChild(ul);
+      summary.appendChild(el('p', { class: 'total' }, [el('span', { text: 'Разом' }), el('strong', { text: uah(total) })]));
+      summary.appendChild(el('p', { class: 'muted' }, [el('a', { href: root + '/cart', text: 'Змінити кошик' })]));
+      var blocked = lines.some(function (l) { return l.available === false; });
+      submit.disabled = blocked;
+      if (problems.length) fail(problems.join('. ') + '. Приберіть їх у кошику.');
+    }
+    lines = cart();
+    drawSummary([]);
+    refreshCart().then(function (r) { lines = r.lines; drawSummary(r.problems); }).catch(function (e) { fail(e.message); });
+    syncDelivery();
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      fail('');
+      var data = new FormData(form);
+      var name = String(data.get('name') || '').trim();
+      var phone = String(data.get('phone') || '').trim();
+      var m = method();
+      if (name.length < 2) return fail('Вкажіть ім’я та прізвище отримувача.');
+      if (phone.replace(/\D/g, '').length < 9) return fail('Вкажіть номер телефону, наприклад 067 123 45 67.');
+      if (m !== 'pickup') {
+        if (!city) return fail('Оберіть місто зі списку.');
+        if (!warehouse) return fail(m === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
+      }
+      if (cart().length === 0) return fail('Кошик порожній.');
+      var key = sessionStorage.getItem(UUID_KEY);
+      if (!key) { key = uuid(); try { sessionStorage.setItem(UUID_KEY, key); } catch (e) { /* keep in this page */ } }
+      var payload = {
+        client_uuid: key,
+        buyer: { name: name, phone: phone },
+        delivery: m === 'pickup' ? { method: m } : { method: m, city_ref: city.ref, city_name: city.name, warehouse_ref: warehouse.ref, warehouse_name: warehouse.name },
+        payment: String(data.get('payment') || ''),
+        comment: String(data.get('comment') || ''),
+        items: cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; }),
+        website: String(data.get('website') || ''),
+      };
+      submit.disabled = true;
+      submit.textContent = 'Надсилаємо…';
+      fetch(root + '/api/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+        .then(function (res) {
+          if (res.status === 200 || res.status === 201) {
+            try { sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ }
+            saveCart([]);
+            window.location.href = root + '/order/' + key;
+            return;
+          }
+          // A definite refusal: the next attempt is a new order.
+          if (res.status >= 400 && res.status < 500) { try { sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ } }
+          fail((res.body && res.body.error) || 'Не вдалося оформити замовлення. Спробуйте ще раз.');
+          submit.disabled = false;
+          submit.textContent = 'Підтвердити замовлення';
+        })
+        .catch(function () {
+          // No answer: the same key goes again, so it can never become a second order.
+          fail('Немає зв’язку. Натисніть ще раз — замовлення не задвоїться.');
+          submit.disabled = false;
+          submit.textContent = 'Підтвердити замовлення';
+        });
+    });
+  }
+})();
