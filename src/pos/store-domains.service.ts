@@ -28,6 +28,8 @@ import { findShopStore } from './online-store/settings.service.js';
 
 /** The platform's own domain: the storefront answers for it by path, never as a store's domain. */
 export const OWN_DOMAIN = 'the-live.shop';
+/** Railway's own addresses — shared on the storefront service, never a store's domain. */
+const RAILWAY_DOMAIN = 'up.railway.app';
 
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
@@ -79,6 +81,13 @@ export function normalizeHost(raw: unknown): string {
   if (ascii === OWN_DOMAIN || ascii.endsWith(`.${OWN_DOMAIN}`)) {
     throw new StoreDomainError(
       `${ascii} — наша власна адреса: на ній вітрина знаходить магазин за кодом у шляху, домен для цього не потрібен`
+    );
+  }
+  // The storefront serves every store by path on Railway's own addresses (`isSharedHost` in shop/),
+  // so one of them can never answer as a store's domain — made primary it would send buyers nowhere.
+  if (ascii.endsWith(`.${RAILWAY_DOMAIN}`)) {
+    throw new StoreDomainError(
+      `${ascii} — службова адреса Railway: вітрина на ній шукає магазин за кодом у шляху. Додайте домен клієнта`
     );
   }
   return ascii;

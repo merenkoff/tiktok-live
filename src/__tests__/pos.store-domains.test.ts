@@ -46,6 +46,7 @@ describe('normalizeHost', () => {
   it('refuses our own addresses and anything that is not a public domain, in words', () => {
     expect(() => normalizeHost('the-live.shop')).toThrow(/наша власна адреса/);
     expect(() => normalizeHost('shop.the-live.shop')).toThrow(/наша власна адреса/);
+    expect(() => normalizeHost('shop-production.up.railway.app')).toThrow(/службова адреса Railway/);
     expect(() => normalizeHost('')).toThrow(StoreDomainError);
     expect(() => normalizeHost('localhost')).toThrow(/не домен/);
     expect(() => normalizeHost('10.0.0.1')).toThrow(/не домен/);
