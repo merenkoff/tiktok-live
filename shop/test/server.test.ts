@@ -341,3 +341,31 @@ describe('which hosts serve every store by path', () => {
     expect(isSharedHost(config, hostOf('Shop.Example.UA:443'))).toBe(false);
   });
 });
+
+describe('a category named by a number', () => {
+  const ages = {
+    ...SHOP,
+    categories: [
+      { id: 10, parent_id: null, name: 'Вік' },
+      { id: 11, parent_id: 10, name: '0' },
+      { id: 41, parent_id: 11, name: '3-6 міс' },
+    ],
+  };
+
+  it('is said with its parent in the title, heading and breadcrumbs, a word stays as it is', async () => {
+    const { server } = app({
+      '/api/pos/public/shop/evelin': { status: 200, body: ages },
+      '/api/pos/public/shop/evelin/catalog': { status: 200, body: { products: [DRESS], page: 1, pages: 1, total: 1 } },
+    });
+    const zero = (await server.inject({ url: '/evelin/c/11' })).body;
+    expect(zero).toContain('<title>Вік: 0 — Evelin &lt;kids&gt;</title>');
+    expect(zero).toContain('<h1>Вік: 0</h1>');
+    expect(zero).toContain('<span>Вік: 0</span>');
+    expect(zero).toContain('"name":"Вік: 0"');
+    // The chips under it keep their own names; a name with letters stands alone.
+    expect(zero).toContain('>3-6 міс</a>');
+    const months = (await server.inject({ url: '/evelin/c/41' })).body;
+    expect(months).toContain('<h1>3-6 міс</h1>');
+    expect(months).toContain('>Вік: 0</a>');
+  });
+});
