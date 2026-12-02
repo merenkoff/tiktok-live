@@ -27,6 +27,16 @@ export interface Shop {
   payment_methods: PaymentMethod[];
   hold_hours: number;
   categories: ShopCategory[];
+  /** The store's primary domain (ІМ6), or null. Absent from an API older than ІМ6. */
+  domain?: string | null;
+}
+
+/** Whose a store's own domain is (ІМ6, `GET /public/shop-domain/:host`). */
+export interface ShopDomain {
+  code: string;
+  host: string;
+  /** The store's primary domain, or null — the shared address is canonical then. */
+  primary_host: string | null;
 }
 
 export interface ShopVariant {

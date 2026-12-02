@@ -265,7 +265,7 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
         // Phase Q9: the owner's auto-send, as the cached store row has it.
         { mode: ctx.found.store.autoKitchen, limitCents: ctx.found.store.autoLimitCents }
       );
-      // The guest's cookie onto the order, for a store that shares its guests (migration 135).
+      // The guest's cookie onto the order, for a store that shares its guests (migration 136).
       void tagGuestOrder(request, ctx.found.store.id, (request.body as { client_uuid?: unknown } | undefined)?.client_uuid);
       return reply.code(201).send(view);
     } catch (error) {

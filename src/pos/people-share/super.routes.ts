@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/pos/people-share/super.routes.ts — the super admin's switch «Гості → база
-// людей транспорту» of one store (TechDocs/POS_PEOPLE_SHARE.md, migration 135).
+// людей транспорту» of one store (TechDocs/POS_PEOPLE_SHARE.md, migration 136).
 //
 //   GET /super/stores/:id/people — the switch, the town, since when, and how
 //                                  many guests carry the cookie;

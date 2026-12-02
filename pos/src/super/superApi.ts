@@ -18,6 +18,14 @@ export const SUPER_TOKEN_KEY = 'pos_super_token';
 export const SUPER_EXPIRES_KEY = 'pos_super_expires';
 const SUPER_TOKEN_HEADER = 'X-POS-Super-Token';
 
+/** A store's own storefront domain (ІМ6). */
+export interface SuperStoreDomain {
+  id: number;
+  host: string;
+  is_primary: boolean;
+  created_at: string;
+}
+
 export interface SuperStoreRow {
   id: number;
   name: string;
@@ -546,7 +554,7 @@ export interface SuperOnboardingStep {
 
 /** One store's 360 card (`GET /super/stores/:id`): counts and names, never a receipt. */
 /**
- * «Гості → база людей транспорту» of one store (migration 135): the switch, the
+ * «Гості → база людей транспорту» of one store (migration 136): the switch, the
  * town in Latin, since when it is on, whether the server really sends, and how
  * many guests carry the cookie. A server older than it answers 404.
  */
@@ -1119,6 +1127,29 @@ export class SuperApi {
   async unpinModule(storeId: number, moduleId: string): Promise<SuperStoreRow> {
     const { data } = await this.client.delete<SuperStoreRow>(`/stores/${storeId}/pins/${moduleId}`);
     return data;
+  }
+
+  /** A store's own storefront domains (ІМ6); throws a 404 on a server older than ІМ6. */
+  async storeDomains(storeId: number): Promise<SuperStoreDomain[]> {
+    const { data } = await this.client.get<{ domains: SuperStoreDomain[] }>(`/stores/${storeId}/domains`);
+    return data.domains;
+  }
+
+  async addStoreDomain(storeId: number, host: string, primary = false): Promise<SuperStoreDomain[]> {
+    const { data } = await this.client.post<{ domains: SuperStoreDomain[] }>(`/stores/${storeId}/domains`, { host, primary });
+    return data.domains;
+  }
+
+  async setPrimaryDomain(storeId: number, domainId: number, primary: boolean): Promise<SuperStoreDomain[]> {
+    const { data } = await this.client.patch<{ domains: SuperStoreDomain[] }>(`/stores/${storeId}/domains/${domainId}`, {
+      primary,
+    });
+    return data.domains;
+  }
+
+  async removeStoreDomain(storeId: number, domainId: number): Promise<SuperStoreDomain[]> {
+    const { data } = await this.client.delete<{ domains: SuperStoreDomain[] }>(`/stores/${storeId}/domains/${domainId}`);
+    return data.domains;
   }
 
   /** The journal, newest first; throws a 404 on a server older than СА5. */

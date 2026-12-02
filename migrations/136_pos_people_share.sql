@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 135: a store's guests go to the people base of the transport project
+-- 136: a store's guests go to the people base of the transport project
 -- (TechDocs/POS_PEOPLE_SHARE.md).
 --
 --   pos_stores.people_share     — the super admin's switch, per store; off by

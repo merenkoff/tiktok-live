@@ -235,3 +235,109 @@ describe('what the browser asks through the storefront', () => {
     expect(calls.at(-1)!.url).toBe('/api/pos/public/shop/evelin/np/cities?q=%D0%9C%D0%B0%D0%BB');
   });
 });
+
+describe('a store on its own domain (ІМ6)', () => {
+  const DOMAIN = '/api/pos/public/shop-domain';
+  const withDomain = (primary: string | null, extra: Parameters<typeof fakeApi>[0] = {}) =>
+    app({
+      [`${DOMAIN}/shop.example.ua`]: { status: 200, body: { code: 'evelin', host: 'shop.example.ua', primary_host: primary } },
+      [`${DOMAIN}/www.shop.example.ua`]: { status: 200, body: { code: 'evelin', host: 'www.shop.example.ua', primary_host: primary } },
+      '/api/pos/public/shop/evelin': { status: 200, body: { ...SHOP, domain: primary } },
+      ...extra,
+    });
+  const on = (host: string, url: string, extra: Record<string, unknown> = {}) => ({ url, headers: { host }, ...extra });
+
+  it('serves the store at the root of its primary domain, every link and the canonical there', async () => {
+    const { server } = withDomain('shop.example.ua');
+    const res = await server.inject(on('shop.example.ua', '/'));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<link rel="canonical" href="https://shop.example.ua/">');
+    expect(res.body).toContain('href="/c/1"');
+    expect(res.body).toContain('data-root=""');
+    expect(res.body).not.toContain('href="/evelin/');
+    const product = await server.inject(on('shop.example.ua', '/p/7'));
+    expect(product.statusCode).toBe(200);
+    expect(product.body).toContain('<link rel="canonical" href="https://shop.example.ua/p/7">');
+    // The assets are the same on every host.
+    expect((await server.inject(on('shop.example.ua', '/assets/shop.css'))).statusCode).toBe(200);
+  });
+
+  it('sends the shared address and the store\'s other domains to the primary one, query and all', async () => {
+    const { server } = withDomain('shop.example.ua');
+    const shared = await server.inject({ url: '/evelin/p/7?ref=tt' });
+    expect(shared.statusCode).toBe(302);
+    expect(shared.headers.location).toBe('https://shop.example.ua/p/7?ref=tt');
+    const www = await server.inject(on('www.shop.example.ua', '/c/1'));
+    expect(www.statusCode).toBe(302);
+    expect(www.headers.location).toBe('https://shop.example.ua/c/1');
+  });
+
+  it('lets a domain be tried before it is primary: it answers itself, canonical on the shared address', async () => {
+    const { server } = withDomain(null);
+    const res = await server.inject(on('shop.example.ua', '/p/7'));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<link rel="canonical" href="https://shop.example.test/evelin/p/7">');
+    expect(res.body).toContain('href="/cart"');
+    expect((await server.inject({ url: '/evelin/p/7' })).statusCode).toBe(200);
+  });
+
+  it('passes the browser\'s calls on for the domain\'s store, never redirecting them', async () => {
+    const { server, calls } = withDomain('shop.example.ua', {
+      '/api/pos/public/shop/evelin/orders': { status: 201, body: { number: 'І-1' } },
+    });
+    const order = await server.inject(on('www.shop.example.ua', '/api/orders', { method: 'POST', payload: { a: 1 } }));
+    expect(order.statusCode).toBe(201);
+    expect(calls.find((c) => c.method === 'POST')!.url).toBe('/api/pos/public/shop/evelin/orders');
+    const cart = await server.inject(on('shop.example.ua', '/api/cart?products=7'));
+    expect(cart.json().products.map((p: { id: number }) => p.id)).toEqual([7]);
+    // The shared address's calls keep working too, after the store moved.
+    expect((await server.inject({ url: '/evelin/api/cart?products=7' })).statusCode).toBe(200);
+  });
+
+  it('gives a domain its own robots.txt and a sitemap at its canonical address', async () => {
+    const { server } = withDomain('shop.example.ua');
+    const robots = await server.inject(on('shop.example.ua', '/robots.txt'));
+    expect(robots.body).toContain('Disallow: /cart\n');
+    expect(robots.body).toContain('Sitemap: https://shop.example.ua/sitemap.xml');
+    const sitemap = await server.inject(on('shop.example.ua', '/sitemap.xml'));
+    expect(sitemap.statusCode).toBe(200);
+    expect(sitemap.body).toContain('<loc>https://shop.example.ua/p/7</loc>');
+    expect(sitemap.body).not.toContain('shop.example.test');
+    // The shared robots.txt no longer names a store that lives on its own domain.
+    await server.inject({ url: '/evelin/sitemap.xml' });
+    expect((await server.inject({ url: '/robots.txt' })).body).not.toContain('evelin');
+  });
+
+  it('answers an unknown domain with a 404 that names nobody, asks once a minute, and a dead API with 503', async () => {
+    const { server, calls } = app();
+    const res = await server.inject(on('nobody.example.ua', '/'));
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toContain('Магазин не знайдено');
+    await server.inject(on('nobody.example.ua', '/p/7'));
+    expect(calls.filter((c) => c.url === `${DOMAIN}/nobody.example.ua`)).toHaveLength(1);
+    expect((await server.inject(on('nobody.example.ua', '/api/cart?products=7'))).statusCode).toBe(404);
+
+    const dead = app({ [`${DOMAIN}/shop.example.ua`]: () => { throw new Error('ECONNREFUSED'); } });
+    expect((await dead.server.inject(on('shop.example.ua', '/'))).statusCode).toBe(503);
+  });
+
+  it('keeps the internal prefix from being an address on the shared host', async () => {
+    const { server, calls } = withDomain('shop.example.ua');
+    const res = await server.inject({ url: '/_h/shop.example.ua/' });
+    expect(res.statusCode).toBe(404);
+    expect(calls.some((c) => c.url.includes('shop-domain'))).toBe(false);
+  });
+});
+
+describe('which hosts serve every store by path', () => {
+  it('is the public base, the named ones, Railway\'s own address and a developer\'s machine', async () => {
+    const { readConfig, isSharedHost, hostOf } = await import('../src/config.js');
+    const config = readConfig({ SHOP_PUBLIC_BASE: 'https://shop.example.test', SHOP_SHARED_HOSTS: ' Preview.Example.Test ,' });
+    expect(isSharedHost(config, 'shop.example.test')).toBe(true);
+    expect(isSharedHost(config, 'preview.example.test')).toBe(true);
+    expect(isSharedHost(config, 'shop-production.up.railway.app')).toBe(true);
+    expect(isSharedHost(config, hostOf('localhost:3010'))).toBe(true);
+    expect(isSharedHost(config, hostOf('bad host'))).toBe(true);
+    expect(isSharedHost(config, hostOf('Shop.Example.UA:443'))).toBe(false);
+  });
+});

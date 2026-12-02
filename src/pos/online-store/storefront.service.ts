@@ -24,6 +24,7 @@ import { thumbUrlOf } from '../uploads.service.js';
 import { sortVariantRuns } from '../verticals/variantOrder.js';
 import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
+import { primaryDomainOf } from '../store-domains.service.js';
 import type { ShopStore } from './settings.service.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 
@@ -83,6 +84,11 @@ export interface PublicShop {
   /** Hours an unpaid order holds its goods — said to the buyer before ordering. */
   hold_hours: number;
   categories: PublicShopCategory[];
+  /**
+   * The store's primary domain (ІМ6), or null. While there is one, the
+   * storefront sends the shared address and the store's other domains there.
+   */
+  domain: string | null;
 }
 
 export interface PublicShopPage {
@@ -142,9 +148,10 @@ async function visibleCategories(storeId: number): Promise<PublicShopCategory[]>
 }
 
 export async function shopInfo(store: ShopStore): Promise<PublicShop> {
-  const [profile, categories] = await Promise.all([
+  const [profile, categories, domain] = await Promise.all([
     getStoreProfile(store.id),
     visibleCategories(store.id),
+    primaryDomainOf(store.id),
   ]);
   return {
     code: store.code,
@@ -162,6 +169,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     payment_methods: store.settings.payment_methods,
     hold_hours: Math.round(store.settings.hold_minutes / 60),
     categories,
+    domain,
   };
 }
 

@@ -69,7 +69,7 @@ export interface MenuOpenInput {
   userAgent: unknown;
   /**
    * The guest's own cookie — only for a store that shares its guests with the
-   * transport project's people base (migration 135); null everywhere else.
+   * transport project's people base (migration 136); null everywhere else.
    */
   guestId?: string | null;
 }
