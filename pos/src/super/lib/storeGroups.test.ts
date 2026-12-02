@@ -8,7 +8,15 @@ import { describe, expect, it } from 'vitest';
 import { netStore } from '../testing/kitchens';
 import { storeRow } from '../testing/storeRow';
 import { groupWarning } from './kitchenLink';
-import { currencyClash, freeStores, handoverPasswordText, passwordConsequence, storesText } from './storeGroups';
+import {
+  connectResultText,
+  currencyClash,
+  freeStores,
+  groupDayState,
+  handoverPasswordText,
+  passwordConsequence,
+  storesText,
+} from './storeGroups';
 
 describe('store groups', () => {
   it('offers only stores that are in no group and still on the platform', () => {
@@ -69,5 +77,31 @@ describe('store groups', () => {
     expect(handoverPasswordText(storeRow({ store_group: null }))).toBe('Пароль — той, що ви ввели: тут він не показується.');
     // An older server sends no `store_group`: the store is on its own.
     expect(handoverPasswordText(storeRow())).toBe('Пароль — той, що ви ввели: тут він не показується.');
+  });
+
+  it('says where the group’s day stands, and nothing for a server that does not say (СК3)', () => {
+    const member = (id: number, name: string, modules?: string[]) => ({ id, name, modules });
+    expect(groupDayState({ stores: [member(1, 'Кафе', ['store-group']), member(2, 'Кухня', ['tables'])] as never })).toEqual({
+      connected: 1,
+      total: 2,
+      missing: ['Кухня'],
+    });
+    expect(groupDayState({ stores: [member(1, 'Кафе', ['store-group']), member(2, 'Кухня')] as never })).toBeNull();
+  });
+
+  it('says what «Підключити на всіх» did in one sentence', () => {
+    expect(connectResultText({ connected: [{ store_id: 2, name: 'Кухня' }], already: [{ store_id: 1, name: 'Кафе' }], failed: [] })).toBe(
+      'Підключено: «Кухня».'
+    );
+    expect(connectResultText({ connected: [], already: [{ store_id: 1, name: 'Кафе' }], failed: [] })).toBe(
+      'Підключати нічого — модуль уже є в усіх магазинах.'
+    );
+    expect(
+      connectResultText({
+        connected: [{ store_id: 2, name: 'Кухня' }],
+        already: [],
+        failed: [{ store_id: 3, name: 'Склад', error: 'Модуль закріплено' }],
+      })
+    ).toBe('Підключено: «Кухня»; не вдалося: «Склад» — Модуль закріплено.');
   });
 });

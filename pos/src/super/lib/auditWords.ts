@@ -54,6 +54,7 @@ const ACTION: Record<string, string> = {
   'store_group.store_add': 'Магазин додано в мережу',
   'store_group.store_remove': 'Магазин прибрано з мережі',
   'store_group.owner_password': 'Новий пароль мережі',
+  'store_group.connect': 'Модуль підключено в магазинах мережі',
   'module.create': 'Нова картка модуля',
   'module.card_created': 'Модуль потрапив у каталог сам',
   'module.update': 'Змінено картку модуля',
@@ -165,6 +166,10 @@ export function actionText(row: SuperAuditRow): string {
   }
   if (row.action === 'store.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
   if (row.action === 'store_group.owner_password' && typeof details.login === 'string') return `${base}: ${details.login}`;
+  if (row.action === 'store_group.connect' && row.module_id) {
+    const failed = typeof details.failed === 'number' && details.failed > 0 ? ` (не вдалося: ${details.failed})` : '';
+    return `${base}: ${row.module_id}${failed}`;
+  }
   if (row.action === 'store.import' && typeof details.created === 'number') return `${base}: створено карток — ${details.created}`;
   if (row.action === 'lead.update' && params.id) return `${base} №${String(params.id)}`;
   // The number is the LEAD's; the store is the row's own store chip. Put after

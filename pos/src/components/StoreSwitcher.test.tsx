@@ -7,10 +7,12 @@
 // ticked, a tap switching, the server's refusal said under the list.
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PosShellContext, useAuthStore } from '@pos/platform';
 import type { AuthResponse, StoreGroupInfo } from '../types';
 import { makeAuthResponse } from '../test/utils';
+import { remoteModules } from '../modules/registry';
 import { StoreSwitcher } from './StoreSwitcher';
 
 const cafeGroup: StoreGroupInfo = {
@@ -107,6 +109,32 @@ describe('StoreSwitcher', () => {
     await act(async () => fireEvent.click(screen.getByTestId('store-switcher-9')));
     expect(screen.getByRole('alert')).toHaveTextContent('Магазин не знайдено');
     expect(screen.getByTestId('store-switcher-9')).not.toBeDisabled();
+  });
+
+  it('ends the list with the group’s day only where its module loaded this boot (СК3)', () => {
+    signIn();
+    const { unmount } = render(<StoreSwitcher />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByTestId('store-switcher'));
+    expect(screen.queryByTestId('store-switcher-all')).not.toBeInTheDocument();
+    unmount();
+
+    // A placeholder of a module still downloading is not it either.
+    remoteModules.push({ id: 'store-group', title: 'Усі магазини', routes: [], nav: [], pending: true, alwaysEnabled: true });
+    const pending = render(<StoreSwitcher />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByTestId('store-switcher'));
+    expect(screen.queryByTestId('store-switcher-all')).not.toBeInTheDocument();
+    pending.unmount();
+    remoteModules.length = 0;
+
+    remoteModules.push({ id: 'store-group', title: 'Усі магазини', routes: [], nav: [], alwaysEnabled: true });
+    render(<StoreSwitcher />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByTestId('store-switcher'));
+    const link = screen.getByTestId('store-switcher-all');
+    expect(link).toHaveTextContent('Усі заклади');
+    expect(link).toHaveAttribute('href', '/admin/stores');
+    fireEvent.click(link);
+    expect(screen.queryByTestId('store-switcher-menu')).not.toBeInTheDocument();
+    remoteModules.length = 0;
   });
 
   it('closes on Escape', () => {

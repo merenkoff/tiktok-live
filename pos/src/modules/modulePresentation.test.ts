@@ -68,10 +68,12 @@ for (const mod of Object.values(manifests)) {
 const BUNDLED_OVERRIDES = new Set(['returns', 'stock', 'products', 'platform']);
 
 /**
- * A sell screen with no page of its own yet: its descriptor has no till row,
- * so the card's row is only what the desktop draws while the bundle downloads.
+ * Modules with no till row: a sell screen with no page of its own yet
+ * (`vertical-grocery`) and the owner's web-only group day (`store-group`,
+ * СК3 — its pages are in the cabinet). The card's row is only what the
+ * desktop draws while the bundle downloads.
  */
-const NO_TILL_ROW = new Set(['vertical-grocery']);
+const NO_TILL_ROW = new Set(['vertical-grocery', 'store-group']);
 
 /**
  * Where the card's label differs from the module's own row ON PURPOSE.

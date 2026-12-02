@@ -22,6 +22,7 @@ export const NAV_GROUP_ORDER: readonly NavGroupId[] = ['top', 'sales', 'catalog'
 
 const MODULE_GROUP: Record<string, NavGroupId> = {
   analytics: 'top',
+  'store-group': 'top',
   'catalog-checkout': 'top',
   returns: 'sales',
   customers: 'sales',

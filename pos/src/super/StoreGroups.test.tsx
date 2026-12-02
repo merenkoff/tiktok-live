@@ -229,6 +229,45 @@ describe('a group’s page', () => {
     expect(screen.queryByTestId('removed-store-note')).not.toBeInTheDocument();
   });
 
+  it('connects the group’s day in every store at once, with a reason, and says what it did (СК3)', async () => {
+    const user = userEvent.setup();
+    const withModules = (kitchen: string[]) =>
+      storeGroup({
+        stores: [
+          groupMember({ modules: ['store-group', 'vertical-cafe'] }),
+          groupMember({ id: 2, name: 'Пульчинелла Кухня', slug: 'pulcinella-kitchen', modules: kitchen }),
+        ],
+      });
+    vi.spyOn(superApi, 'storeGroup').mockResolvedValue(withModules(['vertical-cafe']));
+    const connect = vi.spyOn(superApi, 'connectStoreGroupModule').mockResolvedValue({
+      module_id: 'store-group',
+      connected: [{ store_id: 2, name: 'Пульчинелла Кухня' }],
+      already: [{ store_id: 1, name: 'Пульчинелла Парк' }],
+      failed: [],
+      group: withModules(['store-group', 'vertical-cafe']),
+    });
+    open('/super/store-groups/5');
+    const section = within(await screen.findByTestId('group-day'));
+    expect(section.getByText(/Підключено в 1 з 2; немає в «Пульчинелла Кухня»/)).toBeInTheDocument();
+    await user.click(section.getByRole('button', { name: 'Підключити на всіх' }));
+    const dialog = within(screen.getByTestId('reason-dialog'));
+    await user.type(dialog.getByLabelText('Причина'), 'власник попросив зведений день');
+    await user.click(dialog.getByRole('button', { name: 'Підключити' }));
+    await waitFor(() =>
+      expect(connect).toHaveBeenCalledWith(5, { module_id: 'store-group', reason: 'власник попросив зведений день' })
+    );
+    expect(await screen.findByText('Підключено: «Пульчинелла Кухня».')).toBeInTheDocument();
+    expect(within(screen.getByTestId('group-day')).getByText('Підключено в усіх магазинах (2).')).toBeInTheDocument();
+    expect(within(screen.getByTestId('group-day')).queryByRole('button', { name: 'Підключити на всіх' })).toBeNull();
+  });
+
+  it('draws no group’s day for a server that does not say which modules a store has', async () => {
+    vi.spyOn(superApi, 'storeGroup').mockResolvedValue(storeGroup());
+    open('/super/store-groups/5');
+    await screen.findByTestId('group-store-2');
+    expect(screen.queryByTestId('group-day')).not.toBeInTheDocument();
+  });
+
   it('gives the group a new password through the group’s own request', async () => {
     const user = userEvent.setup();
     vi.spyOn(superApi, 'storeGroup').mockResolvedValue(storeGroup());
