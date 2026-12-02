@@ -7,6 +7,7 @@ import { uahInputToCents } from '@pos/platform';
 import type { VerticalPublicConfig } from '@pos/platform';
 import { AttributeFields } from '@pos/platform/ui';
 import { SkuField } from './SkuField';
+import { SaleCodeField } from './SaleCodeField';
 import { Dialog } from './Dialog';
 import { GenerateBarcodeButton } from './GenerateBarcodeButton';
 import { BottleField } from './BottleField';
@@ -34,6 +35,7 @@ export function VariantSheet({
   colours,
   bottle,
   tagIds,
+  saleCodes = false,
   onApply,
   onArchive,
   onClose,
@@ -45,6 +47,11 @@ export function VariantSheet({
   colours: ColourUse[];
   /** The card's tags, so «Наступний» can lead with this category's series. */
   tagIds: number[];
+  /**
+   * Ask the broadcast's «код продажу» (ІМ1) — where the store runs `tiktok-live`
+   * or `online-store`.
+   */
+  saleCodes?: boolean;
   /**
    * Ask «Пляшка за маркою, мл» (ДК5) — every store's owner, with ПРРО or
    * without (Д17), with the product's excise fields as the card's draft
@@ -225,6 +232,17 @@ export function VariantSheet({
                 <GenerateBarcodeButton onGenerated={(barcode) => set({ barcode })} />
               </div>
             </label>
+          </div>
+        )}
+
+        {!menuOnly && saleCodes && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SaleCodeField
+              value={local.saleCode ?? ''}
+              onChange={(saleCode) => set({ saleCode })}
+              tagIds={tagIds}
+              captionClass={captionClass}
+            />
           </div>
         )}
 

@@ -78,6 +78,7 @@ export const VARIANT_FIELDS = [
   'compare_at_cents',
   'sku',
   'barcode',
+  'sale_code',
   'pack_qty',
   'pack_label',
   'bottle_ml',

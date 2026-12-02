@@ -207,6 +207,8 @@ export interface PosVariant {
   unit: string;
   sku: string | null;
   barcode: string | null;
+  /** The broadcast's «код продажу» (ІМ1, migration 134); null when none. */
+  sale_code?: string | null;
   price_cents: number;
   /** Rounded copy of `cost_milli`, in whole kopecks per base unit. */
   cost_cents: number;
@@ -273,6 +275,8 @@ export interface CatalogItem {
   unit: string;
   sku: string | null;
   barcode: string | null;
+  /** The broadcast's «код продажу» (ІМ1, migration 134); null when none. */
+  sale_code?: string | null;
   price_cents: number;
   compare_at_cents: number | null;
   /**
