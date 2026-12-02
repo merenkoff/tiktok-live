@@ -48,6 +48,7 @@ const FIELDS: Record<string, { label: string; kind: Kind }> = {
   'variant.prep_loss': { label: 'Відходи при обробці', kind: 'text' },
   'variant.sku': { label: 'Артикул', kind: 'text' },
   'variant.barcode': { label: 'Штрихкод', kind: 'text' },
+  'variant.sale_code': { label: 'Код продажу', kind: 'text' },
   'variant.pack_qty': { label: 'Фасування, кількість', kind: 'number' },
   'variant.pack_label': { label: 'Фасування', kind: 'text' },
   'variant.bottle_ml': { label: 'Пляшка за маркою, мл', kind: 'number' },

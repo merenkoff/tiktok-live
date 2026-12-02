@@ -11,6 +11,8 @@
 // Every WORD has to match something about the variant, in any order:
 // «зайчик 86» is a product and a size, and no single field holds both.
 
+import { saleCodeKey } from './saleCode';
+
 /** More words than this are ignored: a pasted paragraph is not a search. */
 export const MAX_SEARCH_WORDS = 6;
 
@@ -56,6 +58,8 @@ interface Searchable {
   label: string;
   sku: string | null;
   barcode: string | null;
+  /** The broadcast's «код продажу» (ІМ1), as the server stores it. */
+  sale_code?: string | null;
   attributes?: Record<string, unknown> | null;
 }
 
@@ -69,6 +73,11 @@ export function matchesToken(item: Searchable, token: SearchToken, searchKeys: r
   for (const key of searchKeys) {
     const value = item.attributes?.[key];
     if (value != null && fold(String(value)).includes(text)) return true;
+  }
+  // A «код продажу» matches whole, folded as stored («к7» finds «K7», never «K70»).
+  if (item.sale_code) {
+    const code = saleCodeKey(text);
+    if (code !== '' && code === item.sale_code) return true;
   }
   const sku = item.sku ?? '';
   const barcode = item.barcode ?? '';

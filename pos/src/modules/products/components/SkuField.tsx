@@ -24,12 +24,29 @@ import type { SkuSeries } from '@pos/platform';
  * positioned menu would be clipped: `Dialog` is `overflow-hidden` and its body
  * `overflow-y-auto`, and both of this field's homes sit inside one.
  */
+/** What the field says, so one component serves the article and the sale code. */
+export interface SeriesWords {
+  title: string;
+  group: string;
+  empty: string;
+  failed: string;
+}
+
+const SKU_WORDS: SeriesWords = {
+  title: 'Наступний номер у вашій нумерації артикулів',
+  group: 'Серії артикулів',
+  empty: 'Поки жодного артикула з номером — наберіть перший самі, далі підкажемо наступний.',
+  failed: 'Не вдалося прочитати нумерацію. Спробуйте ще раз.',
+};
+
 export function SkuField({
   value,
   onChange,
   tagIds,
   caption,
   captionClass,
+  loadSeries = (ids) => api.skuSeries(ids),
+  words = SKU_WORDS,
 }: {
   value: string;
   onChange: (sku: string) => void;
@@ -37,6 +54,12 @@ export function SkuField({
   tagIds: number[];
   caption: string;
   captionClass: string;
+  /**
+   * Where the numbering comes from — the articles by default; the broadcast's
+   * «код продажу» reads its own (`SaleCodeField`, ІМ1).
+   */
+  loadSeries?: (tagIds: number[]) => Promise<SkuSeries[]>;
+  words?: SeriesWords;
 }) {
   const [busy, setBusy] = useState(false);
   const [series, setSeries] = useState<SkuSeries[] | null>(null);
@@ -54,7 +77,7 @@ export function SkuField({
     setFailed(false);
     openRef.current = true;
     try {
-      const rows = await api.skuSeries(tagIds);
+      const rows = await loadSeries(tagIds);
       if (!openRef.current) return;
       if (rows.length === 1) {
         // Nothing to choose — the shop numbers one way.
@@ -92,7 +115,7 @@ export function SkuField({
             type="button"
             onClick={() => void load()}
             disabled={busy}
-            title="Наступний номер у вашій нумерації артикулів"
+            title={words.title}
             className="sq-btn-quiet shrink-0 whitespace-nowrap"
           >
             Наступний
@@ -102,21 +125,18 @@ export function SkuField({
 
       {failed && (
         <p className="text-[13px] text-sq-muted">
-          Не вдалося прочитати нумерацію. Спробуйте ще раз.
+          {words.failed}
         </p>
       )}
 
       {series && (
         <div
           role="group"
-          aria-label="Серії артикулів"
+          aria-label={words.group}
           className="rounded-sq border border-sq-divider bg-sq-bg p-1"
         >
           {series.length === 0 ? (
-            <p className="p-2 text-[13px] text-sq-muted">
-              Поки жодного артикула з номером — наберіть перший самі, далі
-              підкажемо наступний.
-            </p>
+            <p className="p-2 text-[13px] text-sq-muted">{words.empty}</p>
           ) : (
             series.map((s) => (
               <button

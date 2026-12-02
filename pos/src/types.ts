@@ -516,6 +516,8 @@ export interface CatalogItem {
   bottle_ml?: number | null;
   sku: string | null;
   barcode: string | null;
+  /** The broadcast's «код продажу» (ІМ1, migration 134); absent from an older server. */
+  sale_code?: string | null;
   price_cents: number;
   compare_at_cents?: number | null;
   /**
@@ -894,6 +896,8 @@ export interface ProductVariant {
   unit: string;
   sku: string | null;
   barcode: string | null;
+  /** The broadcast's «код продажу» (ІМ1, migration 134); absent from an older server. */
+  sale_code?: string | null;
   price_cents: number;
   /** The purchase price rounded to whole kopecks per base unit — see `cost_milli`. */
   cost_cents: number;

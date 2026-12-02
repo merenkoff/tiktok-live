@@ -112,6 +112,11 @@ function ProductCard({ id }: { id: string | undefined }) {
   const sellsOnline = useAuthStore((s) =>
     Object.prototype.hasOwnProperty.call(s.auth?.store.module_remotes ?? {}, 'online-store')
   );
+  // «Код продажу» (ІМ1) where the store sells on a broadcast or online.
+  const saleCodes = useAuthStore((s) => {
+    const remotes = s.auth?.store.module_remotes ?? {};
+    return ['tiktok-live', 'online-store'].some((id) => Object.prototype.hasOwnProperty.call(remotes, id));
+  });
   // The café's marketer keeps the menu half of the card (track МР): no shape,
   // recipe, register, excise, cost or stock — the server refuses those to it.
   const menuOnly = useMenuOnly();
@@ -609,6 +614,7 @@ function ProductCard({ id }: { id: string | undefined }) {
                     onOpen={setSheet}
                     onAdd={() => setAdding(true)}
                     addLabel={useMatrix ? 'Додати варіанти' : 'Додати варіант'}
+                    saleCodes={saleCodes}
                   />
                 )}
                 {/* The recipe on the card itself, a tab per size — not behind
@@ -705,6 +711,7 @@ function ProductCard({ id }: { id: string | undefined }) {
           vertical={vertical}
           colours={colours}
           tagIds={draft.tagIds}
+          saleCodes={saleCodes}
           bottle={
             menuOnly
               ? undefined

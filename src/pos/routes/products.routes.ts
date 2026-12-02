@@ -286,6 +286,23 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
     return { series: await productsService.listSkuSeries(auth.storeId, tagIds) };
   });
 
+  // The broadcast's «код продажу» numbering (ІМ1): read back out of the codes
+  // already given out, like the article's.
+  fastify.get('/variants/sale-code-series', async (request, reply) => {
+    const auth = await ensureModule(request, reply, 'products', { owner: true });
+    if (!auth) return;
+    const raw = (request.query as { tag?: string }).tag ?? '';
+    const tagIds = raw
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '')
+      .map(Number);
+    if (tagIds.some((id) => !Number.isInteger(id))) {
+      return reply.code(400).send({ error: 'Некоректна мітка' });
+    }
+    return { series: await productsService.listSaleCodeSeries(auth.storeId, tagIds) };
+  });
+
   fastify.patch('/variants/:id', async (request, reply) => {
     const auth = await ensureModule(request, reply, 'products', { owner: true, allow: 'menu.catalog' });
     if (!auth) return;
@@ -367,7 +384,8 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
       invalidatePublicMenu(auth.storeId);
       return forRole(auth, product);
     } catch (error) {
-      return reply.code(400).send({ error: errorMessage(error) });
+      // A «код продажу» taken meanwhile (134) is a clash, said in words.
+      return reply.code(isUniqueViolation(error) ? 409 : 400).send({ error: errorMessage(error) });
     }
   });
 
