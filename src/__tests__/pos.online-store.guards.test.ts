@@ -78,11 +78,13 @@ describe.skipIf(!hasDb)('online store — guards of ІМ3-Г (Д25–Д27)', () 
   const read = async (id: number) =>
     (await app.inject({ method: 'GET', url: `/api/pos/online-orders/${id}`, headers: auth(store.sellerToken) })).json();
 
+  const TILL = 'till-im3g-guards-0001';
   const sell = (id: number, extra: Record<string, unknown> = {}) =>
     app.inject({
       method: 'POST',
       url: '/api/pos/sales/complete',
-      headers: auth(store.sellerToken),
+      // A replay comes from the desktop till, which always names itself (Д27).
+      headers: extra.offline_replay ? { ...auth(store.sellerToken), 'x-pos-device-id': TILL } : auth(store.sellerToken),
       payload: { online_order_id: id, client_uuid: randomUUID(), payments: [{ method: 'cash', amount_cents: 100000 }], ...extra },
     });
 
@@ -174,6 +176,16 @@ describe.skipIf(!hasDb)('online store — guards of ІМ3-Г (Д25–Д27)', () 
     const live = await sell(id);
     expect(live.statusCode).toBe(409);
     expect(live.json().code).toBe('closed');
+
+    // Only the desktop till claims a sale was rung offline.
+    const unnamed = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: { online_order_id: id, client_uuid: randomUUID(), payments: [{ method: 'cash', amount_cents: 100000 }], offline_replay: true },
+    });
+    expect(unnamed.statusCode).toBe(400);
+    expect(unnamed.json().code).toBe('offline_needs_till');
 
     // The offline queue's replay stands: the goods have left.
     const replay = await sell(id, { offline_replay: true });

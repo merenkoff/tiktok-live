@@ -249,6 +249,14 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
     if (body.online_order_id != null && onlineOrderId === null) {
       return reply.code(400).send({ error: 'Невірне замовлення з сайту' });
     }
+    // Д27: a replayed sale of a website order is accepted even after the order
+    // was closed — so the claim «this was rung offline» must come from the one
+    // till that queues offline sales, the desktop, which always names itself.
+    if (onlineOrderId !== null && body.offline_replay === true && !readDeviceId(request)) {
+      return reply
+        .code(400)
+        .send({ error: 'Замовлення з сайту без мережі продає лише каса на компʼютері', code: 'offline_needs_till' });
+    }
     const registers = await cartRegisters(auth.storeId, body.items, body.preorder_id, onlineOrderId);
     const remoteOrderId = positiveIdOrNull(body.remote_order_id);
     if (body.remote_order_id != null && remoteOrderId === null) {
