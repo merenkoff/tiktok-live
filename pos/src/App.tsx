@@ -9,6 +9,7 @@ import { renderModuleRoutes } from './modules/renderRoutes';
 import { ModuleRemotesReloadBanner } from './components/ModuleRemotesReloadBanner';
 import { LicenseNoticeStrip } from './components/LicenseNoticeStrip';
 import { SupportEnded, SupportSessionStrip } from './components/SupportSessionStrip';
+import { StoreSwitchedBanner } from './components/StoreSwitchedBanner';
 import { isSupportTab } from './lib/sessionKeys';
 
 export function App() {
@@ -43,6 +44,8 @@ export function App() {
       <LicenseNoticeStrip />
       <SupportSessionStrip />
       {renderModuleRoutes({ shell, role, enabled, blocked, isAuthenticated })}
+      {/* Another tab moved the device's login to another store (СК2); the desktop till never switches. */}
+      {shell !== 'cashier' && <StoreSwitchedBanner />}
       {moduleRemotesStale && (
         <ModuleRemotesReloadBanner
           message="Джерело модулів магазину змінилося."
