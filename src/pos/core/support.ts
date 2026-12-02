@@ -161,14 +161,17 @@ export const SUPPORT_UNJOURNALLED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The three reads that are not reads: a till's printer queue LEASES the jobs it
- * hands out, so a caller that is no printer would hold a shop's receipts and
- * kitchen tickets back for the length of the lease.
+ * The reads a visit may not make. Three are not reads at all: a till's printer
+ * queue LEASES the jobs it hands out, so a caller that is no printer would hold
+ * a shop's receipts and kitchen tickets back for the length of the lease. And
+ * one is not this store's: a store group's day (СК3) reads the owner's OTHER
+ * stores, while a visit is one store's.
  */
 export const SUPPORT_CLOSED_READS: ReadonlySet<string> = new Set([
   'GET /sales/print-queue',
   'GET /kitchen/print-queue',
   'GET /remote-kitchen/print-queue',
+  'GET /store-group/summary',
 ]);
 
 /** `METHOD /path` of the route a request matched — `routeUrl` as Fastify registered it. */

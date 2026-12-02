@@ -253,6 +253,21 @@ async function storeGroupState(groupId: number | null): Promise<State> {
   return state;
 }
 
+/**
+ * One module across a store group's stores (СК3): its address in each store
+ * (`store:<id>/remote:<module>`, the kitchen pair's form), absent where the
+ * store does not have it — so «Підключити на всіх» reads as the stores it reached.
+ */
+async function groupModuleState(groupId: number | null, moduleId: unknown): Promise<State> {
+  if (groupId === null || typeof moduleId !== 'string' || !moduleId) return {};
+  const stores = await pool.query(`SELECT id, module_remotes FROM pos_stores WHERE store_group_id = $1`, [groupId]);
+  const state: State = {};
+  for (const store of stores.rows) {
+    for (const [id, url] of remotesOf(store.module_remotes)) if (id === moduleId) state[`store:${store.id}/remote:${id}`] = url;
+  }
+  return state;
+}
+
 const hryvnias = (cents: unknown): string => (Number(cents) / 100).toFixed(2);
 const addonWords = (cents: unknown, period: unknown): string => `${hryvnias(cents)} ₴ ${period === 'once' ? 'один раз' : 'на місяць'}`;
 
@@ -488,6 +503,14 @@ export const SUPER_AUDIT: Readonly<Record<string, AuditSpec>> = {
     stores: (ctx) => [ctx.params.storeId],
     state: (ctx) => storeGroupState(idOf(ctx.params.id)),
     extra: groupOfParams,
+  },
+  // «Підключити на всіх» (СК3): the module's address in every store of the
+  // group, so each store a module reached is named by its changed field.
+  'POST /super/store-groups/:id/connect': {
+    action: 'store_group.connect',
+    module: (ctx) => ctx.body.module_id,
+    state: (ctx) => groupModuleState(idOf(ctx.params.id), ctx.body.module_id),
+    extra: (ctx) => ({ ...groupOfParams(ctx), failed: Array.isArray(ctx.result?.failed) ? ctx.result.failed.length : undefined }),
   },
   'POST /super/store-groups/:id/owner/password': {
     action: 'store_group.owner_password',
