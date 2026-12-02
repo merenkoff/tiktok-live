@@ -1,9 +1,11 @@
 // The storefront's pages. Server-rendered HTML with as little script as the
 // cart needs (`public/shop.js`): a page reads and is indexed without it.
 //
-// Every address is built from `ctx.root` — `/evelin` on shop.the-live.shop
-// today, and the empty string on a store's own domain later (ІМ6) — so no
-// page ever writes a store's code into a link by hand.
+// Every address is built from `ctx.root` — `/evelin` on shop.the-live.shop,
+// the empty string on a store's own domain (ІМ6) — so no page ever writes a
+// store's code into a link by hand. Canonical links are built from
+// `ctx.canonicalBase`, which is the store's primary address wherever the page
+// is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
 import type { BuyerOrder, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
@@ -15,6 +17,11 @@ export interface PageCtx {
   root: string;
   /** The address buyers see, no trailing slash: `https://shop.the-live.shop`. */
   publicBase: string;
+  /**
+   * Where the store's pages live for search engines, no trailing slash:
+   * `https://shop.the-live.shop/evelin`, or `https://<primary domain>` (ІМ6).
+   */
+  canonicalBase: string;
   /** The POS API, for pictures: `https://the-live.shop`. */
   apiBase: string;
   /** Google Fonts family of the store's theme, or null. */
@@ -43,7 +50,7 @@ export function imageUrl(ctx: Pick<PageCtx, 'apiBase'>, url: string | null): str
 }
 
 export function canonical(ctx: PageCtx, path: string): string {
-  return `${ctx.publicBase}${ctx.root}${path}`;
+  return `${ctx.canonicalBase}${path}`;
 }
 
 function topCategories(shop: Shop): ShopCategory[] {

@@ -30,6 +30,7 @@ import {
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
 import { takeDirectorySlot } from '../online-store/np-limit.js';
+import { findShopByHost } from '../store-domains.service.js';
 import {
   cancelOnlineOrder,
   createOnlineOrder,
@@ -84,6 +85,15 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     const store = await shopOf(request, reply);
     if (!store) return;
     return shopInfo(store);
+  });
+
+  // The storefront service asks whose a host is (ІМ6): a store's own domain,
+  // answered only while that store's storefront is on — else the same 404.
+  fastify.get('/public/shop-domain/:host', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const found = await findShopByHost((request.params as { host?: string }).host);
+    if (!found) return reply.code(404).send(NOT_FOUND);
+    return found;
   });
 
   fastify.get('/public/shop/:key/catalog', async (request, reply) => {

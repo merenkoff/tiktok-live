@@ -8,12 +8,20 @@
 // at the till may take that long to appear. Catalogue pages and products are
 // not cached: «є / немає» must be what the shelf says now.
 
-import type { BuyerOrder, Shop, ShopPage, ShopProduct } from './types.js';
+import type { BuyerOrder, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
 
 export type Fetch = typeof fetch;
 
 const TIMEOUT_MS = 8_000;
 const SHOP_TTL_MS = 30_000;
+/**
+ * A host's answer is kept a minute, a «no such domain» too: every page on a
+ * store's own domain asks, and a domain the super admin adds or makes primary
+ * may take that long to change what buyers see.
+ */
+const DOMAIN_TTL_MS = 60_000;
+/** Hosts kept at most — a crawler sending made-up Host headers must not grow the map for ever. */
+const DOMAIN_CACHE_MAX = 500;
 /** A store code as the POS writes it — anything else is a 404 before any request. */
 export const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 /**
@@ -45,6 +53,7 @@ export interface ApiAnswer {
 
 export class StorefrontApi {
   private shops = new Map<string, { at: number; shop: Shop | null }>();
+  private domains = new Map<string, { at: number; domain: ShopDomain | null }>();
 
   constructor(
     private readonly base: string,
@@ -55,11 +64,47 @@ export class StorefrontApi {
   /** Test seam: forget the cached shops. */
   forget(): void {
     this.shops.clear();
+    this.domains.clear();
   }
 
-  /** The codes of stores this process has found (for robots.txt's `Sitemap:` lines). */
+  /**
+   * The codes of stores this process has found that live on the shared address
+   * (for robots.txt's `Sitemap:` lines) — a store with a primary domain of its
+   * own names its sitemap there.
+   */
   knownShops(): string[] {
-    return [...this.shops.entries()].filter(([, v]) => v.shop).map(([code]) => code).sort();
+    return [...this.shops.entries()]
+      .filter(([, v]) => v.shop && !v.shop.domain)
+      .map(([code]) => code)
+      .sort();
+  }
+
+  /**
+   * Whose a store's own domain is (ІМ6), or null — no such domain, or its
+   * store's storefront is off (the API's one 404). An unanswered request throws.
+   */
+  async domain(host: string): Promise<ShopDomain | null> {
+    if (!/^[a-z0-9.-]{1,253}$/.test(host)) return null;
+    const cached = this.domains.get(host);
+    if (cached && this.now() - cached.at < DOMAIN_TTL_MS) return cached.domain;
+    const answer = await this.request(`${this.base}/api/pos/public/shop-domain/${encodeURIComponent(host)}`);
+    let domain: ShopDomain | null = null;
+    if (answer.status >= 400 && answer.status !== 404) {
+      throw new ApiError(`API answered ${answer.status}`, answer.status, answer.body);
+    }
+    if (answer.status < 400) {
+      const body = answer.body as Partial<ShopDomain> | null;
+      if (body && typeof body.code === 'string' && isStoreCode(body.code)) {
+        domain = {
+          code: body.code,
+          host,
+          primary_host: typeof body.primary_host === 'string' ? body.primary_host : null,
+        };
+      }
+    }
+    if (this.domains.size >= DOMAIN_CACHE_MAX) this.domains.delete(this.domains.keys().next().value as string);
+    this.domains.set(host, { at: this.now(), domain });
+    return domain;
   }
 
   private url(code: string, path: string): string {
@@ -67,11 +112,15 @@ export class StorefrontApi {
   }
 
   /** Any request; the answer as it came, or an ApiError for no answer at all. */
-  async raw(code: string, path: string, init: RequestInit = {}): Promise<ApiAnswer> {
+  raw(code: string, path: string, init: RequestInit = {}): Promise<ApiAnswer> {
+    return this.request(this.url(code, path), init);
+  }
+
+  private async request(url: string, init: RequestInit = {}): Promise<ApiAnswer> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const response = await this.fetchImpl(this.url(code, path), {
+      const response = await this.fetchImpl(url, {
         ...init,
         headers: { accept: 'application/json', ...(init.headers ?? {}) },
         signal: controller.signal,

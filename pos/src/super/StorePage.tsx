@@ -16,11 +16,12 @@ import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
 import { ModulesForm } from './store/ModulesForm';
 import { StoreBilling } from './store/StoreBilling';
+import { StoreDomains } from './store/StoreDomains';
 import { StoreOverview } from './store/StoreOverview';
 import { superApi, type SuperStoreCard, type SuperStoreRow } from './superApi';
 import { Pill } from './ui/Pill';
 
-type Tab = 'overview' | 'modules' | 'billing' | 'kitchen' | 'import';
+type Tab = 'overview' | 'modules' | 'billing' | 'shop' | 'kitchen' | 'import';
 
 /**
  * One store's own page, `/super/stores/:id` (TechDocs/POS_SUPER_ADMIN_V2.md) —
@@ -28,8 +29,9 @@ type Tab = 'overview' | 'modules' | 'billing' | 'kitchen' | 'import';
  * four separate save buttons shared one cell and a store could not be linked to.
  *
  * The header says what the list says about the store; the tabs — in the
- * address, `?tab=…` — are «Огляд» (the store's 360 card, СА2), «Модулі», and
- * «Білінг» (the operator's ledger of this store, СА8), and for a place that
+ * address, `?tab=…` — are «Огляд» (the store's 360 card, СА2), «Модулі»,
+ * «Білінг» (the operator's ledger of this store, СА8), «Інтернет-магазин»
+ * where the store sells online (its storefront's domains, ІМ6), and for a place that
  * cooks «Віддалена кухня» and «Імпорт меню». Every tab stays
  * mounted while another is shown, so switching never throws away a half-typed
  * draft or a menu preview.
@@ -117,11 +119,14 @@ export function StorePage() {
   }
 
   const cooks = store.vertical === 'cafe';
+  // «Інтернет-магазин» (ІМ6): the storefront's domains, where the store sells online.
+  const sellsOnline = Object.prototype.hasOwnProperty.call(store.module_remotes ?? {}, 'online-store');
   const hasOverview = card !== null;
   const tabs: Array<{ value: Tab; label: string }> = [
     ...(hasOverview ? [{ value: 'overview' as const, label: 'Огляд' }] : []),
     { value: 'modules', label: 'Модулі' },
     { value: 'billing', label: 'Білінг' },
+    ...(sellsOnline ? [{ value: 'shop' as const, label: 'Інтернет-магазин' }] : []),
     ...(cooks
       ? [
           { value: 'kitchen' as const, label: 'Віддалена кухня' },
@@ -166,6 +171,11 @@ export function StorePage() {
       <LazyPanel shown={tab === 'billing'}>
         <StoreBilling key={store.id} store={store} />
       </LazyPanel>
+      {sellsOnline && (
+        <LazyPanel shown={tab === 'shop'}>
+          <StoreDomains key={store.id} store={store} />
+        </LazyPanel>
+      )}
       {cooks && (
         <>
           <Panel shown={tab === 'kitchen'}>
