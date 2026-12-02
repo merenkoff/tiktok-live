@@ -164,9 +164,9 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
       ['available', 'description', 'id', 'image_url', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
     );
     expect(Object.keys(product.variants[0]).sort()).toEqual(
-      ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size'].sort()
+      ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size', 'size_hint'].sort()
     );
-    expect(product.variants[0]).toMatchObject({ price_cents: 69000, compare_at_cents: 89000, available: true, size: '98-104', color: 'біла' });
+    expect(product.variants[0]).toMatchObject({ price_cents: 69000, compare_at_cents: 89000, available: true, size: '98-104', size_hint: '2–4 роки', color: 'біла' });
     expect(JSON.stringify(body)).not.toMatch(/2900000000017|R-1|30000|"quantity"/);
     expect(body.products[1].available).toBe(false);
     expect((await shopVariant(gone.productId, gone.variantId))?.available).toBe(false);

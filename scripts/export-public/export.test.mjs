@@ -405,6 +405,19 @@ describe('check', () => {
     ]);
   });
 
+  it('tells a private top-level directory from the same word inside another path', () => {
+    const f = fixture();
+    commit(f.source, 'A route and a directory', {
+      'CLAUDE.public.md': 'The storefront API is /api/pos/public/shop/:key/*.\n',
+    });
+    const withShop = buildRules({ ...RAW, private: [...RAW.private, 'shop/'] }, PRIVATE_MODULES);
+    assert.deepEqual(check(f.source, withShop).problems, []);
+    commit(f.source, 'The directory itself', { 'CLAUDE.public.md': 'The storefront app is shop/.\n' });
+    assert.deepEqual(check(f.source, withShop).problems, [
+      "CLAUDE.public.md: names the private 'shop/' — it is published as CLAUDE.md, where that path does not exist",
+    ]);
+  });
+
   it('names a private document once, by its path rather than its bare name too', () => {
     const f = fixture();
     commit(f.source, 'A full path', { 'CLAUDE.public.md': 'See TechDocs/SECRET.md.\n' });

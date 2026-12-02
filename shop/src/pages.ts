@@ -1,0 +1,493 @@
+// The storefront's pages. Server-rendered HTML with as little script as the
+// cart needs (`public/shop.js`): a page reads and is indexed without it.
+//
+// Every address is built from `ctx.root` — `/evelin` on shop.the-live.shop
+// today, and the empty string on a store's own domain later (ІМ6) — so no
+// page ever writes a store's code into a link by hand.
+
+import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
+import type { BuyerOrder, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
+import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
+
+export interface PageCtx {
+  shop: Shop;
+  /** Path prefix of the store: `/evelin`. */
+  root: string;
+  /** The address buyers see, no trailing slash: `https://shop.the-live.shop`. */
+  publicBase: string;
+  /** The POS API, for pictures: `https://the-live.shop`. */
+  apiBase: string;
+  /** Google Fonts family of the store's theme, or null. */
+  headingFont: string | null;
+}
+
+interface LayoutOpts {
+  title: string;
+  description?: string;
+  /** The page's own path under the store root, '' for the home page. */
+  path: string;
+  noindex?: boolean;
+  image?: string | null;
+  ogType?: 'website' | 'product';
+  jsonLd?: unknown[];
+  body: Html;
+  /** The current category, to mark it in the menu. */
+  activeTag?: number;
+}
+
+/** A picture the API serves, as an absolute address; anything not ours or https is dropped. */
+export function imageUrl(ctx: Pick<PageCtx, 'apiBase'>, url: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('/')) return `${ctx.apiBase}${url}`;
+  return /^https:\/\//.test(url) ? url : null;
+}
+
+export function canonical(ctx: PageCtx, path: string): string {
+  return `${ctx.publicBase}${ctx.root}${path}`;
+}
+
+function topCategories(shop: Shop): ShopCategory[] {
+  return shop.categories.filter((c) => c.parent_id == null);
+}
+
+export function layout(ctx: PageCtx, opts: LayoutOpts): Html {
+  const { shop, root } = ctx;
+  const url = canonical(ctx, opts.path);
+  const description = (opts.description ?? `${shop.name} — інтернет-магазин.`).slice(0, 300);
+  const logo = imageUrl(ctx, shop.logo_url);
+  return html`<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${opts.title}</title>
+<meta name="description" content="${description}">
+${opts.noindex ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}
+<meta property="og:site_name" content="${shop.name}">
+<meta property="og:title" content="${opts.title}">
+<meta property="og:description" content="${description}">
+<meta property="og:type" content="${opts.ogType ?? 'website'}">
+<meta property="og:url" content="${url}">
+${opts.image ?? logo ? html`<meta property="og:image" content="${opts.image ?? logo}">` : ''}
+${logo ? html`<link rel="icon" href="${logo}">` : ''}
+${ctx.headingFont
+  ? html`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${ctx.headingFont.replace(/ /g, '+')}:wght@500;700&display=swap">`
+  : ''}
+<link rel="stylesheet" href="/assets/shop.css">
+<link rel="stylesheet" href="/assets/theme/${shop.code}.css">
+${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${jsonForScript(ld)}</script>`)}
+<script src="/assets/shop.js" defer></script>
+</head>
+<body data-store="${shop.code}" data-root="${root}">
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="${root}/">${logo ? html`<img src="${logo}" alt="" width="40" height="40">` : ''}<span>${shop.name}</span></a>
+    <form class="search" action="${root}/search" method="get" role="search">
+      <input type="search" name="q" placeholder="Пошук" aria-label="Пошук товарів">
+    </form>
+    <a class="cart-link" href="${root}/cart">Кошик <span class="cart-count" data-cart-count hidden></span></a>
+  </div>
+  ${topCategories(shop).length
+    ? html`<nav class="wrap cats" aria-label="Категорії">${topCategories(shop).map(
+        (c) => html`<a href="${root}/c/${c.id}"${c.id === opts.activeTag ? raw(' aria-current="page"') : ''}>${c.name}</a>`
+      )}</nav>`
+    : ''}
+</header>
+<main class="wrap">
+${opts.body}
+</main>
+${footer(ctx)}
+</body>
+</html>`;
+}
+
+function footer(ctx: PageCtx): Html {
+  const { shop, root } = ctx;
+  const phoneDigits = shop.phone?.replace(/[^\d+]/g, '') ?? '';
+  const socials: Array<[string, string | null, string]> = [
+    ['Instagram', shop.instagram, 'https://instagram.com/'],
+    ['Facebook', shop.facebook, 'https://facebook.com/'],
+    ['TikTok', shop.tiktok, 'https://www.tiktok.com/@'],
+  ];
+  return html`<footer class="foot">
+  <div class="wrap foot-row">
+    <div>
+      <strong>${shop.name}</strong>
+      ${shop.address ? html`<p>${shop.address}</p>` : ''}
+      ${shop.phone ? html`<p><a href="tel:${phoneDigits}">${shop.phone}</a></p>` : ''}
+      ${shop.email ? html`<p><a href="mailto:${shop.email}">${shop.email}</a></p>` : ''}
+    </div>
+    <div class="foot-links">
+      <a href="${root}/info">Доставка, оплата й повернення</a>
+      ${socials
+        .filter(([, handle]) => handle)
+        .map(([name, handle, prefix]) => html`<a href="${prefix}${encodeURIComponent(handle!)}" rel="noopener">${name}</a>`)}
+    </div>
+  </div>
+  <p class="wrap credit">Магазин працює на <a href="https://the-live.shop/pos" rel="noopener">The Live Shop</a></p>
+</footer>`;
+}
+
+// ── product cards ───────────────────────────────────────────────────
+
+/** The old price beside the cheapest one — only when every variant at that price carries the same old price. */
+export function shownOldPrice(product: ShopProduct): number | null {
+  const cheapest = product.variants.filter((v) => v.price_cents === product.price_from_cents);
+  if (cheapest.length === 0) return null;
+  const first = cheapest[0].compare_at_cents;
+  return first != null && cheapest.every((v) => v.compare_at_cents === first) ? first : null;
+}
+
+function priceLine(product: ShopProduct): Html {
+  const several = new Set(product.variants.map((v) => v.price_cents)).size > 1;
+  const old = shownOldPrice(product);
+  return html`<span class="price${old ? ' sale' : ''}">${several ? 'від ' : ''}${uah(product.price_from_cents)}</span>${
+    old ? html` <s class="old">${uah(old)}</s>` : ''
+  }`;
+}
+
+function productCard(ctx: PageCtx, product: ShopProduct): Html {
+  const picture = imageUrl(ctx, product.thumb_url ?? product.image_url);
+  return html`<li class="card${product.available ? '' : ' out'}">
+  <a href="${ctx.root}/p/${product.id}">
+    <span class="pic">${picture ? html`<img src="${picture}" alt="${product.name}" loading="lazy" width="264" height="264">` : ''}</span>
+    <span class="name">${product.name}</span>
+    <span class="meta">${priceLine(product)}${product.available ? '' : html` <span class="badge">немає в наявності</span>`}</span>
+  </a>
+</li>`;
+}
+
+function grid(ctx: PageCtx, page: ShopPage, emptyText: string): Html {
+  if (page.products.length === 0) return html`<p class="empty">${emptyText}</p>`;
+  return html`<ul class="grid">${page.products.map((p) => productCard(ctx, p))}</ul>`;
+}
+
+function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string, string> = {}): Html {
+  if (page.pages <= 1) return raw('');
+  const link = (n: number) => {
+    const params = new URLSearchParams(extra);
+    if (n > 1) params.set('page', String(n));
+    const qs = params.toString();
+    return `${ctx.root}${path}${qs ? `?${qs}` : ''}`;
+  };
+  return html`<nav class="pager" aria-label="Сторінки">
+  ${page.page > 1 ? html`<a href="${link(page.page - 1)}" rel="prev">← Попередня</a>` : ''}
+  <span>Сторінка ${page.page} з ${page.pages}</span>
+  ${page.page < page.pages ? html`<a href="${link(page.page + 1)}" rel="next">Наступна →</a>` : ''}
+</nav>`;
+}
+
+function storeJsonLd(ctx: PageCtx): unknown {
+  const { shop } = ctx;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Store',
+    name: shop.name,
+    url: canonical(ctx, '/'),
+    ...(imageUrl(ctx, shop.logo_url) ? { logo: imageUrl(ctx, shop.logo_url), image: imageUrl(ctx, shop.logo_url) } : {}),
+    ...(shop.phone ? { telephone: shop.phone } : {}),
+    ...(shop.email ? { email: shop.email } : {}),
+    ...(shop.address ? { address: shop.address } : {}),
+    currenciesAccepted: 'UAH',
+  };
+}
+
+// ── pages ───────────────────────────────────────────────────────────
+
+export function homePage(ctx: PageCtx, page: ShopPage): Html {
+  return layout(ctx, {
+    title: page.page > 1 ? `${ctx.shop.name} — сторінка ${page.page}` : ctx.shop.name,
+    description: `${ctx.shop.name}: каталог, ціни й наявність. Доставка Новою Поштою.`,
+    path: page.page > 1 ? `/?page=${page.page}` : '/',
+    jsonLd: [storeJsonLd(ctx)],
+    body: html`<h1>${ctx.shop.name}</h1>
+${grid(ctx, page, 'Товари скоро з’являться.')}
+${pager(ctx, page, '/')}`,
+  });
+}
+
+function trail(shop: Shop, id: number): ShopCategory[] {
+  const byId = new Map(shop.categories.map((c) => [c.id, c]));
+  const out: ShopCategory[] = [];
+  let current = byId.get(id);
+  const seen = new Set<number>();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    out.unshift(current);
+    current = current.parent_id == null ? undefined : byId.get(current.parent_id);
+  }
+  return out;
+}
+
+function breadcrumbs(ctx: PageCtx, crumbs: Array<{ name: string; path: string }>): { markup: Html; ld: unknown } {
+  const all = [{ name: ctx.shop.name, path: '/' }, ...crumbs];
+  return {
+    markup: html`<nav class="crumbs" aria-label="Шлях">${all.map((c, i) =>
+      i < all.length - 1 ? html`<a href="${ctx.root}${c.path}">${c.name}</a><span aria-hidden="true">›</span>` : html`<span>${c.name}</span>`
+    )}</nav>`,
+    ld: {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: all.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: canonical(ctx, c.path) })),
+    },
+  };
+}
+
+export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPage): Html {
+  const path = `/c/${category.id}`;
+  const crumbs = breadcrumbs(
+    ctx,
+    trail(ctx.shop, category.id).map((c) => ({ name: c.name, path: `/c/${c.id}` }))
+  );
+  const children = ctx.shop.categories.filter((c) => c.parent_id === category.id);
+  const top = trail(ctx.shop, category.id)[0];
+  return layout(ctx, {
+    title: `${category.name} — ${ctx.shop.name}${page.page > 1 ? `, сторінка ${page.page}` : ''}`,
+    description: `${category.name} у магазині ${ctx.shop.name}: ${goodsCount(page.total)}, ціни й наявність.`,
+    path: page.page > 1 ? `${path}?page=${page.page}` : path,
+    activeTag: top?.id,
+    jsonLd: [crumbs.ld],
+    body: html`${crumbs.markup}
+<h1>${category.name}</h1>
+${children.length ? html`<ul class="chips">${children.map((c) => html`<li><a href="${ctx.root}/c/${c.id}">${c.name}</a></li>`)}</ul>` : ''}
+${grid(ctx, page, 'У цій категорії поки порожньо.')}
+${pager(ctx, page, path)}`,
+  });
+}
+
+export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html {
+  return layout(ctx, {
+    title: q ? `«${q}» — пошук — ${ctx.shop.name}` : `Пошук — ${ctx.shop.name}`,
+    path: '/search',
+    noindex: true,
+    body: html`<h1>Пошук</h1>
+<form class="search big" action="${ctx.root}/search" method="get" role="search">
+  <input type="search" name="q" value="${q}" placeholder="Назва або розмір" aria-label="Пошук товарів">
+  <button type="submit" class="btn">Шукати</button>
+</form>
+${page ? html`<p class="muted">Знайдено: ${goodsCount(page.total)}</p>${grid(ctx, page, 'Нічого не знайдено.')}${pager(ctx, page, '/search', { q })}` : ''}`,
+  });
+}
+
+/** Variants grouped by colour, in the API's order (sizes already sorted by the till's ladder). */
+export function colourGroups(variants: ShopVariant[]): Array<{ colour: string | null; variants: ShopVariant[] }> {
+  const groups: Array<{ colour: string | null; variants: ShopVariant[] }> = [];
+  for (const v of variants) {
+    const key = v.color ?? null;
+    let group = groups.find((g) => g.colour === key);
+    if (!group) {
+      group = { colour: key, variants: [] };
+      groups.push(group);
+    }
+    group.variants.push(v);
+  }
+  return groups;
+}
+
+function variantChip(variant: ShopVariant, only: boolean): Html {
+  const caption = variant.size ?? variant.label ?? '';
+  return html`<label class="chip${variant.available ? '' : ' none'}">
+  <input type="radio" name="variant" value="${variant.id}"${only && variant.available ? raw(' checked') : ''}${variant.available ? '' : raw(' disabled')}
+    data-price="${variant.price_cents}" data-old="${variant.compare_at_cents ?? ''}" data-label="${variant.label}">
+  <span>${caption || 'Один розмір'}${variant.size_hint ? html`<small>${variant.size_hint}</small>` : ''}</span>
+</label>`;
+}
+
+export function productJsonLd(ctx: PageCtx, product: ShopProduct): unknown {
+  const url = canonical(ctx, `/p/${product.id}`);
+  const image = imageUrl(ctx, product.image_url);
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    ...(product.description ? { description: product.description.slice(0, 500) } : {}),
+    ...(image ? { image } : {}),
+    url,
+    offers: product.variants.map((v) => ({
+      '@type': 'Offer',
+      sku: String(v.id),
+      name: v.label ? `${product.name} · ${v.label}` : product.name,
+      price: (v.price_cents / 100).toFixed(2),
+      priceCurrency: 'UAH',
+      availability: v.available ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      url,
+      seller: { '@type': 'Organization', name: ctx.shop.name },
+    })),
+  };
+}
+
+export function productPage(ctx: PageCtx, product: ShopProduct): Html {
+  const image = imageUrl(ctx, product.image_url);
+  const groups = colourGroups(product.variants);
+  const only = product.variants.length === 1;
+  const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
+  const crumbs = breadcrumbs(ctx, [
+    ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: c.name, path: `/c/${c.id}` })) : []),
+    { name: product.name, path: `/p/${product.id}` },
+  ]);
+  return layout(ctx, {
+    title: `${product.name} — ${ctx.shop.name}`,
+    description:
+      product.description?.slice(0, 200) ??
+      `${product.name} — ${uah(product.price_from_cents)}. ${product.available ? 'Є в наявності.' : 'Немає в наявності.'}`,
+    path: `/p/${product.id}`,
+    image,
+    ogType: 'product',
+    activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
+    jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    body: html`${crumbs.markup}
+<article class="product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
+  <div class="gallery">${image ? html`<img src="${image}" alt="${product.name}" width="640" height="640">` : html`<div class="noimg"></div>`}</div>
+  <div class="buy">
+    <h1>${product.name}</h1>
+    <p class="price-big"><span data-price>${priceLine(product)}</span></p>
+    <form class="pick" data-pick>
+      ${groups.map(
+        (g) => html`<fieldset>
+        ${g.colour || groups.length > 1 ? html`<legend>${g.colour ?? 'Інше'}</legend>` : html`<legend>Розмір</legend>`}
+        <div class="chips-row">${g.variants.map((v) => variantChip(v, only))}</div>
+      </fieldset>`
+      )}
+      <p class="avail" data-avail>${product.available ? 'Оберіть розмір' : 'Зараз немає в наявності'}</p>
+      <button type="submit" class="btn big" data-add${product.available ? '' : raw(' disabled')}>Додати в кошик</button>
+      <p class="added" data-added hidden>Додано. <a href="${ctx.root}/cart">Перейти в кошик</a></p>
+    </form>
+    ${product.description ? html`<div class="desc">${paragraphs(product.description)}</div>` : ''}
+    <p class="muted"><a href="${ctx.root}/info">Доставка, оплата й повернення</a></p>
+  </div>
+</article>`,
+  });
+}
+
+export function cartPage(ctx: PageCtx): Html {
+  return layout(ctx, {
+    title: `Кошик — ${ctx.shop.name}`,
+    path: '/cart',
+    noindex: true,
+    body: html`<h1>Кошик</h1>
+<div data-cart>
+  <p class="empty" data-cart-empty>Кошик порожній. <a href="${ctx.root}/">До каталогу</a></p>
+  <ul class="lines" data-cart-lines></ul>
+  <div class="total" data-cart-total hidden></div>
+  <p class="warn" data-cart-warn hidden></p>
+  <a class="btn big" href="${ctx.root}/checkout" data-cart-next hidden>Оформити замовлення</a>
+</div>
+<noscript><p class="warn">Для кошика потрібен JavaScript.</p></noscript>`,
+  });
+}
+
+export function checkoutPage(ctx: PageCtx): Html {
+  const { shop } = ctx;
+  const methods = shop.delivery_methods;
+  const payments = shop.payment_methods;
+  return layout(ctx, {
+    title: `Оформлення замовлення — ${shop.name}`,
+    path: '/checkout',
+    noindex: true,
+    body: html`<h1>Оформлення замовлення</h1>
+<form class="checkout" data-checkout novalidate>
+  <section class="box" data-summary><p class="muted">Завантаження кошика…</p></section>
+  <section class="box">
+    <h2>Отримувач</h2>
+    <label>Ім’я та прізвище<input name="name" autocomplete="name" required maxlength="100"></label>
+    <label>Телефон<input name="phone" type="tel" autocomplete="tel" inputmode="tel" required placeholder="067 123 45 67"></label>
+  </section>
+  <section class="box">
+    <h2>Доставка</h2>
+    ${methods.map(
+      (m, i) => html`<label class="radio"><input type="radio" name="delivery" value="${m}"${i === 0 ? raw(' checked') : ''}> ${DELIVERY_WORDS[m]}</label>`
+    )}
+    <div data-np>
+      <label>Місто<input name="city" autocomplete="off" placeholder="Почніть вводити назву" data-city></label>
+      <ul class="suggest" data-city-list></ul>
+      <label>Відділення або поштомат<input name="warehouse" autocomplete="off" placeholder="Номер або вулиця" data-warehouse disabled></label>
+      <ul class="suggest" data-warehouse-list></ul>
+    </div>
+    ${methods.includes('pickup') && shop.address
+      ? html`<p class="muted" data-pickup hidden>Самовивіз: ${shop.address}</p>`
+      : ''}
+  </section>
+  <section class="box">
+    <h2>Оплата</h2>
+    ${payments.map(
+      (p, i) =>
+        html`<label class="radio"><input type="radio" name="payment" value="${p}"${i === 0 ? raw(' checked') : ''}> <span${
+          p === 'cod_np' ? html` data-pickup-words="${COD_AT_PICKUP}" data-post-words="${PAYMENT_WORDS[p]}"` : ''
+        }>${PAYMENT_WORDS[p]}</span></label>`
+    )}
+  </section>
+  <section class="box">
+    <label>Коментар (необов’язково)<textarea name="comment" maxlength="500" rows="3"></textarea></label>
+    <label class="hp" aria-hidden="true">Сайт<input name="website" tabindex="-1" autocomplete="off"></label>
+  </section>
+  <p class="muted">Неоплачене замовлення тримаємо за вами ${shop.hold_hours} год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>
+  <p class="warn" data-checkout-error role="alert" hidden></p>
+  <button type="submit" class="btn big" data-submit>Підтвердити замовлення</button>
+</form>
+<noscript><p class="warn">Для оформлення потрібен JavaScript.</p></noscript>`,
+  });
+}
+
+export function orderPage(ctx: PageCtx, order: BuyerOrder): Html {
+  const where =
+    order.delivery.method === 'pickup'
+      ? html`Самовивіз${ctx.shop.address ? html`: ${ctx.shop.address}` : ''}`
+      : html`${DELIVERY_WORDS[order.delivery.method]}: ${[order.delivery.city_name, order.delivery.warehouse_name].filter(Boolean).join(', ')}`;
+  return layout(ctx, {
+    title: `Замовлення ${order.number} — ${ctx.shop.name}`,
+    path: `/order/${order.client_uuid}`,
+    noindex: true,
+    body: html`<div class="thanks" data-order-done>
+<h1>Дякуємо! Замовлення ${order.number}</h1>
+<p class="status">Стан: ${order.status_text}</p>
+${order.hold_until ? html`<p class="muted">Товар зарезервовано за вами до ${new Date(order.hold_until).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.</p>` : ''}
+<section class="box">
+  <ul class="lines">${order.items.map(
+    (item) => html`<li><span>${item.name}${item.label ? html` <span class="muted">· ${item.label}</span>` : ''} × ${item.quantity}</span><span>${uah(item.unit_price_cents * item.quantity)}</span></li>`
+  )}</ul>
+  <p class="total"><span>Разом</span><strong>${uah(order.total_cents)}</strong></p>
+</section>
+<section class="box">
+  <p>${where}</p>
+  <p>${order.delivery.method === 'pickup' && order.payment === 'cod_np' ? COD_AT_PICKUP : PAYMENT_WORDS[order.payment] ?? ''}</p>
+  ${order.prepay_details ? html`<div class="prepay"><h2>Реквізити для оплати</h2>${paragraphs(order.prepay_details)}<p class="muted">У призначенні платежу вкажіть номер замовлення ${order.number}.</p></div>` : ''}
+  ${order.ttn ? html`<p>ТТН Нової Пошти: <strong>${order.ttn}</strong></p>` : ''}
+</section>
+<p><a href="${ctx.root}/">Продовжити покупки</a></p>
+</div>`,
+  });
+}
+
+export function infoPage(ctx: PageCtx): Html {
+  const { texts } = ctx.shop;
+  const block = (title: string, text: string | undefined) => (text ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}</section>` : '');
+  const any = texts.delivery || texts.payment || texts.returns;
+  return layout(ctx, {
+    title: `Доставка, оплата й повернення — ${ctx.shop.name}`,
+    path: '/info',
+    body: html`<h1>Доставка, оплата й повернення</h1>
+${block('Доставка', texts.delivery)}
+${block('Оплата', texts.payment)}
+${block('Обмін і повернення', texts.returns)}
+${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}`,
+  });
+}
+
+/** A page for a store that is there but a thing in it that is not. */
+export function missingPage(ctx: PageCtx, what: string): Html {
+  return layout(ctx, {
+    title: `${what} — ${ctx.shop.name}`,
+    path: '/',
+    noindex: true,
+    body: html`<h1>${what}</h1><p><a href="${ctx.root}/">На головну магазину</a></p>`,
+  });
+}
+
+/** No store at all: a bare page that names nobody. */
+export function bareNotFound(): Html {
+  return html`<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Магазин не знайдено</title><link rel="stylesheet" href="/assets/shop.css"></head><body><main class="wrap"><h1>Магазин не знайдено</h1><p>Перевірте адресу.</p></main></body></html>`;
+}
+
+export function unavailablePage(): Html {
+  return html`<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Магазин тимчасово недоступний</title><link rel="stylesheet" href="/assets/shop.css"></head><body><main class="wrap"><h1>Магазин тимчасово недоступний</h1><p>Спробуйте за хвилину.</p></main></body></html>`;
+}

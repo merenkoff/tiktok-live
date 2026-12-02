@@ -1,0 +1,75 @@
+// A fake POS storefront API: answers by path, records every request.
+
+import type { Shop, ShopProduct } from '../src/types.js';
+
+export const SHOP: Shop = {
+  code: 'evelin',
+  name: 'Evelin <kids>',
+  currency: 'UAH',
+  logo_url: '/pos-uploads/logo.png',
+  phone: '+380 67 123 45 67',
+  email: 'shop@example.test',
+  address: 'м. Малин, вул. Соборна, 1',
+  instagram: 'evelin.kids',
+  facebook: null,
+  tiktok: null,
+  texts: { delivery: 'Відправляємо щодня.\nКрім неділі.', returns: 'Обмін 14 днів.' },
+  delivery_methods: ['np_warehouse', 'np_postomat', 'pickup'],
+  payment_methods: ['cod_np', 'iban_bank'],
+  hold_hours: 24,
+  categories: [
+    { id: 1, parent_id: null, name: 'Дівчаткам' },
+    { id: 2, parent_id: 1, name: 'Сукні' },
+  ],
+};
+
+export const DRESS: ShopProduct = {
+  id: 7,
+  name: 'Сукня «Ромашка» <script>alert(1)</script>',
+  description: 'Бавовна.\n\nПрати при 30°.',
+  image_url: '/pos-uploads/dress.jpg',
+  thumb_url: '/pos-uploads/dress.t.webp',
+  tag_ids: [2],
+  price_from_cents: 69000,
+  available: true,
+  variants: [
+    { id: 70, label: 'біла · 98-104', color: 'біла', size: '98-104', size_hint: '2–4 роки', price_cents: 69000, compare_at_cents: 89000, available: true },
+    { id: 71, label: 'біла · 110', color: 'біла', size: '110', size_hint: '4–5 років', price_cents: 69000, compare_at_cents: 89000, available: false },
+  ],
+};
+
+export const SOLD_OUT: ShopProduct = {
+  ...DRESS,
+  id: 8,
+  name: 'Футболка',
+  description: null,
+  tag_ids: [],
+  available: false,
+  variants: [{ ...DRESS.variants[1], id: 80, compare_at_cents: null }],
+};
+
+export interface Call {
+  url: string;
+  method: string;
+  body: string | null;
+}
+
+export function fakeApi(overrides: Record<string, { status: number; body: unknown } | (() => never)> = {}) {
+  const calls: Call[] = [];
+  const answers: Record<string, { status: number; body: unknown } | (() => never)> = {
+    '/api/pos/public/shop/evelin': { status: 200, body: SHOP },
+    '/api/pos/public/shop/evelin/catalog': { status: 200, body: { products: [DRESS, SOLD_OUT], page: 1, pages: 1, total: 2 } },
+    '/api/pos/public/shop/evelin/products/7': { status: 200, body: DRESS },
+    '/api/pos/public/shop/evelin/products/8': { status: 200, body: SOLD_OUT },
+    ...overrides,
+  };
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push({ url: url.pathname + url.search, method: init?.method ?? 'GET', body: (init?.body as string) ?? null });
+    const answer = answers[url.pathname + url.search] ?? answers[url.pathname];
+    if (typeof answer === 'function') answer();
+    const found = (answer as { status: number; body: unknown } | undefined) ?? { status: 404, body: { error: 'Магазин не знайдено' } };
+    return new Response(JSON.stringify(found.body), { status: found.status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return { fetchImpl, calls };
+}
