@@ -293,9 +293,14 @@ function SenderSection({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // Follow the stored sender only when it CHANGES: saving the key hands back
+  // a new settings object with the same sender, and taking it as a reset
+  // would throw away what the owner was typing here.
+  const savedKey = JSON.stringify(clean(saved));
   useEffect(() => {
     setDraft(saved);
-  }, [saved]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedKey]);
 
   const patch = (next: Partial<NovaPoshtaSender>) => {
     setDraft((d) => ({ ...d, ...next }));
