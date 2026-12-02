@@ -226,6 +226,20 @@ function trail(shop: Shop, id: number): ShopCategory[] {
   return out;
 }
 
+/**
+ * A category's name as a buyer reads it on its own: a name with no letter at
+ * all («0», «104») says nothing without its parent, so it is said with it —
+ * «Вік: 0», «Розмір: 104». A name that is a word («Сукні», «3–6 міс») stands
+ * alone. Used for the page's title, heading and description and for the
+ * breadcrumbs; the menu and the chips under a parent keep the bare name, the
+ * parent being on screen right there.
+ */
+export function categoryLabel(shop: Shop, category: ShopCategory): string {
+  if (/\p{L}/u.test(category.name) || category.parent_id == null) return category.name;
+  const parent = shop.categories.find((c) => c.id === category.parent_id);
+  return parent ? `${parent.name}: ${category.name}` : category.name;
+}
+
 function breadcrumbs(ctx: PageCtx, crumbs: Array<{ name: string; path: string }>): { markup: Html; ld: unknown } {
   const all = [{ name: ctx.shop.name, path: '/' }, ...crumbs];
   return {
@@ -244,18 +258,19 @@ export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPag
   const path = `/c/${category.id}`;
   const crumbs = breadcrumbs(
     ctx,
-    trail(ctx.shop, category.id).map((c) => ({ name: c.name, path: `/c/${c.id}` }))
+    trail(ctx.shop, category.id).map((c) => ({ name: categoryLabel(ctx.shop, c), path: `/c/${c.id}` }))
   );
   const children = ctx.shop.categories.filter((c) => c.parent_id === category.id);
   const top = trail(ctx.shop, category.id)[0];
+  const label = categoryLabel(ctx.shop, category);
   return layout(ctx, {
-    title: `${category.name} — ${ctx.shop.name}${page.page > 1 ? `, сторінка ${page.page}` : ''}`,
-    description: `${category.name} у магазині ${ctx.shop.name}: ${goodsCount(page.total)}, ціни й наявність.`,
+    title: `${label} — ${ctx.shop.name}${page.page > 1 ? `, сторінка ${page.page}` : ''}`,
+    description: `${label} у магазині ${ctx.shop.name}: ${goodsCount(page.total)}, ціни й наявність.`,
     path: page.page > 1 ? `${path}?page=${page.page}` : path,
     activeTag: top?.id,
     jsonLd: [crumbs.ld],
     body: html`${crumbs.markup}
-<h1>${category.name}</h1>
+<h1>${label}</h1>
 ${children.length ? html`<ul class="chips">${children.map((c) => html`<li><a href="${ctx.root}/c/${c.id}">${c.name}</a></li>`)}</ul>` : ''}
 ${grid(ctx, page, 'У цій категорії поки порожньо.')}
 ${pager(ctx, page, path)}`,
@@ -329,7 +344,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const only = product.variants.length === 1;
   const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
   const crumbs = breadcrumbs(ctx, [
-    ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: c.name, path: `/c/${c.id}` })) : []),
+    ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: categoryLabel(ctx.shop, c), path: `/c/${c.id}` })) : []),
     { name: product.name, path: `/p/${product.id}` },
   ]);
   return layout(ctx, {
