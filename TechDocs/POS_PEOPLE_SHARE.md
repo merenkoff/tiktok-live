@@ -50,9 +50,14 @@ X-People-Signature: v1=<hex HMAC-SHA256(PEOPLE_INGEST_SECRET, "<timestamp>.<ті
 | `pos_customers` з `people_share_at` | `customer_added` | `ls:cust:<id>` | `cust:<id>` | імʼя, номер |
 | `pos_sales` клієнту, `completed`, з `people_share_at` | `pos_sale` | `ls:sale:<id>` | `cust:<customer_id>` | сума, імʼя, номер |
 | `pos_online_orders` з `people_share_at` | `online_order` | `ls:oorder:<id>` | `cust:<customer_id>` або `order:<id>` | сума, джерело, імʼя, номер |
+| `pos_guest_feedback` з `people_share_at` | `review` | `ls:review:<id>` | cookie або `review:<id>` | оцінка, чипи словами, коментар, до 8 оцінених страв, стіл, звідки (`menu`/`bill`), номер |
 
-Місце — `{ id: slug, name, city: people_city }`. Номер з відгуку гостя (084) не передається: його лишили для
-зворотного дзвінка, і він стирається.
+Місце — `{ id: slug, name, city: people_city }`.
+
+Відгук гостя (084) іде тихо, сервером: сторінка меню не змінюється, гість нічого не бачить. Cookie гостя
+дописується в `pos_guest_feedback.guest_id` після відповіді, як у замовлення. Номер з відгуку йде разом з ним
+(рішення власника, 2 грудня 2026): тут його стирає `wipeGuestFeedbackPhones` через 90 днів, у базі людей
+транспорту він лишається. Відгуки там читають агенти аналізу.
 
 ## Склейка з сайтом транспорту
 

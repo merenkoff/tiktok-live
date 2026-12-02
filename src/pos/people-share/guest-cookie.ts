@@ -85,18 +85,22 @@ export async function guestForMenuOpen(request: FastifyRequest, reply: FastifyRe
   }
 }
 
-/**
- * A guest's order (Q6) gets the guest's id — for a store that shares, when the
- * browser carries one. In the tail of the response, like the menu open.
- */
-export function tagGuestOrder(request: Pick<FastifyRequest, 'headers'>, storeId: number, clientUuid: unknown): Promise<void> {
+/** Rows a guest makes from the menu, by their `client_uuid`, that carry the guest's id. */
+type GuestTable = 'pos_guest_orders' | 'pos_guest_feedback';
+
+function tagGuestRow(
+  table: GuestTable,
+  request: Pick<FastifyRequest, 'headers'>,
+  storeId: number,
+  clientUuid: unknown
+): Promise<void> {
   const guestId = guestIdOf(request);
   if (!guestId || typeof clientUuid !== 'string') return Promise.resolve();
   return storeSharesPeople(storeId)
     .then((shares) =>
       shares
         ? pool.query(
-            `UPDATE pos_guest_orders SET guest_id = $3
+            `UPDATE ${table} SET guest_id = $3
               WHERE store_id = $1 AND client_uuid::text = lower($2) AND guest_id IS NULL`,
             [storeId, clientUuid.trim(), guestId]
           )
@@ -104,6 +108,19 @@ export function tagGuestOrder(request: Pick<FastifyRequest, 'headers'>, storeId:
     )
     .then(() => undefined)
     .catch((error: unknown) => {
-      logger.warn('Guest order not tagged', { storeId, error: error instanceof Error ? error.message : String(error) });
+      logger.warn('Guest row not tagged', { table, storeId, error: error instanceof Error ? error.message : String(error) });
     });
+}
+
+/**
+ * A guest's order (Q6) gets the guest's id — for a store that shares, when the
+ * browser carries one. In the tail of the response, like the menu open.
+ */
+export function tagGuestOrder(request: Pick<FastifyRequest, 'headers'>, storeId: number, clientUuid: unknown): Promise<void> {
+  return tagGuestRow('pos_guest_orders', request, storeId, clientUuid);
+}
+
+/** A guest's feedback (F3) gets the guest's id the same way, so the review joins the person. */
+export function tagGuestFeedback(request: Pick<FastifyRequest, 'headers'>, storeId: number, clientUuid: unknown): Promise<void> {
+  return tagGuestRow('pos_guest_feedback', request, storeId, clientUuid);
 }
