@@ -88,6 +88,10 @@ export const handlers = [
 
   http.get(url('/customers'), () => HttpResponse.json([])),
 
+  // The super admin's «Гості → база людей транспорту» (migration 136): a store
+  // page that does not ask about it gets the answer of a server without it.
+  http.get(url('/super/stores/:id/people'), () => HttpResponse.json({ error: 'Not found' }, { status: 404 })),
+
   http.get(url('/store'), () => HttpResponse.json({ enabled_modules: [] })),
 
   http.get(url('/sales'), () => HttpResponse.json([makeSaleListItem()])),

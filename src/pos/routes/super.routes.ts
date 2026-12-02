@@ -42,12 +42,16 @@ import * as licenses from '../license/activations.service.js';
 import * as licenseNotice from '../license/notice.js';
 import { moduleUrlForTill } from '../license/moduleToken.js';
 import { errorMessage } from './_shared.js';
+import { registerSuperPeopleShareRoutes } from '../people-share/super.routes.js';
 
 export function registerSuperRoutes(fastify: FastifyInstance): void {
   // The journal (СА5): every super route that writes — the kitchen links of
   // another route file included — leaves a row through these hooks; no handler
   // below names it.
   registerSuperAudit(fastify);
+
+  // «Гості → база людей транспорту», per store (migration 136).
+  registerSuperPeopleShareRoutes(fastify);
 
   // Wrong passwords are counted per ADDRESS in the database (`super-login.ts`):
   // a deploy hands out no fresh attempts, and one caller's misses do not close

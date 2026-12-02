@@ -36,6 +36,7 @@ POS ділить **той самий Postgres**, що й LIVE API. UI каси �
 | `OPS_TELEGRAM_BOT_TOKEN`, `OPS_TELEGRAM_CHAT_ID` | *(опц.)* бот і чат оператора: нова заявка з сайту, зачинені двері входу супер-адміна, зранку — магазини, що замовкли ([CRM_LEADS.md](CRM_LEADS.md), L4). Не задано → нічого не шлеться. `OPS_TELEGRAM_LEAD_PHONE=1` — класти телефон ліда в повідомлення (типово ні); `OPS_SUPER_URL` — адреса `/super` для посилань |
 | `LICENSE_KEY` | *(опц.)* підписаний ліцензійний токен інсталяції — [POS_LICENSING.md](POS_LICENSING.md), фаза 2. Перевіряється локально; беззвучний пінг сумісності нічого не вимикає. Не задано → статус `unlicensed`, POS працює далі |
 | `LICENSE_SERVER_URL` | *(опц.)* сервер активації для пінга, типово `https://the-live.shop` |
+| `PEOPLE_INGEST_URL`, `PEOPLE_INGEST_SECRET` | *(опц.)* гості закладів з галочкою «Гості → база людей транспорту» йдуть у базу людей malin.kiev.ua ([POS_PEOPLE_SHARE.md](POS_PEOPLE_SHARE.md)). URL — `https://kyiv-malyn-booking-production.up.railway.app/people/events`, секрет — той самий, що в kyiv-malyn-booking. Не задано → мітки збираються, нічого не шлеться |
 
 Решту LIVE-змінних не чіпай.
 

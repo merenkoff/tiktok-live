@@ -67,6 +67,11 @@ export interface MenuOpenInput {
   /** `request.query` as it came — `utm_campaign` / `c` are read from it. */
   query: unknown;
   userAgent: unknown;
+  /**
+   * The guest's own cookie — only for a store that shares its guests with the
+   * transport project's people base (migration 136); null everywhere else.
+   */
+  guestId?: string | null;
 }
 
 const pending = new Set<Promise<void>>();
@@ -85,11 +90,11 @@ export function recordMenuOpen(input: MenuOpenInput): void {
   const tag = cleanTag(q.utm_campaign) ?? cleanTag(q.c);
   const task = pool
     .query(
-      `INSERT INTO pos_menu_opens (store_id, table_id, keyed, via, page, tag)
-       SELECT s.id, $2::bigint, $3, CASE WHEN s.public_menu_token = $4 THEN 'token' ELSE 'slug' END, $5, $6
+      `INSERT INTO pos_menu_opens (store_id, table_id, keyed, via, page, tag, guest_id)
+       SELECT s.id, $2::bigint, $3, CASE WHEN s.public_menu_token = $4 THEN 'token' ELSE 'slug' END, $5, $6, $7
        FROM pos_stores s
        WHERE s.id = $1`,
-      [input.storeId, input.tableId, input.keyed, input.key, input.page, tag]
+      [input.storeId, input.tableId, input.keyed, input.key, input.page, tag, input.guestId ?? null]
     )
     .then(() => undefined)
     .catch((error: unknown) => {

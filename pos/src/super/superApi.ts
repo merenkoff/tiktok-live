@@ -553,6 +553,19 @@ export interface SuperOnboardingStep {
 }
 
 /** One store's 360 card (`GET /super/stores/:id`): counts and names, never a receipt. */
+/**
+ * «Гості → база людей транспорту» of one store (migration 136): the switch, the
+ * town in Latin, since when it is on, whether the server really sends, and how
+ * many guests carry the cookie. A server older than it answers 404.
+ */
+export interface SuperPeopleShare {
+  people_share: boolean;
+  people_share_at: string | null;
+  people_city: string | null;
+  export_configured: boolean;
+  guests_30d: number;
+}
+
 export interface SuperStoreCard {
   store: SuperStoreRow;
   /** The site lead this store came from — a name and a source, never the phone. Absent on an older server. */
@@ -1312,6 +1325,16 @@ export class SuperApi {
   }
 
   /** One store's 360 card; throws a 404 on a server older than СА2. */
+  async peopleShare(id: number): Promise<SuperPeopleShare> {
+    const { data } = await this.client.get<SuperPeopleShare>(`/stores/${id}/people`);
+    return data;
+  }
+
+  async setPeopleShare(id: number, body: { people_share?: boolean; people_city?: string | null }): Promise<SuperPeopleShare> {
+    const { data } = await this.client.put<SuperPeopleShare>(`/stores/${id}/people`, body);
+    return data;
+  }
+
   async storeCard(id: number): Promise<SuperStoreCard> {
     const { data } = await this.client.get<SuperStoreCard>(`/stores/${id}`);
     return data;

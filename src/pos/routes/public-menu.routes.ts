@@ -85,6 +85,7 @@ import { MarketerFieldError, assertMarketerMenuPatch } from '../marketer.js';
 import { withMenuJournal } from './products.routes.js';
 import { saveProductImage } from '../uploads.service.js';
 import { errorMessage } from './_shared.js';
+import { tagGuestFeedback, tagGuestOrder } from '../people-share/guest-cookie.js';
 
 /** A guest's request for dishes answers with these statuses; anything else is a real 500. */
 function sendGuestOrderError(reply: FastifyReply, error: unknown): unknown {
@@ -189,6 +190,8 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
     }
     try {
       const { view, created } = await createFeedback(store.id, table, request.body ?? {});
+      // The guest's cookie onto the feedback, for a store that shares its guests (migration 136).
+      if (created) void tagGuestFeedback(request, store.id, (request.body as { client_uuid?: unknown } | undefined)?.client_uuid);
       return reply.code(created ? 201 : 200).send(view);
     } catch (error) {
       if (error instanceof GuestFeedbackTooMany) return reply.code(429).send({ error: error.message });
@@ -264,6 +267,8 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
         // Phase Q9: the owner's auto-send, as the cached store row has it.
         { mode: ctx.found.store.autoKitchen, limitCents: ctx.found.store.autoLimitCents }
       );
+      // The guest's cookie onto the order, for a store that shares its guests (migration 136).
+      void tagGuestOrder(request, ctx.found.store.id, (request.body as { client_uuid?: unknown } | undefined)?.client_uuid);
       return reply.code(201).send(view);
     } catch (error) {
       return sendGuestOrderError(reply, error);
