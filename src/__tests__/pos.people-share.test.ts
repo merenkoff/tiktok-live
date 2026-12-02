@@ -34,7 +34,9 @@ import {
 } from '../pos/people-share/guest-cookie.js';
 import {
   exportPeopleEvents,
+  feedbackTagWords,
   peopleExportConfig,
+  ratedDishes,
   peopleSignature,
   type PeopleEvent,
   type Poster,
@@ -75,6 +77,18 @@ describe('people share — pure helpers', () => {
     });
     const want = createHmac('sha256', 'sec').update('1700000000.{"events":[]}').digest('hex');
     expect(peopleSignature('sec', '1700000000', '{"events":[]}')).toBe(`v1=${want}`);
+  });
+
+  it('words a review the way the guest saw it, and keeps it small', () => {
+    expect(feedbackTagWords(['wait', 'food_wrong', 'nope', 7])).toEqual(['Довго чекали', 'Страва холодна або не та']);
+    expect(feedbackTagWords(null)).toEqual([]);
+    const many = Array.from({ length: 20 }, (_, i) => ({ name: `Страва ${i} ${'х'.repeat(80)}`, verdict: i % 2 ? 'down' : 'up' }));
+    const dishes = ratedDishes(many);
+    expect(dishes).toHaveLength(8);
+    expect(dishes[0]!.endsWith(' 👍')).toBe(true);
+    expect(dishes[1]!.endsWith(' 👎')).toBe(true);
+    expect(dishes.every((d) => d.length <= 53)).toBe(true);
+    expect(ratedDishes([{ name: '  ' }, null, { name: 'Борщ', verdict: 'up' }])).toEqual(['Борщ 👍']);
   });
 });
 
@@ -238,6 +252,50 @@ describe.skipIf(!hasDb)('people share — cookie, switch and sender', () => {
     const idle = recorder();
     await exportPeopleEvents(cfg, { post: idle.post });
     expect(mine(idle.calls.flatMap((c) => c.events))).toEqual([]);
+  });
+
+  it('sends a guest’s review with its phone and words, quietly, joined to the guest’s cookie', async () => {
+    const on = await app.inject({
+      method: 'PATCH',
+      url: '/api/pos/store/public-menu',
+      headers: auth(shares.ownerToken),
+      payload: { feedback_enabled: true },
+    });
+    expect(on.statusCode).toBe(200);
+    resetPublicMenuCache();
+    const guest = newGuestId();
+    const uuid = '6f1c2b4a-1111-4c2d-9e3f-0a1b2c3d4e5f';
+    const sent = await app.inject({
+      method: 'POST',
+      url: `/api/pos/public/menu/${token}/feedback`,
+      headers: { 'user-agent': PHONE_UA, cookie: `${GUEST_COOKIE}=${guest}` },
+      payload: { client_uuid: uuid, score: 2, tags: ['wait'], comment: 'Чекали піцу 40 хвилин', phone: '0679551952' },
+    });
+    expect(sent.statusCode).toBe(201);
+    // The page is answered as before: nothing about the people base reaches the guest.
+    expect(JSON.stringify(sent.json())).not.toContain('people');
+    expect(setCookieOf(sent)).toBe('');
+    // The cookie lands on the row in the tail of the response.
+    let tagged: string | null = null;
+    for (let i = 0; i < 40 && !tagged; i += 1) {
+      const row = await pool.query(`SELECT guest_id FROM pos_guest_feedback WHERE store_id = $1 AND client_uuid::text = $2`, [shares.storeId, uuid]);
+      tagged = row.rows[0]?.guest_id ?? null;
+      if (!tagged) await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(tagged).toBe(guest);
+    await pool.query(`UPDATE pos_guest_feedback SET created_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1`, [shares.storeId]);
+
+    const taken = recorder();
+    await exportPeopleEvents(cfg, { post: taken.post });
+    const reviews = mine(taken.calls.flatMap((c) => c.events)).filter((e) => e.kind === 'review');
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({
+      guestId: guest,
+      place: { id: shares.slug },
+      detail: { score: 2, tags: ['Довго чекали'], comment: 'Чекали піцу 40 хвилин', from: 'menu' },
+    });
+    expect(reviews[0]!.id).toMatch(/^ls:review:\d+$/);
+    expect(reviews[0]!.phone).toBe('0679551952');
   });
 
   it('stops sending the moment the super admin switches it off', async () => {

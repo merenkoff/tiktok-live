@@ -16,10 +16,16 @@
 //   guest_order           — a guest's order from the menu, with the cookie;
 //   customer_added        — a customer card made at the till: name and phone;
 //   pos_sale              — a sale to a customer: the total, name and phone;
-//   online_order          — a website order: the total, buyer's name and phone.
-// The last three only from `people_share_at`: a phone goes from the day the
-// house rules said so, never one collected before. A guest's feedback phone is
-// never sent — it was left for a call-back and is wiped after a while.
+//   online_order          — a website order: the total, buyer's name and phone;
+//   review                — a guest's feedback from the menu: the score, the
+//                           chips (as the page words them), the comment, the
+//                           rated dishes and the phone the guest left, with the
+//                           cookie when the browser had one. Sent quietly by the
+//                           server, nothing on the guest's page changes. Here
+//                           the phone is taken before `wipeGuestFeedbackPhones`
+//                           clears it in this base; the people base keeps it.
+// The last four only from `people_share_at`: a phone goes from the day the
+// house rules said so, never one collected before.
 //
 // Rows younger than LAG are left for the next tick: a guest order gets its
 // cookie a moment after it is written, and an id a slower transaction took
@@ -30,6 +36,7 @@
 import { createHmac } from 'crypto';
 import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
+import { FEEDBACK_TAGS, type FeedbackTag } from '../guest-feedback.service.js';
 
 export const BATCH = 200;
 const MAX_BATCHES = 10;
@@ -79,6 +86,22 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : und
 function place(row: Row): PeopleEvent['place'] {
   const city = text(row.people_city);
   return { id: String(row.store_slug), name: String(row.store_name), ...(city && /^[A-Za-z]{2,40}$/.test(city) ? { city } : {}) };
+}
+
+/** The chips as the guest saw them: «Довго чекали», not `wait` — the analysis reads words. */
+export function feedbackTagWords(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  return tags.filter((t): t is FeedbackTag => typeof t === 'string' && t in FEEDBACK_TAGS).map((t) => FEEDBACK_TAGS[t]);
+}
+
+/** Dishes the guest rated: «Борщ 👍». At most 8, a name cut to 50, so the event stays small. */
+export function ratedDishes(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .slice(0, 8)
+    .map((i) => (i && typeof i === 'object' ? (i as { name?: unknown; verdict?: unknown }) : {}))
+    .filter((i) => typeof i.name === 'string' && i.name.trim())
+    .map((i) => `${String(i.name).trim().slice(0, 50)} ${i.verdict === 'down' ? '👎' : '👍'}`);
 }
 
 const STORE_COLUMNS = `s.slug AS store_slug, s.name AS store_name, s.people_city`;
@@ -172,6 +195,39 @@ export const SOURCES: Source[] = [
       phone: text(r.buyer_phone),
       name: text(r.buyer_name),
     }),
+  },
+  {
+    name: 'feedback',
+    sql: `SELECT f.id, f.guest_id, f.score, f.tags, f.comment, f.phone, f.source, f.created_at AS at, t.name AS table_name,
+                 (SELECT json_agg(json_build_object('name', i.product_name, 'verdict', i.verdict) ORDER BY i.id)
+                    FROM pos_guest_feedback_items i WHERE i.feedback_id = f.id) AS dishes,
+                 ${STORE_COLUMNS}
+            FROM pos_guest_feedback f
+            JOIN pos_stores s ON s.id = f.store_id AND s.people_share
+            LEFT JOIN pos_tables t ON t.id = f.table_id
+           WHERE f.id > $1 AND f.created_at >= s.people_share_at AND f.created_at < NOW() - ${LAG}
+           ORDER BY f.id LIMIT $2`,
+    event: (r) => {
+      const tags = feedbackTagWords(r.tags);
+      const dishes = ratedDishes(r.dishes);
+      return {
+        id: `ls:review:${r.id}`,
+        // No cookie (an older browser, a blocked one): the review is still a person of its own.
+        guestId: text(r.guest_id) ?? `review:${r.id}`,
+        kind: 'review',
+        at: iso(r.at),
+        place: place(r),
+        detail: {
+          score: Number(r.score),
+          tags: tags.length ? tags : undefined,
+          comment: text(r.comment),
+          dishes: dishes.length ? dishes : undefined,
+          table: text(r.table_name),
+          from: r.source === 'bill' ? 'bill' : 'menu',
+        },
+        phone: text(r.phone),
+      };
+    },
   },
 ];
 

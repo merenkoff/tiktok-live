@@ -18,7 +18,8 @@
 --   pos_stores.people_city      — the town for the people base, in Latin
 --                                 (`Malyn`), as the transport project names it.
 --   pos_menu_opens.guest_id,
---   pos_guest_orders.guest_id   — the guest's own cookie (`ls_guest`), written
+--   pos_guest_orders.guest_id,
+--   pos_guest_feedback.guest_id — the guest's own cookie (`ls_guest`), written
 --                                 only for a store that shares. Before this
 --                                 the menu journal was deliberately of page
 --                                 opens, not of people (099); for any other
@@ -63,11 +64,15 @@ ALTER TABLE pos_stores ADD COLUMN IF NOT EXISTS people_city VARCHAR(40);
 
 ALTER TABLE pos_menu_opens ADD COLUMN IF NOT EXISTS guest_id VARCHAR(64);
 ALTER TABLE pos_guest_orders ADD COLUMN IF NOT EXISTS guest_id VARCHAR(64);
+ALTER TABLE pos_guest_feedback ADD COLUMN IF NOT EXISTS guest_id VARCHAR(64);
 
 CREATE INDEX IF NOT EXISTS idx_pos_menu_opens_guest
   ON pos_menu_opens (id) WHERE guest_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_pos_guest_orders_guest
   ON pos_guest_orders (id) WHERE guest_id IS NOT NULL;
+
+-- The sender reads feedback by id from its cursor, guest or not: a review
+-- without the cookie still goes (its phone and words are what the owner wants).
 
 CREATE TABLE IF NOT EXISTS pos_people_share_cursors (
     source TEXT PRIMARY KEY,
