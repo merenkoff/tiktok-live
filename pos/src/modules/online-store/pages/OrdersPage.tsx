@@ -30,6 +30,9 @@ const FILTERS: ReadonlyArray<{ value: FilterChoice; label: string }> = [
   // Д16: an unpaid order whose 24 hours ran out — the goods went back on sale.
   { value: 'expired', label: 'Протерміновані' },
   { value: 'all', label: 'Усі' },
+  // Д27: sold at a till without a network after the order was closed. Shown
+  // only while there is such an order (or the tab is the one chosen).
+  { value: 'attention', label: 'Потребують уваги' },
 ];
 
 const POLL_MS = 30_000;
@@ -49,6 +52,7 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
   const [total, setTotal] = useState(0);
   const [shown, setShown] = useState(PAGE);
   const [error, setError] = useState<string | null>(null);
+  const [attention, setAttention] = useState(0);
   // Only the newest read may fill the list: a slow answer for the filter the
   // cashier just left must not land over the one they chose.
   const readSeq = useRef(0);
@@ -67,9 +71,14 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
         all = page.total;
         if (page.orders.length === 0 || got.length >= page.total) break;
       }
+      // How many wait for «Зрозуміло» (Д27): one row is enough to know.
+      const flagged = await listOrders({ status: 'attention', limit: 1, offset: 0 })
+        .then((page) => page.total)
+        .catch(() => 0);
       if (seq !== readSeq.current) return;
       setOrders(got);
       setTotal(all);
+      setAttention(flagged);
       setError(null);
     } catch (e) {
       if (seq !== readSeq.current) return;
@@ -112,7 +121,10 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
           value={status}
           onChange={(value) => setParam('status', value === 'active' ? '' : value)}
           ariaLabel="Які замовлення показати"
-          options={FILTERS.map((f) => ({ value: f.value, label: f.label }))}
+          options={FILTERS.filter((f) => f.value !== 'attention' || attention > 0 || status === 'attention').map((f) => ({
+            value: f.value,
+            label: f.value === 'attention' && attention > 0 ? `${f.label} · ${attention}` : f.label,
+          }))}
         />
         <form
           className="flex-1 min-w-[200px]"

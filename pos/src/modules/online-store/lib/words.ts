@@ -140,7 +140,18 @@ const EVENT_WORDS: Record<string, string> = {
   waybill: 'Створено ТТН Нової Пошти',
   waybill_unknown: 'Нова Пошта не відповіла — накладна могла створитися',
   waybill_deleted: 'ТТН видалено',
+  sold_after_close: 'Продано на касі без мережі — уже після того, як замовлення закрили',
+  attention_seen: 'Позначено «Зрозуміло»',
 };
+
+/**
+ * Д27: what the card says about an order a till sold offline after it was
+ * cancelled or had lapsed. The sale stands — the goods left with the buyer.
+ */
+export function soldAfterCloseText(order: Pick<OnlineOrder, 'status'>): string {
+  const why = order.status === 'expired' ? 'після того, як його резерв минув' : 'після того, як його скасували';
+  return `Це замовлення продали на касі без мережі ${why}. Товар уже в покупця, чек стоїть — перевірте, чи все гаразд із замовленням і покупцем.`;
+}
 
 /** One line of the order's history. */
 export function eventText(kind: string, details: Record<string, unknown>): string {

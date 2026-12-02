@@ -65,6 +65,12 @@ export interface OnlineOrder {
   confirmed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  /**
+   * Д27: sold at a till without a network after the order was cancelled or
+   * had lapsed; `seen` once somebody pressed «Зрозуміло». Absent from a server
+   * before ІМ3-Г.
+   */
+  sold_after_close?: { at: string; seen: boolean } | null;
   created_at: string;
   updated_at: string;
   items: OrderItem[];
@@ -97,7 +103,17 @@ export interface OnlineStoreSettings {
   store_code: string;
 }
 
-export type ListFilter = 'active' | 'new' | 'confirmed' | 'packed' | 'shipped' | 'done' | 'cancelled' | 'expired' | '';
+export type ListFilter =
+  | 'active'
+  | 'new'
+  | 'confirmed'
+  | 'packed'
+  | 'shipped'
+  | 'done'
+  | 'cancelled'
+  | 'expired'
+  | 'attention'
+  | '';
 
 /** The card's «Створити ТТН» sheet, as `POST /online-orders/:id/waybill` reads it. */
 export interface WaybillRequest {

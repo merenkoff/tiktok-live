@@ -22,7 +22,16 @@ import { CancelSheet } from '../components/CancelSheet';
 import { WaybillSheet } from '../components/WaybillSheet';
 import { Sheet } from '../components/Sheet';
 import { StatusPill } from '../components/StatusPill';
-import { deleteWaybill, getOrder, getSale, patchOrder, releaseReserve, restoreReserve, waybillLabel } from '../lib/ordersApi';
+import {
+  deleteWaybill,
+  getOrder,
+  getSale,
+  markAttentionSeen,
+  patchOrder,
+  releaseReserve,
+  restoreReserve,
+  waybillLabel,
+} from '../lib/ordersApi';
 import { openPdf } from '../lib/pdf';
 import { serverMessage } from '../lib/hostPlatform';
 import { useReceiptPrint } from '../lib/useReceiptPrint';
@@ -37,6 +46,7 @@ import {
   PAYMENT_WORDS,
   phoneText,
   reserveText,
+  soldAfterCloseText,
 } from '../lib/words';
 import type { OnlineOrder } from '../lib/types';
 
@@ -156,6 +166,24 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
         <p role="status" className="mb-4 rounded-xl bg-sq-selected px-3 py-2 text-[14px]">
           {notice}
         </p>
+      )}
+
+      {order.sold_after_close && !order.sold_after_close.seen && (
+        <section
+          className="mb-4 rounded-xl bg-[rgba(255,159,10,.12)] px-4 py-3 text-[14px]"
+          data-testid="online-order-attention"
+        >
+          <p className="font-semibold text-sq-heading">Продано після закриття</p>
+          <p className="mt-1">{soldAfterCloseText(order)}</p>
+          <button
+            type="button"
+            className="sq-btn-quiet mt-3 min-h-[44px]"
+            disabled={busy}
+            onClick={() => void act(() => markAttentionSeen(order.id))}
+          >
+            Зрозуміло
+          </button>
+        </section>
       )}
 
       <section className="sq-card p-4 mb-4" data-testid="online-order-reserve">
