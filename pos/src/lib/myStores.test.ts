@@ -7,12 +7,20 @@ import { canSwitchStore, myStoresWords, switchTargetPath } from './myStores';
 
 describe('myStoresWords (Д6)', () => {
   it('calls a group of cafés and restaurants «Мої заклади»', () => {
-    expect(myStoresWords([{ vertical: 'cafe' }, { vertical: 'cafe' }])).toEqual({ list: 'Мої заклади', one: 'заклад' });
+    expect(myStoresWords([{ vertical: 'cafe' }, { vertical: 'cafe' }])).toEqual({
+      list: 'Мої заклади',
+      one: 'заклад',
+      all: 'Усі заклади',
+    });
   });
 
   it('calls any other group, a mixed one included, «Мої магазини»', () => {
     expect(myStoresWords([{ vertical: 'clothing' }, { vertical: 'flowers' }]).list).toBe('Мої магазини');
-    expect(myStoresWords([{ vertical: 'cafe' }, { vertical: 'grocery' }])).toEqual({ list: 'Мої магазини', one: 'магазин' });
+    expect(myStoresWords([{ vertical: 'cafe' }, { vertical: 'grocery' }])).toEqual({
+      list: 'Мої магазини',
+      one: 'магазин',
+      all: 'Усі магазини',
+    });
     expect(myStoresWords([]).list).toBe('Мої магазини');
   });
 });

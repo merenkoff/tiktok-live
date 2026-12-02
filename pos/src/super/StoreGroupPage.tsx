@@ -12,7 +12,7 @@ import { AuditList } from './audit/AuditList';
 import { useAuditNames } from './audit/useAuditNames';
 import { STORE_GROUP_PLAN } from './lib/auditWords';
 import { STATUS_LABEL } from './lib/storeList';
-import { STORE_GROUPS, storesText } from './lib/storeGroups';
+import { GROUP_DAY_MODULE, STORE_GROUPS, connectResultText, groupDayState, storesText } from './lib/storeGroups';
 import { SUPER_STORES } from './shell/nav';
 import { useKitchenNetwork } from './shell/useKitchenNetwork';
 import { useSuperStores } from './shell/useSuperStores';
@@ -54,6 +54,7 @@ export function StoreGroupPage() {
   const [newStore, setNewStore] = useState(false);
   const [password, setPassword] = useState(false);
   const [removing, setRemoving] = useState<SuperStoreGroupMember | null>(null);
+  const [connecting, setConnecting] = useState(false);
   // A store just taken out: the group's password still opens it until its card gives it another.
   const [removed, setRemoved] = useState<{ id: number; name: string } | null>(null);
 
@@ -207,6 +208,8 @@ export function StoreGroupPage() {
         </p>
       </section>
 
+      <GroupDaySection group={group} onConnect={() => setConnecting(true)} />
+
       <GroupHistory groupId={group.id} version={historyVersion} />
 
       {adding && (
@@ -248,6 +251,25 @@ export function StoreGroupPage() {
           onClose={() => setPassword(false)}
         />
       )}
+      {connecting && (
+        <ReasonDialog
+          title="Підключити «Усі магазини» в усіх магазинах мережі?"
+          message="Власник побачить виторг усіх магазинів разом — на «Сьогодні» і на сторінці «Усі магазини» — у кожному магазині мережі. Модуль підключиться з поточного релізу каталогу в магазини, де його ще немає; ті, де він уже є, лишаться як були."
+          confirmLabel="Підключити"
+          onClose={() => setConnecting(false)}
+          onConfirm={async (reason) => {
+            try {
+              const result = await superApi.connectStoreGroupModule(group.id, { module_id: GROUP_DAY_MODULE, reason });
+              setConnecting(false);
+              changed(result.group);
+              toast(connectResultText(result));
+              return null;
+            } catch (err) {
+              return superErrorText(err);
+            }
+          }}
+        />
+      )}
       {removing && (
         <ReasonDialog
           title={`Прибрати «${removing.name}» з мережі?`}
@@ -269,6 +291,40 @@ export function StoreGroupPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The owner's day across the group (СК3): the `store-group` module, in every
+ * store at once. Drawn only where the server says which stores have it.
+ */
+function GroupDaySection({ group, onConnect }: { group: SuperStoreGroup; onConnect: () => void }) {
+  const state = groupDayState(group);
+  if (!state || state.total === 0) return null;
+  const all = state.missing.length === 0;
+  return (
+    <section className="space-y-3" aria-label="Зведений день" data-testid="group-day">
+      <SectionHead
+        title="Зведений день"
+        action={
+          !all && (
+            <button type="button" className="hover:underline" onClick={onConnect} data-testid="group-day-connect">
+              Підключити на всіх
+            </button>
+          )
+        }
+      />
+      <p className="text-[15px] text-sq-secondary">
+        Модуль «Усі магазини»: власник бачить виторг усіх магазинів мережі разом — на «Сьогодні» і на окремій сторінці.{' '}
+        {all ? (
+          <span className="font-semibold text-sq-text">Підключено в усіх магазинах ({state.total}).</span>
+        ) : (
+          <span>
+            Підключено в {state.connected} з {state.total}; немає в {state.missing.map((name) => `«${name}»`).join(', ')}.
+          </span>
+        )}
+      </p>
+    </section>
   );
 }
 

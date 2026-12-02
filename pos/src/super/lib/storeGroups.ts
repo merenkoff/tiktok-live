@@ -6,7 +6,7 @@
 // СК1): the words and the small rules the pages share, apart from the pages so
 // they are tested on their own.
 
-import type { SuperStoreGroup, SuperStoreRow } from '../superApi';
+import type { SuperStoreGroup, SuperStoreGroupConnect, SuperStoreRow } from '../superApi';
 
 export const STORE_GROUPS = '/super/store-groups';
 
@@ -63,4 +63,31 @@ export function handoverPasswordText(store: Pick<SuperStoreRow, 'store_group'>):
   return store.store_group
     ? `Пароль — пароль мережі «${store.store_group.name}»: той самий, яким власник уже входить в інші її магазини.`
     : 'Пароль — той, що ви ввели: тут він не показується.';
+}
+
+/** The owner's day across the group (СК3): the online module behind «Усі магазини» and the panel on «Сьогодні». */
+export const GROUP_DAY_MODULE = 'store-group';
+
+/**
+ * Where the group's day stands: which stores have the module, which do not —
+ * or null when the server does not say (`modules` came with СК3).
+ */
+export function groupDayState(
+  group: Pick<SuperStoreGroup, 'stores'>
+): { connected: number; total: number; missing: string[] } | null {
+  if (group.stores.some((store) => !Array.isArray(store.modules))) return null;
+  const missing = group.stores.filter((store) => !store.modules!.includes(GROUP_DAY_MODULE)).map((store) => store.name);
+  return { connected: group.stores.length - missing.length, total: group.stores.length, missing };
+}
+
+/** What «Підключити на всіх» did, in one sentence for the toast. */
+export function connectResultText(result: Pick<SuperStoreGroupConnect, 'connected' | 'already' | 'failed'>): string {
+  const names = (list: Array<{ name: string }>) => list.map((store) => `«${store.name}»`).join(', ');
+  const parts: string[] = [];
+  if (result.connected.length > 0) parts.push(`Підключено: ${names(result.connected)}`);
+  else parts.push('Підключати нічого — модуль уже є в усіх магазинах');
+  if (result.failed.length > 0) {
+    parts.push(`не вдалося: ${result.failed.map((store) => `«${store.name}» — ${store.error}`).join('; ')}`);
+  }
+  return `${parts.join('; ')}.`;
 }

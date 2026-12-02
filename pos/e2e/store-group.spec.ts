@@ -1,0 +1,182 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { ALL_MODULES, CLOTHING_VERTICAL, loginAsOwner, mockPosApi } from './helpers';
+import { hasPrivateModule } from './_private';
+
+// `store-group` is an online-only private module (POS_OPENCORE.md §8.1); run
+// this spec only where its source is present.
+test.skip(() => !hasPrivateModule('store-group'), 'store-group: private module (POS_OPENCORE §5)');
+
+/**
+ * The group's day end to end in the web shell (TechDocs/POS_STORE_GROUPS.md,
+ * СК3): the REAL signed `store-group` bundle served from a fake CDN, the owner
+ * of a café and its kitchen —
+ *
+ *   «Сьогодні» → the group's panel → «Усі заклади» → a row per store
+ *
+ * What it holds: the module's panel lights up in the host's `analytics.Panels`
+ * slot, its menu row says «Усі заклади» for a group of cafés (Д6), the switcher
+ * ends with the same link, and with the CDN down the dashboard is exactly what
+ * it was.
+ */
+
+const CDN = 'https://cdn.e2e.test/store-group';
+const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist-remotes/store-group');
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.sig': 'text/plain',
+};
+
+const STORE_GROUP_REMOTE = {
+  url: `${CDN}/remote-entry.js`,
+  title: 'Усі магазини',
+  routePath: '/stores',
+  icon: 'Store',
+  nav: [{ label: 'Усі магазини', location: 'admin-sidebar', order: 11, icon: 'Store' }],
+};
+
+const STORES = [
+  { id: 1, name: 'Кафе в парку', slug: 'demo', vertical: 'cafe' },
+  { id: 2, name: 'Кухня', slug: 'kitchen', vertical: 'cafe' },
+];
+
+function day(over: Record<string, unknown>) {
+  return {
+    from: '2026-12-02',
+    to: '2026-12-02',
+    sales_count: 0,
+    gross_cents: 0,
+    refunded_cents: 0,
+    net_cents: 0,
+    avg_check_cents: 0,
+    rounding_cents: 0,
+    refund_rounding_cents: 0,
+    top_items: [],
+    payments: [],
+    daily: [],
+    ...over,
+  };
+}
+
+const SUMMARY = {
+  group: { id: 3, name: 'Пульчинелла' },
+  from: null,
+  to: null,
+  mixed_currency: false,
+  totals: {
+    currency: 'UAH',
+    sales_count: 3,
+    gross_cents: 1_800_000,
+    refunded_cents: 0,
+    net_cents: 1_800_000,
+    avg_check_cents: 600_000,
+    rounding_cents: 0,
+    refund_rounding_cents: 0,
+    payments: [
+      { method: 'cash', amount_cents: 1_300_000, unconfirmed_cents: 0 },
+      { method: 'card', amount_cents: 500_000, unconfirmed_cents: 0 },
+    ],
+    daily: [{ date: '2026-12-02', gross_cents: 1_800_000, refunded_cents: 0, net_cents: 1_800_000, sales_count: 3 }],
+  },
+  stores: [
+    {
+      ...STORES[0],
+      currency: 'UAH',
+      timezone: 'Europe/Kyiv',
+      current: true,
+      summary: day({ sales_count: 1, gross_cents: 1_000_000, net_cents: 1_000_000, avg_check_cents: 1_000_000 }),
+    },
+    {
+      ...STORES[1],
+      currency: 'UAH',
+      timezone: 'Europe/Kyiv',
+      current: false,
+      summary: day({ sales_count: 2, gross_cents: 800_000, net_cents: 800_000, avg_check_cents: 400_000 }),
+    },
+  ],
+};
+
+async function serveBuiltRemote(page: Page, { down = false } = {}) {
+  await page.route(`${CDN}/**`, async (route) => {
+    if (down) return route.fulfill({ status: 404, body: 'not found' });
+    const name = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+    try {
+      const body = readFileSync(path.join(DIST, name));
+      await route.fulfill({
+        body,
+        contentType: CONTENT_TYPES[path.extname(name)] ?? 'application/octet-stream',
+        headers: { 'access-control-allow-origin': '*' },
+      });
+    } catch {
+      await route.fulfill({ status: 404, body: 'not found' });
+    }
+  });
+}
+
+/** The owner of a café and its kitchen, signed in to the café, with the group's day connected there. */
+async function signIn(page: Page, { down = false } = {}) {
+  await serveBuiltRemote(page, { down });
+  await mockPosApi(page, ALL_MODULES, { moduleRemotes: { 'store-group': STORE_GROUP_REMOTE } });
+  const auth = {
+    token: 'e2e-token',
+    expires_at: '2099-01-01T00:00:00.000Z',
+    staff: { id: 1, display_name: 'Олена', role: 'owner' },
+    store: {
+      ...STORES[0],
+      currency: 'UAH',
+      auto_print_receipt: false,
+      vertical: CLOTHING_VERTICAL,
+      enabled_modules: ALL_MODULES,
+      module_remotes: { 'store-group': STORE_GROUP_REMOTE },
+      fiscal: { enabled: false, provider: null },
+    },
+    store_group: { id: 3, name: 'Пульчинелла', stores: STORES },
+  };
+  // Registered after the helper's catch-all, so these answer first.
+  await page.route('**/api/pos/auth/owner/login', (route) => route.fulfill({ json: auth }));
+  await page.route('**/api/pos/me', (route) => route.fulfill({ json: auth }));
+  await page.route(/\/api\/pos\/store-group\/summary(\?.*)?$/, (route) => route.fulfill({ json: SUMMARY }));
+  await loginAsOwner(page);
+  // The first login only records the store's module list; it applies on the next boot.
+  await page.reload();
+  await page.waitForURL(/\/admin$/);
+}
+
+test('«Сьогодні» carries the group’s day, and «Усі заклади» shows every store', async ({ page }) => {
+  await signIn(page);
+
+  const panel = page.getByTestId('store-group-panel');
+  await expect(panel.getByRole('heading', { name: 'Усі заклади' })).toBeVisible();
+  await expect(page.getByTestId('group-panel-gross')).toContainText('18');
+  await expect(page.getByTestId('group-panel-store-1')).toContainText('ви тут');
+  await expect(page.getByTestId('group-panel-store-2')).toContainText('2 чеки');
+
+  // The menu row is the group's words, right under «Сьогодні».
+  await expect(page.getByRole('link', { name: 'Усі заклади' })).toBeVisible();
+
+  await panel.getByRole('link', { name: 'Докладно' }).click();
+  await page.waitForURL(/\/admin\/stores$/);
+  await expect(page.getByTestId('group-avg')).toContainText('6');
+  await expect(page.getByTestId('group-store-2')).toContainText('2 чеки');
+  await expect(page.getByRole('button', { name: 'Перейти' })).toBeVisible();
+
+  // The switcher ends with the same page.
+  await page.getByTestId('store-switcher').click();
+  await expect(page.getByTestId('store-switcher-all')).toHaveText('Усі заклади');
+});
+
+test('with the module CDN down «Сьогодні» is what it was, and nothing points at the group’s day', async ({ page }) => {
+  await signIn(page, { down: true });
+  await expect(page.getByTestId('dashboard-stats')).toBeVisible();
+  await expect(page.getByTestId('store-group-panel')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Усі заклади' })).toHaveCount(0);
+});

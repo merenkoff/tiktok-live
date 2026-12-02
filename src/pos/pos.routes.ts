@@ -34,6 +34,7 @@ import { registerFiscalRoutes } from './routes/fiscal.routes.js';
 import { registerSuperRoutes } from './routes/super.routes.js';
 import { registerSuperBillingRoutes } from './routes/super-billing.routes.js';
 import { registerStoreGroupRoutes } from './routes/store-groups.routes.js';
+import { registerStoreGroupOwnerRoutes } from './routes/store-group.routes.js';
 import { registerStoreDomainRoutes } from './routes/store-domains.routes.js';
 import { registerPublicMenuRoutes } from './routes/public-menu.routes.js';
 import { registerGuestFeedbackRoutes } from './routes/guest-feedback.routes.js';
@@ -140,6 +141,9 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   // Several stores of one owner (TechDocs/POS_STORE_GROUPS.md, СК1): the super
   // admin's side, behind `ensureSuper` like the group above.
   { moduleId: null, register: registerStoreGroupRoutes },
+  // The group owner's consolidated «Сьогодні» (СК3): the `store-group` module
+  // arrives through `module_remotes`, so the route gates itself on that key.
+  { moduleId: null, register: registerStoreGroupOwnerRoutes },
   // A store's own storefront domains (TechDocs/POS_ONLINE_STORE.md, ІМ6): the
   // super admin's alone, journalled like the groups above.
   { moduleId: null, register: registerStoreDomainRoutes },

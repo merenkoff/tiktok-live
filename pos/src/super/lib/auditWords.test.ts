@@ -182,6 +182,13 @@ describe('store groups in the journal (СК1)', () => {
     expect(actionText(row('store_group.create'))).toBe('Створено мережу магазинів');
     expect(actionText(row('store_group.store_remove'))).toBe('Магазин прибрано з мережі');
     expect(actionText(row('store_group.owner_password', { login: 'olena@p.test' }))).toBe('Новий пароль мережі: olena@p.test');
+    // «Підключити на всіх» (СК3): the module, and the stores a write refused after the check.
+    expect(actionText({ ...row('store_group.connect', { store_group_id: 5 }), module_id: 'store-group' })).toBe(
+      'Модуль підключено в магазинах мережі: store-group'
+    );
+    expect(actionText({ ...row('store_group.connect', { store_group_id: 5, failed: 1 }), module_id: 'store-group' })).toBe(
+      'Модуль підключено в магазинах мережі: store-group (не вдалося: 1)'
+    );
     expect(actionText(row('store.owner_password', { login: 'olena@p.test', store_group_id: 5, stores: 2 }))).toBe(
       'Новий пароль мережі: olena@p.test (магазинів: 2)'
     );
