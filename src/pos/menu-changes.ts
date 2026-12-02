@@ -78,7 +78,6 @@ export const VARIANT_FIELDS = [
   'compare_at_cents',
   'sku',
   'barcode',
-  'sale_code',
   'pack_qty',
   'pack_label',
   'bottle_ml',
@@ -88,6 +87,14 @@ export const VARIANT_FIELDS = [
 
 export const GROUP_FIELDS = ['name', 'min_select', 'max_select', 'is_active'] as const;
 export const MODIFIER_FIELDS = ['name', 'price_delta_cents', 'label_deltas', 'is_default', 'is_active', 'component'] as const;
+
+function codeTexts(view: ProductView): string[] {
+  const codes = (view as unknown as { sale_codes?: Array<{ code: string; filter: Record<string, string> }> }).sale_codes ?? [];
+  return codes.map((c) => {
+    const values = Object.values(c.filter ?? {});
+    return values.length === 0 ? c.code : `${c.code} (${values.join(' · ')})`;
+  });
+}
 
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -182,6 +189,12 @@ export function diffProduct(
   const groupsFrom = names(before.modifier_group_ids, lookup.groups);
   const groupsTo = names(after.modifier_group_ids, lookup.groups);
   if (!same(groupsFrom, groupsTo)) changes.push({ field: 'modifier_groups', from: groupsFrom, to: groupsTo });
+
+  // The broadcast's codes (ЕФ1, migration 138), as «A12 (біла)»: a code names a
+  // set of variants, so it is the card's field, not each variant's.
+  const codesFrom = codeTexts(before);
+  const codesTo = codeTexts(after);
+  if (!same(codesFrom, codesTo)) changes.push({ field: 'sale_codes', from: codesFrom, to: codesTo });
 
   const beforeVariants = new Map(((before.variants ?? []) as VariantView[]).map((v) => [v.id, v]));
   for (const variant of afterVariants) {

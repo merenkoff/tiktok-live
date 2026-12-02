@@ -532,8 +532,13 @@ export interface CatalogItem {
   bottle_ml?: number | null;
   sku: string | null;
   barcode: string | null;
-  /** The broadcast's «код продажу» (ІМ1, migration 134); absent from an older server. */
+  /**
+   * The broadcast's «код продажу» covering this variant — the most specific of
+   * `sale_codes` (ІМ1; since ЕФ1, migration 138). Absent from an older server.
+   */
   sale_code?: string | null;
+  /** Every code covering this variant, most specific first (ЕФ1); absent from an older server. */
+  sale_codes?: string[];
   price_cents: number;
   compare_at_cents?: number | null;
   /**
@@ -912,8 +917,13 @@ export interface ProductVariant {
   unit: string;
   sku: string | null;
   barcode: string | null;
-  /** The broadcast's «код продажу» (ІМ1, migration 134); absent from an older server. */
+  /**
+   * The broadcast's «код продажу» covering this variant — the most specific of
+   * `sale_codes` (ІМ1; since ЕФ1, migration 138). Absent from an older server.
+   */
   sale_code?: string | null;
+  /** Every code covering this variant, most specific first (ЕФ1); absent from an older server. */
+  sale_codes?: string[];
   price_cents: number;
   /** The purchase price rounded to whole kopecks per base unit — see `cost_milli`. */
   cost_cents: number;

@@ -47,11 +47,6 @@ export interface VariantDraft {
   costMilli?: number;
   sku: string;
   barcode: string;
-  /**
-   * The broadcast's «код продажу» as typed (ІМ1); the server folds it
-   * («а12» → «A12»). Absent on a draft that never came from the server.
-   */
-  saleCode?: string;
   pack: { qty: string; label: string };
   /**
    * The bottle's size in ml when this variant pours from a bottle opened by
@@ -131,7 +126,6 @@ export function variantDraftOf(v: ProductVariant): VariantDraft {
     costMilli: costMilliOf(v),
     sku: v.sku ?? '',
     barcode: v.barcode ?? '',
-    saleCode: v.sale_code ?? '',
     pack: { qty: v.pack_qty == null ? '' : String(v.pack_qty), label: v.pack_label ?? '' },
     bottleMl: v.bottle_ml == null ? '' : String(v.bottle_ml),
     recipeYield: v.recipe_yield == null ? '' : String(v.recipe_yield),
@@ -282,7 +276,6 @@ export function variantChanged(a: VariantDraft, b: VariantDraft): boolean {
   if ((a.compareAtCents ?? null) !== (b.compareAtCents ?? null)) return true;
   if (a.sku.trim() !== b.sku.trim()) return true;
   if (a.barcode.trim() !== b.barcode.trim()) return true;
-  if ((a.saleCode ?? '').trim() !== (b.saleCode ?? '').trim()) return true;
   if (a.unit !== b.unit) return true;
   if (packQty(a.pack.qty) !== packQty(b.pack.qty)) return true;
   if (a.pack.label.trim() !== b.pack.label.trim()) return true;
@@ -322,8 +315,6 @@ export interface VariantPayload {
   cost_milli?: number;
   sku: string;
   barcode: string;
-  /** Sent when the draft has one; '' clears it, absent = the server keeps it (ІМ1). */
-  sale_code?: string;
   pack_qty: number | null;
   pack_label: string;
   bottle_ml: number | null;
@@ -348,7 +339,6 @@ export function variantPayload(
     // An empty string clears the field, which is what an emptied box means.
     sku: v.sku.trim(),
     barcode: v.barcode.trim(),
-    ...(v.saleCode === undefined || menuOnly ? {} : { sale_code: v.saleCode.trim() }),
     // Sent as a pair every time: the form owns both halves, and sending one
     // alone is what the server refuses by name.
     pack_qty: packQty(v.pack.qty),

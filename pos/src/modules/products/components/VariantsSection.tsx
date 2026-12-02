@@ -28,7 +28,6 @@ export function VariantsSection({
   onOpen,
   onAdd,
   addLabel,
-  saleCodes = false,
 }: {
   variants: VariantDraft[];
   /**
@@ -46,12 +45,6 @@ export function VariantsSection({
   onOpen: (id: number) => void;
   onAdd: () => void;
   addLabel: string;
-  /**
-   * A «Код продажу» column (ІМ1) — where the store runs `tiktok-live` or
-   * `online-store`: on a broadcast every colour and size gets its own code,
-   * so they are typed down the table, not one sheet at a time.
-   */
-  saleCodes?: boolean;
 }) {
   // The marketer is sent no stock (track МР): no column rather than a column of zeros.
   const stock = !useMenuOnly();
@@ -81,7 +74,6 @@ export function VariantsSection({
                 {stock && <th className="!text-right whitespace-nowrap">{derived ? 'Можна зібрати' : 'Залишок'}</th>}
                 {stock && <th>Артикул</th>}
                 {stock && <th>Штрихкод</th>}
-                {stock && saleCodes && <th className="whitespace-nowrap">Код продажу</th>}
                 <th className="!pr-0" aria-label="Ще" />
               </tr>
             </thead>
@@ -101,7 +93,6 @@ export function VariantsSection({
                     derived={derived}
                     composite={composite}
                     stock={stock}
-                    saleCodes={stock && saleCodes}
                     onPatch={onPatch}
                     onOpen={onOpen}
                   />
@@ -124,15 +115,12 @@ function VariantRow({
   derived,
   composite,
   stock = true,
-  saleCodes = false,
   onPatch,
   onOpen,
 }: {
   v: VariantDraft;
   /** Whether the stock column is drawn (not for the marketer). */
   stock?: boolean;
-  /** Whether the «Код продажу» column is drawn (ІМ1). */
-  saleCodes?: boolean;
   /** Priced per kilogram, its stock counted in grams. */
   weighed: boolean;
   name: string;
@@ -217,18 +205,6 @@ function VariantRow({
             )}
           </td>
         )}
-        {saleCodes && (
-          <td className="align-middle">
-            <input
-              className={`${cell} w-24 uppercase`}
-              aria-label={`Код продажу · ${name}`}
-              placeholder="A12"
-              maxLength={16}
-              value={v.saleCode ?? ''}
-              onChange={(e) => onPatch(v.id, { saleCode: e.target.value })}
-            />
-          </td>
-        )}
         <td className="align-middle !pr-0">
           <button
             type="button"
@@ -243,7 +219,7 @@ function VariantRow({
       </tr>
       {error && (
         <tr>
-          <td colSpan={stock ? (saleCodes ? 7 : 6) : 3} className="!pt-0 text-sm text-red-600" role="alert">
+          <td colSpan={stock ? 6 : 3} className="!pt-0 text-sm text-red-600" role="alert">
             {error}
           </td>
         </tr>

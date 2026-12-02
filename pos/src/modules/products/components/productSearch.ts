@@ -19,6 +19,7 @@ interface SearchableVariant {
   sku?: string | null;
   barcode?: string | null;
   sale_code?: string | null;
+  sale_codes?: string[];
   is_active?: boolean;
   attributes?: Record<string, unknown> | null;
 }
@@ -45,6 +46,7 @@ export function productMatchesQuery(product: SearchableProduct, query: string): 
           sku: v.sku ?? null,
           barcode: v.barcode ?? null,
           sale_code: v.sale_code ?? null,
+          sale_codes: v.sale_codes ?? null,
           attributes: v.attributes ?? null,
         },
         token,

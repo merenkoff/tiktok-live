@@ -280,6 +280,9 @@ export const POS_MIGRATIONS = [
   // A menu guest linked to the transport site's browser by one quiet trip
   // through malin.kiev.ua (src/pos/people-share/hop.ts).
   '137_pos_people_guest_web.sql',
+  // «Коди продажу» name a set of a product's variants (track ЕФ, ЕФ1,
+  // TechDocs/POS_LIVE_DESK.md §5.1); ІМ1's variant codes move here once.
+  '138_pos_sale_codes.sql',
 ] as const;
 
 export function readMigration(file: string): string {

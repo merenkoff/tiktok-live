@@ -6,8 +6,8 @@ import { api, type SkuSeries } from '@pos/platform';
 import { SkuField, type SeriesWords } from './SkuField';
 
 /**
- * The broadcast's «код продажу» (track ІМ, ІМ1): the short code the seller says
- * on a TikTok broadcast for THIS variant (colour + size). Typed by hand, with
+ * The broadcast's «код продажу» (track ІМ, ІМ1; since ЕФ1 a code names a set
+ * of the card's variants — a colour by default): typed by hand, with
  * «Наступний» reading the shop's own series back out of the codes already
  * given out (Д19) — the article's field with the sale code's numbering.
  * The server folds what is typed («а12» → «A12») and refuses a taken code.
@@ -29,11 +29,14 @@ export function SaleCodeField({
   value,
   onChange,
   tagIds,
+  caption = 'Код продажу (ефір)',
   captionClass,
 }: {
   value: string;
   onChange: (code: string) => void;
   tagIds: number[];
+  /** What the code covers, said above the field («біла», «Уся модель»). */
+  caption?: string;
   captionClass: string;
 }) {
   return (
@@ -41,7 +44,7 @@ export function SaleCodeField({
       value={value}
       onChange={onChange}
       tagIds={tagIds}
-      caption="Код продажу (ефір)"
+      caption={caption}
       captionClass={captionClass}
       loadSeries={loadSaleCodeSeries}
       words={WORDS}
