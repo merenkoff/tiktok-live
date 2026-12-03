@@ -423,12 +423,18 @@ async function lockAndReadFree(client: DbClient, storeId: number, variantIds: re
   return free;
 }
 
-async function waitlistLength(client: DbClient, storeId: number, variantId: number): Promise<number> {
+async function waitlistLength(
+  client: DbClient,
+  storeId: number,
+  variantId: number,
+  exceptClaimId: number | null = null
+): Promise<number> {
   const { rows } = await client.query(
     `SELECT COUNT(*)::int AS n FROM pos_live_claims
       WHERE store_id = $1 AND variant_id = $2 AND status = 'waitlist'
-        AND (expires_at IS NULL OR expires_at > NOW())`,
-    [storeId, variantId]
+        AND (expires_at IS NULL OR expires_at > NOW())
+        AND ($3::bigint IS NULL OR id <> $3)`,
+    [storeId, variantId, exceptClaimId]
   );
   return Number(rows[0]?.n ?? 0);
 }
@@ -621,7 +627,9 @@ async function holdOrQueue(
   broadcastId: number | null,
   variantId: number,
   requested: number,
-  free: number
+  free: number,
+  /** A queued claim choosing again does not count against its own queue. */
+  exceptClaimId: number | null = null
 ): Promise<Pick<NewClaim, 'status' | 'quantity' | 'reason' | 'expiresAt'>> {
   if (free > 0) {
     return {
@@ -632,7 +640,7 @@ async function holdOrQueue(
     };
   }
   const settings = await readLiveSettings(client, storeId);
-  if ((await waitlistLength(client, storeId, variantId)) >= settings.waitlist_limit) {
+  if ((await waitlistLength(client, storeId, variantId, exceptClaimId)) >= settings.waitlist_limit) {
     return { status: 'cancelled', quantity: requested, reason: 'waitlist_full', expiresAt: null };
   }
   return {
@@ -804,7 +812,7 @@ export async function chooseClaimVariant(
     const requested = quantityOf(body.quantity, Number(claim.requested));
     const free = (await lockAndReadFree(client, storeId, [variant.id])).get(variant.id) ?? 0;
     const broadcastId = claim.broadcast_id == null ? null : Number(claim.broadcast_id);
-    const outcome = await holdOrQueue(client, storeId, broadcastId, variant.id, requested, free);
+    const outcome = await holdOrQueue(client, storeId, broadcastId, variant.id, requested, free, claimId);
     await client.query(
       `UPDATE pos_live_claims
           SET product_id = $2, variant_id = $3, status = $4, quantity = $5, requested = $6,

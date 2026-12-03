@@ -126,8 +126,13 @@ export async function setupWebSocket(
         sessionManager.on('sessionStopped', onSessionStopped);
 
         // The broadcast desk's claims (track ЕФ, ЕФ2) for the stores this
-        // LIVE account sells as — read once per connection.
-        const deskStores = new Set<number>(await liveStoreIdsOfUser(userId));
+        // LIVE account sells as — read once per connection, without awaiting
+        // here: the close handler below must be registered before any await,
+        // or a socket that closes meanwhile leaks every listener above.
+        const deskStores = new Set<number>();
+        void liveStoreIdsOfUser(userId).then((ids) => {
+          for (const id of ids) deskStores.add(id);
+        });
         const onDeskChange = (event: LiveDeskEvent) => {
           if (!deskStores.has(event.storeId) || socket.readyState !== socket.OPEN) return;
           try {
@@ -140,7 +145,7 @@ export async function setupWebSocket(
             logger.error('Error sending a desk change via WebSocket', { error });
           }
         };
-        if (deskStores.size > 0) liveDeskEvents.on('change', onDeskChange);
+        liveDeskEvents.on('change', onDeskChange);
 
         // Incoming messages
         socket.on('message', (data: RawData)=> {

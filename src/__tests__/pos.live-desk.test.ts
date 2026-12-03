@@ -292,8 +292,13 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
   it('closes the queue at its limit and holds nothing for a blocked buyer', async () => {
     await pool.query(`INSERT INTO pos_live_settings (store_id, waitlist_limit) VALUES ($1, 1)`, [store.storeId]);
     await comment('K7');
-    expect(await comment('K7')).toMatchObject({ status: 'waitlist' });
+    const queued = await comment('K7');
+    expect(queued).toMatchObject({ status: 'waitlist' });
     expect(await comment('K7')).toMatchObject({ status: 'cancelled', reason: 'waitlist_full' });
+    // Choosing again keeps a queued claim in its own full queue.
+    expect(await chooseClaimVariant(store.storeId, queued!.id, { variant_id: oneVariant, quantity: 1 })).toMatchObject({
+      status: 'waitlist',
+    });
 
     const b = buyer();
     await comment('просто привіт', b); // chat: no buyer row needed
