@@ -102,8 +102,9 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     // A store that shares its guests (migration 136) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
-    // Its first open in this browser goes once through malin.kiev.ua and back
-    // (hop.ts): a 302 now, the open is counted when the page itself is sent.
+    // Its first open in this browser, and then one a month, goes through
+    // malin.kiev.ua and back (hop.ts): a 302 now, the open is counted when the
+    // page itself is sent.
     if (await hopForMenuOpen(request, reply, guestId)) return reply;
     countOpen(request, found.store.id, token, table, keyed, 'menu', guestId);
     return sendPage(
@@ -160,8 +161,9 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
     // A store that shares its guests (migration 136) sets the guest's cookie —
     // nothing on the page changes for the guest.
     const guestId = await guestForMenuOpen(request, reply, found.store.id);
-    // Its first open in this browser goes once through malin.kiev.ua and back
-    // (hop.ts): a 302 now, the open is counted when the page itself is sent.
+    // Its first open in this browser, and then one a month, goes through
+    // malin.kiev.ua and back (hop.ts): a 302 now, the open is counted when the
+    // page itself is sent.
     if (await hopForMenuOpen(request, reply, guestId)) return reply;
     countOpen(request, found.store.id, token, table, keyed, 'dish', guestId);
     return sendPage(
