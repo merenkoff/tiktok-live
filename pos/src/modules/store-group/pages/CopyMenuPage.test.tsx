@@ -111,6 +111,29 @@ describe('CopyMenuPage', () => {
     });
     expect(await screen.findByText('створено 1')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'До товарів' })).toHaveAttribute('href', '/admin/products');
+
+    // «Взяти ще» and the same choice again: the apply mapped the card, so no
+    // «створити нову» rides along — a second apply would make a duplicate.
+    fireEvent.click(screen.getByRole('button', { name: 'Взяти ще' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /Переглянути 1 картка/ })));
+    expect(previews[2]).toEqual({ product_ids: [1], prices: true, links: {} });
+  });
+
+  it('re-reads the list after an apply that failed part-way, and drops the stale preview', async () => {
+    serve({ preview: copyResult({ products: [copyRow({ status: 'create' })] }) });
+    const base = posRequest.getMockImplementation()!;
+    posRequest.mockImplementation((method: string, path: string, body?: unknown) =>
+      path.endsWith('/apply') ? Promise.reject({ response: { status: 409, data: { error: 'Частину не скопійовано' } } }) : base(method, path, body)
+    );
+    renderWithProviders(<CopyMenuPage />, { route: '/admin/stores/menu' });
+    fireEvent.click(await screen.findByTestId('copy-pick-1'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /Переглянути 1 картка/ })));
+    const reads = () => posRequest.mock.calls.filter((c) => c[1] === '/store-group/menu/sources/5/products').length;
+    const before = reads();
+    await act(async () => fireEvent.click(await screen.findByTestId('copy-apply')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Частину не скопійовано');
+    expect(screen.queryByTestId('copy-result')).toBeNull();
+    expect(reads()).toBe(before + 1);
   });
 
   it('says why when there is no store to take a menu from, and when the server refuses', async () => {

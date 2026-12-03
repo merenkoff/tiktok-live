@@ -163,6 +163,7 @@ export function CopyMenuPage() {
   useEffect(() => {
     if (!source) return;
     let live = true;
+    setError(null);
     setProducts(null);
     setChosen(new Set());
     setLinks({});
@@ -213,13 +214,26 @@ export function CopyMenuPage() {
       const answer = await runCopy(source.id, mode, [...chosen], { prices, links: nextLinks });
       setResult(answer);
       if (mode === 'apply') {
+        // The maps now link every applied card: a «створити нову» choice must
+        // not outlive this apply, or running the same choice again would make
+        // a second new card instead of updating the copy (the server's `'new'`
+        // overrides the map).
+        setLinks({});
+      }
+    } catch (err) {
+      setError(errorText(err));
+      // A longer apply goes in parts and the parts before a refused one stay
+      // done: drop the stale preview so the list below says what was copied.
+      if (mode === 'apply') {
+        setResult(null);
+        setLinks({});
+      }
+    } finally {
+      if (mode === 'apply') {
         // What each card became is now on the list too.
         const fresh = await fetchSourceProducts(source.id).catch(() => null);
         if (fresh) setProducts(fresh.products);
       }
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
       setBusy(false);
     }
   }
