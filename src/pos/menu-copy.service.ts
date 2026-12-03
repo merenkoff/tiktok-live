@@ -8,7 +8,7 @@
 // the cards → a preview → apply. Only ever INTO the session's store (Д13);
 // across the store line A is only READ, after the group is checked.
 //
-// What makes a re-run safe is migration 139's maps — `pos_copy_products`,
+// What makes a re-run safe is migration 140's maps — `pos_copy_products`,
 // `_variants`, `_modifier_groups`, `_modifiers`: A's X became B's Y. A card
 // copied once is UPDATED the next time, never made twice. A first match is
 // looked for in this order: the map, the same barcode in B, the same article,

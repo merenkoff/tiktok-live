@@ -8,6 +8,7 @@ import { EventEmitter } from 'events';
 import { parseOrder, validateOrder } from '../parser.js';
 import { createReservation } from '../reservations.js';
 import { logger } from '../logger.js';
+import { endBroadcast, recordComment } from '../pos/live-desk.service.js';
 import { sessionManager } from '../sessions/sessions.manager.js';
 import type { UserSettings } from '../core/types.js';
 import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
@@ -23,12 +24,23 @@ export class TikTokInstance extends EventEmitter {
   private reconnectDelay = 5000;
   private userComments: Map<string, number> = new Map();
   private commentRateLimit = 1000; // 1 second between same user
+  /**
+   * The store whose catalogue this broadcast sells from (track ЕФ, ЕФ2): set,
+   * a comment becomes a claim on that store's desk instead of the old
+   * free-text reservation.
+   */
+  private desk: { storeId: number; broadcastId: number } | null = null;
 
   constructor(userId: number, sessionId: number, settings: UserSettings) {
     super();
     this.userId = userId;
     this.sessionId = sessionId;
     this.settings = settings;
+  }
+
+  /** Send this broadcast's comments to a store's desk (or back to the old path). */
+  setLiveDesk(desk: { storeId: number; broadcastId: number } | null): void {
+    this.desk = desk;
   }
 
   /**
@@ -83,6 +95,16 @@ export class TikTokInstance extends EventEmitter {
       });
      
       */
+
+      // TikTok says the broadcast is over: the desk's holds start their term.
+      this.connection.on(WebcastEvent.STREAM_END, async () => {
+        if (!this.desk) return;
+        try {
+          await endBroadcast(this.desk.storeId, 'stream_end');
+        } catch (error) {
+          logger.error(`Live desk: could not end the broadcast for user ${this.userId}`, { error });
+        }
+      });
 
       // Disconnect event
       this.connection.on('disconnect', () => {
@@ -147,6 +169,11 @@ export class TikTokInstance extends EventEmitter {
       );
 
       if (!uniqueId || !comment) {
+        return;
+      }
+
+      if (this.desk) {
+        await this.claimFromComment(data, uniqueId, String(comment));
         return;
       }
 
@@ -215,6 +242,34 @@ export class TikTokInstance extends EventEmitter {
       }
     } catch (error) {
       logger.error('Error in handleComment', { error, userId: this.userId });
+    }
+  }
+
+  /**
+   * A comment on a store's desk: a claim when it names one of the store's
+   * codes or looks like an order, nothing otherwise (live-desk.service.ts).
+   */
+  private async claimFromComment(data: any, uniqueId: string, comment: string): Promise<void> {
+    if (!this.desk) return;
+    const userKey = String(data.user?.userId ?? data.user?.id ?? uniqueId);
+    const now = Date.now();
+    if (now - (this.userComments.get(userKey) || 0) < this.commentRateLimit) return;
+    this.userComments.set(userKey, now);
+    try {
+      await recordComment({
+        storeId: this.desk.storeId,
+        broadcastId: this.desk.broadcastId,
+        buyer: {
+          tiktok_user_id: data.user?.userId != null || data.user?.id != null
+            ? String(data.user?.userId ?? data.user?.id)
+            : null,
+          handle: data.user?.displayId ?? data.user?.uniqueId ?? null,
+          nickname: data.user?.nickname ?? null,
+        },
+        comment,
+      });
+    } catch (error) {
+      logger.error('Live desk: could not record a claim', { error, userId: this.userId });
     }
   }
 

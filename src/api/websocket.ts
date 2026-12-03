@@ -11,6 +11,7 @@ import { FastifyInstance, FastifyRequest } from 'fastify';
 import { sessionManager } from '../sessions/sessions.manager.js';
 import { verifyToken } from '../core/auth.js';
 import { logger } from '../logger.js';
+import { liveDeskEvents, liveStoreIdsOfUser, type LiveDeskEvent } from '../pos/live-desk.service.js';
 
 type LogsStreamQuery = {
   Querystring: {
@@ -124,6 +125,28 @@ export async function setupWebSocket(
         sessionManager.on('sessionStarted', onSessionStarted);
         sessionManager.on('sessionStopped', onSessionStopped);
 
+        // The broadcast desk's claims (track ЕФ, ЕФ2) for the stores this
+        // LIVE account sells as — read once per connection, without awaiting
+        // here: the close handler below must be registered before any await,
+        // or a socket that closes meanwhile leaks every listener above.
+        const deskStores = new Set<number>();
+        void liveStoreIdsOfUser(userId).then((ids) => {
+          for (const id of ids) deskStores.add(id);
+        });
+        const onDeskChange = (event: LiveDeskEvent) => {
+          if (!deskStores.has(event.storeId) || socket.readyState !== socket.OPEN) return;
+          try {
+            socket.send(JSON.stringify(
+              event.kind === 'claim'
+                ? { type: 'liveClaim', storeId: event.storeId, claim: event.claim, timestamp: new Date().toISOString() }
+                : { type: 'liveBroadcast', storeId: event.storeId, broadcast: event.broadcast, timestamp: new Date().toISOString() }
+            ));
+          } catch (error) {
+            logger.error('Error sending a desk change via WebSocket', { error });
+          }
+        };
+        liveDeskEvents.on('change', onDeskChange);
+
         // Incoming messages
         socket.on('message', (data: RawData)=> {
 
@@ -160,6 +183,7 @@ export async function setupWebSocket(
           sessionManager.off('logAdded', onLogAdded);
           sessionManager.off('sessionStarted', onSessionStarted);
           sessionManager.off('sessionStopped', onSessionStopped);
+          liveDeskEvents.off('change', onDeskChange);
 
           logger.info(
             `WebSocket disconnected for user ${userId}`
