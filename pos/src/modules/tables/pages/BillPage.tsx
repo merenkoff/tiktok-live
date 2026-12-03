@@ -73,14 +73,17 @@ import { PaySheet } from '../components/PaySheet';
 import { countsByProduct, draftSummary, draftView, rowsNeedingStamps } from '../lib/draft';
 import type { DraftLineView } from '../lib/draft';
 import { isEmptyBill } from '../lib/bill';
-import { isSettled, payableLines } from '../lib/pay';
+import { isSettled, lineCents, payableLines } from '../lib/pay';
 import { buildPrecheck } from '../lib/precheck';
 import {
   customerDiscountCents,
   customerDiscountLabel,
   customerPercent,
+  discountableCents,
   formatGuestPhone,
+  isSyncedCustomer,
   shortCustomerName,
+  shownCustomer,
 } from '../lib/customer';
 import { useBill } from '../lib/useBill';
 import type { BillTarget } from '../lib/useBill';
@@ -304,7 +307,9 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     // assign them, and would narrow both to their initial value below.
     const outcome = { settled: false, warning: null as string | null };
     const ok = await run(async (id) => {
-      const paid = await tablesApi.payBill(id, parts, cashRounding);
+      // With what the pay sheet drew: the server refuses a payment whose
+      // screen is behind the bill's customer rather than ring another sum.
+      const paid = await tablesApi.payBill(id, parts, cashRounding, shownCustomer(bill));
       outcome.settled = isSettled(paid.bill);
       outcome.warning = paid.warning ?? null;
       return paid.bill;
@@ -484,6 +489,12 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
       notice('Потрібна мережа');
       return false;
     }
+    // «Створити клієнта» from the guest's number may make the card on this
+    // device only; the bill cannot name it until it syncs (as in the header).
+    if (!isSyncedCustomer(customerId)) {
+      notice('Цього клієнта створено без мережі, і він ще не дійшов до сервера. Зачекайте, поки каса синхронізується, і оберіть його ще раз');
+      return false;
+    }
     const ok = await setCustomer(customerId);
     if (!ok) return false;
     try {
@@ -579,6 +590,12 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   const changeCustomer = (customerId: number | null): void => {
     setCustomerOpen(false);
     if (customerId === (bill?.customer_id ?? null)) return;
+    // A card the till made without a network lives on this device under an id
+    // of its own until it syncs; the bill is the server's and cannot name it.
+    if (customerId != null && !isSyncedCustomer(customerId)) {
+      notice('Цього клієнта створено без мережі, і він ще не дійшов до сервера. Зачекайте, поки каса синхронізується, і оберіть його ще раз');
+      return;
+    }
     void setCustomer(customerId);
   };
 
@@ -591,11 +608,16 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   // nothing on a receipt, and no tap still on its way.
   const canClose = bill != null && isEmptyBill(bill) && pending.length === 0 && !stale;
   const tableName = table?.name ?? '';
-  // What is owed after the customer's card percent — the server's own sum.
+  // What is owed after the customer's card percent — the server's own sum:
+  // of the dishes nobody has paid for yet (a split's paid lines owe nothing
+  // and take no discount twice), the percent passing by a dish that was
+  // fired under a markdown. `fired_total_cents` is the whole evening, which
+  // is the tile's figure, not this one.
   const percent = customerPercent(bill);
-  const firedCents = bill?.fired_total_cents ?? 0;
-  const discountCents = customerDiscountCents(firedCents, percent);
-  const owedCents = firedCents - discountCents;
+  const unpaid = owedLines.map(({ line }) => line);
+  const unpaidCents = unpaid.reduce((sum, line) => sum + lineCents(line), 0);
+  const discountCents = customerDiscountCents(discountableCents(unpaid), percent);
+  const owedCents = unpaidCents - discountCents;
   const customer = bill?.customer ?? null;
 
   const pane = (

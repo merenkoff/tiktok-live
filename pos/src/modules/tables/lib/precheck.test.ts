@@ -105,6 +105,26 @@ describe('buildPrecheck', () => {
     expect(doc.discount_label).toBe('Знижка клієнта 10%');
   });
 
+  it('takes the percent only of dishes fired without a markdown, as the payment will', () => {
+    const doc = buildPrecheck(
+      bill({
+        customer_id: 41,
+        customer: { id: 41, name: 'Ірина Коваль', phone: null, discount_percent: 10 },
+        rounds: [
+          round({
+            items: [
+              line({ id: 1 }),
+              // Fired at a marked-down price: the card percent passes it by.
+              line({ id: 2, quantity: 1, unit_price_cents: 5500, compare_at_unit_cents: 7000, product_name: 'Круасан' }),
+            ],
+          }),
+        ],
+      })
+    );
+    expect(doc.total_cents).toBe(21500);
+    expect(doc.discount_cents).toBe(1600);
+  });
+
   it('carries no discount without a customer or with a card that has none', () => {
     expect(buildPrecheck(bill()).discount_cents).toBeUndefined();
     const none = buildPrecheck(

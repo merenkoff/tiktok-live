@@ -43,7 +43,10 @@
 //
 // The bill's customer (the header's «Клієнт») brings their card percent: a
 // line of its own, taken off what THIS payment covers and before the cash
-// rounding. The server takes the same sum off on its own; nothing extra is sent.
+// rounding — of the dishes fired without a markdown only, the till's rule for
+// a cart discount. The server takes the same sum off on its own. A card that
+// leaves nothing to pay (100 %) is said in words: a receipt for 0 ₴ cannot be
+// rung, and a dead button with no reason is a waiter standing at the table.
 
 import { useEffect, useMemo, useState } from 'react';
 import { formatUah } from '@pos/platform';
@@ -52,7 +55,7 @@ import type { Glyph } from '@pos/platform/ui';
 import { evenShares, lineCents, payableLines, selectionCents, waitingForBar } from '../lib/pay';
 import { lineTitle } from '../lib/bill';
 import { cashRoundingFor, quickCashAmountsFor } from '../lib/hostPlatform';
-import { customerDiscountCents, customerDiscountLabel } from '../lib/customer';
+import { customerDiscountCents, customerDiscountLabel, discountableCents } from '../lib/customer';
 import type { BillReceiptQuote, PayPart } from '../lib/tablesApi';
 import type { Bill } from '../lib/types';
 
@@ -131,9 +134,15 @@ export function PaySheet({
 
   const total = selectionCents(lines, selected);
   const whole = selected.size === lines.length;
-  // The customer's percent of what THIS payment covers — the server's base too.
-  const discount = customerDiscountCents(total, discountPercent);
+  // The customer's percent of what THIS payment covers — the server's base
+  // too: the chosen dishes that were fired without a markdown.
+  const discount = customerDiscountCents(
+    discountableCents(lines.filter(({ line }) => selected.has(line.id)).map(({ line }) => line)),
+    discountPercent
+  );
   const net = total - discount;
+  // The discount took everything: nothing can be rung (the server says the same).
+  const nothingToPay = !dual && total > 0 && net <= 0;
   const rounding = method === 'cash' ? cashRoundingFor(net, cashRoundingStep) : { step: 0 as const, deltaCents: 0 };
 
   // Two registers: the receipts this payment would ring, re-read whenever
@@ -499,6 +508,12 @@ export function PaySheet({
               Бар ще не відсканував марку нової пляшки для{' '}
               {waiting.map(({ line }) => `«${lineTitle(line, true)}»`).join(', ')}. Зніміть цю страву, щоб оплатити
               решту, або зачекайте на бар.
+            </p>
+          )}
+          {nothingToPay && (
+            <p className="text-[15px] text-amber-800" data-testid="pay-nothing">
+              Знижка клієнта покриває всю суму, а чек на 0 ₴ оплатити не можна. Поверніться до столу, зніміть клієнта
+              з рахунку («Клієнт» → «Без клієнта») і оплатіть.
             </p>
           )}
           {error && (

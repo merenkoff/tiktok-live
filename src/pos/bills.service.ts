@@ -1435,6 +1435,12 @@ export async function lockedBillLines(
     modifiers: LineModifierSnapshot[];
     note: string;
     bill_item_id: number;
+    /**
+     * The dish was under a markdown when its round fired (`compare_at_unit_cents`).
+     * A cart discount — the bill customer's percent above all — passes such a
+     * line by, at a table exactly as at the till (`allocateCartDiscount`).
+     */
+    has_product_discount: boolean;
   }>
 > {
   const bill = await client.query(
@@ -1456,8 +1462,8 @@ export async function lockedBillLines(
   }
 
   const rows = await client.query(
-    `SELECT i.id, i.variant_id, i.quantity, i.unit_price_cents, i.components,
-            i.modifiers, i.note
+    `SELECT i.id, i.variant_id, i.quantity, i.unit_price_cents, i.compare_at_unit_cents,
+            i.components, i.modifiers, i.note
        FROM pos_bill_items i
        JOIN pos_bill_rounds r ON r.id = i.round_id
       WHERE i.bill_id = $1
@@ -1476,6 +1482,7 @@ export async function lockedBillLines(
     modifiers: modifiers.parseLineModifierSnapshot(row.modifiers),
     note: String(row.note ?? ''),
     bill_item_id: Number(row.id),
+    has_product_discount: row.compare_at_unit_cents != null,
   }));
 }
 

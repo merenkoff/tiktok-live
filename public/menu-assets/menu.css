@@ -402,6 +402,13 @@ body.bill-open { overflow: hidden; }
   display: flex; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px;
   border-top: 2px solid var(--ink); font-size: 20px; font-weight: 700;
 }
+/* The bill customer's card percent: its own line above «До сплати», which
+   then gives up its rule and its gap to it. */
+.bill-discount {
+  display: flex; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px;
+  border-top: 2px solid var(--ink); font-size: 15px; font-weight: 600; color: var(--ok);
+}
+.bill-discount + .bill-total { margin-top: 6px; padding-top: 0; border-top: 0; }
 .bill-note { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 
 /* Ordering (phase Q6): the «Додати» button on a dish, the sheet that asks the
