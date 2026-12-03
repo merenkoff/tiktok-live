@@ -45,9 +45,11 @@ describe('StoresPage', () => {
     expect(cafe).toHaveTextContent('Найкраще: Лате');
     expect(cafe).toHaveTextContent('56 % виторгу');
     expect(screen.getByTestId('group-store-9')).toHaveTextContent('2 чеки · середній');
-    // Only another store offers «Перейти».
+    // Only another store offers «Перейти» — and, being a café too, «Взяти меню».
     expect(cafe.querySelector('button')).toBeNull();
     expect(screen.getByRole('button', { name: 'Перейти' })).toBeInTheDocument();
+    expect(screen.queryByTestId('group-copy-menu-7')).toBeNull();
+    expect(screen.getByTestId('group-copy-menu-9')).toHaveAttribute('href', '/admin/stores/menu?from=9');
     expect(screen.getByText('Готівка')).toBeInTheDocument();
   });
 

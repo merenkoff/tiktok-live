@@ -36,19 +36,25 @@ describe('store-group manifest', () => {
   });
 
   it('owns the page in the cabinet and a panel on «Сьогодні», and nothing on a till', () => {
-    expect(storeGroupModule.routes.map((r) => [r.path, r.mount ?? 'root', r.roles])).toEqual([['stores', 'admin', ['owner']]]);
+    expect(storeGroupModule.routes.map((r) => [r.path, r.mount ?? 'root', r.roles])).toEqual([
+      ['stores', 'admin', ['owner']],
+      ['stores/menu', 'admin', ['owner']],
+    ]);
     expect(storeGroupModule.analytics?.Panels).toBeDefined();
     expect(storeGroupModule.till).toBeUndefined();
     expect(storeGroupModule.offline).toBeUndefined();
     for (const item of storeGroupModule.nav) {
       expect(item.location).toBe('admin-sidebar');
-      expect(item.to).toBe('/admin/stores');
+      expect(['/admin/stores', '/admin/stores/menu']).toContain(item.to);
       expect(Object.keys(NAV_ICONS)).toContain(item.icon);
     }
   });
 
   it('draws one menu row in the group’s words (Д6), and none with nothing to sum', () => {
-    const shown = () => storeGroupModule.nav.filter((item) => item.visible?.({ shell: 'web', role: 'owner' })).map((i) => i.label);
+    const shown = () =>
+      storeGroupModule.nav
+        .filter((item) => item.to === '/admin/stores' && item.visible?.({ shell: 'web', role: 'owner' }))
+        .map((i) => i.label);
     signIn([store(1, 'cafe'), store(2, 'cafe')]);
     expect(shown()).toEqual(['Усі заклади']);
     signIn([store(1, 'cafe'), store(2, 'grocery')]);
@@ -57,5 +63,25 @@ describe('store-group manifest', () => {
     expect(shown()).toEqual([]);
     signIn(null);
     expect(shown()).toEqual([]);
+  });
+
+  it('offers the menu of another store only where one of the same type of business is in the group (Д20)', () => {
+    const copyRows = () =>
+      storeGroupModule.nav
+        .filter((item) => item.to === '/admin/stores/menu' && item.visible?.({ shell: 'web', role: 'owner' }))
+        .map((i) => i.label);
+    const signInHere = (vertical: string, stores: Array<{ id: number; name: string; slug: string; vertical: string }>) => {
+      const auth = makeAuthResponse({
+        store: { id: 1, vertical: { id: vertical } as never },
+        store_group: { id: 3, name: 'Група', stores },
+      });
+      act(() => useAuthStore.setState({ auth, isAuthenticated: true }));
+    };
+    signInHere('cafe', [store(1, 'cafe'), store(2, 'cafe')]);
+    expect(copyRows()).toEqual(['Меню з іншого закладу']);
+    signInHere('clothing', [store(1, 'clothing'), store(2, 'clothing'), store(3, 'cafe')]);
+    expect(copyRows()).toEqual(['Меню з іншого магазину']);
+    signInHere('clothing', [store(1, 'clothing'), store(3, 'cafe')]);
+    expect(copyRows()).toEqual([]);
   });
 });

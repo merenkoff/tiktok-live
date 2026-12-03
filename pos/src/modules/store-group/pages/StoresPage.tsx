@@ -6,13 +6,15 @@
 // `/admin/stores` (TechDocs/POS_STORE_GROUPS.md, СК3): the same periods as
 // «Сьогодні», the sum of every store of the group, how it was paid, a row per
 // store with its own figures and its best sellers (Д11 — never mixed), the days
-// of a longer window, and «Перейти» into a store (СК2's switch).
+// of a longer window, «Перейти» into a store (СК2's switch) and, for a store
+// of the same type of business, «Взяти меню» (СК4).
 //
 // «Сьогодні» asks for no dates: each store answers for its own today. The sum
 // is the server's (`totals`): the average check is Σ net / Σ receipts, and a
 // group in two currencies gets its rows and no sum.
 
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { isNetworkError, useAuthStore } from '@pos/platform';
 import { PageHeader, SectionHead, Segmented, Store } from '@pos/platform/ui';
 import { PRESETS, deviceDay, periodLabel, presetWindow, type Preset } from '../lib/period';
@@ -50,11 +52,14 @@ function StoreRow({
   data,
   busy,
   onSwitch,
+  canCopyMenu,
 }: {
   store: GroupStore;
   data: GroupSummary;
   busy: boolean;
   onSwitch: (store: GroupStore) => void;
+  /** The same type of business as this store: its menu can be taken here (СК4, Д20). */
+  canCopyMenu: boolean;
 }) {
   const s = store.summary;
   const top = s.top_items.slice(0, 3).map((item) => item.product_name);
@@ -66,6 +71,15 @@ function StoreRow({
           {store.current && <span className="ml-2 text-xs font-medium text-sq-muted">ви тут</span>}
         </span>
         <span className="text-[15px] font-bold text-sq-heading tabular-nums">{money(s.gross_cents, store.currency)}</span>
+        {canCopyMenu && (
+          <Link
+            to={`/admin/stores/menu?from=${store.id}`}
+            className="text-[14px] font-semibold text-sq-blue hover:underline"
+            data-testid={`group-copy-menu-${store.id}`}
+          >
+            Взяти меню
+          </Link>
+        )}
         {!store.current && (
           <button
             type="button"
@@ -154,6 +168,7 @@ export function StoresPage() {
   if (!data) return <p className="text-sq-secondary text-sm">Завантаження…</p>;
 
   const totals = data.totals;
+  const hereVertical = data.stores.find((s) => s.current)?.vertical;
   const payments = totals?.payments ?? [];
   const paidCents = payments.reduce((sum, p) => sum + p.amount_cents, 0);
   const maxDay = Math.max(...(totals?.daily ?? []).map((d) => d.gross_cents), 1);
@@ -244,7 +259,14 @@ export function StoresPage() {
         <SectionHead title={words.list} count={data.stores.length} />
         <ul>
           {data.stores.map((store) => (
-            <StoreRow key={store.id} store={store} data={data} busy={switching !== null} onSwitch={(s) => void goTo(s)} />
+            <StoreRow
+              key={store.id}
+              store={store}
+              data={data}
+              busy={switching !== null}
+              onSwitch={(s) => void goTo(s)}
+              canCopyMenu={!store.current && store.vertical === hereVertical}
+            />
           ))}
         </ul>
         {switching && (
