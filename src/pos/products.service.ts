@@ -397,16 +397,16 @@ function normalizeCompareAt(
  * those (the menu-change journal reads one card before and after a write and
  * must not read the whole catalogue twice for it).
  */
-export async function listProducts(storeId: number, onlyIds?: readonly number[]) {
+export async function listProducts(storeId: number, onlyIds?: readonly number[], db: DbClient = pool) {
   const ids = onlyIds ? [...onlyIds] : null;
-  const products = await pool.query(
+  const products = await db.query(
     `SELECT * FROM pos_products
      WHERE store_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))
      ORDER BY name ASC`,
     [storeId, ids]
   );
 
-  const variants = await pool.query(
+  const variants = await db.query(
     `SELECT v.*,
             -- Same rule as the catalog: a derived composite's quantity is what
             -- its leaves allow (the recipe expanded, migration 045), not the 0
@@ -436,7 +436,7 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
     [storeId, ids]
   );
 
-  const components = await listComponentsForStore(storeId);
+  const components = await listComponentsForStore(storeId, db);
 
   const byProduct = new Map<number, unknown[]>();
   // A size run reads S, M, L, XL — not the alphabet (see verticals/variantOrder.ts).
@@ -483,9 +483,9 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[])
   }
 
   const productIds = products.rows.map((p) => Number(p.id));
-  const tagMap = await getProductTagIds(storeId, productIds);
-  const groupMap = await listProductGroupIds(storeId, productIds);
-  const codeMap = await saleCodesByProduct(storeId, ids);
+  const tagMap = await getProductTagIds(storeId, productIds, db);
+  const groupMap = await listProductGroupIds(storeId, productIds, db);
+  const codeMap = await saleCodesByProduct(storeId, ids, db);
 
   return products.rows.map((p) => ({
     id: Number(p.id),
@@ -688,6 +688,32 @@ export async function createProductInTx(
  * Ids come back in input order. A composite is refused: its variants carry a
  * recipe no receipt line can describe.
  */
+/**
+ * Variants onto an existing product of ANY shape inside an open transaction —
+ * a composite's carry their recipe (`components`). The store group's menu copy
+ * (СК4, `menu-copy.service.ts`) adds A's sizes to B's card through it; the
+ * receipt's stubs keep `insertVariantsTx`, which refuses a composite.
+ */
+export async function addVariantsInTx(
+  client: DbClient,
+  storeId: number,
+  productId: number,
+  variants: VariantInput[]
+): Promise<number[]> {
+  const product = await client.query(`SELECT kind, stock_mode FROM pos_products WHERE id = $1 AND store_id = $2`, [
+    productId,
+    storeId,
+  ]);
+  if (product.rows.length === 0) throw new Error('Product not found');
+  const shape = resolveCompositeShape(product.rows[0].kind, product.rows[0].stock_mode);
+  const vertical = await loadStoreVertical(client, storeId);
+  const ids: number[] = [];
+  for (const variant of variants) {
+    ids.push(await insertVariantTx(client, storeId, productId, shape, vertical, variant));
+  }
+  return ids;
+}
+
 export async function insertVariantsTx(
   client: DbClient,
   storeId: number,

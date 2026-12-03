@@ -289,7 +289,11 @@ export function diffGroup(
 }
 
 /** Tag and modifier-group names for the ids these cards carry. */
-export async function loadProductNames(storeId: number, cards: ReadonlyArray<ProductView | null>): Promise<ProductNames> {
+export async function loadProductNames(
+  storeId: number,
+  cards: ReadonlyArray<ProductView | null>,
+  db: { query: typeof pool.query } = pool
+): Promise<ProductNames> {
   const tagIds = new Set<number>();
   const groupIds = new Set<number>();
   for (const card of cards) {
@@ -299,14 +303,14 @@ export async function loadProductNames(storeId: number, cards: ReadonlyArray<Pro
   const tags = new Map<number, string>();
   const groups = new Map<number, string>();
   if (tagIds.size > 0) {
-    const rows = await pool.query(`SELECT id, name FROM pos_tags WHERE store_id = $1 AND id = ANY($2::bigint[])`, [
+    const rows = await db.query(`SELECT id, name FROM pos_tags WHERE store_id = $1 AND id = ANY($2::bigint[])`, [
       storeId,
       [...tagIds],
     ]);
     for (const row of rows.rows) tags.set(Number(row.id), String(row.name));
   }
   if (groupIds.size > 0) {
-    const rows = await pool.query(
+    const rows = await db.query(
       `SELECT id, name FROM pos_modifier_groups WHERE store_id = $1 AND id = ANY($2::bigint[])`,
       [storeId, [...groupIds]]
     );

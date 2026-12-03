@@ -308,11 +308,12 @@ export async function assignTagToProducts(
 
 export async function getProductTagIds(
   storeId: number,
-  productIds: number[]
+  productIds: number[],
+  db: { query: typeof pool.query } = pool
 ): Promise<Map<number, number[]>> {
   const map = new Map<number, number[]>();
   if (productIds.length === 0) return map;
-  const result = await pool.query(
+  const result = await db.query(
     `SELECT pt.product_id, pt.tag_id
      FROM pos_product_tags pt
      JOIN pos_tags t ON t.id = pt.tag_id
