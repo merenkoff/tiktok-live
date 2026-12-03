@@ -15,6 +15,8 @@ import type { Bill, BillLine, BillRound } from '../lib/types';
 
 const posRequest = vi.fn();
 const getCatalog = vi.fn();
+// The bill's «Клієнт» picker is the till's own, searching through the host's client.
+const listCustomers = vi.fn();
 const navigate = vi.fn();
 // The menu's «re-read what is left», counted (the bill bumps its epoch after a write that moved stock).
 const refreshCatalog = vi.fn();
@@ -60,7 +62,10 @@ vi.mock('@pos/platform', async () => {
   return {
     ...real,
     api: { posRequest: (...a: unknown[]) => posRequest(...a) },
-    cashierApi: { getCatalog: (...a: unknown[]) => getCatalog(...a) },
+    cashierApi: {
+      getCatalog: (...a: unknown[]) => getCatalog(...a),
+      listCustomers: (...a: unknown[]) => listCustomers(...a),
+    },
     useSalesCatalog,
     getMeta: (...a: unknown[]) => getMeta(...a),
     printPrecheck: (...a: unknown[]) => printPrecheck(...a),
@@ -234,6 +239,8 @@ beforeEach(async () => {
   });
   getCatalog.mockReset();
   getCatalog.mockResolvedValue(MENU);
+  listCustomers.mockReset();
+  listCustomers.mockResolvedValue([]);
   getMeta.mockReset();
   getMeta.mockImplementation(async (key: string) =>
     key === 'receiptPrinterName' ? 'XP-58' : 58
@@ -269,6 +276,82 @@ describe('BillPage', () => {
     await waitFor(() => expect(screen.queryByTestId('bill-draft-total')).toBeNull());
     const fired = posRequest.mock.calls.find((c) => c[1] === '/bills/90/fire');
     expect(fired?.[2]).toEqual({ client_uuid: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  });
+
+  describe('the customer on the bill', () => {
+    const IRYNA = { id: 41, name: 'Ірина Коваль', phone: '+380675550123', discount_percent: 10 };
+
+    it('offers «+ Клієнт» while the bill has none', async () => {
+      renderWithProviders(<BillPage />, { route: '/tables/90' });
+      expect(await screen.findByTestId('bill-customer')).toHaveTextContent('+ Клієнт');
+      expect(screen.queryByTestId('bill-discount')).toBeNull();
+    });
+
+    it("shows the customer with their percent, and owes the sum after it", async () => {
+      bill = { ...bill, customer_id: 41, customer: IRYNA };
+      renderWithProviders(<BillPage />, { route: '/tables/90' });
+      const chip = await screen.findByTestId('bill-customer');
+      expect(chip).toHaveTextContent('Ірина');
+      expect(chip).toHaveTextContent('−10%');
+      expect(screen.getByTestId('bill-owed')).toHaveTextContent('72,00');
+    });
+
+    it('puts the picked customer on the bill', async () => {
+      listCustomers.mockResolvedValue([
+        { ...IRYNA, store_id: 7, email: null, children_birthdays: [], created_at: '', updated_at: '' },
+      ]);
+      posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+        if (method === 'get' && path === '/bills/90') return bill;
+        if (method === 'patch' && path === '/bills/90') {
+          return { ...bill, customer_id: body?.customer_id, customer: body?.customer_id ? IRYNA : null };
+        }
+        throw new Error(`unexpected ${method} ${path}`);
+      });
+      renderWithProviders(<BillPage />, { route: '/tables/90' });
+      await userEvent.click(await screen.findByTestId('bill-customer'));
+      await userEvent.click(await screen.findByText('Ірина Коваль'));
+      await waitFor(() => expect(screen.getByTestId('bill-customer')).toHaveTextContent('−10%'));
+      expect(posRequest).toHaveBeenCalledWith('patch', '/bills/90', { customer_id: 41 });
+    });
+
+    it('seats a free table before naming its customer', async () => {
+      routeState = { table: { id: 11, name: '5', hall_name: 'Зала' } };
+      listCustomers.mockResolvedValue([
+        { ...IRYNA, store_id: 7, email: null, children_birthdays: [], created_at: '', updated_at: '' },
+      ]);
+      const seated = { ...bill, id: 95, rounds: [], draft: [], fired_total_cents: 0 };
+      posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+        if (method === 'get' && path === '/bills') return { bills: [] };
+        if (method === 'post' && path === '/bills') return { bill: seated, created: true };
+        if (method === 'patch' && path === '/bills/95') return { ...seated, customer_id: body?.customer_id, customer: IRYNA };
+        throw new Error(`unexpected ${method} ${path}`);
+      });
+      renderWithProviders(<BillPage target={{ tableId: 11 }} />, { route: '/tables/table/11' });
+      await userEvent.click(await screen.findByTestId('bill-customer'));
+      await userEvent.click(await screen.findByText('Ірина Коваль'));
+      await waitFor(() => expect(screen.getByTestId('bill-customer')).toHaveTextContent('Ірина'));
+      const writes = posRequest.mock.calls.filter((c) => c[0] !== 'get').map((c) => `${c[0]} ${c[1]}`);
+      expect(writes).toEqual(['post /bills', 'patch /bills/95']);
+    });
+
+    it('asks the pay sheet for the sum after the discount and leaves the discount to the server', async () => {
+      bill = { ...bill, draft: [], customer_id: 41, customer: IRYNA };
+      const posted: unknown[] = [];
+      posRequest.mockImplementation(async (method: string, path: string, body?: unknown) => {
+        if (method === 'post' && path === '/bills/90/pay') {
+          posted.push(body);
+          return { bill: { ...bill, status: 'paid' }, sale_ids: [7] };
+        }
+        return bill;
+      });
+      renderWithProviders(<BillPage />, { route: '/tables/90' });
+      await userEvent.click(await screen.findByTestId('bill-pay'));
+      expect(screen.getByTestId('pay-discount')).toHaveTextContent('Знижка клієнта 10%');
+      expect(screen.getByTestId('pay-due')).toHaveTextContent('72,00 ₴');
+      await userEvent.click(screen.getByTestId('pay-submit'));
+      // No `cart_discount`, no `customer_id`: the bill's own customer is the sale's.
+      await waitFor(() => expect(posted).toEqual([{ parts: [{ payments: [{ method: 'card', amount_cents: 7200 }] }] }]));
+    });
   });
 
   describe('a bottle sold whole (ДК4-Г)', () => {

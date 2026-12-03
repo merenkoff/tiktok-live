@@ -487,8 +487,10 @@ export function registerTablesRoutes(fastify: FastifyInstance): void {
         staffId: auth.staffId,
         billId: id,
         parts,
-        cart_discount: (body.cart_discount ?? null) as never,
-        customer_id: body.customer_id == null ? null : Number(body.customer_id),
+        // Absent keys stay absent: the bill's own customer and their percent (rule 6).
+        cart_discount: (body.cart_discount === undefined ? undefined : body.cart_discount) as never,
+        customer_id:
+          body.customer_id === undefined ? undefined : body.customer_id == null ? null : Number(body.customer_id),
         fiscal: {
           // Each receipt through its own register (ДК2) — 1 in a store with one.
           gateFor: (registerNo) =>
@@ -529,7 +531,9 @@ export function registerTablesRoutes(fastify: FastifyInstance): void {
         staffId: auth.staffId,
         billId: id,
         parts,
-        cart_discount: (body.cart_discount ?? null) as never,
+        cart_discount: (body.cart_discount === undefined ? undefined : body.cart_discount) as never,
+        customer_id:
+          body.customer_id === undefined ? undefined : body.customer_id == null ? null : Number(body.customer_id),
         cash_rounding: body.cash_rounding,
       });
       const labels = await registerLabels(pool, auth.storeId);

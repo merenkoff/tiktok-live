@@ -153,6 +153,14 @@ export interface Bill {
   guests: number;
   note: string | null;
   customer_id: number | null;
+  /**
+   * The customer the waiter put on the bill (the header's «Клієнт»), as the
+   * screen draws them: name, phone and the card's personal discount. Null
+   * with no customer. Paying a bill with one uses it twice — the sale is
+   * theirs and, unless the call names its own discount, their percent comes
+   * off (`bill-payment.service.ts`).
+   */
+  customer: BillCustomer | null;
   precheck_printed_at: string | null;
   /** Null while a bill a guest's order opened has not been taken by a waiter (QR menu Q9). */
   opened_by: number | null;
@@ -177,6 +185,45 @@ export interface Bill {
   feedback_url: string | null;
 }
 
+/** The customer on a bill, as the waiter's screen and the pre-bill name them. */
+export interface BillCustomer {
+  id: number;
+  name: string;
+  phone: string | null;
+  /** The card's personal discount, whole percent, 0 for none. */
+  discount_percent: number;
+}
+
+/** A `pos_customers` row joined as `c_*` columns, or null. */
+function mapBillCustomer(row: Record<string, unknown>): BillCustomer | null {
+  if (row.customer_id == null || row.c_name == null) return null;
+  const percent = Number(row.c_discount_percent ?? 0);
+  return {
+    id: Number(row.customer_id),
+    name: String(row.c_name),
+    phone: row.c_phone == null || row.c_phone === '' ? null : String(row.c_phone),
+    discount_percent: Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : 0,
+  };
+}
+
+/**
+ * A customer id from a waiter's request: null clears it, anything else must
+ * be one of THIS store's customers — the column's foreign key alone would
+ * happily take another store's card.
+ */
+async function storeCustomerId(
+  db: { query: (text: string, values: unknown[]) => Promise<{ rows: unknown[] }> },
+  storeId: number,
+  raw: unknown
+): Promise<number | null> {
+  if (raw == null || raw === '') return null;
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) throw new BillNotFound('Клієнта не знайдено');
+  const found = await db.query(`SELECT 1 FROM pos_customers WHERE id = $1 AND store_id = $2`, [id, storeId]);
+  if (found.rows.length === 0) throw new BillNotFound('Клієнта не знайдено');
+  return id;
+}
+
 /** See `Bill.feedback_url`. */
 async function tableFeedbackUrl(storeId: number, tableId: number): Promise<string | null> {
   const store = await pool.query(
@@ -199,6 +246,8 @@ export interface OpenBillSummary {
   /** Who seated the table — the hall map's «мій стіл». Null while a guest's order holds it. */
   opened_by: number | null;
   opened_by_name: string;
+  /** The customer on the bill, for the tile — «Ірина Коваль»; null with none. */
+  customer_name: string | null;
   precheck_printed_at: string | null;
   fired_total_cents: number;
   /** Lines waiting to be sent — the dot that says «не відправлено». */
@@ -378,6 +427,7 @@ export async function openBillTx(
   if (input.staffId == null && input.openedByGuest !== true) {
     throw new BillError('Рахунок відкриває офіціант');
   }
+  const customerId = await storeCustomerId(client, input.storeId, input.customerId);
   const clock = await storeClock(client, input.storeId);
   const billNo = await nextCounterValue(client, input.storeId, dailyCounterKey('bill', clock.today));
   const inserted = await client.query(
@@ -391,7 +441,7 @@ export async function openBillTx(
       billNo,
       guests,
       note,
-      input.customerId ?? null,
+      customerId,
       input.staffId,
       input.staffId == null,
       clientUuid,
@@ -427,11 +477,13 @@ async function previewPrice(
 export async function getBill(storeId: number, billId: number): Promise<Bill> {
   const head = await pool.query(
     `SELECT b.*, t.name AS table_name, t.hall_id, h.name AS hall_name,
-            s.display_name AS opened_by_name
+            s.display_name AS opened_by_name,
+            c.name AS c_name, c.phone AS c_phone, c.discount_percent AS c_discount_percent
        FROM pos_bills b
        JOIN pos_tables t ON t.id = b.table_id
        JOIN pos_halls h ON h.id = t.hall_id
        LEFT JOIN pos_staff s ON s.id = b.opened_by
+       LEFT JOIN pos_customers c ON c.id = b.customer_id AND c.store_id = b.store_id
       WHERE b.store_id = $1 AND b.id = $2`,
     [storeId, billId]
   );
@@ -526,6 +578,7 @@ export async function getBill(storeId: number, billId: number): Promise<Bill> {
     guests: Number(row.guests),
     note: row.note == null ? null : String(row.note),
     customer_id: row.customer_id == null ? null : Number(row.customer_id),
+    customer: mapBillCustomer(row),
     precheck_printed_at:
       row.precheck_printed_at == null
         ? null
@@ -547,12 +600,14 @@ export async function listOpenBills(storeId: number): Promise<OpenBillSummary[]>
   const result = await pool.query(
     `SELECT b.id, b.bill_no, b.table_id, b.guests, b.opened_at, b.precheck_printed_at,
             b.opened_by, b.opened_by_guest, s.display_name AS opened_by_name,
+            c.name AS customer_name,
             COALESCE(fired.total, 0) AS fired_total,
             COALESCE(draft.lines, 0) AS draft_lines,
             COALESCE(live.rounds, 0) AS live_rounds,
             waiting.prep_status
        FROM pos_bills b
        LEFT JOIN pos_staff s ON s.id = b.opened_by
+       LEFT JOIN pos_customers c ON c.id = b.customer_id AND c.store_id = b.store_id
        LEFT JOIN LATERAL (
          SELECT SUM(i.unit_price_cents * i.quantity) AS total
            FROM pos_bill_items i
@@ -589,6 +644,7 @@ export async function listOpenBills(storeId: number): Promise<OpenBillSummary[]>
     opened_at: new Date(row.opened_at as string).toISOString(),
     opened_by: row.opened_by == null ? null : Number(row.opened_by),
     opened_by_name: authorName(row.opened_by_name, row.opened_by_guest),
+    customer_name: row.customer_name == null ? null : String(row.customer_name),
     precheck_printed_at:
       row.precheck_printed_at == null
         ? null
@@ -1116,7 +1172,7 @@ export async function updateBill(
     sets.push(`note = $${values.length}`);
   }
   if (input.customer_id !== undefined) {
-    values.push(input.customer_id == null ? null : Number(input.customer_id));
+    values.push(await storeCustomerId(pool, storeId, input.customer_id));
     sets.push(`customer_id = $${values.length}`);
   }
   if (sets.length === 0) return getBill(storeId, billId);

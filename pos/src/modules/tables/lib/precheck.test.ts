@@ -96,6 +96,24 @@ describe('buildPrecheck', () => {
     expect(doc.total_cents).toBe(7500);
   });
 
+  it("takes the customer's card percent off, as its own line, and keeps the subtotal", () => {
+    const doc = buildPrecheck(
+      bill({ customer_id: 41, customer: { id: 41, name: 'Ірина Коваль', phone: null, discount_percent: 10 } })
+    );
+    expect(doc.total_cents).toBe(16000);
+    expect(doc.discount_cents).toBe(1600);
+    expect(doc.discount_label).toBe('Знижка клієнта 10%');
+  });
+
+  it('carries no discount without a customer or with a card that has none', () => {
+    expect(buildPrecheck(bill()).discount_cents).toBeUndefined();
+    const none = buildPrecheck(
+      bill({ customer_id: 41, customer: { id: 41, name: 'Ігор', phone: null, discount_percent: 0 } })
+    );
+    expect(none.discount_cents).toBeUndefined();
+    expect(none.discount_label).toBeUndefined();
+  });
+
   it('carries the table, not the money, in its heading', () => {
     const doc = buildPrecheck(bill(), new Date('2026-09-21T18:41:00.000Z'));
     expect(doc.table_name).toBe('5');

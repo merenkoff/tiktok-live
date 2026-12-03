@@ -54,6 +54,12 @@
 //    own cash rounding, and the last takes the rest, change included (Д8).
 //    One payment row per part, then: splitting the SUM («порівну») and
 //    mixing methods are refused while the second register works (Д6, Д8).
+// 6. **The bill's customer is the sale's customer.** A waiter who put a
+//    customer on the bill (the header's «Клієнт») does not name them again at
+//    the till: a call that sends no `customer_id` rings the bill's, and one
+//    that sends no `cart_discount` takes that customer's card percent off.
+//    A percentage is taken of what the call pays, so guests paying for their
+//    own dishes one by one each get their share and no more.
 
 import * as bills from './bills.service.js';
 import { parseCashRoundingStep, saleRoundingCents } from './cashRounding.js';
@@ -89,8 +95,12 @@ export interface PayBillInput {
   staffId: number;
   billId: number;
   parts: BillPaymentPart[];
-  /** The discount on the BILL — applied once, then shared out (rule 2). */
+  /**
+   * The discount on the BILL — applied once, then shared out (rule 2).
+   * Absent = the bill's customer's percent, if any (rule 6); null = none.
+   */
   cart_discount?: CartDiscountInput | null;
+  /** Absent = the bill's own customer (rule 6); null = no customer on these receipts. */
   customer_id?: number | null;
   /** Absent = the store does not fiscalise from this call (tests, or the gate is off). */
   fiscal?: PayBillFiscal;
@@ -216,7 +226,7 @@ function wholeDiscount(
  * its own (rule 3), and a part that throws leaves the ones before it paid.
  */
 export async function payBill(input: PayBillInput): Promise<PayBillResult> {
-  const { receipts, shares } = await planBillReceipts(input);
+  const { receipts, shares, customerId } = await planBillReceipts(input);
 
   const saleIds: number[] = [];
   const registered: PaidPartFiscal[] = [];
@@ -245,7 +255,7 @@ export async function payBill(input: PayBillInput): Promise<PayBillResult> {
       items: [],
       payments: receipt.payments,
       note: part.note,
-      customer_id: input.customer_id ?? null,
+      customer_id: customerId,
       client_uuid: receipt.clientUuid,
       // A fixed amount, never the bill's percentage: see rule 2.
       cart_discount: shares[index] > 0 ? { type: 'fixed', value: shares[index] } : null,
@@ -363,18 +373,32 @@ export async function quoteBillPayment(
  */
 async function planBillReceipts(
   input: Omit<PayBillInput, 'fiscal'>
-): Promise<{ receipts: Receipt[]; shares: number[] }> {
+): Promise<{ receipts: Receipt[]; shares: number[]; customerId: number | null; discount: CartDiscountInput | null }> {
   if (!input.parts?.length) throw new bills.BillError('Немає чим платити');
   if (input.parts.length > MAX_PARTS) {
     throw new bills.BillError(`Рахунок ділиться щонайбільше на ${MAX_PARTS} частин`);
   }
 
   const head = await pool.query(
-    `SELECT status FROM pos_bills WHERE store_id = $1 AND id = $2`,
+    `SELECT b.status, b.customer_id, c.discount_percent
+       FROM pos_bills b
+       LEFT JOIN pos_customers c ON c.id = b.customer_id AND c.store_id = b.store_id
+      WHERE b.store_id = $1 AND b.id = $2`,
     [input.storeId, input.billId]
   );
   if (head.rows.length === 0) throw new bills.BillNotFound('Рахунок не знайдено');
   const status = String(head.rows[0].status);
+  // The customer the waiter put on the bill (rule 6): the sale is theirs and
+  // their card's percent comes off — unless the call names its own.
+  const billCustomerId = head.rows[0].customer_id == null ? null : Number(head.rows[0].customer_id);
+  const billPercent = Number(head.rows[0].discount_percent ?? 0);
+  const customerId = input.customer_id === undefined ? billCustomerId : input.customer_id;
+  const discount: CartDiscountInput | null =
+    input.cart_discount !== undefined
+      ? input.cart_discount
+      : customerId != null && customerId === billCustomerId && billPercent > 0
+        ? { type: 'percent', value: Math.min(100, Math.round(billPercent)) }
+        : null;
   if (status === 'paid') throw new bills.BillConflict('Рахунок уже оплачено');
   if (status === 'cancelled') throw new bills.BillConflict('Рахунок скасовано');
 
@@ -445,12 +469,18 @@ async function planBillReceipts(
       });
     });
   }
+  // A percentage is a percentage of what THIS call pays: a guest who pays for
+  // their own dishes gets their tenth off those dishes, and the next guest
+  // theirs — taking a tenth of the whole bill off the first guest's coffee
+  // would give the table the discount twice over by the last part. A fixed
+  // sum is the bill's, read over everything still open (rule 2).
+  const callCents = receipts.reduce((sum, r) => sum + r.total, 0);
   const shares = shareDiscount(
     receipts.map((r) => r.total),
-    wholeDiscount(balance.openCents, input.cart_discount)
+    wholeDiscount(discount?.type === 'percent' ? callCents : balance.openCents, discount)
   );
   shareSplitPayments(receipts, shares, parseCashRoundingStep(input.cash_rounding));
-  return { receipts, shares };
+  return { receipts, shares, customerId, discount };
 }
 
 /**

@@ -40,6 +40,10 @@
 // the server's quote (the same plan the payment follows), cash is one
 // «Отримано» for both, and a card goes through each ФОП's terminal in turn
 // before the one request (Д14).
+//
+// The bill's customer (the header's «Клієнт») brings their card percent: a
+// line of its own, taken off what THIS payment covers and before the cash
+// rounding. The server takes the same sum off on its own; nothing extra is sent.
 
 import { useEffect, useMemo, useState } from 'react';
 import { formatUah } from '@pos/platform';
@@ -48,6 +52,7 @@ import type { Glyph } from '@pos/platform/ui';
 import { evenShares, lineCents, payableLines, selectionCents, waitingForBar } from '../lib/pay';
 import { lineTitle } from '../lib/bill';
 import { cashRoundingFor, quickCashAmountsFor } from '../lib/hostPlatform';
+import { customerDiscountCents, customerDiscountLabel } from '../lib/customer';
 import type { BillReceiptQuote, PayPart } from '../lib/tablesApi';
 import type { Bill } from '../lib/types';
 
@@ -65,6 +70,12 @@ export interface PaySheetProps {
    * no «порівну», sums from the quote, a card terminal by terminal.
    */
   quote?: ((parts: PayPart[], cashRounding: number) => Promise<{ receipts: BillReceiptQuote[]; due_cents: number }>) | null;
+  /**
+   * The bill customer's card percent (0 = none). The server takes it off what
+   * this payment covers; the sheet shows the same line and asks for the sum
+   * after it. With two registers the quote already carries it.
+   */
+  discountPercent?: number;
   /**
    * The server's refusal of the last payment, in its words — this sheet is
    * opaque and covers the bill's own banner, so the sentence is drawn here.
@@ -100,7 +111,16 @@ function signedUah(cents: number): string {
   return `${cents < 0 ? '−' : '+'}${formatUah(Math.abs(cents))}`;
 }
 
-export function PaySheet({ bill, busy, cashRoundingStep, onClose, onPay, quote = null, error = null }: PaySheetProps): JSX.Element {
+export function PaySheet({
+  bill,
+  busy,
+  cashRoundingStep,
+  onClose,
+  onPay,
+  quote = null,
+  error = null,
+  discountPercent = 0,
+}: PaySheetProps): JSX.Element {
   const lines = useMemo(() => payableLines(bill), [bill]);
   const [selected, setSelected] = useState<Set<number>>(
     () => new Set(lines.map(({ line }) => line.id))
@@ -111,7 +131,10 @@ export function PaySheet({ bill, busy, cashRoundingStep, onClose, onPay, quote =
 
   const total = selectionCents(lines, selected);
   const whole = selected.size === lines.length;
-  const rounding = method === 'cash' ? cashRoundingFor(total, cashRoundingStep) : { step: 0 as const, deltaCents: 0 };
+  // The customer's percent of what THIS payment covers — the server's base too.
+  const discount = customerDiscountCents(total, discountPercent);
+  const net = total - discount;
+  const rounding = method === 'cash' ? cashRoundingFor(net, cashRoundingStep) : { step: 0 as const, deltaCents: 0 };
 
   // Two registers: the receipts this payment would ring, re-read whenever
   // the dishes or the method change.
@@ -147,7 +170,7 @@ export function PaySheet({ bill, busy, cashRoundingStep, onClose, onPay, quote =
 
   // What the guests hand over: the cash total after rounding, the card total
   // as it is — and with two registers, the sum of the quoted receipts.
-  const due = dual ? (receipts?.due ?? 0) : total + rounding.deltaCents;
+  const due = dual ? (receipts?.due ?? 0) : net + rounding.deltaCents;
   const dualRounding = dual ? (receipts?.list ?? []).reduce((sum, r) => sum + r.rounding_cents, 0) : 0;
   const shares = evenShares(due, dual ? 1 : ways);
 
@@ -365,6 +388,12 @@ export function PaySheet({ bill, busy, cashRoundingStep, onClose, onPay, quote =
               <p className="text-[13px] text-sq-muted tabular-nums" data-testid="pay-shares">
                 {shares.map((c) => formatUah(c)).join(' + ')} — один чек, {ways} оплат
               </p>
+            )}
+            {discount > 0 && (
+              <div className="flex justify-between text-[15px] font-semibold text-sq-success-ink" data-testid="pay-discount">
+                <span>{customerDiscountLabel(discountPercent)}</span>
+                <span className="tabular-nums">−{formatUah(discount)}</span>
+              </div>
             )}
             {(dual ? dualRounding : rounding.deltaCents) !== 0 && (
               <div className="flex justify-between text-[15px] text-sq-secondary" data-testid="pay-rounding">

@@ -48,7 +48,10 @@ export function getBill(billId: number): Promise<Bill> {
 }
 
 /** The guests' count (and the note) of an open bill. */
-export function updateBill(billId: number, patch: { guests?: number; note?: string | null }): Promise<Bill> {
+export function updateBill(
+  billId: number,
+  patch: { guests?: number; note?: string | null; customer_id?: number | null }
+): Promise<Bill> {
   return posRequest<Bill>('patch', `/bills/${billId}`, patch);
 }
 

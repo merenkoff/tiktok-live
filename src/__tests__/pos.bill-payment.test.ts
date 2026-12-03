@@ -256,6 +256,118 @@ describe.skipIf(!hasDb)('POS bill payment', () => {
     expect(totals.reduce((a: number, b: number) => a + b, 0)).toBe(9000);
   });
 
+  describe('the customer the waiter put on the bill', () => {
+    let custSeq = 0;
+    const customer = async (storeId: number, percent: number): Promise<number> => {
+      custSeq += 1;
+      const row = await pool.query(
+        `INSERT INTO pos_customers (store_id, name, phone, discount_percent)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [storeId, `Ірина ${custSeq}`, `+38067${String(Date.now()).slice(-6)}${custSeq}`, percent]
+      );
+      return Number(row.rows[0].id);
+    };
+    const patch = (billId: number, body: Record<string, unknown>) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/pos/bills/${billId}`,
+        headers: auth(store.sellerToken),
+        payload: body,
+      });
+
+    it('shows on the bill and on the hall map', async () => {
+      const bill = await firedBill([{ variant_id: tea, quantity: 1 }]);
+      const id = await customer(store.storeId, 10);
+      const res = await patch(bill.id, { customer_id: id });
+      expect(res.statusCode).toBe(200);
+      const got = await bills.getBill(store.storeId, bill.id);
+      expect(got!.customer_id).toBe(id);
+      expect(got!.customer).toMatchObject({ id, discount_percent: 10 });
+      expect(got!.customer!.name).toMatch(/^Ірина/);
+      const open = await bills.listOpenBills(store.storeId);
+      expect(open.find((b) => b.id === bill.id)!.customer_name).toBe(got!.customer!.name);
+
+      // And comes off again.
+      expect((await patch(bill.id, { customer_id: null })).statusCode).toBe(200);
+      const cleared = await bills.getBill(store.storeId, bill.id);
+      expect(cleared!.customer).toBeNull();
+    });
+
+    it("refuses another store's customer", async () => {
+      const other = await createTestStore('billcust');
+      try {
+        const foreign = await customer(other.storeId, 50);
+        const bill = await firedBill([{ variant_id: tea, quantity: 1 }]);
+        const res = await patch(bill.id, { customer_id: foreign });
+        expect(res.statusCode).toBe(404);
+        expect((await bills.getBill(store.storeId, bill.id))!.customer_id).toBeNull();
+      } finally {
+        await dropTestStore(other.storeId);
+      }
+    });
+
+    it("rings the bill's customer and takes their percent off without being told", async () => {
+      const bill = await firedBill([
+        { variant_id: tea, quantity: 1 },
+        { variant_id: cake, quantity: 1 },
+      ]);
+      const id = await customer(store.storeId, 10);
+      await patch(bill.id, { customer_id: id });
+
+      const res = await pay(bill.id, { payments: cash(9000) });
+      expect(res.statusCode).toBe(200);
+      const sale = await getSale(store.storeId, res.json().sale_ids[0]);
+      expect(sale!.customer_id).toBe(id);
+      expect(sale!.total_cents).toBe(9000);
+      expect(sale!.cart_discount_cents).toBe(1000);
+    });
+
+    it('a discount the call names wins, and null means none', async () => {
+      const bill = await firedBill([{ variant_id: cake, quantity: 1 }]);
+      const id = await customer(store.storeId, 20);
+      await patch(bill.id, { customer_id: id });
+      const res = await pay(bill.id, { cart_discount: null, payments: cash(6000) });
+      expect(res.statusCode).toBe(200);
+      const sale = await getSale(store.storeId, res.json().sale_ids[0]);
+      expect(sale!.total_cents).toBe(6000);
+      expect(sale!.customer_id).toBe(id);
+    });
+
+    it('takes the percent of what one guest pays, not of the whole table', async () => {
+      const bill = await firedBill([
+        { variant_id: tea, quantity: 1 },
+        { variant_id: cake, quantity: 1 },
+      ]);
+      const id = await customer(store.storeId, 10);
+      await patch(bill.id, { customer_id: id });
+      const teaLine = bill.rounds[0].items.find((l) => l.variant_id === tea)!;
+
+      // The quote and the payment agree: 10 % of the tea, 3600.
+      const quote = await app.inject({
+        method: 'POST',
+        url: `/api/pos/bills/${bill.id}/pay-quote`,
+        headers: auth(store.sellerToken),
+        payload: { parts: [{ line_ids: [teaLine.id] }] },
+      });
+      expect(quote.statusCode).toBe(200);
+      expect(quote.json().due_cents).toBe(3600);
+      const res = await pay(bill.id, {
+        parts: [{ line_ids: [teaLine.id], payments: cash(3600) }],
+      });
+      expect(res.statusCode).toBe(200);
+      const first = await getSale(store.storeId, res.json().sale_ids[0]);
+      expect(first!.total_cents).toBe(3600);
+
+      const cakeLine = bill.rounds[0].items.find((l) => l.variant_id === cake)!;
+      const rest = await pay(bill.id, {
+        parts: [{ line_ids: [cakeLine.id], payments: cash(5400) }],
+      });
+      expect(rest.statusCode).toBe(200);
+      const second = await getSale(store.storeId, rest.json().sale_ids[0]);
+      expect(second!.total_cents).toBe(5400);
+    });
+  });
+
   it('refuses to pay a bill with an unfired draft', async () => {
     const bill = await firedBill([{ variant_id: tea, quantity: 1 }]);
     await bills.addDraftItem(store.storeId, store.sellerId, bill.id, {

@@ -105,6 +105,34 @@ describe('PaySheet — cash like the till (Д15)', () => {
   });
 });
 
+describe('PaySheet — the customer on the bill', () => {
+  it("takes the card percent off what this payment covers, before the rounding", () => {
+    const onPay = vi.fn();
+    render(
+      <PaySheet
+        bill={bill([line({ id: 1 }), line({ id: 2, product_name: 'Вареники', unit_price_cents: 18_000 })])}
+        discountPercent={10}
+        onClose={vi.fn()}
+        onPay={onPay}
+      />
+    );
+    expect(screen.getByTestId('pay-discount')).toHaveTextContent('Знижка клієнта 10%−100,00 ₴');
+    expect(screen.getByTestId('pay-due')).toHaveTextContent('900,00 ₴');
+
+    // One guest pays for the varenyky only: 10 % of 180, not of the table.
+    fireEvent.click(screen.getByTestId('pay-line-1'));
+    expect(screen.getByTestId('pay-discount')).toHaveTextContent('−18,00 ₴');
+    expect(screen.getByTestId('pay-due')).toHaveTextContent('162,00 ₴');
+    fireEvent.click(screen.getByTestId('pay-submit'));
+    expect(onPay).toHaveBeenCalledWith([{ line_ids: [2], payments: [{ method: 'card', amount_cents: 16_200 }] }], 0);
+  });
+
+  it('shows no discount line without one', () => {
+    render(<PaySheet bill={bill([line()])} onClose={vi.fn()} onPay={vi.fn()} />);
+    expect(screen.queryByTestId('pay-discount')).not.toBeInTheDocument();
+  });
+});
+
 describe('PaySheet — two registers (ДК3-Г)', () => {
   const twoReceipts = vi.fn(async () => ({
     receipts: [

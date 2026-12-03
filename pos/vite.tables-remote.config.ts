@@ -27,6 +27,8 @@ export const TABLES_HOST_UI = [
   'CatalogTagBar',
   'ScanWedge',
   'ExciseStampSheet',
+  // The bill's «Клієнт»: the till's own «Клієнт чека» picker.
+  'CustomerPicker',
 ].map((name) => `./src/components/cashier/${name}.tsx`);
 
 export default defineConfig({

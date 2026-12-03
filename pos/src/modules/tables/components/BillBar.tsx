@@ -18,7 +18,10 @@ interface Props {
   draft: DraftLineView[];
   rounds: BillRound[];
   summary: DraftSummary;
+  /** What is owed, after the customer's discount when there is one. */
   owedCents: number;
+  /** The bill customer's percent, said under «До сплати»; 0 with none. */
+  discountPercent?: number;
   /** Something is still on its way to the server. */
   hasPending: boolean;
   busy: boolean;
@@ -37,6 +40,7 @@ export function BillBar({
   rounds,
   summary,
   owedCents,
+  discountPercent = 0,
   hasPending,
   busy,
   online,
@@ -85,7 +89,15 @@ export function BillBar({
       </button>
       <div className="flex items-center gap-3 pt-2.5 mt-1 shadow-[0_-1px_0_#E6E8EC]">
         <div className="flex-1 min-w-0">
-          <p className="text-[13px] text-sq-secondary">До сплати</p>
+          <p className="text-[13px] text-sq-secondary">
+            До сплати
+            {discountPercent > 0 && (
+              <span className="font-semibold text-sq-success-ink" data-testid="bill-bar-discount">
+                {' '}
+                · знижка {discountPercent}%
+              </span>
+            )}
+          </p>
           <p className="text-2xl font-bold text-sq-heading tabular-nums">{formatUah(owedCents)}</p>
         </div>
         {onCloseTable ? (

@@ -61,7 +61,16 @@ pub struct PrecheckData {
     #[serde(default)]
     pub waiter_name: String,
     pub items: Vec<PrecheckItem>,
+    /// Σ of the lines, before any discount.
     pub total_cents: i64,
+    /// The bill customer's card discount (the table's «Клієнт»), in kopecks:
+    /// printed as its own line under the subtotal, and «РАЗОМ» then says the
+    /// sum after it. Absent (0) from an older host and with no customer.
+    #[serde(default)]
+    pub discount_cents: i64,
+    /// The words for that line — «Знижка клієнта 10%».
+    #[serde(default)]
+    pub discount_label: String,
     /// The guest menu's feedback sheet keyed to this table, printed as the QR
     /// «Оцініть нас» between the total and the closing line (phase F7). The
     /// host sends it only where the owner takes feedback; absent from an
@@ -167,13 +176,30 @@ fn build_precheck_with(
     }
 
     printer.writeln(&divider(width)).map_err(|e| e.to_string())?;
+    // A customer's discount: the subtotal, the discount, then the total after
+    // it — so the guest sees what came off and why. Never more than the lines.
+    let discount = bill.discount_cents.clamp(0, bill.total_cents.max(0));
+    let total = bill.total_cents - discount;
+    if discount > 0 {
+        let label = if bill.discount_label.trim().is_empty() {
+            "Знижка"
+        } else {
+            bill.discount_label.trim()
+        };
+        printer
+            .writeln(&two_col(width, "Сума", &money(bill.total_cents)))
+            .map_err(|e| e.to_string())?;
+        printer
+            .writeln(&two_col(width, label, &format!("-{}", money(discount))))
+            .map_err(|e| e.to_string())?;
+    }
     // «РАЗОМ», never «ДО СПЛАТИ»: the second is the regulation's own wording
     // for a fiscal receipt (рядок 24), and a pre-bill borrowing it would be
     // the very impersonation the disclaimer above denies.
     printer.bold(true).map_err(|e| e.to_string())?;
     printer.size(1, 2).map_err(|e| e.to_string())?;
     printer
-        .writeln(&two_col(width, "РАЗОМ", &money(bill.total_cents)))
+        .writeln(&two_col(width, "РАЗОМ", &money(total)))
         .map_err(|e| e.to_string())?;
     printer.reset_size().map_err(|e| e.to_string())?;
     printer.bold(false).map_err(|e| e.to_string())?;
@@ -255,9 +281,34 @@ mod tests {
                 },
             ],
             total_cents: 23500,
+            discount_cents: 0,
+            discount_label: String::new(),
             feedback_url: None,
             attribution: false,
         }
+    }
+
+    #[test]
+    fn a_customer_discount_is_its_own_line_and_the_total_follows_it() {
+        let mut bill = base();
+        bill.discount_cents = 2350;
+        bill.discount_label = "Знижка клієнта 10%".into();
+        let bytes = build_precheck(&bill, CHARS_58MM).unwrap();
+        let subtotal = position(&bytes, &win1251("Сума"));
+        let line = position(&bytes, &win1251("Знижка клієнта 10%"));
+        let total = position(&bytes, &win1251("РАЗОМ"));
+        assert!(subtotal < line && line < total);
+        assert!(contains(&bytes[subtotal..line], &win1251("235.00")));
+        assert!(contains(&bytes[line..total], &win1251("-23.50")));
+        assert!(contains(&bytes[total..], &win1251("211.50")));
+        assert!(!contains(&bytes, &win1251("ДО СПЛАТИ")));
+    }
+
+    #[test]
+    fn without_a_discount_there_is_no_subtotal_line() {
+        let bytes = build_precheck(&base(), CHARS_58MM).unwrap();
+        assert!(!contains(&bytes, &win1251("Сума")));
+        assert!(!contains(&bytes, &win1251("Знижка")));
     }
 
     fn position(bytes: &[u8], needle: &[u8]) -> usize {
