@@ -180,3 +180,74 @@ test('with the module CDN down «Сьогодні» is what it was, and nothing 
   await expect(page.getByTestId('store-group-panel')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Усі заклади' })).toHaveCount(0);
 });
+
+test('«Меню з іншого закладу»: the cards of the other store, a preview, and the apply', async ({ page }) => {
+  await signIn(page);
+  const sent: Array<{ path: string; body: unknown }> = [];
+  await page.route('**/api/pos/store-group/menu/sources', (route) =>
+    route.fulfill({ json: { stores: [{ id: 2, name: 'Кухня', vertical: 'cafe', same_vertical: true, products: 2 }] } })
+  );
+  await page.route('**/api/pos/store-group/menu/sources/2/products', (route) =>
+    route.fulfill({
+      json: {
+        store: { id: 2, name: 'Кухня' },
+        products: [
+          {
+            id: 11,
+            name: 'Маргарита',
+            kind: 'composite',
+            stock_mode: 'derived',
+            sellable: true,
+            image_url: null,
+            tags: ['Піца'],
+            variants: 2,
+            price_min_cents: 20_000,
+            price_max_cents: 30_000,
+            has_recipe: true,
+            copied_to: null,
+            refused: null,
+          },
+        ],
+      },
+    })
+  );
+  const answer = (mode: 'preview' | 'apply') => ({
+    mode,
+    source: { id: 2, name: 'Кухня' },
+    prices: false,
+    products: [
+      {
+        source_id: 11,
+        name: 'Маргарита',
+        status: 'create',
+        target: mode === 'apply' ? { id: 501, name: 'Маргарита' } : null,
+        matched_by: null,
+        reason: null,
+        notes: ['Складник «Тісто» скопійовано окремою карткою (не продається на касі)'],
+        changes: [],
+      },
+    ],
+    counts: { create: 1, update: 0, skip: 0, refuse: 0 },
+    ingredients: ['Тісто'],
+    tags: [],
+    groups: [],
+  });
+  for (const mode of ['preview', 'apply'] as const) {
+    await page.route(`**/api/pos/store-group/menu/sources/2/${mode}`, async (route) => {
+      sent.push({ path: mode, body: route.request().postDataJSON() });
+      await route.fulfill({ json: answer(mode) });
+    });
+  }
+
+  await page.goto('/admin/stores/menu');
+  await expect(page.getByTestId('copy-menu-page')).toBeVisible();
+  await page.getByTestId('copy-pick-11').check();
+  await page.getByRole('button', { name: /Переглянути 1 картка/ }).click();
+  await expect(page.getByTestId('copy-counts')).toHaveText('1 нова');
+  await expect(page.getByTestId('copy-row-11')).toContainText('Складник «Тісто» скопійовано');
+
+  await page.getByTestId('copy-apply').click();
+  await expect(page.getByTestId('copy-counts')).toHaveText('створено 1');
+  expect(sent.map((s) => s.path)).toEqual(['preview', 'apply']);
+  expect(sent[1].body).toEqual({ product_ids: [11], prices: false, links: {} });
+});
