@@ -165,10 +165,38 @@ describe('alerts per table', () => {
 
   it('gathers requests, calls and auto-sent orders under their table', () => {
     const map = alertsByTable(feed);
-    expect(map.get(11)).toEqual({ requests: 2, waiter: true, bill: true, sent: 0, low: null });
-    expect(map.get(12)).toEqual({ requests: 0, waiter: false, bill: false, sent: 2, low: null });
-    expect(map.get(13)).toEqual({ requests: 0, waiter: false, bill: true, sent: 0, low: null });
+    expect(map.get(11)).toEqual({ requests: 2, waiter: true, bill: true, sent: 0, low: null, phone: false });
+    expect(map.get(12)).toEqual({ requests: 0, waiter: false, bill: false, sent: 2, low: null, phone: false });
+    expect(map.get(13)).toEqual({ requests: 0, waiter: false, bill: true, sent: 0, low: null, phone: false });
     expect(map.has(14)).toBe(false);
+  });
+
+  it('a phone a guest left (Q11) marks its table, counts once, rings once per offer and is named last', () => {
+    const phone = {
+      id: 300,
+      table_id: 14,
+      table_name: '9',
+      hall_name: 'Зала',
+      phone: '380675550123',
+      created_at: '2026-12-03T12:00:00.000Z',
+      expires_at: '2026-12-03T15:00:00.000Z',
+      customer: null,
+      bill_id: null,
+    };
+    const map = alertsByTable({ ...feed, phones: [phone] });
+    expect(map.get(14)).toEqual({ requests: 0, waiter: false, bill: false, sent: 0, low: null, phone: true });
+    expect(alertCount(map.get(14))).toBe(1);
+    // By id: the guest correcting a digit keeps the row and must not ring again.
+    expect([...alertKeys({ orders: [], sent: [], calls: [], phones: [phone, { ...phone, phone: '380931112233' }] })]).toEqual([
+      'phone:300',
+    ]);
+    expect(feedHeadline({ requests: 1, sent: 0, calls: 0, phones: 2 })).toBe('1 запит · 2 номери для знижки');
+    // On another bill's screen: the least urgent thing in the room, and never this table's own.
+    expect(elsewhere({ orders: [order([line()], { id: 5, table_id: 11, table_name: '5' })], sent: [], calls: [], phones: [phone] }, 12)).toEqual([
+      { table_id: 11, table_name: '5', words: 'запит' },
+      { table_id: 14, table_name: '9', words: 'залишив номер для знижки' },
+    ]);
+    expect(elsewhere({ orders: [], sent: [], calls: [], phones: [phone] }, 14)).toEqual([]);
   });
 
   it('counts each thing once for a hall tab', () => {

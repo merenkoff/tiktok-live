@@ -8,7 +8,9 @@ import {
   customerDiscountLabel,
   customerPercent,
   discountableCents,
+  formatGuestPhone,
   isSyncedCustomer,
+  phoneSearchTerm,
   shortCustomerName,
   shownCustomer,
 } from './customer';
@@ -72,5 +74,19 @@ describe('the customer on a bill', () => {
     expect(isSyncedCustomer(12)).toBe(true);
     expect(isSyncedCustomer(-3)).toBe(false);
     expect(isSyncedCustomer(0)).toBe(false);
+  });
+});
+
+describe('formatGuestPhone', () => {
+  it('reads a Ukrainian number in groups and keeps any other after a plus', () => {
+    expect(formatGuestPhone('380675550123')).toBe('+380 67 555 01 23');
+    expect(formatGuestPhone('48601234567')).toBe('+48601234567');
+    expect(formatGuestPhone('')).toBe('');
+  });
+
+  it('searches the customer list by the last nine digits — what 067… and 380 67… share', () => {
+    expect(phoneSearchTerm('380675550123')).toBe('675550123');
+    expect(phoneSearchTerm('+380 67 555 01 23')).toBe('675550123');
+    expect(phoneSearchTerm('12345')).toBe('12345');
   });
 });

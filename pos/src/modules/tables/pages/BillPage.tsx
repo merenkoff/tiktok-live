@@ -65,6 +65,7 @@ import { BillPane } from '../components/BillPane';
 import { BillSheet } from '../components/BillSheet';
 import { GuestAlertsPanel } from '../components/GuestAlertsPanel';
 import { GuestOrdersPanel } from '../components/GuestOrdersPanel';
+import { GuestPhoneCard } from '../components/GuestPhoneCard';
 import type { AcceptOutcome } from '../components/GuestOrdersPanel';
 import { GuestsSheet } from '../components/GuestsSheet';
 import { MenuCatalog } from '../components/MenuCatalog';
@@ -79,6 +80,8 @@ import {
   customerDiscountLabel,
   customerPercent,
   discountableCents,
+  formatGuestPhone,
+  phoneSearchTerm,
   isSyncedCustomer,
   shortCustomerName,
   shownCustomer,
@@ -94,7 +97,7 @@ import { serverMessage } from '../lib/useHallMap';
 import * as tablesApi from '../lib/tablesApi';
 import type { PayPart } from '../lib/tablesApi';
 import { newUuid } from '../lib/uuid';
-import type { Bill, GuestOrder, LowFeedback, SentGuestOrder, WaiterCall } from '../lib/types';
+import type { Bill, GuestOrder, GuestPhone, LowFeedback, SentGuestOrder, WaiterCall } from '../lib/types';
 
 /** The table's name and hall, for a screen that may have no bill to read them from. */
 interface TableInfo {
@@ -169,6 +172,11 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   );
   const [guestsOpen, setGuestsOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
+  /** A guest's number no card has yet: the picker opens on «Новий» with it typed. */
+  // A guest's number that needs the customer list: no card has it yet
+  // («Створити клієнта», the form already holding the number) or several do
+  // («Обрати клієнта», the list already searched by it).
+  const [phonePick, setPhonePick] = useState<{ offer: GuestPhone; mode: 'create' | 'pick' } | null>(null);
   const wide = useIsWide();
   const vertical = useVertical();
   const sizeLabel = vertical.attributes.find((a) => a.key === 'size')?.label ?? 'Розмір';
@@ -194,6 +202,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     sent: roomSent,
     calls: roomCalls,
     feedback: roomFeedback,
+    phones: roomPhones,
     loaded: feedLoaded,
     refresh: refreshRequests,
   } = useGuestOrders({ online: online && tableId != null });
@@ -201,13 +210,22 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   const tableSent = useMemo(() => roomSent.filter((o) => o.table_id === tableId), [roomSent, tableId]);
   const tableCalls = useMemo(() => roomCalls.filter((c) => c.table_id === tableId), [roomCalls, tableId]);
   const tableFeedback = useMemo(() => roomFeedback.filter((f) => f.table_id === tableId), [roomFeedback, tableId]);
-  const others = useMemo(
-    () => elsewhere({ orders: roomRequests, sent: roomSent, calls: roomCalls }, tableId),
-    [roomRequests, roomSent, roomCalls, tableId]
+  // A number whose card is already on the bill has nothing left to offer —
+  // gone at once, before the server's next read says so.
+  const billCustomerId = bill?.customer?.id ?? null;
+  const tablePhones = useMemo(
+    () => roomPhones.filter((p) => p.table_id === tableId && !(p.customer && p.customer.id === billCustomerId)),
+    [roomPhones, tableId, billCustomerId]
   );
+  const others = useMemo(
+    () => elsewhere({ orders: roomRequests, sent: roomSent, calls: roomCalls, phones: roomPhones }, tableId),
+    [roomRequests, roomSent, roomCalls, roomPhones, tableId]
+  );
+  // A number left at ANY table rings here too: this screen is where a waiter
+  // is while the rest of the room goes on.
   const feedKeys = useMemo(
-    () => alertKeys({ orders: roomRequests, sent: roomSent, calls: roomCalls }),
-    [roomRequests, roomSent, roomCalls]
+    () => alertKeys({ orders: roomRequests, sent: roomSent, calls: roomCalls, phones: roomPhones }),
+    [roomRequests, roomSent, roomCalls, roomPhones]
   );
   const [chime] = useChimeSetting();
   useNotifyChime(feedKeys, feedLoaded, chime);
@@ -467,6 +485,48 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     }
   };
 
+  /**
+   * «Привʼязати» on a phone a guest left (Q11). One request: the server puts
+   * the card on this table's bill — seating a free table for it — and closes
+   * the offer together, or refuses both in words (the guest took the number
+   * back, typed another one, the visit ended) and the bill stays as it was.
+   * Through the write queue, so it cannot overtake the taps before it, and its
+   * answer is the bill as it stands.
+   */
+  const linkPhone = async (offer: GuestPhone, customerId: number): Promise<boolean> => {
+    if (!online) {
+      notice('Потрібна мережа');
+      return false;
+    }
+    // «Створити клієнта» from the guest's number may make the card on this
+    // device only; the bill cannot name it until it syncs (as in the header).
+    if (!isSyncedCustomer(customerId)) {
+      notice('Цього клієнта створено без мережі, і він ще не дійшов до сервера. Зачекайте, поки каса синхронізується, і оберіть його ще раз');
+      return false;
+    }
+    const ok = await runFree(async () => (await tablesApi.linkGuestPhone(offer.id, customerId, offer.phone)).bill);
+    // Either way the card on screen is stale now: linked, or no longer what it said.
+    void refreshRequests();
+    return ok;
+  };
+
+  /** «Не зараз» on a guest's phone: off this screen and every other. */
+  const dismissPhone = async (offer: GuestPhone): Promise<boolean> => {
+    if (!online) {
+      notice('Потрібна мережа');
+      return false;
+    }
+    try {
+      await tablesApi.dismissGuestPhone(offer.id, offer.phone);
+      return true;
+    } catch (err) {
+      notice(serverMessage(err, 'Не вдалося відкласти'));
+      return false;
+    } finally {
+      void refreshRequests();
+    }
+  };
+
   /** «Бачу» on a low score from this table: the waiter went over. */
   const seeFeedback = async (low: LowFeedback): Promise<boolean> => {
     if (!online) {
@@ -689,8 +749,24 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
         </p>
       )}
 
-      {(requests.length > 0 || tableCalls.length > 0 || tableSent.length > 0 || tableFeedback.length > 0) && (
+      {(requests.length > 0 ||
+        tableCalls.length > 0 ||
+        tableSent.length > 0 ||
+        tableFeedback.length > 0 ||
+        tablePhones.length > 0) && (
         <section className="mx-4 md:mx-6 mt-2 max-h-[40vh] shrink-0 overflow-auto space-y-2.5" data-testid="bill-requests">
+          {tablePhones.map((offer) => (
+            <GuestPhoneCard
+              key={offer.id}
+              phone={offer}
+              busy={busy || answering}
+              current={bill?.customer ?? null}
+              onLink={(o) => (o.customer ? linkPhone(o, o.customer.id) : Promise.resolve(false))}
+              onCreate={(o) => setPhonePick({ offer: o, mode: 'create' })}
+              onPick={(o) => setPhonePick({ offer: o, mode: 'pick' })}
+              onDismiss={dismissPhone}
+            />
+          ))}
           <GuestAlertsPanel
             calls={tableCalls}
             sent={tableSent}
@@ -785,6 +861,20 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
           currentId={bill?.customer_id ?? null}
           onSelect={(c) => changeCustomer(c?.id ?? null)}
           onClose={() => setCustomerOpen(false)}
+        />
+      )}
+
+      {phonePick && (
+        <CustomerPicker
+          currentId={bill?.customer_id ?? null}
+          initialPhone={phonePick.mode === 'create' ? formatGuestPhone(phonePick.offer.phone) : undefined}
+          initialQuery={phonePick.mode === 'pick' ? phoneSearchTerm(phonePick.offer.phone) : undefined}
+          onSelect={(c) => {
+            const { offer } = phonePick;
+            setPhonePick(null);
+            if (c) void linkPhone(offer, c.id);
+          }}
+          onClose={() => setPhonePick(null)}
         />
       )}
 

@@ -208,6 +208,8 @@ interface MenuStore {
   orderingEnabled: boolean;
   /** The owner lets a guest call a waiter or ask for the bill (phase Q8). */
   callEnabled: boolean;
+  /** The owner lets a guest leave their phone for the waiter to find their customer card (phase Q11). */
+  phoneEnabled: boolean;
   /** Whether a guest order goes straight to the kitchen instead of waiting (phase Q9). */
   autoKitchen: AutoKitchenMode;
   /** An order dearer than this waits for a waiter whatever `autoKitchen` says. */
@@ -630,7 +632,7 @@ export async function findMenuStore(token: string): Promise<MenuStore | null> {
   const result = await pool.query(
     `SELECT id, name, vertical, public_menu_enabled, public_menu_bill, public_menu_ordering,
             public_menu_call, public_menu_auto_kitchen, public_menu_auto_limit_cents, public_menu_feedback,
-            public_logo_url, public_address, public_phone, public_hours,
+            public_menu_phone, public_logo_url, public_address, public_phone, public_hours,
             public_email, public_instagram, public_facebook, public_tiktok, public_google_url, public_corkage,
             public_corkage_on, ${CORKAGE_PRICE_SQL} AS corkage_price_cents, attribution
      FROM pos_stores s
@@ -666,6 +668,7 @@ export async function findMenuStore(token: string): Promise<MenuStore | null> {
     billEnabled: row.public_menu_bill === true,
     orderingEnabled: row.public_menu_ordering === true,
     callEnabled: row.public_menu_call === true,
+    phoneEnabled: row.public_menu_phone === true,
     // Auto-sending is a way of ordering: with ordering off there is nothing to send.
     autoKitchen: row.public_menu_ordering === true ? autoModeOf(row.public_menu_auto_kitchen) : 'off',
     autoLimitCents: Number(row.public_menu_auto_limit_cents ?? 0),
@@ -722,6 +725,11 @@ export interface PublicMenuSettings {
   ordering_enabled: boolean;
   /** A guest may call a waiter or ask for the bill from their table (phase Q8). */
   call_enabled: boolean;
+  /**
+   * A guest may leave their phone for the waiter to put their customer card on
+   * the bill (phase Q11). The venue's rules should say the phone is used so.
+   */
+  phone_enabled: boolean;
   /** Guests may leave feedback from any QR (phase F3). */
   feedback_enabled: boolean;
   /** Whether a guest order goes straight to the kitchen (phase Q9); always `off` while ordering is. */
@@ -763,7 +771,7 @@ function isUniqueViolation(error: unknown): boolean {
 /** Every column the owner's card reads — one list, so a setter cannot forget one in its RETURNING. */
 const SETTINGS_COLUMNS = `vertical, slug, public_menu_enabled, public_menu_token, public_menu_bill, public_menu_ordering,
   public_menu_call, public_menu_auto_kitchen, public_menu_auto_limit_cents, public_menu_auto_ack_at,
-  public_menu_slug_enabled, public_menu_feedback`;
+  public_menu_slug_enabled, public_menu_feedback, public_menu_phone`;
 
 function toSettings(row: Record<string, unknown> | undefined, tables = 0, print: string | null = null): PublicMenuSettings {
   const token = typeof row?.public_menu_token === 'string' ? row.public_menu_token : null;
@@ -776,6 +784,7 @@ function toSettings(row: Record<string, unknown> | undefined, tables = 0, print:
     bill_enabled: row?.public_menu_bill === true,
     ordering_enabled: row?.public_menu_ordering === true,
     call_enabled: row?.public_menu_call === true,
+    phone_enabled: row?.public_menu_phone === true,
     feedback_enabled: row?.public_menu_feedback === true,
     auto_kitchen: autoModeOf(row?.public_menu_auto_kitchen),
     auto_limit_cents: Number(row?.public_menu_auto_limit_cents ?? 200000),
@@ -949,6 +958,25 @@ export async function setPublicMenuCall(storeId: number, enabled: boolean): Prom
   const result = await pool.query(
     `UPDATE pos_stores
      SET public_menu_call = $2, updated_at = NOW()
+     WHERE id = $1
+     RETURNING ${SETTINGS_COLUMNS}`,
+    [storeId, enabled]
+  );
+  invalidatePublicMenu(storeId);
+  return settingsFor(storeId, result.rows[0]);
+}
+
+/**
+ * Let a guest leave their phone for the waiter to find their customer card
+ * (phase Q11), or stop. Like the call, only on a table's QR. Offers already
+ * waiting stay on the waiters' screens until they are answered or expire.
+ */
+export async function setPublicMenuPhone(storeId: number, enabled: boolean): Promise<PublicMenuSettings> {
+  const row = await readRow(storeId);
+  if (enabled && !toSettings(row).available) throw new PublicMenuError(NOT_AVAILABLE);
+  const result = await pool.query(
+    `UPDATE pos_stores
+     SET public_menu_phone = $2, updated_at = NOW()
      WHERE id = $1
      RETURNING ${SETTINGS_COLUMNS}`,
     [storeId, enabled]

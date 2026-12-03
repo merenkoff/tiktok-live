@@ -82,3 +82,25 @@ export function shortCustomerName(customer: Pick<BillCustomer, 'name'>): string 
   if (!/^\p{L}$/u.test(initial) || !/\p{L}$/u.test(words[0])) return name;
   return `${words[0]} ${initial.toLocaleUpperCase('uk')}.`;
 }
+
+/**
+ * A phone a guest left in the QR menu (Q11), as the waiter reads it aloud:
+ * «380675550123» → «+380 67 555 01 23». Another country's number keeps its
+ * digits after a «+».
+ */
+export function formatGuestPhone(digits: string): string {
+  const d = digits.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('380')) {
+    return `+380 ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10)}`;
+  }
+  return d ? `+${d}` : '';
+}
+
+/**
+ * What to type into the customer search for a guest's number: its last nine
+ * digits — the part a card saved as «067…» and one saved as «380 67…» share,
+ * and the part the server matched the cards by.
+ */
+export function phoneSearchTerm(digits: string): string {
+  return digits.replace(/\D/g, '').slice(-9);
+}

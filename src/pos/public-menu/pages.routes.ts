@@ -113,6 +113,7 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
         bill: keyed && found.store.billEnabled,
         ordering: keyed && found.store.orderingEnabled,
         call: keyed && found.store.callEnabled,
+        phone: keyed && found.store.phoneEnabled,
         feedback: found.store.feedbackEnabled,
         feedbackDishes: keyed && found.store.feedbackEnabled,
         orderAuto:
@@ -170,6 +171,7 @@ export function registerPublicMenuPages(fastify: FastifyInstance): void {
         bill: keyed && found.store.billEnabled,
         ordering: keyed && found.store.orderingEnabled,
         call: keyed && found.store.callEnabled,
+        phone: keyed && found.store.phoneEnabled,
         feedback: found.store.feedbackEnabled,
         feedbackDishes: keyed && found.store.feedbackEnabled,
         orderAuto:

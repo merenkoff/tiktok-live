@@ -56,6 +56,7 @@ import {
   createCall,
   listOwnCalls,
 } from '../waiter-calls.service.js';
+import { GuestPhoneError, GuestPhoneTooMany, cancelOwnPhone, getOwnPhone, submitPhone } from '../guest-phones.service.js';
 import {
   AUTO_KITCHEN_MODES,
   PublicMenuBadRequest,
@@ -73,6 +74,7 @@ import {
   setPublicMenuEnabled,
   setPublicMenuFeedback,
   setPublicMenuOrdering,
+  setPublicMenuPhone,
   setPublicMenuSlug,
   type AutoKitchenMode,
   updateStoreProfile,
@@ -171,6 +173,53 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       return sendCallError(reply, error);
     }
+  });
+
+  /**
+   * The same proofs again for a phone left for the waiter (phase Q11), behind
+   * the owner's PHONE switch, with one 404 for every way of failing.
+   */
+  async function phoneContext(request: FastifyRequest, reply: FastifyReply) {
+    const { token } = request.params as { token: string };
+    reply.header('Cache-Control', 'no-store');
+    reply.header('X-Robots-Tag', MENU_PAGE_HEADERS['X-Robots-Tag']!);
+    const query = (request.query ?? {}) as { t?: unknown; k?: unknown };
+    const store = await findMenuStore(token);
+    const table: MenuTable | null = store && store.phoneEnabled ? await findMenuTable(store.id, query.t) : null;
+    if (!store || !table || !(await verifyTableKey(store.id, table.id, query.k))) {
+      reply.code(404).send({ error: 'Недоступно' });
+      return null;
+    }
+    return { storeId: store.id, table };
+  }
+
+  // A guest leaves their phone for the waiter (phase Q11). The table's live
+  // offer takes a new number instead of a second row. The answer never says
+  // whether the number is one of the store's customers. A table that sends
+  // too often, or the number a waiter has just put aside, is a 429 in words.
+  fastify.post('/public/menu/:token/phone', { bodyLimit: 1024 }, async (request, reply) => {
+    const ctx = await phoneContext(request, reply);
+    if (!ctx) return;
+    try {
+      const view = await submitPhone(ctx.storeId, ctx.table, (request.body as { phone?: unknown } | undefined)?.phone);
+      return reply.code(201).send(view);
+    } catch (error) {
+      if (error instanceof GuestPhoneTooMany) return reply.code(429).send({ error: error.message });
+      if (error instanceof GuestPhoneError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/public/menu/:token/phone', async (request, reply) => {
+    const ctx = await phoneContext(request, reply);
+    if (!ctx) return;
+    return { phone: await getOwnPhone(ctx.storeId, ctx.table) };
+  });
+
+  fastify.post('/public/menu/:token/phone/cancel', async (request, reply) => {
+    const ctx = await phoneContext(request, reply);
+    if (!ctx) return;
+    return cancelOwnPhone(ctx.storeId, ctx.table);
   });
 
   // A guest's feedback (phase F3). No key needed — it acts on nothing — but a
@@ -312,21 +361,30 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
         throw error;
       }
     }
-    const switches = ['enabled', 'slug_enabled', 'bill_enabled', 'ordering_enabled', 'call_enabled', 'feedback_enabled'] as const;
+    const switches = [
+      'enabled',
+      'slug_enabled',
+      'bill_enabled',
+      'ordering_enabled',
+      'call_enabled',
+      'feedback_enabled',
+      'phone_enabled',
+    ] as const;
     const given = switches.filter((field) => body[field] !== undefined);
     const autoGiven = body.auto_kitchen !== undefined;
     const limitGiven = body.auto_limit_cents !== undefined;
     if (given.length === 0 && !autoGiven && !limitGiven) {
       return reply.code(400).send({
         error:
-          'Потрібне enabled, slug_enabled, bill_enabled, ordering_enabled, call_enabled, feedback_enabled, auto_kitchen або auto_limit_cents',
+          'Потрібне enabled, slug_enabled, bill_enabled, ordering_enabled, call_enabled, feedback_enabled, phone_enabled, auto_kitchen або auto_limit_cents',
       });
     }
     if (given.some((field) => typeof body[field] !== 'boolean')) {
       return reply
         .code(400)
         .send({
-          error: 'enabled, slug_enabled, bill_enabled, ordering_enabled, call_enabled і feedback_enabled мають бути true або false',
+          error:
+            'enabled, slug_enabled, bill_enabled, ordering_enabled, call_enabled, feedback_enabled і phone_enabled мають бути true або false',
         });
     }
     if (autoGiven && !AUTO_KITCHEN_MODES.includes(body.auto_kitchen as AutoKitchenMode)) {
@@ -354,6 +412,7 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
       if (given.includes('feedback_enabled')) {
         settings = await setPublicMenuFeedback(auth.storeId, body.feedback_enabled as boolean);
       }
+      if (given.includes('phone_enabled')) settings = await setPublicMenuPhone(auth.storeId, body.phone_enabled as boolean);
       if (limitGiven) settings = await setPublicMenuAutoLimit(auth.storeId, body.auto_limit_cents as number);
       if (autoGiven) {
         settings = await setPublicMenuAutoKitchen(

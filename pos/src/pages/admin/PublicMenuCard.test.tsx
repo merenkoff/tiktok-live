@@ -22,6 +22,7 @@ type Settings = {
   bill_enabled?: boolean;
   ordering_enabled?: boolean;
   call_enabled?: boolean;
+  phone_enabled?: boolean;
   feedback_enabled?: boolean;
   auto_kitchen?: 'off' | 'reorders' | 'all';
   auto_limit_cents?: number;
@@ -345,6 +346,27 @@ describe('PublicMenuCard', () => {
       expect(posRequest).toHaveBeenLastCalledWith('patch', '/store/public-menu', { call_enabled: true });
       expect(await screen.findByLabelText(CALL)).toBeChecked();
       expect(screen.getByRole('status')).toHaveTextContent('покликати офіціанта');
+    });
+
+    it('shows the guest-phone switch with what it does, and switches its own field (Q11)', async () => {
+      const PHONE = 'Гість може залишити номер для знижки';
+      posRequest.mockResolvedValueOnce(Q9);
+      const older = renderWithProviders(<PublicMenuCard />);
+      await screen.findByText('Друкувати QR');
+      expect(screen.queryByLabelText(PHONE)).not.toBeInTheDocument();
+      older.unmount();
+
+      posRequest
+        .mockResolvedValueOnce({ ...Q9, phone_enabled: false })
+        .mockResolvedValueOnce({ ...Q9, phone_enabled: true });
+      renderWithProviders(<PublicMenuCard />);
+      const box = await screen.findByLabelText(PHONE);
+      expect(box).not.toBeChecked();
+      expect(screen.getByText(/правила закладу/)).toBeInTheDocument();
+      await userEvent.click(box);
+      expect(posRequest).toHaveBeenLastCalledWith('patch', '/store/public-menu', { phone_enabled: true });
+      expect(await screen.findByLabelText(PHONE)).toBeChecked();
+      expect(screen.getByRole('status')).toHaveTextContent('додати їхню картку');
     });
 
     it('asks where an order goes only while ordering is on, and not of an older backend', async () => {

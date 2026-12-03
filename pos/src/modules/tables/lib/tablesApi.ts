@@ -277,6 +277,29 @@ export function markFeedbackSeen(feedbackId: number): Promise<{ seen: true; hand
   return posRequest<{ seen: true; handled_at: string | null }>('post', `/feedback/${feedbackId}/seen`);
 }
 
+/**
+ * «Привʼязати» on a phone a guest left (Q11): the server puts the card on the
+ * table's bill — opening it when the table is free — and closes the offer in
+ * one transaction, answering with that bill. `phone` is the number the card
+ * showed: an offer that holds another by now, was taken back or ran out is a
+ * 409 in the waiter's words and the bill is untouched. Idempotent.
+ */
+export function linkGuestPhone(
+  phoneId: number,
+  customerId: number,
+  phone: string
+): Promise<{ status: 'linked'; already: boolean; bill: Bill }> {
+  return posRequest<{ status: 'linked'; already: boolean; bill: Bill }>('post', `/guest-phones/${phoneId}/linked`, {
+    customer_id: customerId,
+    phone,
+  });
+}
+
+/** «Не зараз» on a phone a guest left (Q11) — the number the card showed. Idempotent. */
+export function dismissGuestPhone(phoneId: number, phone: string): Promise<{ dismissed: true }> {
+  return posRequest<{ dismissed: true }>('post', `/guest-phones/${phoneId}/dismiss`, { phone });
+}
+
 export function createHall(name: string): Promise<PosHall> {
   return posRequest<PosHall>('post', '/halls', { name });
 }

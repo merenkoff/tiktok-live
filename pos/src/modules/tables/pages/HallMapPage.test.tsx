@@ -663,6 +663,45 @@ describe('HallMapPage — calls and orders straight to the kitchen (Q8/Q9)', () 
     expect(navigate).toHaveBeenCalledWith('/tables/90');
   });
 
+  it('a phone a guest left (Q11): a mark on the tile, a line above the room, and the way to that table', async () => {
+    const phone = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+      id: 300,
+      table_id: 12,
+      table_name: '6',
+      hall_name: 'Зала',
+      phone: '380675550123',
+      created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      customer: { id: 41, name: 'Ірина Коваль', discount_percent: 10 },
+      matches: 1,
+      bill_id: null,
+      ...over,
+    });
+    posRequest.mockImplementation(async (method: string, path: string) => {
+      if (method === 'get' && path === '/halls') return { halls: HALLS };
+      if (method === 'get' && path === '/bills') return { bills };
+      if (method === 'get' && path === '/guest-orders') {
+        return { orders: [], sent: [], calls: [], phones: [phone(), phone({ id: 301, table_id: 11, table_name: '5', customer: null, bill_id: 90 })] };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    renderWithProviders(<HallMapPage />);
+    expect(await screen.findByTestId('table-phone-12')).toHaveTextContent('Гість залишив номер для знижки');
+    expect(screen.getByTestId('table-phone-11')).toBeInTheDocument();
+
+    const list = screen.getByTestId('tables-requests');
+    expect(list).toHaveTextContent('2 номери для знижки');
+    expect(within(list).getByTestId('guest-phone-notice-300')).toHaveTextContent('Стіл 6 · Зала — гість залишив номер для знижки: Ірина Коваль, знижка 10%');
+    expect(within(list).getByTestId('guest-phone-notice-301')).toHaveTextContent('Стіл 5 · Зала — гість залишив номер для знижки.');
+    expect(screen.getByTestId('tables-legend')).toHaveTextContent('Номер для знижки');
+
+    // A free table opens without being seated; a seated one opens its bill.
+    await userEvent.click(within(list).getByTestId('guest-phone-open-300'));
+    expect(navigate).toHaveBeenCalledWith('/tables/table/12');
+    await userEvent.click(within(list).getByTestId('guest-phone-open-301'));
+    expect(navigate).toHaveBeenCalledWith('/tables/90');
+  });
+
   it('reads an older backend’s answer — orders only — as no calls and nothing sent', async () => {
     posRequest.mockImplementation(async (method: string, path: string) => {
       if (method === 'get' && path === '/halls') return { halls: HALLS };
