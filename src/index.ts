@@ -27,6 +27,7 @@ import { pruneDevices } from './pos/devices.service.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
+import { expireLiveClaims } from './pos/live-desk.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { runPeopleExport } from './pos/people-share/export.js';
@@ -156,6 +157,17 @@ async function main(): Promise<void> {
         if (expired > 0) logger.info(`🧹 Expired ${expired} online order(s)`);
       } catch (error) {
         logger.error('Online order expiry cron error', { error });
+      }
+    });
+
+    // The broadcast desk (track ЕФ, ЕФ2): end broadcasts nobody ended within
+    // 12 hours, close lapsed claims and hand their goods to the queue.
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const done = await expireLiveClaims();
+        if (done.ended + done.expired + done.promoted > 0) logger.info('🧹 Live desk', done);
+      } catch (error) {
+        logger.error('Live desk expiry cron error', { error });
       }
     });
 

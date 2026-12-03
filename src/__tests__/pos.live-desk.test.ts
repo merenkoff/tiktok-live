@@ -1,0 +1,359 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+
+// src/__tests__/pos.live-desk.test.ts — a broadcast's claims and holds on the
+// server (track ЕФ, phase ЕФ2, TechDocs/POS_LIVE_DESK.md §5.2–5.4).
+//
+// What these tests hold:
+//   - a hold's term starts at the broadcast's end and the night does not eat
+//     it (П6), across a change of the clocks too;
+//   - a comment with the store's code and a size holds the goods — the till
+//     and the website see fewer at once; chat leaves nothing; an order without
+//     a code is «не з каталогу»; a set of several sizes without one waits;
+//   - two buyers of the last dress: one holds, one waits; cancelling or a
+//     lapse hands the dress to the one who waited, with a new term;
+//   - the queue has a limit, a blocked buyer holds nothing;
+//   - the desk's routes answer 404 for a store without the broadcast module.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { pool } from '../db.js';
+import { holdExpiry } from '../pos/live-hold.js';
+import {
+  addManualClaim,
+  cancelClaim,
+  catalogStoreForNickname,
+  chooseClaimVariant,
+  endBroadcast,
+  expireLiveClaims,
+  invalidateLiveCodes,
+  openBroadcast,
+  readDesk,
+  recordComment,
+} from '../pos/live-desk.service.js';
+import { clothingVertical, normalizeVariant } from '../pos/verticals/index.js';
+import {
+  applyPosMigrations,
+  auth,
+  buildPosTestApp,
+  createTestStore,
+  dropTestStore,
+  hasDb,
+  seedProduct,
+  type TestStore,
+} from './helpers/pos-fixtures.js';
+
+const KYIV = 'Europe/Kyiv';
+
+/** The wall clock in Kyiv, «YYYY-MM-DD HH:MM». */
+function kyiv(at: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: KYIV,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+
+describe('holdExpiry', () => {
+  const rule = { holdMinutes: 120, nightPause: true, timezone: KYIV };
+
+  it('adds the minutes when the night pause is off', () => {
+    const from = new Date('2026-11-10T20:30:00Z'); // 22:30 Kyiv
+    expect(holdExpiry(from, { ...rule, nightPause: false }).toISOString()).toBe('2026-11-10T22:30:00.000Z');
+  });
+
+  it('stops the clock from 23:00 to 07:00', () => {
+    // 22:30 Kyiv: 30 minutes before the night, 90 after it → 08:30.
+    expect(kyiv(holdExpiry(new Date('2026-11-10T20:30:00Z'), rule))).toBe('2026-11-11 08:30');
+  });
+
+  it('starts counting at 07:00 when the broadcast ends in the night', () => {
+    expect(kyiv(holdExpiry(new Date('2026-11-10T23:15:00Z'), rule))).toBe('2026-11-11 09:00'); // 01:15 Kyiv
+  });
+
+  it('runs through the day untouched', () => {
+    expect(kyiv(holdExpiry(new Date('2026-11-10T08:00:00Z'), rule))).toBe('2026-11-10 12:00'); // 10:00 Kyiv
+  });
+
+  it('counts a long hold across several nights', () => {
+    // 20:00 Kyiv, 24 h of day time: 3 h tonight, 16 h tomorrow, 5 h the day after.
+    expect(kyiv(holdExpiry(new Date('2026-11-10T18:00:00Z'), { ...rule, holdMinutes: 24 * 60 }))).toBe(
+      '2026-11-12 12:00'
+    );
+  });
+
+  it('keeps the wall clock on the night the clocks go back', () => {
+    // 22:30 on 24.10.2026 (UTC+3); the clocks go back at 04:00 on the 25th.
+    const end = holdExpiry(new Date('2026-10-24T19:30:00Z'), rule);
+    expect(kyiv(end)).toBe('2026-10-25 08:30');
+    expect(end.toISOString()).toBe('2026-10-25T06:30:00.000Z'); // UTC+2 by then
+  });
+});
+
+describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () => {
+  let app: FastifyInstance;
+  let store: TestStore;
+  let bare: TestStore;
+  let productId: number;
+  let v98: number;
+  let v104: number;
+  let oneProduct: number;
+  let oneVariant: number;
+
+  async function addVariant(pid: number, attributes: Record<string, string>, quantity: number): Promise<number> {
+    const d = normalizeVariant(clothingVertical, { attributes });
+    const { rows } = await pool.query(
+      `INSERT INTO pos_variants (store_id, product_id, attributes, label, unit, price_cents, cost_cents)
+       VALUES ($1, $2, $3::jsonb, $4, $5, 50000, 0) RETURNING id`,
+      [store.storeId, pid, JSON.stringify(d.attributes), d.label, d.unit]
+    );
+    const id = Number(rows[0].id);
+    await pool.query(`INSERT INTO pos_stock (variant_id, store_id, quantity) VALUES ($1, $2, $3)`, [
+      id,
+      store.storeId,
+      quantity,
+    ]);
+    return id;
+  }
+
+  async function setStock(variantId: number, quantity: number) {
+    await pool.query(`UPDATE pos_stock SET quantity = $2 WHERE variant_id = $1`, [variantId, quantity]);
+  }
+
+  async function freeOf(variantId: number): Promise<number> {
+    const { rows } = await pool.query(
+      `SELECT GREATEST(COALESCE(s.quantity, 0) - COALESCE(r.reserved, 0), 0)::int AS free
+         FROM pos_stock s LEFT JOIN pos_stock_reserved r ON r.variant_id = s.variant_id
+        WHERE s.variant_id = $1`,
+      [variantId]
+    );
+    return Number(rows[0].free);
+  }
+
+  let buyerSeq = 0;
+  const buyer = () => {
+    buyerSeq += 1;
+    return { tiktok_user_id: `7${buyerSeq}000${buyerSeq}`, handle: `olena_${buyerSeq}`, nickname: `Олена ${buyerSeq}` };
+  };
+
+  async function comment(text: string, b = buyer(), broadcastId: number | null = null) {
+    return recordComment({ storeId: store.storeId, broadcastId, buyer: b, comment: text });
+  }
+
+  beforeAll(async () => {
+    await applyPosMigrations();
+    store = await createTestStore('efd');
+    bare = await createTestStore('efdb');
+    app = await buildPosTestApp();
+    await pool.query(`UPDATE pos_stores SET timezone = $2, live_tiktok_username = $3, module_remotes = $4::jsonb WHERE id = $1`, [
+      store.storeId,
+      KYIV,
+      `evdesk_${store.storeId}`,
+      JSON.stringify({ 'tiktok-live': { url: 'https://example.test/remote-entry.js' } }),
+    ]);
+    const seeded = await seedProduct(store.storeId, {
+      name: 'Сукня «Ромашка»',
+      attributes: { color: 'біла', size: '98' },
+      quantity: 1,
+    });
+    productId = seeded.productId;
+    v98 = seeded.variantId;
+    v104 = await addVariant(productId, { color: 'біла', size: '104' }, 2);
+    const one = await seedProduct(store.storeId, { name: 'Шапка', attributes: { color: 'сіра', size: '52' }, quantity: 1 });
+    oneProduct = one.productId;
+    oneVariant = one.variantId;
+    await pool.query(
+      `INSERT INTO pos_sale_codes (store_id, product_id, code, filter) VALUES ($1, $2, 'A12', '{}'::jsonb), ($1, $3, 'K7', '{}'::jsonb)`,
+      [store.storeId, productId, oneProduct]
+    );
+    invalidateLiveCodes(store.storeId);
+  }, 120000);
+
+  beforeEach(async () => {
+    await pool.query(`DELETE FROM pos_live_claims WHERE store_id = $1`, [store.storeId]);
+    await pool.query(`DELETE FROM pos_live_broadcasts WHERE store_id = $1`, [store.storeId]);
+    await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
+    await pool.query(`UPDATE pos_live_buyers SET blocked_at = NULL WHERE store_id = $1`, [store.storeId]);
+    await setStock(v98, 1);
+    await setStock(v104, 2);
+    await setStock(oneVariant, 1);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (store) await dropTestStore(store.storeId);
+    if (bare) await dropTestStore(bare.storeId);
+  });
+
+  it('finds the store a broadcast sells from by its TikTok account', async () => {
+    expect(await catalogStoreForNickname(`evdesk_${store.storeId}`)).toEqual({ storeId: store.storeId, reason: null });
+    expect(await catalogStoreForNickname('nobody_here')).toEqual({ storeId: null, reason: 'none' });
+  });
+
+  it('holds the goods a comment names and the till sees fewer', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await comment('A12 104', buyer(), broadcast.id);
+    expect(claim).toMatchObject({ status: 'held', code: 'A12', quantity: 1, expires_at: null });
+    expect(claim?.variant?.id).toBe(v104);
+    expect(claim?.buyer?.handle).toMatch(/^olena_/);
+    expect(await freeOf(v104)).toBe(1);
+
+    const res = await app.inject({ method: 'GET', url: '/api/pos/catalog?snapshot=1', headers: auth(store.sellerToken) });
+    const row = (res.json() as Array<{ variant_id: number; quantity: number }>).find((r) => r.variant_id === v104);
+    expect(row?.quantity).toBe(1);
+  });
+
+  it('leaves chat alone and files an order without a code as «не з каталогу»', async () => {
+    expect(await comment('яка гарна сукня!')).toBeNull();
+    expect(await comment('B99 98')).toMatchObject({ status: 'unmatched', reason: 'unknown_code', variant: null });
+  });
+
+  it('waits for the desk when a set of several sizes gets no size', async () => {
+    const claim = await comment('беру A12');
+    expect(claim).toMatchObject({ status: 'needs_size', reason: 'no_size', variant: null });
+    expect(claim?.product?.id).toBe(productId);
+    const missing = await comment('A12 140');
+    expect(missing).toMatchObject({ status: 'needs_size', reason: 'no_such_size' });
+
+    const chosen = await chooseClaimVariant(store.storeId, claim!.id, { variant_id: v98 });
+    expect(chosen).toMatchObject({ status: 'held', quantity: 1 });
+    expect(chosen.variant?.id).toBe(v98);
+    expect(await freeOf(v98)).toBe(0);
+  });
+
+  it('reads «беру с А12 М»-style comments: the size after the code wins', async () => {
+    const claim = await comment('беру с А12 104');
+    expect(claim).toMatchObject({ status: 'held' });
+    expect(claim?.variant?.id).toBe(v104);
+  });
+
+  it('gives the last dress to one buyer and queues the next; cancelling hands it on', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const first = await comment('A12 98', buyer(), broadcast.id);
+    const second = await comment('A12 98', buyer(), broadcast.id);
+    expect(first).toMatchObject({ status: 'held' });
+    expect(second).toMatchObject({ status: 'waitlist', waitlist_position: 1, expires_at: null });
+
+    await cancelClaim(store.storeId, first!.id);
+    const desk = await readDesk(store.storeId);
+    const promoted = desk.claims.find((c) => c.id === second!.id);
+    expect(promoted).toMatchObject({ status: 'held', quantity: 1, expires_at: null });
+    expect(desk.claims.find((c) => c.id === first!.id)).toMatchObject({ status: 'cancelled', reason: 'desk' });
+    expect(await freeOf(v98)).toBe(0);
+
+    // A second «Скасувати» is the same answer, not an error.
+    expect(await cancelClaim(store.storeId, first!.id)).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('starts every hold at the broadcast end and queue entries get a week', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const held = await comment('K7', buyer(), broadcast.id);
+    const queued = await comment('K7', buyer(), broadcast.id);
+    expect(held).toMatchObject({ status: 'held', expires_at: null });
+
+    const end = new Date('2026-11-10T12:00:00Z'); // 14:00 Kyiv, inside the day
+    await pool.query(`INSERT INTO pos_live_settings (store_id, hold_minutes) VALUES ($1, 60)`, [store.storeId]);
+    const ended = await endBroadcast(store.storeId, 'stop', end);
+    expect(ended).toMatchObject({ live: false, end_reason: 'stop' });
+    expect(await endBroadcast(store.storeId, 'stream_end')).toBeNull(); // nothing open any more
+
+    const desk = await readDesk(store.storeId, broadcast.id);
+    expect(desk.claims.find((c) => c.id === held!.id)?.expires_at).toBe('2026-11-10T13:00:00.000Z');
+    expect(desk.claims.find((c) => c.id === queued!.id)?.expires_at).toBe('2026-11-17T12:00:00.000Z');
+  });
+
+  it('lapses a hold, hands the goods to the queue with a new term', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const held = await comment('K7', buyer(), broadcast.id);
+    const queued = await comment('K7', buyer(), broadcast.id);
+    await endBroadcast(store.storeId, 'stream_end', new Date(Date.now() - 10 * 24 * 60 * 60_000));
+    // The hold has lapsed (ten days ago), the queue entry too — make the queue live again.
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '1 day' WHERE id = $1`, [queued!.id]);
+    expect(await freeOf(oneVariant)).toBe(1); // a lapsed hold already counts as nothing
+
+    const done = await expireLiveClaims();
+    expect(done.expired).toBeGreaterThanOrEqual(1);
+    const desk = await readDesk(store.storeId, broadcast.id);
+    expect(desk.claims.find((c) => c.id === held!.id)).toMatchObject({ status: 'expired' });
+    const promoted = desk.claims.find((c) => c.id === queued!.id);
+    expect(promoted?.status).toBe('held');
+    expect(new Date(promoted!.expires_at!).getTime()).toBeGreaterThan(Date.now());
+    expect(await freeOf(oneVariant)).toBe(0);
+  });
+
+  it('closes the queue at its limit and holds nothing for a blocked buyer', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, waitlist_limit) VALUES ($1, 1)`, [store.storeId]);
+    await comment('K7');
+    expect(await comment('K7')).toMatchObject({ status: 'waitlist' });
+    expect(await comment('K7')).toMatchObject({ status: 'cancelled', reason: 'waitlist_full' });
+
+    const b = buyer();
+    await comment('просто привіт', b); // chat: no buyer row needed
+    const first = await comment('A12 104', b);
+    await pool.query(`UPDATE pos_live_buyers SET blocked_at = NOW() WHERE id = $1`, [first!.buyer!.id]);
+    expect(await comment('A12 104', b)).toMatchObject({ status: 'cancelled', reason: 'blocked' });
+  });
+
+  it('takes a claim by hand and refuses another store’s variant', async () => {
+    const claim = await addManualClaim(store.storeId, store.sellerId, { handle: '@mama_ira', variant_id: v104, quantity: 2 });
+    expect(claim).toMatchObject({ status: 'held', quantity: 2, source: 'manual' });
+    expect(claim.buyer?.handle).toBe('mama_ira');
+    const other = await seedProduct(bare.storeId, {});
+    await expect(addManualClaim(store.storeId, store.sellerId, { handle: 'x', variant_id: other.variantId })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(addManualClaim(store.storeId, store.sellerId, { variant_id: v104 })).rejects.toMatchObject({
+      code: 'buyer_required',
+    });
+  });
+
+  it('serves the desk to a seller and 404 to a store without the broadcast module', async () => {
+    await comment('A12 104');
+    const res = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().claims.length).toBeGreaterThan(0);
+    expect(res.json().settings).toEqual({ hold_minutes: 120, night_pause: true, waitlist_limit: 10 });
+
+    const none = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(bare.sellerToken) });
+    expect(none.statusCode).toBe(404);
+
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/pos/live/claims',
+      headers: auth(store.sellerToken),
+      payload: { handle: 'nina', variant_id: v104 },
+    });
+    expect(added.statusCode).toBe(201);
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/claims/${added.json().id}/cancel`,
+      headers: auth(store.sellerToken),
+    });
+    expect(cancelled.json()).toMatchObject({ status: 'cancelled' });
+    const bad = await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/claims/${added.json().id}/variant`,
+      headers: auth(store.sellerToken),
+      payload: { variant_id: v98 },
+    });
+    expect(bad.statusCode).toBe(409);
+  });
+
+  it('resumes an open broadcast and ends one left open past 12 hours', async () => {
+    const a = await openBroadcast(store.storeId, null);
+    expect((await openBroadcast(store.storeId, null)).id).toBe(a.id);
+    await pool.query(`UPDATE pos_live_broadcasts SET started_at = NOW() - INTERVAL '13 hours' WHERE id = $1`, [a.id]);
+    const b = await openBroadcast(store.storeId, null);
+    expect(b.id).not.toBe(a.id);
+    const old = await readDesk(store.storeId, a.id);
+    expect(old.broadcast).toMatchObject({ live: false, end_reason: 'timeout' });
+  });
+});

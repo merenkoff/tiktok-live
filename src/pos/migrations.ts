@@ -283,6 +283,9 @@ export const POS_MIGRATIONS = [
   // «Коди продажу» name a set of a product's variants (track ЕФ, ЕФ1,
   // TechDocs/POS_LIVE_DESK.md §5.1); ІМ1's variant codes move here once.
   '138_pos_sale_codes.sql',
+  // Claims and holds from a broadcast's comments (track ЕФ, ЕФ2,
+  // TechDocs/POS_LIVE_DESK.md §5.2–5.4); a held claim joins pos_stock_reserved.
+  '139_pos_live_claims.sql',
 ] as const;
 
 export function readMigration(file: string): string {
