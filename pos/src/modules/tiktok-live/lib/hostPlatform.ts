@@ -81,6 +81,20 @@ export function usePosShell(): 'web' | 'cashier' | 'tablet' {
   return hostShellHook ? hostShellHook() : 'web';
 }
 
+/**
+ * The POS store this session is signed in to, or null when the host cannot say
+ * (an older shell, no sign-in yet). The LIVE token is cached per store with it:
+ * an owner of several stores (СК2) switches between them on one device, and a
+ * token minted in one store must never drive another store's broadcast.
+ */
+export function currentStoreId(): number | null {
+  const store = (host as { useAuthStore?: { getState?: () => { auth?: { store?: { id?: unknown } } | null } } })
+    .useAuthStore;
+  if (!store || !hasFn(store.getState)) return null;
+  const id = store.getState!()?.auth?.store?.id;
+  return typeof id === 'number' ? id : null;
+}
+
 /** `POST /api/pos/live/session-token` through the host's authenticated client. */
 export function liveSessionToken(): Promise<BridgeTokenResponse> {
   const missing = missingHostApi();

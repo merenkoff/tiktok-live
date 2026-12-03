@@ -209,7 +209,7 @@ export interface CreateProductInput {
  * per unit means nothing on goods that are not excise. Checked on the row as
  * it stands after a write, so a create and a partial update are judged alike.
  */
-async function assertExciseShape(client: Pick<typeof pool, 'query'>, storeId: number, productId: number) {
+export async function assertExciseShape(client: Pick<typeof pool, 'query'>, storeId: number, productId: number) {
   const row = (
     await client.query(
       `SELECT fiscal_excise, excise_per_unit, fiscal_uktzed FROM pos_products WHERE id = $1 AND store_id = $2`,
@@ -547,7 +547,8 @@ async function insertVariantTx(
   productId: number,
   shape: { kind: ProductKind; stock_mode: ProductStockMode },
   vertical: VerticalDefinition,
-  variant: VariantInput
+  variant: VariantInput,
+  options: { recompute?: boolean } = {}
 ): Promise<number> {
   if (variant.price_cents == null || variant.price_cents < 0) {
     throw new Error('Variant price must be >= 0');
@@ -613,7 +614,7 @@ async function insertVariantTx(
   }
 
   if (shape.kind === 'composite') {
-    await setComponents(client, storeId, variantId, variant.components ?? []);
+    await setComponents(client, storeId, variantId, variant.components ?? [], options);
   }
   return variantId;
 }
@@ -622,7 +623,9 @@ async function insertVariantTx(
 export async function createProductInTx(
   client: DbClient,
   storeId: number,
-  input: CreateProductInput
+  input: CreateProductInput,
+  /** `recompute: false` — the caller rebuilds the expanded recipes once, at the end (the menu copy). */
+  options: { recompute?: boolean } = {}
 ): Promise<{ productId: number; variantIds: number[] }> {
   if (!input.name?.trim()) throw new Error('Product name is required');
   if (!input.variants?.length) throw new Error('At least one variant is required');
@@ -674,7 +677,7 @@ export async function createProductInTx(
   const vertical = await loadStoreVertical(client, storeId);
 
   for (const variant of input.variants) {
-    variantIds.push(await insertVariantTx(client, storeId, productId, shape, vertical, variant));
+    variantIds.push(await insertVariantTx(client, storeId, productId, shape, vertical, variant, options));
   }
 
   return { productId, variantIds };
@@ -698,7 +701,8 @@ export async function addVariantsInTx(
   client: DbClient,
   storeId: number,
   productId: number,
-  variants: VariantInput[]
+  variants: VariantInput[],
+  options: { recompute?: boolean } = {}
 ): Promise<number[]> {
   const product = await client.query(`SELECT kind, stock_mode FROM pos_products WHERE id = $1 AND store_id = $2`, [
     productId,
@@ -709,7 +713,7 @@ export async function addVariantsInTx(
   const vertical = await loadStoreVertical(client, storeId);
   const ids: number[] = [];
   for (const variant of variants) {
-    ids.push(await insertVariantTx(client, storeId, productId, shape, vertical, variant));
+    ids.push(await insertVariantTx(client, storeId, productId, shape, vertical, variant, options));
   }
   return ids;
 }

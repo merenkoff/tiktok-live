@@ -356,6 +356,10 @@ describe.skipIf(!hasDb)('the consolidated «Сьогодні» of a store group 
     const bad = await summary(ownerA, '?from=2026-06-01&to=2026-01-01');
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toBe('from must be <= to');
+    // `to` alone would read every store from its first sale.
+    const unbounded = await summary(ownerA, '?to=2026-01-01');
+    expect(unbounded.statusCode).toBe(400);
+    expect(unbounded.json().error).toBe('to needs from');
   });
 
   it('«Підключити на всіх» checks every store first, connects the rest, and is journalled', async () => {
@@ -381,6 +385,28 @@ describe.skipIf(!hasDb)('the consolidated «Сьогодні» of a store group 
 
     const { release } = await registerRelease({ moduleId: MODULE, url: moduleUrl, source: 'manual' });
     await setCurrentRelease(MODULE, release.id);
+
+    // A store whose map the write would refuse as a whole (here «Роздача»
+    // without «Столи»): the act stops before ANY store moves, naming it.
+    await pool.query(
+      `UPDATE pos_stores SET module_remotes = module_remotes || jsonb_build_object('pass', $2::jsonb) WHERE id = $1`,
+      [
+        b.storeId,
+        JSON.stringify({
+          url: 'https://x.test/pass/1.0.0/remote-entry.js',
+          title: 'Роздача',
+          routePath: '/pass',
+          nav: [{ label: 'Роздача', location: 'cashier-primary', order: 30 }],
+        }),
+      ]
+    );
+    const blocked = await connect({ module_id: MODULE, reason: 'власник попросив' });
+    expect(blocked.statusCode, blocked.body).toBe(400);
+    expect(blocked.json().error).toContain('«Test store sk3_b');
+    expect(MODULE in (await remotesOf(a.storeId))).toBe(false);
+    expect(await journal('store_group.connect')).toHaveLength(0);
+    await pool.query(`UPDATE pos_stores SET module_remotes = module_remotes - 'pass' WHERE id = $1`, [b.storeId]);
+
     // A store that already runs it keeps its own address.
     await pool.query(
       `UPDATE pos_stores SET module_remotes = module_remotes || jsonb_build_object($2::text, 'https://x.test/own.js') WHERE id = $1`,

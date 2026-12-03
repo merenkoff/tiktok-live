@@ -480,29 +480,7 @@ export async function patchStoreModules(
     // The map the store would have without the ticks, then the ticked modules
     // on top — one validation of the whole, exactly as for a typed entry.
     const base = body.module_remotes !== undefined ? body.module_remotes : current.module_remotes;
-    if (!base || typeof base !== 'object' || Array.isArray(base)) {
-      throw new SuperValidationError('module_remotes must be an object');
-    }
-    const fiscal = await getFiscalSettings(storeId);
-    let composed: Record<string, ModuleRemoteEntry>;
-    try {
-      composed = await entriesForConnect(connect, {
-        vertical: effectiveVertical,
-        fiscalProvider: fiscal?.provider ?? null,
-        remotes: base as Record<string, unknown>,
-      });
-    } catch (error) {
-      if (error instanceof ModuleCatalogError) throw new SuperValidationError(error.message);
-      throw error;
-    }
-    const merged = await validatedRemotes(storeId, { ...(base as Record<string, unknown>), ...composed }, effectiveVertical);
-    const dropped = connect.filter((id) => !(id in merged));
-    if (dropped.length > 0) {
-      // The catalog's own card did not pass the stores' rules — a card edited
-      // around the checks. Nothing is written rather than a module silently missing.
-      throw new SuperValidationError(`Картка каталогу модуля «${dropped.join('», «')}» не проходить перевірку — виправте її на сторінці модуля`);
-    }
-    patch.module_remotes = merged;
+    patch.module_remotes = await composeConnect(storeId, connect, base, effectiveVertical);
   } else if (body.module_remotes !== undefined) {
     patch.module_remotes = await validatedRemotes(storeId, body.module_remotes, effectiveVertical);
   } else if (vertical !== undefined) {
@@ -539,6 +517,53 @@ export async function patchStoreModules(
   }
   if (card) await writeStoreCard(storeId, card);
   return getStore(storeId);
+}
+
+/**
+ * The store's map with the ticked modules composed in from the catalog, checked
+ * whole (`validatedRemotes`) — what a `connect` would write, without writing.
+ */
+async function composeConnect(
+  storeId: number,
+  connect: string[],
+  base: unknown,
+  vertical: VerticalId
+): Promise<Record<string, string | ModuleRemoteEntry>> {
+  if (!base || typeof base !== 'object' || Array.isArray(base)) {
+    throw new SuperValidationError('module_remotes must be an object');
+  }
+  const fiscal = await getFiscalSettings(storeId);
+  let composed: Record<string, ModuleRemoteEntry>;
+  try {
+    composed = await entriesForConnect(connect, {
+      vertical,
+      fiscalProvider: fiscal?.provider ?? null,
+      remotes: base as Record<string, unknown>,
+    });
+  } catch (error) {
+    if (error instanceof ModuleCatalogError) throw new SuperValidationError(error.message);
+    throw error;
+  }
+  const merged = await validatedRemotes(storeId, { ...(base as Record<string, unknown>), ...composed }, vertical);
+  const dropped = connect.filter((id) => !(id in merged));
+  if (dropped.length > 0) {
+    // The catalog's own card did not pass the stores' rules — a card edited
+    // around the checks. Nothing is written rather than a module silently missing.
+    throw new SuperValidationError(`Картка каталогу модуля «${dropped.join('», «')}» не проходить перевірку — виправте її на сторінці модуля`);
+  }
+  return merged;
+}
+
+/**
+ * Would `patchStoreModules(storeId, { connect: [moduleId] })` pass? The same
+ * composition, the same whole-map rules and pins, nothing written — so «Підключити
+ * на всіх» refuses before the first store moves, not half-way through the group.
+ */
+export async function checkConnect(storeId: number, moduleId: string): Promise<void> {
+  const current = await getStore(storeId);
+  if (!current) throw new SuperValidationError('Магазин не знайдено');
+  const merged = await composeConnect(storeId, [moduleId], current.module_remotes, current.vertical);
+  assertPinsKept(current, merged);
 }
 
 /** The ticked module ids of a patch body: a list of strings, each once. */

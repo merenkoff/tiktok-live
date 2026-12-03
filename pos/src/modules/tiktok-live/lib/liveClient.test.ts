@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '@host/test/msw/server';
 import { posApiBase } from '@host/lib/urls';
+import { useAuthStore } from '@host/hooks/useAuth';
 import {
   bridgeToken,
   liveClient,
@@ -75,6 +76,29 @@ describe('bridgeToken', () => {
 
     expect(await bridgeToken()).toBe('live-token-1');
     expect(mints).toBe(1);
+  });
+
+  it('never uses another store’s token: a switch of stores mints this store’s own', async () => {
+    server.use(mintHandler());
+    const signIn = (storeId: number) =>
+      useAuthStore.setState({ auth: { store: { id: storeId } } } as unknown as Parameters<typeof useAuthStore.setState>[0]);
+    const before = useAuthStore.getState();
+    try {
+      signIn(1);
+      expect(await bridgeToken()).toBe('live-token-1');
+      signIn(2);
+      expect(await bridgeToken()).toBe('live-token-2');
+      expect(mints).toBe(2);
+      // From storage too, after a reload in store 2: store 2's token stays.
+      const stored = localStorage.getItem('live_token');
+      resetLiveAuth();
+      localStorage.setItem('live_token', stored as string);
+      expect(await bridgeToken()).toBe('live-token-2');
+      signIn(1);
+      expect(await bridgeToken()).toBe('live-token-3');
+    } finally {
+      useAuthStore.setState(before, true);
+    }
   });
 
   it('surfaces a 409 as LiveNotConfiguredError and caches nothing', async () => {

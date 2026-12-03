@@ -83,7 +83,10 @@ export function registerAuthRoutes(fastify: FastifyInstance): void {
       return reply.code(403).send({ error: 'Перемикати магазини може лише власник' });
     }
     // The desktop's offline tables know no store (СК8): it changes store by
-    // signing out and in with the other store's code.
+    // signing out and in with the other store's code. The waiter's tablet sends
+    // no device id and is not refused here — on purpose: its offline mirror is
+    // read-only and the switch reloads the page into the other store, and its
+    // client shows no switcher (`StoreSwitcher` is the web cabinet's alone).
     if (readDeviceId(request)) {
       return reply.code(409).send({
         error: 'На касі магазин змінюють виходом і входом з кодом іншого магазину',

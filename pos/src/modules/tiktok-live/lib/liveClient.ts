@@ -13,7 +13,7 @@
 // The LIVE token is a stateless HMAC with no server-side store, so minting is
 // cheap and idempotent — losing the cache costs one request, never a session.
 
-import { liveSessionToken } from './hostPlatform';
+import { currentStoreId, liveSessionToken } from './hostPlatform';
 import { liveApiBase } from './wsUrl';
 import { LiveApiError, LiveNotConfiguredError } from './errors';
 import type { LiveSession, SessionLog } from '../types';
@@ -29,6 +29,18 @@ interface CachedToken {
   token: string;
   expiresAt: string;
   username: string;
+  /**
+   * The POS store it was minted in. Two stores of one owner (СК2) may broadcast
+   * as two TikTok accounts; a token is used only in the store it came from.
+   */
+  storeId?: number | null;
+}
+
+/** Is this cached token the current store's? Unknown on either side is trusted (an older host). */
+function sameStore(entry: CachedToken): boolean {
+  const now = currentStoreId();
+  if (now == null) return true;
+  return entry.storeId === now;
 }
 
 let cached: CachedToken | null = null;
@@ -42,15 +54,18 @@ function httpStatus(error: unknown): number | null {
 }
 
 function readCache(): CachedToken | null {
-  if (cached) return cached;
-  if (loadedFromStorage) return null;
-  loadedFromStorage = true;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) cached = JSON.parse(raw) as CachedToken;
-  } catch {
-    cached = null;
+  if (!cached && !loadedFromStorage) {
+    loadedFromStorage = true;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) cached = JSON.parse(raw) as CachedToken;
+    } catch {
+      cached = null;
+    }
   }
+  // Another store's token (the owner switched stores, or signed in elsewhere
+  // on this device) is never used: the next call mints this store's own.
+  if (cached && !sameStore(cached)) cached = null;
   return cached;
 }
 
@@ -77,6 +92,7 @@ async function mint(): Promise<CachedToken> {
       token: res.token,
       expiresAt: res.expiresAt,
       username: res.user.tiktok_username,
+      storeId: currentStoreId(),
     };
     cached = next;
     loadedFromStorage = true;

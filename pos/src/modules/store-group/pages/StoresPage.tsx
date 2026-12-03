@@ -13,7 +13,7 @@
 // is the server's (`totals`): the average check is Σ net / Σ receipts, and a
 // group in two currencies gets its rows and no sum.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isNetworkError, useAuthStore } from '@pos/platform';
 import { PageHeader, SectionHead, Segmented, Store } from '@pos/platform/ui';
@@ -111,15 +111,21 @@ export function StoresPage() {
   const [switching, setSwitching] = useState<GroupStore | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
 
+  // Only the newest read fills the page: a slow «Місяць» landing after a quick
+  // «Сьогодні» must not put the month back under the «Сьогодні» button.
+  const seq = useRef(0);
   const load = useCallback(async (window: SummaryWindow) => {
+    const mine = ++seq.current;
     setError(null);
     try {
       const next = await fetchGroupSummary(window);
+      if (mine !== seq.current) return;
       setData(next);
       const current = next.stores.find((s) => s.current) ?? next.stores[0];
       setFrom(next.from ?? current?.summary.from ?? '');
       setTo(next.to ?? current?.summary.to ?? '');
     } catch (err) {
+      if (mine !== seq.current) return;
       setError(loadError(err));
     }
   }, []);
