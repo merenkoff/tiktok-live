@@ -2,20 +2,27 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-// src/pos/people-share/hop.ts — the guest's one quiet trip through the
-// transport site, so the people base knows the menu's guest and the stops'
-// visitor are one person (TechDocs/POS_PEOPLE_SHARE.md, «Склейка»).
+// src/pos/people-share/hop.ts — the guest's quiet trip through the transport
+// site, so the people base knows the menu's guest and the stops' visitor are
+// one person (TechDocs/POS_PEOPLE_SHARE.md, «Склейка»).
 //
-// The first time a browser opens the menu of a store that shares its guests,
-// the menu answers 302 to `PEOPLE_HOP_URL` (malin.kiev.ua/hop.html) with the
-// menu's own address in `ret`. That page reads the transport site's anonymous
-// browser id from its own storage and sends the browser straight back with
-// `_w=<that id>`. The menu checks the signed `_hop` it put in `ret`, keeps the
-// pair, and answers 302 to the clean address — the guest sees the menu, a
-// fraction of a second later than usual, and nothing else.
+// The first time a browser opens the menu of a store that shares its guests —
+// and again once `HOP_REPEAT_DAYS` have passed since its last trip — the menu
+// answers 302 to `PEOPLE_HOP_URL` (malin.kiev.ua/hop.html) with the menu's own
+// address in `ret`. That page reads the transport site's anonymous browser id
+// from its own storage and sends the browser straight back with `_w=<that id>`.
+// The menu checks the signed `_hop` it put in `ret`, keeps the pair, and
+// answers 302 to the clean address — the guest sees the menu, a fraction of a
+// second later than usual, and nothing else.
 //
-//   — once per browser: the `ls_hop` cookie is set on the way out, whatever
-//     happens after;
+//   — once a month per browser, not once for good: what the trip leaves behind
+//     fades. Meta forgets a browser it has not seen at the pixel for a while
+//     (hop.html sends the `MenuOpen` beacon on every trip), and the transport
+//     site's id is only as old as that browser's storage — one that was
+//     cleared hands out a new id, which the pair must follow;
+//   — the `ls_hop` cookie is set on the way out, whatever happens after, and
+//     its value is the time of that trip. A cookie with no time in it (the
+//     first version wrote `1`) is a trip nobody can date, so it goes again;
 //   — never for a messenger's preview, a crawler, or a fetch of anything that
 //     is not a page;
 //   — `_hop` is HMAC(PEOPLE_INGEST_SECRET, guest id + time), good for 10
@@ -32,6 +39,9 @@ import { publicBaseUrl } from '../public-menu/urls.js';
 
 export const HOP_COOKIE = 'ls_hop';
 const HOP_COOKIE_MAX_AGE = 395 * 24 * 60 * 60;
+/** A browser makes the trip again once this many days have passed since its last one. */
+export const HOP_REPEAT_DAYS = 30;
+const HOP_REPEAT_S = HOP_REPEAT_DAYS * 24 * 60 * 60;
 const HOP_TTL_S = 600;
 /** The transport site's browser id (its `visitorId()`): a UUID, or its fallback. */
 export const WEB_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
@@ -74,10 +84,32 @@ export function hopTokenValid(secret: string, guestId: string, token: unknown, n
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
-function hasCookie(request: Pick<FastifyRequest, 'headers'>, name: string): boolean {
+function cookieValue(request: Pick<FastifyRequest, 'headers'>, name: string): string | null {
   const header = request.headers.cookie;
-  if (typeof header !== 'string') return false;
-  return header.split(';').some((part) => part.split('=')[0]?.trim() === name);
+  if (typeof header !== 'string') return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq >= 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+/**
+ * When this browser last went out, in unix seconds — what its `ls_hop` cookie
+ * says. Null for no cookie, for one without a time (the first version's `1`)
+ * and for a time that has not come yet: none of them dates a trip.
+ */
+export function lastHopAt(request: Pick<FastifyRequest, 'headers'>, nowS: number): number | null {
+  const value = cookieValue(request, HOP_COOKIE);
+  if (!value || !/^\d{9,11}$/.test(value)) return null;
+  const at = Number(value);
+  return at <= nowS + 60 ? at : null;
+}
+
+/** Whether this browser owes a trip: it never made one we can date, or the last was over `HOP_REPEAT_DAYS` ago. */
+export function hopDue(request: Pick<FastifyRequest, 'headers'>, nowS: number): boolean {
+  const at = lastHopAt(request, nowS);
+  return at === null || nowS - at > HOP_REPEAT_S;
 }
 
 /** A person opening a page: the browser says it wants HTML, and it is no preview or crawler. */
@@ -98,8 +130,9 @@ export function withoutHopParams(rawUrl: string): string {
   return `${url.pathname}${url.search}`;
 }
 
-export function hopCookieHeader(): string {
-  return `${HOP_COOKIE}=1; Path=/; Max-Age=${HOP_COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`;
+/** The cookie of a trip that leaves at `nowS`: its value is that time, so the next trip is counted from it. */
+export function hopCookieHeader(nowS: number): string {
+  return `${HOP_COOKIE}=${nowS}; Path=/; Max-Age=${HOP_COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 /**
@@ -126,15 +159,20 @@ export async function hopForMenuOpen(
       if (!hopTokenValid(cfg.secret, guestId, query._hop, nowS)) return false;
       const webId = typeof query._w === 'string' && WEB_ID_RE.test(query._w) ? query._w : null;
       if (webId) {
+        // A later trip may bring another id — the transport site's storage was
+        // cleared in between. The pair follows the id the browser has now; the
+        // people base already holds the earlier one and joins both to one person.
         await pool.query(
-          `INSERT INTO pos_people_guest_web (guest_id, web_id) VALUES ($1, $2) ON CONFLICT (guest_id) DO NOTHING`,
+          `INSERT INTO pos_people_guest_web (guest_id, web_id) VALUES ($1, $2)
+           ON CONFLICT (guest_id) DO UPDATE SET web_id = EXCLUDED.web_id
+             WHERE pos_people_guest_web.web_id <> EXCLUDED.web_id`,
           [guestId, webId]
         );
       }
       reply.code(302).header('Location', withoutHopParams(request.url)).header('Cache-Control', 'no-store').send();
       return true;
     }
-    if (hasCookie(request, HOP_COOKIE) || !isPageNavigation(request)) return false;
+    if (!hopDue(request, nowS) || !isPageNavigation(request)) return false;
     // Only on the menu's own address: the cookie lives there, and so must the
     // return (a store's other domain keeps its guests unlinked).
     const base = new URL(`${publicBaseUrl()}/`);
@@ -146,7 +184,7 @@ export async function hopForMenuOpen(
     out.searchParams.set('ret', back.toString());
     reply
       .code(302)
-      .header('Set-Cookie', hopCookieHeader())
+      .header('Set-Cookie', hopCookieHeader(nowS))
       .header('Location', out.toString())
       .header('Cache-Control', 'no-store')
       .header('Referrer-Policy', 'no-referrer')

@@ -85,6 +85,21 @@ export async function guestForMenuOpen(request: FastifyRequest, reply: FastifyRe
   }
 }
 
+/**
+ * The guest's id for a row this request writes from the menu: the cookie the
+ * browser carries, and only for a store that shares. Null for anything else,
+ * and for anything that goes wrong — it never fails the guest's write.
+ */
+export async function guestIdForStore(request: Pick<FastifyRequest, 'headers'>, storeId: number): Promise<string | null> {
+  try {
+    const guestId = guestIdOf(request);
+    return guestId && (await storeSharesPeople(storeId)) ? guestId : null;
+  } catch (error) {
+    logger.warn('Guest id skipped', { storeId, error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
 /** Rows a guest makes from the menu, by their `client_uuid`, that carry the guest's id. */
 type GuestTable = 'pos_guest_orders' | 'pos_guest_feedback';
 

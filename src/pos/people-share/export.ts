@@ -14,6 +14,11 @@
 // What goes, and only for a store with `people_share` on:
 //   menu_open / dish_open — a page of the QR menu, with the guest's cookie;
 //   guest_order           — a guest's order from the menu, with the cookie;
+//   guest_phone           — the number a guest left at the table for their
+//                           regular's discount (Q11), with the cookie — once a
+//                           waiter linked the card, never a number that was only
+//                           typed. With `review` it is what gives a browser a
+//                           phone in the people base;
 //   customer_added        — a customer card made at the till: name and phone;
 //   pos_sale              — a sale to a customer: the total, name and phone;
 //   online_order          — a website order: the total, buyer's name and phone;
@@ -24,8 +29,8 @@
 //                           server, nothing on the guest's page changes. Here
 //                           the phone is taken before `wipeGuestFeedbackPhones`
 //                           clears it in this base; the people base keeps it.
-// The last four only from `people_share_at`: a phone goes from the day the
-// house rules said so, never one collected before.
+// Everything that carries a phone only from `people_share_at`: a phone goes
+// from the day the house rules said so, never one collected before.
 //
 // Rows younger than LAG are left for the next tick: a guest order gets its
 // cookie a moment after it is written, and an id a slower transaction took
@@ -144,6 +149,34 @@ export const SOURCES: Source[] = [
       at: iso(r.at),
       place: place(r),
       detail: { table: text(r.table_name) },
+      webId: text(r.web_id),
+    }),
+  },
+  {
+    // The number a guest left at the table (Q11), once a waiter linked the
+    // card — and only then: a number that was just typed may be a slip or
+    // somebody else's. It is the one event besides a review that carries the
+    // guest's cookie AND a phone, which is what makes the browser a person in
+    // the people base. Read by `share_seq` (migration 142), given at the link:
+    // the row is written long before it is linked, so `id` would skip it.
+    name: 'guest_phones',
+    sql: `SELECT g.share_seq AS id, g.id AS phone_id, g.guest_id, g.phone, g.handled_at AS at, t.name AS table_name, w.web_id,
+                 ${STORE_COLUMNS}
+            FROM pos_guest_phones g
+            JOIN pos_stores s ON s.id = g.store_id AND s.people_share
+            LEFT JOIN pos_tables t ON t.id = g.table_id
+            LEFT JOIN pos_people_guest_web w ON w.guest_id = g.guest_id
+           WHERE g.share_seq > $1 AND g.status = 'linked' AND g.guest_id IS NOT NULL
+             AND g.created_at >= s.people_share_at AND g.handled_at < NOW() - ${LAG}
+           ORDER BY g.share_seq LIMIT $2`,
+    event: (r) => ({
+      id: `ls:gphone:${r.phone_id}`,
+      guestId: String(r.guest_id),
+      kind: 'guest_phone',
+      at: iso(r.at),
+      place: place(r),
+      detail: { table: text(r.table_name) },
+      phone: text(r.phone),
       webId: text(r.web_id),
     }),
   },

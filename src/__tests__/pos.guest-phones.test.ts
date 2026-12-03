@@ -11,10 +11,12 @@
 // «several» when two fit); «Привʼязати» — the card on the bill and the offer
 // closed together, or neither — and «Не зараз», both refusing a number the
 // guest has changed since; that an offer ends with its visit; the limits a
-// photographed QR runs into; the till's section switch; and the clean-up.
-// TechDocs/POS_QR_MENU.md, TechDocs/POS_TABLES.md §3.2.
+// photographed QR runs into; the till's section switch; the clean-up; and, for
+// a store that shares its guests, the browser's cookie beside the number and
+// what the people base is sent once a waiter linked the card (migration 142).
+// TechDocs/POS_QR_MENU.md, TechDocs/POS_TABLES.md §3.2, TechDocs/POS_PEOPLE_SHARE.md.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import 'dotenv/config';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
@@ -37,6 +39,8 @@ import {
   wipeGuestPhones,
 } from '../pos/guest-phones.service.js';
 import * as bills from '../pos/bills.service.js';
+import { GUEST_COOKIE, resetPeopleShareCache } from '../pos/people-share/guest-cookie.js';
+import { BATCH, SOURCES, type PeopleEvent } from '../pos/people-share/export.js';
 
 describe('normalizeGuestPhone', () => {
   it('widens a Ukrainian local number and keeps digits only', () => {
@@ -70,11 +74,11 @@ describe.skipIf(!hasDb)('POS guest phones (Q11)', () => {
       unknown
     >;
   const qs = async (tableId: number, store = cafe) => `?t=${tableId}&k=${(await getTableKeys(store.storeId)).get(tableId)}`;
-  const leave = async (phone: unknown, query?: string) =>
+  const leave = async (phone: unknown, query?: string, cookie?: string) =>
     app.inject({
       method: 'POST',
       url: `/api/pos/public/menu/${token}/phone${query ?? (await qs(table5))}`,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
       payload: { phone } as never,
     });
   const mine = async (query?: string) =>
@@ -525,6 +529,164 @@ describe.skipIf(!hasDb)('POS guest phones (Q11)', () => {
         await pool.query(`UPDATE pos_staff SET blocked_sections = '{}' WHERE id = $1`, [cafe.sellerId]);
       }
       expect(await livePhones()).toHaveLength(1);
+    });
+  });
+
+  describe('the guest’s own cookie, for the people base', () => {
+    const GUEST = 'gPhoneGuestAAAAAAAAAAAAA';
+    const FRIEND = 'gPhoneFriendAAAAAAAAAAAA';
+    const WEB = '0f4c2a8e-aaaa-bbbb-cccc-777788889999';
+    const cookieOf = (id: string) => `${GUEST_COOKIE}=${id}`;
+    const source = SOURCES.find((s) => s.name === 'guest_phones')!;
+
+    /** The super admin's switch, as the database keeps it — switched on a day ago. */
+    const share = async (on: boolean) => {
+      await pool.query(
+        `UPDATE pos_stores
+            SET people_share = $2, people_share_at = CASE WHEN $2 THEN NOW() - INTERVAL '1 day' END, people_city = 'Malyn'
+          WHERE id = $1`,
+        [cafe.storeId, on]
+      );
+      resetPeopleShareCache();
+    };
+    const rowOf = async (tableId: number) =>
+      (
+        await pool.query(
+          `SELECT id, guest_id, share_seq, status FROM pos_guest_phones WHERE store_id = $1 AND table_id = $2 ORDER BY id DESC LIMIT 1`,
+          [cafe.storeId, tableId]
+        )
+      ).rows[0] as { id: string; guest_id: string | null; share_seq: string | null; status: string };
+    /**
+     * What the sender would post about this store's guest numbers from `cursor`
+     * on. The source is read directly: the sender's own cursors are one row per
+     * source for every store, and other test files move them.
+     */
+    const toSend = async (cursor = 0): Promise<PeopleEvent[]> => {
+      // Past the sender's 30 s lag.
+      await pool.query(
+        `UPDATE pos_guest_phones SET handled_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1 AND handled_at IS NOT NULL`,
+        [cafe.storeId]
+      );
+      const rows = await pool.query(source.sql, [cursor, BATCH]);
+      return rows.rows
+        .map(source.event)
+        .filter((e): e is PeopleEvent => e !== null && e.place.id === cafe.slug);
+    };
+
+    afterEach(async () => {
+      await share(false);
+      await pool.query(`DELETE FROM pos_people_guest_web WHERE guest_id = ANY($1::text[])`, [[GUEST, FRIEND]]);
+    });
+
+    it('keeps no cookie, and sends nothing, for a store that does not share its guests', async () => {
+      const id = await customer(cafe, 'Ірина Коваль', '380675550123', 10);
+      expect((await leave('0675550123', undefined, cookieOf(GUEST))).statusCode).toBe(201);
+      expect((await rowOf(table5)).guest_id).toBeNull();
+      const [offer] = await livePhones();
+      expect((await linked(offer.id, id, cafe.sellerToken, offer.phone)).statusCode).toBe(200);
+      expect(await rowOf(table5)).toMatchObject({ status: 'linked', guest_id: null, share_seq: null });
+      expect(await toSend()).toEqual([]);
+    });
+
+    it('keeps the cookie of the browser that typed the number — the latest one, or none', async () => {
+      await share(true);
+      expect((await leave('0675550123', undefined, cookieOf(GUEST))).statusCode).toBe(201);
+      expect((await rowOf(table5)).guest_id).toBe(GUEST);
+      // The guest learns nothing new: the answer and the cookies are as before.
+      const again = await leave('0675550123', undefined, cookieOf(GUEST));
+      expect(Object.keys(again.json()).sort()).toEqual(['created_at', 'masked', 'status']);
+      expect(again.headers['set-cookie']).toBeUndefined();
+
+      // A friend's phone corrects the number: the row is now the friend's.
+      await leave('0931112233', undefined, cookieOf(FRIEND));
+      expect((await rowOf(table5)).guest_id).toBe(FRIEND);
+      // A browser with no cookie, or with something that is not ours, leaves none beside its number.
+      await leave('0671112233');
+      expect((await rowOf(table5)).guest_id).toBeNull();
+      await leave('0931112233', undefined, cookieOf(FRIEND));
+      await leave('0671112233', undefined, `${GUEST_COOKIE}=<script>`);
+      expect((await rowOf(table5)).guest_id).toBeNull();
+    });
+
+    it('sends the number with the guest’s cookie once a waiter linked the card, and never before', async () => {
+      await share(true);
+      const id = await customer(cafe, 'Ірина Коваль', '380675550123', 10);
+      await leave('067 555 01 23', undefined, cookieOf(GUEST));
+      await leave('093 111 22 33', await qs(table6), cookieOf(FRIEND));
+      // Typed, and waiting for a waiter: nothing goes.
+      expect(await toSend()).toEqual([]);
+
+      // Put aside by the waiter, or taken back by the guest: nothing goes either.
+      const friends = (await livePhones()).find((p) => p.table_id === table6)!;
+      expect((await dismiss(friends.id, cafe.sellerToken, friends.phone)).statusCode).toBe(200);
+      expect(await toSend()).toEqual([]);
+      await leave('050 111 22 33', await qs(table6), cookieOf(FRIEND));
+      expect((await takeBack(await qs(table6))).statusCode).toBe(200);
+      expect(await toSend()).toEqual([]);
+
+      const offer = (await livePhones()).find((p) => p.table_id === table5)!;
+      expect((await linked(offer.id, id, cafe.sellerToken, offer.phone)).statusCode).toBe(200);
+      const events = await toSend();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        id: `ls:gphone:${offer.id}`,
+        guestId: GUEST,
+        kind: 'guest_phone',
+        place: { id: cafe.slug, city: 'Malyn' },
+        detail: { table: '5' },
+        // The number the guest typed — the card's name stays with the till's own events.
+        phone: '380675550123',
+      });
+      expect(events[0]!.name).toBeUndefined();
+      expect(events[0]!.webId).toBeUndefined();
+      expect(Number.isNaN(Date.parse(events[0]!.at))).toBe(false);
+
+      // After the guest's trip through the transport site the same event carries that site's id too.
+      await pool.query(`INSERT INTO pos_people_guest_web (guest_id, web_id) VALUES ($1, $2)`, [GUEST, WEB]);
+      expect((await toSend())[0]!.webId).toBe(WEB);
+
+      // Switched off by the super admin: nothing goes, linked or not.
+      await share(false);
+      expect(await toSend()).toEqual([]);
+    });
+
+    it('sends it too when the card was put on the bill through «Клієнт»', async () => {
+      await share(true);
+      const id = await customer(cafe, 'Ірина Коваль', '0675550123', 10);
+      await leave('+380 67 555 01 23', undefined, cookieOf(GUEST));
+      const opened = await bills.openBill({ storeId: cafe.storeId, staffId: cafe.sellerId, tableId: table5 });
+      const put = await app.inject({
+        method: 'PATCH',
+        url: `/api/pos/bills/${opened.bill.id}`,
+        headers: auth(cafe.sellerToken),
+        payload: { customer_id: id },
+      });
+      expect(put.statusCode).toBe(200);
+      expect(await livePhones()).toEqual([]);
+      const events = await toSend();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ guestId: GUEST, kind: 'guest_phone', phone: '380675550123' });
+    });
+
+    it('finds a number linked long after it was typed, though newer ones were sent meanwhile', async () => {
+      await share(true);
+      const iryna = await customer(cafe, 'Ірина Коваль', '380675550123');
+      const taras = await customer(cafe, 'Тарас Бойко', '380931112233');
+      // Table 5 types first and waits; table 6 types later and is linked at once.
+      await leave('067 555 01 23', undefined, cookieOf(GUEST));
+      await leave('093 111 22 33', await qs(table6), cookieOf(FRIEND));
+      const live = await livePhones();
+      const early = live.find((p) => p.table_id === table5)!;
+      const late = live.find((p) => p.table_id === table6)!;
+      expect(early.id).toBeLessThan(late.id);
+      expect((await linked(late.id, taras, cafe.sellerToken, late.phone)).statusCode).toBe(200);
+      expect((await toSend()).map((e) => e.guestId)).toEqual([FRIEND]);
+      const sentUpTo = Number((await rowOf(table6)).share_seq);
+
+      // The sender has moved past table 6's row. Table 5 is linked only now — and is still found.
+      expect((await linked(early.id, iryna, cafe.sellerToken, early.phone)).statusCode).toBe(200);
+      expect(Number((await rowOf(table5)).share_seq)).toBeGreaterThan(sentUpTo);
+      expect((await toSend(sentUpTo)).map((e) => e.guestId)).toEqual([GUEST]);
     });
   });
 
