@@ -246,9 +246,11 @@ describe.skipIf(!hasDb)('POS guest bill (Q5)', () => {
       expect(res.headers['x-robots-tag']).toBe('noindex, nofollow');
       const body = res.json();
       expect(Object.keys(body).sort()).toEqual(
-        ['generated_at', 'hall', 'open', 'paid_text', 'rounds', 'table', 'to_pay_cents', 'to_pay_text'].sort()
+        ['discount_label', 'discount_text', 'generated_at', 'hall', 'open', 'paid_text', 'rounds', 'table', 'to_pay_cents', 'to_pay_text'].sort()
       );
       expect(body).toMatchObject({ table: 'Стіл 5', hall: 'Зала', open: true, to_pay_cents: 2 * 19000 + 6500, paid_text: null });
+      // Nobody is on the bill: nothing comes off, and nothing says so.
+      expect(body).toMatchObject({ discount_label: null, discount_text: null });
       expect(body.to_pay_text).toBe('445 ₴');
       expect(body.rounds).toHaveLength(1);
       const round = body.rounds[0];
@@ -331,6 +333,51 @@ describe.skipIf(!hasDb)('POS guest bill (Q5)', () => {
       const lines = res.rounds[0].lines as Array<{ name: string; paid: boolean }>;
       expect(lines.find((l) => l.name === 'Борщ')?.paid).toBe(true);
       expect(lines.find((l) => l.name === 'Латте')?.paid).toBe(false);
+    });
+
+    it('takes the bill customer’s card percent off what is still owed, and says only the percent', async () => {
+      // Table 7 as the test above left it: the borscht paid, the latte (65 ₴) owed.
+      const open = (await pool.query(`SELECT id FROM pos_bills WHERE store_id = $1 AND table_id = $2 AND status = 'open'`, [cafe.storeId, table7])).rows[0].id;
+      const customer = (
+        await pool.query(
+          `INSERT INTO pos_customers (store_id, name, phone, discount_percent)
+           VALUES ($1, 'ПОСТІЙНА-ГОСТЯ', $2, 10) RETURNING id`,
+          [cafe.storeId, `+38067${String(Date.now()).slice(-7)}`]
+        )
+      ).rows[0].id;
+      await pool.query(`UPDATE pos_bills SET customer_id = $2 WHERE id = $1`, [open, customer]);
+      const q7 = await q(table7);
+
+      const res = await bill(token, q7);
+      const body = res.json();
+      // What the till will ask for — the waiter's screen and the pre-bill say the same.
+      expect(body).toMatchObject({
+        to_pay_cents: 5850,
+        to_pay_text: '58,50 ₴',
+        discount_label: 'Знижка 10%',
+        discount_text: '−6,50 ₴',
+        // The paid plate was rung before the customer came: what its receipt took, unchanged.
+        paid_text: '190 ₴',
+      });
+      // The percent, and not who the customer is.
+      expect(res.body).not.toContain('ПОСТІЙНА-ГОСТЯ');
+      expect(res.body).not.toContain('customer');
+
+      // A dish fired under a markdown keeps its price: the percent passes it by, as at the till.
+      await pool.query(
+        `UPDATE pos_bill_items SET compare_at_unit_cents = 9000 WHERE bill_id = $1 AND product_name = 'Латте'`,
+        [open]
+      );
+      expect((await bill(token, q7)).json()).toMatchObject({
+        to_pay_cents: 6500,
+        to_pay_text: '65 ₴',
+        discount_label: null,
+        discount_text: null,
+      });
+
+      await pool.query(`UPDATE pos_bill_items SET compare_at_unit_cents = NULL WHERE bill_id = $1`, [open]);
+      await pool.query(`UPDATE pos_bills SET customer_id = NULL WHERE id = $1`, [open]);
+      expect((await bill(token, q7)).json()).toMatchObject({ to_pay_cents: 6500, discount_label: null });
     });
 
     it('never shows one table another table’s bill', async () => {

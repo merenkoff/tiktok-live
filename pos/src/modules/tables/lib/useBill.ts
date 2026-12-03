@@ -444,7 +444,11 @@ export function useBill(
         if (id != null) return tablesApi.updateBill(id, { customer_id: customerId });
         const table = tableIdRef.current;
         if (table == null) throw new Error(NO_BILL);
-        const opened = await tablesApi.seatTable(table, { clientUuid: seatUuidRef.current });
+        // The bill opens FOR the customer, in one request: the server checks
+        // them before it makes the bill, so a customer it refuses leaves the
+        // table free rather than seated with an empty bill.
+        const opened = await tablesApi.seatTable(table, { customerId, clientUuid: seatUuidRef.current });
+        // Somebody seated it a moment ago (the bill was already there): ours is the newer word.
         if (opened.bill.customer_id === customerId) return opened.bill;
         return tablesApi.updateBill(opened.bill.id, { customer_id: customerId });
       }, false),

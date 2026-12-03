@@ -3,7 +3,16 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { describe, expect, it } from 'vitest';
-import { customerDiscountCents, customerDiscountLabel, customerPercent, shortCustomerName } from './customer';
+import {
+  customerDiscountCents,
+  customerDiscountLabel,
+  customerPercent,
+  discountableCents,
+  isSyncedCustomer,
+  shortCustomerName,
+  shownCustomer,
+} from './customer';
+import type { BillLine } from './types';
 
 const card = (discount_percent: number) => ({ id: 1, name: 'Ірина', phone: null, discount_percent });
 
@@ -29,5 +38,39 @@ describe('the customer on a bill', () => {
     expect(customerDiscountLabel(10)).toBe('Знижка клієнта 10%');
     expect(shortCustomerName({ name: 'Ірина Коваль' })).toBe('Ірина К.');
     expect(shortCustomerName({ name: '  Ігор  ' })).toBe('Ігор');
+    expect(shortCustomerName({ name: 'ірина   коваль' })).toBe('ірина К.');
+  });
+
+  it('keeps a name whole when its second word is not a name', () => {
+    // The grocery demo's notebook names, a phone in the name, an emoji.
+    expect(shortCustomerName({ name: "Оля, 3 під'їзд" })).toBe("Оля, 3 під'їзд");
+    expect(shortCustomerName({ name: 'Оля 067' })).toBe('Оля 067');
+    expect(shortCustomerName({ name: 'Оля 🌸 квіти' })).toBe('Оля 🌸 квіти');
+    expect(shortCustomerName({ name: 'Оля, Коваль' })).toBe('Оля, Коваль');
+    // A letter outside the BMP is one letter, not half of one.
+    expect(shortCustomerName({ name: 'Ada 𝓛ovelace' })).toBe('Ada 𝓛.');
+  });
+
+  it('takes the percent only of dishes fired without a markdown', () => {
+    const line = (unit: number, quantity: number, compareAt: number | null) =>
+      ({ unit_price_cents: unit, quantity, compare_at_unit_cents: compareAt }) as BillLine;
+    expect(discountableCents([line(10000, 2, null), line(6000, 1, 9000)])).toBe(20000);
+    expect(discountableCents([line(6000, 1, 9000)])).toBe(0);
+    expect(discountableCents([])).toBe(0);
+  });
+
+  it('says which customer and percent the screen drew', () => {
+    expect(shownCustomer({ customer: { ...card(10), id: 7 }, customer_id: 7 })).toEqual({
+      customer_id: 7,
+      discount_percent: 10,
+    });
+    expect(shownCustomer({ customer: null, customer_id: null })).toEqual({ customer_id: null, discount_percent: 0 });
+    expect(shownCustomer(null)).toEqual({ customer_id: null, discount_percent: 0 });
+  });
+
+  it('knows a customer the till made offline from one the server has', () => {
+    expect(isSyncedCustomer(12)).toBe(true);
+    expect(isSyncedCustomer(-3)).toBe(false);
+    expect(isSyncedCustomer(0)).toBe(false);
   });
 });

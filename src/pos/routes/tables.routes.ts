@@ -49,6 +49,21 @@ function idOf(value: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/**
+ * What the waiter's screen drew when it asked to pay: the bill's customer and
+ * the percent it took off (`bill-payment.service.ts`, rule 6). Anything that
+ * is not that shape is «said nothing» — an older module sends no such key.
+ */
+function shownOf(value: unknown): { customer_id: number | null; discount_percent: number } | undefined {
+  if (value == null || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  const percent = Number(raw.discount_percent ?? 0);
+  if (!Number.isFinite(percent)) return undefined;
+  const customerId = raw.customer_id == null ? null : Number(raw.customer_id);
+  if (customerId != null && !Number.isInteger(customerId)) return undefined;
+  return { customer_id: customerId, discount_percent: percent };
+}
+
 /** Map a service error onto its status. Anything else is a real 500. */
 function sendError(reply: { code: (n: number) => { send: (b: unknown) => unknown } }, error: unknown): unknown {
   if (error instanceof bills.BillNotFound) {
@@ -491,6 +506,7 @@ export function registerTablesRoutes(fastify: FastifyInstance): void {
         cart_discount: (body.cart_discount === undefined ? undefined : body.cart_discount) as never,
         customer_id:
           body.customer_id === undefined ? undefined : body.customer_id == null ? null : Number(body.customer_id),
+        shown: shownOf(body.shown),
         fiscal: {
           // Each receipt through its own register (ДК2) — 1 in a store with one.
           gateFor: (registerNo) =>

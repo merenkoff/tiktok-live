@@ -32,11 +32,14 @@ export function listOpenBills(): Promise<{ bills: OpenBillSummary[] }> {
  */
 export function seatTable(
   tableId: number,
-  opts: { guests?: number; clientUuid?: string } = {}
+  opts: { guests?: number; clientUuid?: string; customerId?: number | null } = {}
 ): Promise<{ bill: Bill; created: boolean }> {
   return posRequest<{ bill: Bill; created: boolean }>('post', '/bills', {
     table_id: tableId,
     ...(opts.guests ? { guests: opts.guests } : {}),
+    // The customer the bill opens for: the server checks them BEFORE it
+    // makes the bill, so a customer it does not know leaves no empty bill.
+    ...(opts.customerId != null ? { customer_id: opts.customerId } : {}),
     ...(opts.clientUuid ? { client_uuid: opts.clientUuid } : {}),
   });
 }
@@ -146,12 +149,21 @@ export interface PayPart {
  * The answer is the bill as it stands afterwards; a part that fails leaves
  * the parts before it paid, so the screen re-reads rather than assumes.
  */
-export function payBill(billId: number, parts: PayPart[], cashRounding = 0): Promise<PaidBill> {
+export function payBill(
+  billId: number,
+  parts: PayPart[],
+  cashRounding = 0,
+  shown?: { customer_id: number | null; discount_percent: number }
+): Promise<PaidBill> {
   // The cash-rounding step (НБУ № 25) only when the store rounds: the server
   // computes the amount itself, and a body without it is the one it always was.
   return posRequest<PaidBill>('post', `/bills/${billId}/pay`, {
     parts,
     ...(cashRounding ? { cash_rounding: cashRounding } : {}),
+    // Which customer and percent the pay sheet drew: the server takes the
+    // bill customer's discount off on its own, and refuses (409) when the
+    // bill has another customer or percent by now — never another sum.
+    ...(shown ? { shown } : {}),
   });
 }
 
