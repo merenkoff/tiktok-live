@@ -217,9 +217,12 @@ describe.skipIf(!hasDb)('POS guest phones (Q11)', () => {
       const unknownView = (await mine()).json();
       expect(Object.keys(known.json()).sort()).toEqual(Object.keys(unknown.json()).sort());
       expect(Object.keys(knownView.phone).sort()).toEqual(Object.keys(unknownView.phone).sort());
+      // Not a bare '10': the answer carries a time and an id, either of which
+      // may hold those digits. What would leak is the card's name or its percent.
       for (const body of [known.body, JSON.stringify(knownView)]) {
         expect(body).not.toContain('Ірина');
-        expect(body).not.toContain('10');
+        expect(body).not.toContain('Коваль');
+        expect(body).not.toMatch(/customer|discount|percent/i);
       }
     });
 
