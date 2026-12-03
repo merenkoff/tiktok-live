@@ -16,7 +16,7 @@
 
 import type { PrecheckData, PrecheckItem } from '@pos/platform';
 import { lineCents, payableLines } from './pay';
-import { customerDiscountCents, customerDiscountLabel, customerPercent } from './customer';
+import { customerDiscountCents, customerDiscountLabel, customerPercent, discountableCents } from './customer';
 import type { Bill } from './types';
 
 /** `HH:MM` on the device's clock, or '' for a timestamp we cannot read. */
@@ -45,11 +45,14 @@ export function buildPrecheck(bill: Bill, now: Date = new Date()): PrecheckData 
     line_total_cents: lineCents(line),
   }));
   const total = items.reduce((sum, i) => sum + i.line_total_cents, 0);
-  // The customer's card percent, the same sum the server will take off.
+  // The customer's card percent, the same sum the server will take off — of
+  // the dishes fired without a markdown, as at the till.
   // `total_cents` stays Σ of the lines: a Rust build older than the discount
-  // ignores the two fields below and must still print an honest subtotal.
+  // ignores the two fields below and prints that sum as «РАЗОМ», without the
+  // discount — which is why the desktop is released BEFORE this module
+  // (TechDocs/POS_TABLES.md §9, rule 17).
   const percent = customerPercent(bill);
-  const discount = customerDiscountCents(total, percent);
+  const discount = customerDiscountCents(discountableCents(owed.map(({ line }) => line)), percent);
   return {
     table_name: bill.table_name,
     hall_name: bill.hall_name,

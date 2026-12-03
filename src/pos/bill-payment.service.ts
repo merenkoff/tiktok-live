@@ -21,10 +21,20 @@
 //    already accepts. Both shapes are the same call here: a part with its own
 //    `line_ids` is a split by items, and a single part with three payments is
 //    a split by sum.
-// 2. **The bill's discount is computed once, over the whole bill, and handed
-//    to the parts as fixed amounts.** Re-running a percentage per part is the
-//    mistake §9.14 names: Σ of the parts would not equal the discount on the
-//    whole, and the guests would find it by adding the receipts up.
+// 2. **A discount is computed once per CALL and handed to that call's
+//    receipts as fixed amounts.** Re-running a percentage per receipt is the
+//    mistake §9.14 names: Σ of the receipts would not equal the discount on
+//    what the call pays, and the guests would find it by adding them up. A
+//    fixed sum is the bill's, read over everything still open; a percentage
+//    is a percentage of what THIS call pays (rule 6), so when the guests pay
+//    for their dishes one call after another each call rounds its own tenth
+//    to the kopeck, and the sum of those may differ from a tenth of the whole
+//    evening by a kopeck. Nothing carries a remainder from one call to the
+//    next: each receipt is exactly what its own screen showed.
+//    A discount passes a dish by when its round fired it under a markdown
+//    (`compare_at_unit_cents`) — the till's rule for a cart discount
+//    (`allocateCartDiscount`), kept at a table: the base is the call's dishes
+//    WITHOUT a markdown, and the shares are dealt over that base too.
 // 3. **Each part is its own transaction.** A fiscalisation that fails on the
 //    second of three receipts leaves the first and third exactly where they
 //    are, and the bill stays open carrying what is still unpaid — which is
@@ -60,6 +70,12 @@
 //    that sends no `cart_discount` takes that customer's card percent off.
 //    A percentage is taken of what the call pays, so guests paying for their
 //    own dishes one by one each get their share and no more.
+//    The server never takes a discount the screen did not show: a waiter's
+//    screen says which customer and percent it drew (`shown`), and a call
+//    whose screen is behind the bill — another tablet changed the customer a
+//    second ago — is refused with a 409 and re-read, not rung for a sum the
+//    guest was never told. A discount that would leave a receipt at 0 ₴ is
+//    refused in words as well: a receipt for nothing cannot be paid.
 
 import * as bills from './bills.service.js';
 import { parseCashRoundingStep, saleRoundingCents } from './cashRounding.js';
@@ -102,6 +118,14 @@ export interface PayBillInput {
   cart_discount?: CartDiscountInput | null;
   /** Absent = the bill's own customer (rule 6); null = no customer on these receipts. */
   customer_id?: number | null;
+  /**
+   * What the waiter's screen drew when «Оплатити» was tapped: the bill's
+   * customer and the percent it took off. Checked only when the call leaves
+   * the customer and the discount to the bill (rule 6) — then a screen that
+   * is behind the bill is a 409, never a different sum. Absent = a caller
+   * that shows nothing of its own (tests, an older module).
+   */
+  shown?: { customer_id: number | null; discount_percent: number };
   /** Absent = the store does not fiscalise from this call (tests, or the gate is off). */
   fiscal?: PayBillFiscal;
   /**
@@ -158,6 +182,14 @@ export class BillFiscalRefusal extends Error {
 
 const MAX_PARTS = 20;
 
+/** What a waiter reads when their screen showed another customer or percent than the bill has now. */
+export const BILL_CUSTOMER_CHANGED =
+  'Клієнта або знижку в рахунку щойно змінили — перевірте суму й оплатіть ще раз';
+
+/** What a waiter reads when the discount leaves a receipt with nothing to pay. */
+export const DISCOUNT_COVERS_ALL =
+  'Знижка покриває всю суму — чек на 0 ₴ оплатити не можна. Зніміть клієнта з рахунку («Без клієнта») і оплатіть';
+
 /** What a waiter reads when a part tries «порівну» or two methods while a second register works. */
 export const SPLIT_EVEN_DUAL_REGISTER =
   'Поки працює друга каса, рахунок не ділиться порівну і оплачується одним способом — оплатіть по стравах';
@@ -169,15 +201,18 @@ interface Receipt {
   /** Undefined = whatever the part named (all the bill's open lines when it named none). */
   lineIds: number[] | undefined;
   total: number;
+  /** Σ of its dishes fired WITHOUT a markdown — what a discount is taken of (rule 2). */
+  discountable: number;
   clientUuid: string | null;
   payments: CompleteSalePaymentInput[];
 }
 
 /**
- * Share a whole-bill discount out across the parts in proportion to what each
- * one owes, with the remainder on the last — the same allocation rule
- * `allocateCartDiscount` already uses between the lines of one sale, applied
- * one level up.
+ * Share a discount out across the receipts in proportion to what each one
+ * may take it of (its dishes without a markdown), with the remainder on the
+ * last — the same allocation rule `allocateCartDiscount` already uses between
+ * the lines of one sale, applied one level up. No receipt gets more than its
+ * own base, which is what `completeSale` would cap a fixed discount at.
  */
 export function shareDiscount(partTotals: number[], wholeDiscountCents: number): number[] {
   const sum = partTotals.reduce((a, b) => a + b, 0);
@@ -401,6 +436,15 @@ async function planBillReceipts(
         : null;
   if (status === 'paid') throw new bills.BillConflict('Рахунок уже оплачено');
   if (status === 'cancelled') throw new bills.BillConflict('Рахунок скасовано');
+  // The screen that asked must have shown this customer and this percent
+  // (rule 6): the sum the guest was told is the sum that is rung, or nothing is.
+  if (input.shown && input.customer_id === undefined && input.cart_discount === undefined) {
+    const percent = discount?.type === 'percent' ? discount.value : 0;
+    const shownPercent = Math.round(Number(input.shown.discount_percent));
+    if (input.shown.customer_id !== billCustomerId || shownPercent !== percent) {
+      throw new bills.BillConflict(BILL_CUSTOMER_CHANGED);
+    }
+  }
 
   const balance = await bills.billBalance(pool, input.storeId, input.billId);
   if (balance.openLines === 0) throw new bills.BillConflict('Рахунок уже оплачено');
@@ -415,8 +459,8 @@ async function planBillReceipts(
   // What each part owes, at the prices their rounds locked — and, in a store
   // with a second register switched on, which register each dish goes
   // through (rule 5). Read before any part is rung, so the discount is shared
-  // out over the whole bill (rule 2) rather than over whatever is left when
-  // each part's turn comes.
+  // out over everything this call pays (rule 2) rather than over whatever is
+  // left when each part's turn comes.
   const extra = await activeRegisters(pool, input.storeId);
   const receipts: Receipt[] = [];
   for (const part of input.parts) {
@@ -461,6 +505,10 @@ async function planBillReceipts(
         // names its own dishes.
         lineIds: registers.length === 1 ? part.line_ids : own.map((l) => l.bill_item_id),
         total: own.reduce((sum, l) => sum + l.unit_price_cents * l.quantity, 0),
+        discountable: own.reduce(
+          (sum, l) => (l.has_product_discount ? sum : sum + l.unit_price_cents * l.quantity),
+          0
+        ),
         clientUuid:
           part.client_uuid && index > 0
             ? registerPartUuidFor(part.client_uuid, register)
@@ -473,12 +521,19 @@ async function planBillReceipts(
   // their own dishes gets their tenth off those dishes, and the next guest
   // theirs — taking a tenth of the whole bill off the first guest's coffee
   // would give the table the discount twice over by the last part. A fixed
-  // sum is the bill's, read over everything still open (rule 2).
-  const callCents = receipts.reduce((sum, r) => sum + r.total, 0);
+  // sum is the bill's, read over everything still open (rule 2). Either is
+  // taken only of the dishes fired without a markdown, and dealt over those.
+  const callCents = receipts.reduce((sum, r) => sum + r.discountable, 0);
   const shares = shareDiscount(
-    receipts.map((r) => r.total),
+    receipts.map((r) => r.discountable),
     wholeDiscount(discount?.type === 'percent' ? callCents : balance.openCents, discount)
   );
+  // A receipt the discount empties cannot be paid: `completeSale` takes no
+  // payment of 0 ₴, and a receipt for nothing is not one. Said here, before
+  // anything is written, in words a waiter can act on.
+  if (receipts.some((r, index) => r.total > 0 && r.total - shares[index] <= 0)) {
+    throw new bills.BillConflict(DISCOUNT_COVERS_ALL);
+  }
   shareSplitPayments(receipts, shares, parseCashRoundingStep(input.cash_rounding));
   return { receipts, shares, customerId, discount };
 }
