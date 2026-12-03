@@ -25,9 +25,7 @@ import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { hashPassword } from './core/crypto.js';
-import { getFiscalSettings } from './fiscal/settings.service.js';
-import { entriesForConnect, ModuleCatalogError } from './module-catalog.service.js';
-import { getStore, patchStoreModules, SuperConflictError, SuperValidationError } from './super.service.js';
+import { checkConnect, getStore, patchStoreModules, SuperConflictError, SuperValidationError } from './super.service.js';
 
 /** The operator's mark of the tariff (Д4) — read by nothing that switches anything. */
 export const STORE_GROUP_PLANS = ['pilot', 'network'] as const;
@@ -671,15 +669,13 @@ export async function connectModuleInGroup(groupId: number, moduleId: unknown): 
       already.push({ store_id: store.id, name: store.name });
       continue;
     }
-    const fiscal = await getFiscalSettings(store.id);
+    // The whole check a connect makes — the catalog's entry, the composed map's
+    // rules, the pins — so a store the write would refuse stops the act before
+    // any other store moved.
     try {
-      await entriesForConnect([id], {
-        vertical: store.vertical,
-        fiscalProvider: fiscal?.provider ?? null,
-        remotes: store.module_remotes,
-      });
+      await checkConnect(store.id, id);
     } catch (error) {
-      if (error instanceof ModuleCatalogError) throw new SuperValidationError(`«${store.name}»: ${error.message}`);
+      if (error instanceof SuperValidationError) throw new SuperValidationError(`«${store.name}»: ${error.message}`);
       throw error;
     }
     todo.push({ store_id: store.id, name: store.name });
@@ -691,8 +687,13 @@ export async function connectModuleInGroup(groupId: number, moduleId: unknown): 
     try {
       if (await patchStoreModules(store.store_id, { connect: [id] })) connected.push(store);
     } catch (error) {
-      if (!(error instanceof SuperValidationError)) throw error;
-      failed.push({ ...store, error: error.message });
+      // Stores already connected stay connected and the answer says so — a
+      // throw here would answer an error, and the journal (written only for an
+      // answer below 400) would never hear of the stores that did move.
+      if (!(error instanceof SuperValidationError)) {
+        logger.warn('pos super: group connect failed for a store', { storeGroupId: groupId, storeId: store.store_id, moduleId: id, error: String(error) });
+      }
+      failed.push({ ...store, error: error instanceof SuperValidationError ? error.message : 'Не вдалося підключити — спробуйте ще раз' });
     }
   }
   if (connected.length > 0) {

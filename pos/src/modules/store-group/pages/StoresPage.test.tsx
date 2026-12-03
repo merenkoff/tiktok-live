@@ -78,6 +78,20 @@ describe('StoresPage', () => {
     await waitFor(() => expect(screen.getByTestId(`group-day-${today}`)).toHaveTextContent(uah(12_000)));
   });
 
+  it('keeps the newest period when an older read lands after it', async () => {
+    posRequest.mockResolvedValue(pulcinella());
+    renderWithProviders(<StoresPage />);
+    await waitFor(() => expect(screen.getByTestId('group-gross')).toHaveTextContent(uah(18_000)));
+    let releaseWeek: (value: unknown) => void = () => undefined;
+    posRequest.mockReturnValueOnce(new Promise((resolve) => (releaseWeek = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: '7 днів' }));
+    posRequest.mockResolvedValueOnce(pulcinella({ totals: { ...pulcinella().totals!, gross_cents: 5_000 } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сьогодні' }));
+    await waitFor(() => expect(screen.getByTestId('group-gross')).toHaveTextContent(uah(5_000)));
+    await act(async () => releaseWeek(pulcinella({ totals: { ...pulcinella().totals!, gross_cents: 99_000 } })));
+    expect(screen.getByTestId('group-gross')).toHaveTextContent(uah(5_000));
+  });
+
   it('moves the session into another store on «Перейти»', async () => {
     posRequest.mockResolvedValue(pulcinella());
     const switchStore = vi.fn(() => new Promise<void>(() => undefined));

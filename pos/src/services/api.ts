@@ -84,6 +84,16 @@ const TOKEN_KEY = 'pos_token';
 const AUTH_KEY = 'pos_auth';
 /** Mirrored by name in `modules/moduleRemotesSource.ts` (which must not import this file). */
 const MODULE_REMOTES_KEY = 'pos_module_remotes';
+/** The «Прямий ефір» module's cached LIVE token (`modules/tiktok-live/lib/liveClient.ts`). */
+const LIVE_TOKEN_KEY = 'live_token';
+
+function forgetLiveToken(): void {
+  try {
+    localStorage.removeItem(LIVE_TOKEN_KEY);
+  } catch {
+    /* private mode — nothing was kept */
+  }
+}
 
 export function isNetworkError(error: unknown): boolean {
   return axios.isAxiosError(error) && !error.response;
@@ -181,6 +191,11 @@ class PosApi {
   }
 
   saveAuth(auth: AuthResponse) {
+    // The «Прямий ефір» module caches its LIVE token under `live_token`; a
+    // token of another store (a switch, a sign-in to another store on this
+    // device) must not survive into this one — module bundles built before
+    // they tagged it with the store read it as-is.
+    if (this.loadAuth()?.store.id !== auth.store.id) forgetLiveToken();
     this.tabStoreId = auth.store.id;
     sessionKeyStore().setItem(TOKEN_KEY, auth.token);
     sessionKeyStore().setItem(AUTH_KEY, JSON.stringify(auth));
@@ -205,6 +220,7 @@ class PosApi {
   clearAuth() {
     sessionKeyStore().removeItem(TOKEN_KEY);
     sessionKeyStore().removeItem(AUTH_KEY);
+    forgetLiveToken();
   }
 
   loadAuth(): AuthResponse | null {

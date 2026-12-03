@@ -51,6 +51,9 @@ export function registerStoreGroupOwnerRoutes(fastify: FastifyInstance): void {
     const q = request.query as { from?: string; to?: string };
     const bad = badRange(q);
     if (bad) return reply.code(400).send({ error: bad });
+    // `to` alone would read every store from its first sale — the 366-day cap
+    // is checked only between two dates. A day alone is `from`.
+    if (q.to && !q.from) return reply.code(400).send({ error: 'to needs from' });
 
     const summary = await storeGroupSummary(auth, { from: q.from, to: q.to });
     if (!summary) return reply.code(404).send({ error: 'Not found' });

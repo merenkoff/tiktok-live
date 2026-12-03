@@ -430,6 +430,92 @@ describe.skipIf(!hasDb)('the menu from store to store (СК4)', () => {
     expect(fresh).toMatchObject({ status: 'create' });
   });
 
+  it('an ingredient whose copy B archived is copied afresh, not written into the recipe archived', async () => {
+    const cheese = await product(b.storeId, 'Сир моцарела');
+    await ok(ownerB, 'POST', `/products/${cheese.id}/archive`);
+    const toast = await make(ownerA, {
+      name: `Тост ${run}`,
+      kind: 'composite',
+      stock_mode: 'derived',
+      variants: [{ attributes: {}, unit: 'шт', price_cents: 7_000, components: [{ component_variant_id: variant.cheese, quantity: 40 }] }],
+    });
+    const res = await copy('apply', { product_ids: [toast.id] });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(rowOf(res.json().products, toast.id)).toMatchObject({ status: 'create' });
+    const made = await product(b.storeId, `Тост ${run}`);
+    const [size] = await variantsOf(made.id);
+    const recipe = await pool.query(
+      `SELECT v.is_active, p.is_active AS product_active FROM pos_product_components c
+         JOIN pos_variants v ON v.id = c.component_variant_id JOIN pos_products p ON p.id = v.product_id
+        WHERE c.variant_id = $1`,
+      [size.id]
+    );
+    expect(recipe.rows).toEqual([{ is_active: true, product_active: true }]);
+  });
+
+  it('an ingredient chosen with «створити нову» is made once, and the recipe uses it', async () => {
+    const sugar = await make(ownerA, {
+      name: `Цукор ${run}`,
+      sellable: false,
+      variants: [{ attributes: {}, unit: 'г', price_cents: 0 }],
+    });
+    const syrup = await make(ownerA, {
+      name: `Сироп ${run}`,
+      kind: 'composite',
+      stock_mode: 'derived',
+      variants: [{ attributes: {}, unit: 'шт', price_cents: 4_000, components: [{ component_variant_id: sugar.variants[0], quantity: 30 }] }],
+    });
+    const own = await make(ownerB, { name: `Цукор ${run}`, sellable: false, variants: [{ attributes: {}, unit: 'г', price_cents: 0 }] });
+    const res = await copy('apply', { product_ids: [syrup.id, sugar.id], links: { [sugar.id]: 'new' } });
+    expect(res.statusCode, res.body).toBe(200);
+    const rows = res.json().products as CopyRow[];
+    expect(rowOf(rows, syrup.id)).toMatchObject({ status: 'create' });
+    expect(rowOf(rows, sugar.id)).toMatchObject({ status: 'update' });
+    const sugars = (await productsIn(b.storeId)).filter((p) => p.name === `Цукор ${run}`);
+    expect(sugars).toHaveLength(2);
+    const made = sugars.find((p) => Number(p.id) !== own.id)!;
+    const [syrupSize] = await variantsOf((await product(b.storeId, `Сироп ${run}`)).id);
+    const recipe = await pool.query(
+      `SELECT v.product_id FROM pos_product_components c JOIN pos_variants v ON v.id = c.component_variant_id WHERE c.variant_id = $1`,
+      [syrupSize.id]
+    );
+    expect(recipe.rows.map((r) => Number(r.product_id))).toEqual([Number(made.id)]);
+  });
+
+  it('carries the excise, the bottle, «не показувати» and «потребує перевірки»; a one-off card is not offered', async () => {
+    const cognac = await ok(ownerA, 'POST', '/products', {
+      name: `Коньяк ${run}`,
+      fiscal_excise: true,
+      fiscal_uktzed: '2208201200',
+      menu_hidden: true,
+      online_hidden: true,
+      variants: [{ attributes: {}, unit: 'мл', price_cents: 50, bottle_ml: 500 }],
+    });
+    const draft = await make(ownerA, {
+      name: `Чернетка ${run}`,
+      description: 'Створено з приходу ПР-12',
+      variants: [{ attributes: {}, unit: 'шт', price_cents: 1_000 }],
+    });
+    await pool.query(`UPDATE pos_products SET needs_review = TRUE WHERE id = $1`, [draft.id]);
+    const res = await copy('apply', { product_ids: [cognac.id, draft.id] });
+    expect(res.statusCode, res.body).toBe(200);
+    const copied = await product(b.storeId, `Коньяк ${run}`);
+    expect(copied).toMatchObject({ fiscal_excise: true, fiscal_uktzed: '2208201200', menu_hidden: true, online_hidden: true });
+    expect(Number((await variantsOf(copied.id))[0].bottle_ml)).toBe(500);
+    expect(await product(b.storeId, `Чернетка ${run}`)).toMatchObject({ needs_review: true });
+
+    // An update keeps B's own description while A's card still waits for review.
+    await pool.query(`UPDATE pos_products SET description = 'Наш опис' WHERE store_id = $1 AND name = $2`, [
+      b.storeId,
+      `Чернетка ${run}`,
+    ]);
+    expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
+    expect((await product(b.storeId, `Чернетка ${run}`)).description).toBe('Наш опис');
+
+    await pool.query(`UPDATE pos_products SET one_off = TRUE WHERE id = $1`, [draft.id]);
+    expect((await copy('preview', { product_ids: [draft.id] })).statusCode).toBe(404);
+  });
+
   it('is the group owner’s alone, where the module is connected, and never across the group’s edge', async () => {
     expect((await call(b.sellerToken, 'GET', '/store-group/menu/sources')).statusCode).toBe(403);
     const marketer = await createStaff(b.storeId, { displayName: 'Оля', pin: '135791', role: 'marketer' });

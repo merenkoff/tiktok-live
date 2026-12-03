@@ -58,7 +58,8 @@ import {
   type MenuChange,
 } from './menu-changes.js';
 import { getGroup, type ModifierGroup } from './modifiers.service.js';
-import { addVariantsInTx, createProductInTx, listProducts, type VariantInput } from './products.service.js';
+import { addVariantsInTx, assertExciseShape, createProductInTx, listProducts, type VariantInput } from './products.service.js';
+import { invalidatePublicMenu } from './public-menu/menu.service.js';
 import type { PosAuthContext } from './types.js';
 import { verticalOrDefault } from './verticals/index.js';
 
@@ -98,6 +99,7 @@ interface VariantRow {
   pack_label: string;
   prep_loss_bps: number | null;
   recipe_yield: number | null;
+  bottle_ml: number | null;
 }
 
 const variantsOf = (card: Card): VariantRow[] => card.variants as VariantRow[];
@@ -426,12 +428,16 @@ class Run {
    * journal's and the preview's «було». A card made here has none.
    */
   readonly before = new Map<number, ProductView>();
+  /** B's cards this run made — a card of A linked «створити нову» is made once, never twice. */
+  readonly created = new Set<number>();
 
   constructor(
     readonly client: PoolClient,
     readonly sourceStoreId: number,
     readonly targetStoreId: number,
-    readonly prices: boolean
+    readonly prices: boolean,
+    /** The owner's links (`'new'` or B's card), honoured for an ingredient as for a chosen card. */
+    readonly links: Map<number, number | 'new'> = new Map()
   ) {}
 
   snapshot() {
@@ -441,6 +447,7 @@ class Run {
       groups: new Map(this.groups.rows),
       modifiers: new Map(this.modifiers.rows),
       touched: new Set(this.touched),
+      created: new Set(this.created),
       groupsBefore: new Map(this.groupsBefore),
       groupsDone: new Set(this.groupsDone),
       ingredients: this.ingredients.length,
@@ -464,6 +471,8 @@ class Run {
     this.modifiers.rollback(s.modifiers);
     this.touched.clear();
     for (const id of s.touched) this.touched.add(id);
+    this.created.clear();
+    for (const id of s.created) this.created.add(id);
     this.groupsBefore.clear();
     for (const [k, v] of s.groupsBefore) this.groupsBefore.set(k, v);
     this.groupsDone.clear();
@@ -618,8 +627,11 @@ async function freeCodes(
  * with it. Returns B's variant id; throws in words when it cannot be.
  */
 async function ensureVariant(run: Run, sourceVariantId: number, depth: number, notes: string[]): Promise<number> {
+  // The map is trusted only while B's variant still sells on a live card: a
+  // size or a card archived in B since the last copy is looked for afresh,
+  // never written into a recipe or an answer's write-off (which refuse it).
   const mapped = run.variants.get(sourceVariantId);
-  if (mapped != null) return mapped;
+  if (mapped != null && (await liveVariant(run, mapped))) return mapped;
   if (depth > MAX_INGREDIENT_DEPTH) throw new MenuCopyError('Рецепт вкладений надто глибоко');
 
   let productId = run.variantCard.get(sourceVariantId);
@@ -637,29 +649,30 @@ async function ensureVariant(run: Run, sourceVariantId: number, depth: number, n
   const card = run.cards.get(productId)!;
   const variant = variantsOf(card).find((v) => v.id === sourceVariantId)!;
 
-  // A card of A already copied: its new size is added there — unless that copy
-  // was archived in B, when the ingredient is looked for afresh.
-  const mappedCard = run.products.get(card.id);
-  const mappedTarget = mappedCard != null ? await targetCard(run, mappedCard) : null;
-  const match = mappedTarget?.is_active ? { id: mappedTarget.id, by: 'map' as const } : await findMatch(run, card);
-  if (match) {
-    const target = await targetCard(run, match.id);
-    if (target?.is_active) {
-      await run.products.set(run.client, run.sourceStoreId, run.targetStoreId, card.id, target.id);
-      const found = await matchVariant(run, variant, target.id);
-      if (found != null) {
-        await assertSameUnit(run, variant, found, card.name);
-        await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, found);
-        return found;
-      }
-      await run.noteBefore(target.id);
-      const [made] = await addVariantsInTx(run.client, run.targetStoreId, target.id, [
-        await newVariantInput(run, variant, null, depth, notes, new Set()),
-      ]);
-      await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, made);
-      run.touched.add(target.id);
-      return made;
+  // B's card for it, as for a chosen card: the owner's link first, then the
+  // map (unless that copy was archived in B), then a match. One of another
+  // kind, or a dish the remote kitchen cooks here, is not used — the
+  // ingredient is copied as a card of its own instead.
+  const target = await ingredientTarget(run, card, notes);
+  if (target) {
+    await run.products.set(run.client, run.sourceStoreId, run.targetStoreId, card.id, target.id);
+    const found = await matchVariant(run, variant, target.id);
+    if (found != null) {
+      await assertSameUnit(run, variant, found, card.name);
+      await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, found);
+      return found;
     }
+    await run.noteBefore(target.id);
+    const [made] = await addVariantsInTx(
+      run.client,
+      run.targetStoreId,
+      target.id,
+      [await newVariantInput(run, variant, null, depth, notes, new Set())],
+      { recompute: false }
+    );
+    await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, made);
+    run.touched.add(target.id);
+    return made;
   }
 
   // Copied whole as an ingredient: the till does not sell it here.
@@ -670,6 +683,47 @@ async function ensureVariant(run: Run, sourceVariantId: number, depth: number, n
   if (id == null) throw new MenuCopyError(`Складник «${card.name}» не скопіювався`);
   run.touched.add(created);
   return id;
+}
+
+/** Is B's variant on sale on a live card of B? */
+async function liveVariant(run: Run, variantId: number): Promise<boolean> {
+  const row = await run.client.query(
+    `SELECT 1 FROM pos_variants v JOIN pos_products p ON p.id = v.product_id
+      WHERE v.id = $1 AND v.store_id = $2 AND v.is_active AND p.is_active`,
+    [variantId, run.targetStoreId]
+  );
+  return row.rows.length > 0;
+}
+
+/** B's card an ingredient of A goes onto, or null for a new card. */
+async function ingredientTarget(run: Run, card: Card, notes: string[]): Promise<TargetCard | null> {
+  const link = run.links.get(card.id);
+  const mappedId = run.products.get(card.id);
+  let target: TargetCard | null = null;
+  if (link === 'new') {
+    // Only the card this run already made for it.
+    if (mappedId != null && run.created.has(mappedId)) target = await targetCard(run, mappedId);
+  } else if (typeof link === 'number') {
+    const chosen = await targetCard(run, link);
+    if (chosen?.is_active && !takenByOther(run, card.id, chosen.id)) target = chosen;
+  } else {
+    const mapped = mappedId != null ? await targetCard(run, mappedId) : null;
+    if (mapped?.is_active) target = mapped;
+    else {
+      const match = await findMatch(run, card);
+      if (match) target = await targetCard(run, match.id);
+    }
+  }
+  if (!target?.is_active) return null;
+  if (target.kind !== card.kind || target.stock_mode !== card.stock_mode) {
+    notes.push(`«${target.name}» тут іншого виду (${kindWords(target)}) — складник «${card.name}» скопійовано окремою карткою`);
+    return null;
+  }
+  if (await isRemoteDish(run.client, run.targetStoreId, target.id)) {
+    notes.push(`«${target.name}» тут готує віддалена кухня — складник «${card.name}» скопійовано окремою карткою`);
+    return null;
+  }
+  return target;
 }
 
 async function assertSameUnit(run: Run, variant: VariantRow, targetVariantId: number, name: string): Promise<void> {
@@ -740,6 +794,7 @@ async function newVariantInput(
     pack_label: variant.pack_qty == null ? null : variant.pack_label,
     prep_loss_bps: variant.prep_loss_bps,
     recipe_yield: variant.recipe_yield,
+    bottle_ml: variant.bottle_ml ?? null,
     components: variant.components?.length ? await componentsFor(run, variant, depth, notes) : undefined,
   };
 }
@@ -757,21 +812,36 @@ async function createCard(
   for (const variant of sources) {
     variants.push(await newVariantInput(run, variant, null, options.depth, options.notes, claimed));
   }
-  const made = await createProductInTx(run.client, run.targetStoreId, {
-    name: card.name,
-    description: card.description,
-    composition: card.composition,
-    allergens: card.allergens,
-    menu_labels: card.menu_labels,
-    kcal: card.kcal,
-    strength_tenths: card.strength_tenths,
-    prep_minutes: card.prep_minutes,
-    image_url: card.image_url,
-    kind: card.kind,
-    stock_mode: card.stock_mode,
-    sellable: options.sellable,
-    variants,
-  });
+  const made = await createProductInTx(
+    run.client,
+    run.targetStoreId,
+    {
+      name: card.name,
+      description: card.description,
+      // A card A has not checked yet keeps its flag: its description is internal
+      // text («Створено з приходу ПР-12») that a guest must not read here either.
+      needs_review: card.needs_review === true,
+      composition: card.composition,
+      allergens: card.allergens,
+      menu_labels: card.menu_labels,
+      kcal: card.kcal,
+      strength_tenths: card.strength_tenths,
+      prep_minutes: card.prep_minutes,
+      image_url: card.image_url,
+      kind: card.kind,
+      stock_mode: card.stock_mode,
+      sellable: options.sellable,
+      menu_hidden: card.menu_hidden === true,
+      online_hidden: card.online_hidden === true,
+      fiscal_excise: card.fiscal_excise === true,
+      excise_per_unit: card.excise_per_unit === true,
+      fiscal_uktzed: card.fiscal_uktzed ?? null,
+      variants,
+    },
+    // The expanded recipes are rebuilt once, at the end of the run.
+    { recompute: false }
+  );
+  run.created.add(made.productId);
   await run.products.set(run.client, run.sourceStoreId, run.targetStoreId, card.id, made.productId);
   for (const [index, variant] of sources.entries()) {
     await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, made.variantIds[index]);
@@ -787,9 +857,13 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
   await run.noteBefore(target.id);
   await run.client.query(
     `UPDATE pos_products
-        SET name = $3, description = $4, composition = $5, allergens = $6::text[], menu_labels = $7::text[],
+        SET name = $3, description = CASE WHEN $13 THEN description ELSE $4 END,
+            composition = $5, allergens = $6::text[], menu_labels = $7::text[],
             kcal = $8, strength_tenths = $9, prep_minutes = $10,
-            image_url = COALESCE($11, image_url), sellable = $12, updated_at = NOW()
+            image_url = COALESCE($11, image_url), sellable = $12,
+            menu_hidden = $14, online_hidden = $15,
+            fiscal_excise = $16, excise_per_unit = $17, fiscal_uktzed = $18,
+            updated_at = NOW()
       WHERE id = $1 AND store_id = $2`,
     [
       target.id,
@@ -804,15 +878,26 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
       card.prep_minutes,
       card.image_url,
       card.sellable,
+      // A's description is internal text while A's card waits for review: B keeps its own.
+      card.needs_review === true,
+      card.menu_hidden === true,
+      card.online_hidden === true,
+      card.fiscal_excise === true,
+      card.excise_per_unit === true,
+      card.fiscal_uktzed ?? null,
     ]
   );
   const claimed = new Set<string>();
   for (const variant of activeVariantsOf(card)) {
     const found = await matchVariant(run, variant, target.id);
     if (found == null) {
-      const [made] = await addVariantsInTx(run.client, run.targetStoreId, target.id, [
-        await newVariantInput(run, variant, null, 0, notes, claimed),
-      ]);
+      const [made] = await addVariantsInTx(
+        run.client,
+        run.targetStoreId,
+        target.id,
+        [await newVariantInput(run, variant, null, 0, notes, claimed)],
+        { recompute: false }
+      );
       await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, made);
       continue;
     }
@@ -836,9 +921,18 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
           SET sku = COALESCE(sku, $2), barcode = COALESCE(barcode, $3),
               price_cents = CASE WHEN $4 THEN $5 ELSE price_cents END,
               compare_at_cents = CASE WHEN $4 THEN $6 ELSE compare_at_cents END,
-              recipe_yield = $7, updated_at = NOW()
+              recipe_yield = $7, bottle_ml = $8, updated_at = NOW()
         WHERE id = $1`,
-      [found, codes.sku, codes.barcode, run.prices, variant.price_cents, variant.compare_at_cents, variant.recipe_yield]
+      [
+        found,
+        codes.sku,
+        codes.barcode,
+        run.prices,
+        variant.price_cents,
+        variant.compare_at_cents,
+        variant.recipe_yield,
+        variant.bottle_ml ?? null,
+      ]
     );
     if (card.kind === 'composite') {
       await setComponents(run.client, run.targetStoreId, found, await componentsFor(run, variant, 0, notes), {
@@ -846,6 +940,9 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
       });
     }
   }
+  // The excise shape as it now stands — B's own sizes included (a bottle by
+  // the ml on a card A says is not excise is refused in words).
+  await assertExciseShape(run.client, run.targetStoreId, target.id);
   await run.products.set(run.client, run.sourceStoreId, run.targetStoreId, card.id, target.id);
   run.touched.add(target.id);
   await copyTags(run, card, target.id, notes);
@@ -1039,6 +1136,9 @@ async function copyOne(run: Run, plan: Plan): Promise<CopyProductResult> {
 
   let target: TargetCard | null = null;
   if (plan.forced === 'new') {
+    // A card this run already made for it (an earlier dish's ingredient) is updated, not made twice.
+    const made = run.products.get(card.id);
+    if (made != null && run.created.has(made)) target = await targetCard(run, made);
     result.matched_by = null;
   } else if (typeof plan.forced === 'number') {
     target = await targetCard(run, plan.forced);
@@ -1118,7 +1218,7 @@ export async function copyMenu(
   try {
     await client.query('BEGIN');
     await lockRecipes(client, auth.storeId);
-    const run = new Run(client, store.id, auth.storeId, prices);
+    const run = new Run(client, store.id, auth.storeId, prices, links);
     await loadMaps(run);
     await readSourceCards(run, ids);
     const missing = ids.find((id) => {
@@ -1126,6 +1226,12 @@ export async function copyMenu(
       return !card || !card.is_active;
     });
     if (missing != null) throw new MenuCopyError('Картку того магазину не знайдено', 404);
+    // A one-off showcase bouquet is a single object, not a menu card — the list never offers it.
+    const oneOff = await client.query(
+      `SELECT 1 FROM pos_products WHERE store_id = $1 AND id = ANY($2::bigint[]) AND one_off LIMIT 1`,
+      [store.id, ids]
+    );
+    if (oneOff.rows.length > 0) throw new MenuCopyError('Картку того магазину не знайдено', 404);
 
     const products: CopyProductResult[] = [];
     for (const id of ids) {
@@ -1199,6 +1305,8 @@ export async function copyMenu(
   }
 
   if (mode === 'apply') {
+    // The guest's QR menu shows the new and changed dishes at once, not after its cache turns.
+    invalidatePublicMenu(auth.storeId);
     // B's menu journal, under the session's own owner row; never fails the copy.
     await recordProductChanges(auth, before, after);
     for (const row of groupRows) {
