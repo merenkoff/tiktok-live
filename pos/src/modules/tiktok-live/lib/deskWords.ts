@@ -102,6 +102,25 @@ export function filterClaims(list: readonly LiveClaim[], filter: ClaimFilter): L
   return list.filter((c) => claimTone(c) === filter);
 }
 
+/** How many claims the phone draws large (ЕФ3-Б, §6.1). */
+export const PHONE_LATEST = 3;
+
+/**
+ * The phone's «Останні заявки» (ЕФ3-Б): the newest OPEN claims — a cancelled
+ * or lapsed one is history, not something to answer — and how many rows that
+ * wait for the desk did not fit, so an older «який розмір?» never sinks out of
+ * sight while new claims keep coming.
+ */
+export function latestClaims(
+  list: readonly LiveClaim[],
+  n = PHONE_LATEST
+): { shown: LiveClaim[]; moreAction: number } {
+  const open = sortClaims(list).filter((c) => claimTone(c) !== 'closed');
+  const shown = open.slice(0, n);
+  const moreAction = open.slice(n).filter((c) => claimTone(c) === 'action').length;
+  return { shown, moreAction };
+}
+
 export interface DeskTotals {
   /** Claims that hold goods now. */
   held: number;
