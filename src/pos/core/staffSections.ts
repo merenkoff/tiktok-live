@@ -42,6 +42,11 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'GET /live/settings',
     'PUT /live/settings',
     'POST /live/settings/test-telegram',
+    // The broadcast desk (track ЕФ, ЕФ2).
+    'GET /live/desk',
+    'POST /live/claims',
+    'POST /live/claims/:id/variant',
+    'POST /live/claims/:id/cancel',
   ],
   stocktake: ['POST /stock/counts'],
   // The website's orders (track ІМ); the storefront's settings are the owner's.

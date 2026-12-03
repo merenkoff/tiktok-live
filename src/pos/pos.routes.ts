@@ -27,6 +27,7 @@ import { registerReceiptPrintRoutes } from './routes/receipt-print.routes.js';
 import { registerRoundPrintRoutes } from './routes/round-print.routes.js';
 import { registerDeviceRoutes } from './routes/devices.routes.js';
 import { registerDeliveryRoutes } from './routes/delivery.routes.js';
+import { registerLiveDeskRoutes } from './routes/live-desk.routes.js';
 import { registerOnlineStoreRoutes } from './routes/online-store.routes.js';
 import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.js';
 import { registerTablesRoutes } from './routes/tables.routes.js';
@@ -102,6 +103,7 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   // core for the reason `registerLiveRoutes` gives; the gate is the store
   // running `tiktok-live` or `online-store`.
   { moduleId: null, register: registerDeliveryRoutes },
+  { moduleId: null, register: registerLiveDeskRoutes },
   // The online store (track ІМ): its module arrives through `module_remotes`,
   // so it is core for the reason above; every route checks the store's key.
   { moduleId: null, register: registerOnlineStoreRoutes },

@@ -22,6 +22,9 @@ describe('parseClaimComment', () => {
     ['K7 М', { code: 'K7', quantity: 1, sizeText: 'М' }], // Cyrillic М
     ['k7 xl 2 шт', { code: 'K7', quantity: 2, sizeText: 'xl' }],
     ['98 A12', { code: 'A12', quantity: 1, sizeText: '98' }], // the size first
+    ['беру с А12 М', { code: 'A12', quantity: 1, sizeText: 'М' }], // «с» is a preposition
+    ['беру с А12', { code: 'A12', quantity: 1, sizeText: null }],
+    ['104 A12 98', { code: 'A12', quantity: 1, sizeText: '98' }], // after the code wins
     ['TX05 S', { code: 'TX05', quantity: 1, sizeText: 'S' }], // an X in the code is no quantity
     ['A12 x99', { code: 'A12', quantity: 10, sizeText: null }], // capped
     ['гарна сукня!', { code: null, quantity: 1, sizeText: null }],

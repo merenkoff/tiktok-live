@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 139: what a store group's menu copy remembers (TechDocs/POS_STORE_GROUPS.md,
+-- 140: what a store group's menu copy remembers (TechDocs/POS_STORE_GROUPS.md,
 -- СК4). The owner of several stores takes cards from store A into the store
 -- they are in, B; each row says «A's thing X became B's thing Y», so the same
 -- copy run again UPDATES Y instead of making a second one. Phase СК6 (stock
