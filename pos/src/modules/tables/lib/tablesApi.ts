@@ -265,6 +265,18 @@ export function markFeedbackSeen(feedbackId: number): Promise<{ seen: true; hand
   return posRequest<{ seen: true; handled_at: string | null }>('post', `/feedback/${feedbackId}/seen`);
 }
 
+/** The waiter put a card on the bill for the phone a guest left (Q11): close the offer. Idempotent. */
+export function markGuestPhoneLinked(phoneId: number, customerId: number): Promise<{ status: 'linked'; already: boolean }> {
+  return posRequest<{ status: 'linked'; already: boolean }>('post', `/guest-phones/${phoneId}/linked`, {
+    customer_id: customerId,
+  });
+}
+
+/** «Не зараз» on a phone a guest left (Q11). Idempotent. */
+export function dismissGuestPhone(phoneId: number): Promise<{ dismissed: true }> {
+  return posRequest<{ dismissed: true }>('post', `/guest-phones/${phoneId}/dismiss`);
+}
+
 export function createHall(name: string): Promise<PosHall> {
   return posRequest<PosHall>('post', '/halls', { name });
 }

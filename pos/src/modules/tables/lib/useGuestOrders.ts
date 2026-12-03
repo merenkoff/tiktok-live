@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as tablesApi from './tablesApi';
 import { useVisiblePoll } from './usePolling';
-import type { GuestOrder, LowFeedback, SentGuestOrder, WaiterCall } from './types';
+import type { GuestOrder, GuestPhone, LowFeedback, SentGuestOrder, WaiterCall } from './types';
 
 export interface GuestOrdersState {
   orders: GuestOrder[];
@@ -33,6 +33,8 @@ export interface GuestOrdersState {
   calls: WaiterCall[];
   /** Low scores from tables in the last half hour nobody has walked over to (F6). */
   feedback: LowFeedback[];
+  /** Phones guests left for the waiter to find their customer card (Q11). */
+  phones: GuestPhone[];
   /** At least one answer has come back — until then the empty lists are «not known yet», not «nothing». */
   loaded: boolean;
   refresh: () => Promise<void>;
@@ -55,6 +57,7 @@ export function useGuestOrders({ online, tableId = null }: GuestOrdersOptions): 
   const [sent, setSent] = useState<SentGuestOrder[]>([]);
   const [calls, setCalls] = useState<WaiterCall[]>([]);
   const [feedback, setFeedback] = useState<LowFeedback[]>([]);
+  const [phones, setPhones] = useState<GuestPhone[]>([]);
   const [loaded, setLoaded] = useState(false);
   const mountedRef = useRef(true);
 
@@ -74,10 +77,12 @@ export function useGuestOrders({ online, tableId = null }: GuestOrdersOptions): 
       const nextSent = Array.isArray(answer?.sent) ? answer.sent : [];
       const nextCalls = Array.isArray(answer?.calls) ? answer.calls : [];
       const nextFeedback = Array.isArray(answer?.feedback) ? answer.feedback : [];
+      const nextPhones = Array.isArray(answer?.phones) ? answer.phones : [];
       setOrders((prev) => keep(prev, nextOrders));
       setSent((prev) => keep(prev, nextSent));
       setCalls((prev) => keep(prev, nextCalls));
       setFeedback((prev) => keep(prev, nextFeedback));
+      setPhones((prev) => keep(prev, nextPhones));
       setLoaded(true);
     } catch {
       // Silence, on purpose — see the header.
@@ -89,6 +94,7 @@ export function useGuestOrders({ online, tableId = null }: GuestOrdersOptions): 
       setOrders([]);
       setSent([]);
       setCalls([]);
+      setPhones([]);
       setLoaded(false);
       return;
     }
@@ -97,5 +103,5 @@ export function useGuestOrders({ online, tableId = null }: GuestOrdersOptions): 
 
   useVisiblePoll(refresh, online);
 
-  return { orders, sent, calls, feedback, loaded, refresh };
+  return { orders, sent, calls, feedback, phones, loaded, refresh };
 }

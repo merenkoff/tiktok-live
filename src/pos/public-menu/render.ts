@@ -381,6 +381,12 @@ export interface MenuPageOptions {
    */
   call?: boolean;
   /**
+   * Same proof, and the owner lets a guest leave their phone for the waiter to
+   * find their customer card (phase Q11): a line under the table's name opens
+   * a sheet with the number field. Never true without a table.
+   */
+  phone?: boolean;
+  /**
    * The owner's auto-send (phase Q9), only so the cart can say honestly what
    * will happen to an order before it is sent: `reorders` or `all`, and the
    * limit above which it waits for a waiter anyway. The server decides each
@@ -493,6 +499,7 @@ export function renderMenuPage(
   const showBill = Boolean(options.bill && table);
   const ordering = Boolean(options.ordering && table);
   const call = Boolean(options.call && table);
+  const phone = Boolean(options.phone && table);
   const auto = ordering && options.orderAuto ? options.orderAuto : null;
   const feedback = options.feedback
     ? { storeName: menu.store.name, googleUrl: menu.store.google_url }
@@ -536,7 +543,11 @@ export function renderMenuPage(
     ? '<p class="foot-note">Склад і алергени вказує заклад. Якщо у вас алергія — скажіть офіціанту.</p>'
     : '';
   const seat = table
-    ? `<p class="at-table"><b>${escapeHtml(tableLabel(table.name))}</b> · ${escapeHtml(table.hall)}</p>`
+    ? `<p class="at-table"><b>${escapeHtml(tableLabel(table.name))}</b> · ${escapeHtml(table.hall)}</p>` +
+      (phone
+        ? '<p class="phone-ask"><button type="button" class="link-btn" data-phone-open>Маєте знижку постійного гостя? Залиште номер</button>' +
+          '<span class="phone-state" data-phone-state aria-live="polite" hidden></span></p>'
+        : '')
     : '';
   // The size is in attributes, not a style: the page's CSP has no inline style.
   const logo = menu.store.logo_url
@@ -551,7 +562,7 @@ export function renderMenuPage(
 ${renderCorkage(menu.store)}${tabs ? `<nav class="tabs" aria-label="Розділи меню">${tabs}</nav>` : ''}
 <main>
 ${empty}${sections}${ask}
-</main>${dishSheet}
+</main>${dishSheet}${phone ? phoneSheetMarkup() : ''}
 <footer class="foot">${factsNote}<p>Стоп-лист і ціни оновлюються самі.</p>${footerCredit(options.attribution === true)}</footer>${showBill || ordering || call || feedback ? dockMarkup(table, showBill, ordering, call, billCorkage, feedback) : ''}`;
   return shell(
     openDish ? `${openDish.name} — ${menu.store.name}` : `${menu.store.name} — меню`,
@@ -569,6 +580,7 @@ ${empty}${sections}${ask}
         ? ` data-order-auto="${auto.mode === 'all' ? 'all' : 'reorders'}" data-order-limit="${Math.trunc(auto.limitCents)}"`
         : '') +
       (call ? ` data-call-url="/api/pos/public/menu/${escapeHtml(token)}/calls"` : '') +
+      (phone ? ` data-phone-url="/api/pos/public/menu/${escapeHtml(token)}/phone"` : '') +
       // The Google card is the one owner-typed URL here, checked on the way in
       // and read back through the same check; the script puts it in an
       // `href` property, never in markup.
@@ -735,6 +747,31 @@ ${tagChips(GOOD_TAGS, 'good')}${tagChips(BAD_TAGS, 'bad')}
 <div class="order-foot"><button type="submit" class="primary" data-fb-send disabled>Надіслати</button></div>
 </form>
 <div class="fb-done" data-fb-done hidden aria-live="polite"></div>
+</div>
+</div>`;
+}
+
+// ── the guest's phone for the waiter (phase Q11) ────────────────────
+
+/**
+ * The sheet a guest leaves their phone in. The words say exactly what happens
+ * to the number — the venue's staff see it to find (or start) the guest's
+ * customer card — and nothing on the page ever says whether the number is
+ * known: the script only says «passed to the waiter» and, later, «added».
+ */
+function phoneSheetMarkup(): string {
+  return `
+<div class="bill-sheet" data-phone-sheet hidden role="dialog" aria-modal="true" aria-labelledby="phone-title">
+<div class="bill-panel">
+<header class="bill-head"><h2 id="phone-title">Знижка постійного гостя</h2><button type="button" class="bill-close" data-phone-close aria-label="Закрити">×</button></header>
+<form class="fb phone-form" data-phone-form novalidate>
+<p class="fb-sub">Вкажіть номер, за яким вас знає заклад. Офіціант знайде вашу картку й додасть її до рахунку.</p>
+<label class="fb-label"><span>Номер телефону</span><input name="phone" type="tel" inputmode="tel" maxlength="32" autocomplete="tel" placeholder="067 123 45 67" data-phone-input></label>
+<p class="phone-consent">Номер побачить лише персонал закладу, щоб знайти або завести вашу картку постійного гостя.</p>
+<p class="error" data-phone-error hidden></p>
+<div class="order-foot"><button type="submit" class="primary" data-phone-send>Передати офіціанту</button></div>
+</form>
+<div class="fb-done" data-phone-done hidden aria-live="polite"></div>
 </div>
 </div>`;
 }

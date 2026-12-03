@@ -18,6 +18,7 @@ import { reconcileQrPayments } from './pos/qr.service.js';
 import { runGtinEventsRetention } from './pos/gtin/events-retention.js';
 import { endExpiredMarkdowns } from './pos/markdowns.service.js';
 import { wipeGuestFeedbackPhones } from './pos/guest-feedback.service.js';
+import { wipeGuestPhones } from './pos/guest-phones.service.js';
 import { closeDueShifts } from './pos/fiscal/shifts.service.js';
 import { retryPendingFiscalDocs } from './pos/fiscal/fiscal.service.js';
 import { refillAllStores } from './pos/fiscal/offline/pool.js';
@@ -216,6 +217,17 @@ async function main(): Promise<void> {
         if (wiped > 0) logger.info('Guest feedback phones wiped', { wiped });
       } catch (error) {
         logger.error('Guest feedback phone wipe error', { error });
+      }
+    });
+
+    // A phone a guest left for the waiter (QR menu Q11) is for that visit
+    // only: the offers go after two days (guest-phones.service.ts).
+    cron.schedule('50 3 * * *', async () => {
+      try {
+        const wiped = await wipeGuestPhones();
+        if (wiped > 0) logger.info('Guest phone offers wiped', { wiped });
+      } catch (error) {
+        logger.error('Guest phone offer wipe error', { error });
       }
     });
 

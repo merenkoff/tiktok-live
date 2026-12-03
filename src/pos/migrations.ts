@@ -289,6 +289,9 @@ export const POS_MIGRATIONS = [
   // A store group's menu copy remembers what became what, so a re-run
   // updates (track СК, СК4, TechDocs/POS_STORE_GROUPS.md); СК6 reads it too.
   '140_pos_copy_maps.sql',
+  // A guest leaves their phone in the QR menu for the waiter to put their
+  // customer card on the bill (phase Q11, TechDocs/POS_QR_MENU.md).
+  '141_pos_guest_phones.sql',
 ] as const;
 
 export function readMigration(file: string): string {

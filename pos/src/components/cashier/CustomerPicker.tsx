@@ -13,15 +13,21 @@ interface Props {
   onClose: () => void;
   onSelect: (customer: PosCustomer | null) => void;
   currentId?: number | null;
+  /**
+   * Open on «Новий» with this phone already typed — a number a guest left in
+   * the QR menu that no card has yet (tables, Q11). The name is still the
+   * waiter's to ask.
+   */
+  initialPhone?: string;
 }
 
-export function CustomerPicker({ onClose, onSelect, currentId }: Props) {
+export function CustomerPicker({ onClose, onSelect, currentId, initialPhone }: Props) {
   const [q, setQ] = useState('');
   const [list, setList] = useState<PosCustomer[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(Boolean(initialPhone));
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(initialPhone ?? '');
   const listRef = useDragScroll<HTMLUListElement>();
 
   async function search(term = q) {
@@ -131,6 +137,7 @@ export function CustomerPicker({ onClose, onSelect, currentId }: Props) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
+              autoFocus={Boolean(initialPhone)}
             />
             <input
               className="pos-field tabular-nums"

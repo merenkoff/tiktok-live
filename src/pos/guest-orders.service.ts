@@ -43,6 +43,7 @@ import { pool } from '../db.js';
 import * as bills from './bills.service.js';
 import * as rounds from './rounds.service.js';
 import { listLiveCalls, type LiveWaiterCall } from './waiter-calls.service.js';
+import { listLivePhones, type LiveGuestPhone } from './guest-phones.service.js';
 import * as modifiers from './modifiers.service.js';
 import { ExciseError } from './excise.js';
 import { readStoreClock } from './core/storeClock.js';
@@ -843,16 +844,19 @@ export interface GuestFeed {
   calls: LiveWaiterCall[];
   /** Low scores from tables in the last half hour that nobody has walked over to (phase F6). */
   feedback: LowFeedbackNotice[];
+  /** Phones guests left for the waiter to find their customer card (phase Q11). */
+  phones: LiveGuestPhone[];
 }
 
 export async function loadGuestFeed(storeId: number, tableId?: number): Promise<GuestFeed> {
-  const [orders, sent, calls, feedback] = await Promise.all([
+  const [orders, sent, calls, feedback, phones] = await Promise.all([
     listWaitingGuestOrders(storeId, tableId),
     listSentNotices(storeId, tableId),
     listLiveCalls(storeId, tableId),
     listLowFeedback(storeId, tableId),
+    listLivePhones(storeId, tableId),
   ]);
-  return { orders, sent, calls, feedback };
+  return { orders, sent, calls, feedback, phones };
 }
 
 /**

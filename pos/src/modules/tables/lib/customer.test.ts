@@ -3,7 +3,13 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { describe, expect, it } from 'vitest';
-import { customerDiscountCents, customerDiscountLabel, customerPercent, shortCustomerName } from './customer';
+import {
+  customerDiscountCents,
+  customerDiscountLabel,
+  customerPercent,
+  formatGuestPhone,
+  shortCustomerName,
+} from './customer';
 
 const card = (discount_percent: number) => ({ id: 1, name: 'Ірина', phone: null, discount_percent });
 
@@ -29,5 +35,13 @@ describe('the customer on a bill', () => {
     expect(customerDiscountLabel(10)).toBe('Знижка клієнта 10%');
     expect(shortCustomerName({ name: 'Ірина Коваль' })).toBe('Ірина К.');
     expect(shortCustomerName({ name: '  Ігор  ' })).toBe('Ігор');
+  });
+});
+
+describe('formatGuestPhone', () => {
+  it('reads a Ukrainian number in groups and keeps any other after a plus', () => {
+    expect(formatGuestPhone('380675550123')).toBe('+380 67 555 01 23');
+    expect(formatGuestPhone('48601234567')).toBe('+48601234567');
+    expect(formatGuestPhone('')).toBe('');
   });
 });

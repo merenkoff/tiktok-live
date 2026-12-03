@@ -40,3 +40,16 @@ export function shortCustomerName(customer: Pick<BillCustomer, 'name'>): string 
   if (words.length < 2) return words[0] ?? '';
   return `${words[0]} ${words[1].charAt(0).toUpperCase()}.`;
 }
+
+/**
+ * A phone a guest left in the QR menu (Q11), as the waiter reads it aloud:
+ * «380675550123» → «+380 67 555 01 23». Another country's number keeps its
+ * digits after a «+».
+ */
+export function formatGuestPhone(digits: string): string {
+  const d = digits.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('380')) {
+    return `+380 ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10)}`;
+  }
+  return d ? `+${d}` : '';
+}

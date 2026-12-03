@@ -291,10 +291,32 @@ export interface LowFeedback {
   has_open_bill: boolean;
 }
 
+/**
+ * A phone a guest left in the QR menu for the waiter to put their customer
+ * card on the bill (Q11). An offer: nothing is on the bill until the waiter
+ * taps «Привʼязати». A guest could type anybody's number — the card names
+ * whose it is.
+ */
+export interface GuestPhone {
+  id: number;
+  table_id: number;
+  table_name: string;
+  hall_name: string;
+  /** Digits, 380… for a Ukrainian number. */
+  phone: string;
+  created_at: string;
+  expires_at: string;
+  /** The store's customer with this number, or null — none, or two that fit equally. */
+  customer: { id: number; name: string; discount_percent: number } | null;
+  bill_id: number | null;
+}
+
 export interface GuestFeed {
   orders: GuestOrder[];
   sent?: SentGuestOrder[];
   calls?: WaiterCall[];
   /** Absent from a backend older than F6. */
   feedback?: LowFeedback[];
+  /** Absent from a backend older than Q11. */
+  phones?: GuestPhone[];
 }

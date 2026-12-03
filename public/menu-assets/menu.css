@@ -46,6 +46,11 @@ a { color: var(--accent); }
   background: var(--card); border: 1px solid var(--line); font-size: 15px; color: var(--muted);
 }
 .at-table b { color: var(--ink); }
+.phone-ask { margin: 6px 0 0; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.phone-ask .link-btn[hidden], .phone-state[hidden] { display: none; }
+.phone-state { color: var(--muted); }
+.phone-form[hidden] { display: none; }
+.phone-consent { margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
 
 .brand { display: flex; align-items: center; gap: 14px; }
 .logo { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: contain; background: var(--card); border: 1px solid var(--line); }

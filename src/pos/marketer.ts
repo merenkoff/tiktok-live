@@ -225,6 +225,7 @@ export function withoutPhones<T>(value: T): T {
 export const OWNER_ONLY_MENU_SWITCHES: Record<string, string> = {
   ordering_enabled: 'замовлення з телефону',
   call_enabled: 'виклик офіціанта',
+  phone_enabled: 'номер гостя для знижки',
   auto_kitchen: 'одразу на кухню',
   auto_kitchen_ack: 'одразу на кухню',
   auto_limit_cents: 'одразу на кухню',

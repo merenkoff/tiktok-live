@@ -1375,3 +1375,98 @@ describe('BillPage — guest requests (Q7)', () => {
     });
   });
 });
+
+// ── Q11: номер, який гість залишив у QR-меню ─────────────────────────────────
+
+describe('BillPage — a phone a guest left (Q11)', () => {
+  const IRYNA = { id: 41, name: 'Ірина Коваль', phone: '+380675550123', discount_percent: 10 };
+  const offer = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 300,
+    table_id: 11,
+    table_name: '5',
+    hall_name: 'Зала',
+    phone: '380675550123',
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 3 * 3600_000).toISOString(),
+    customer: { id: 41, name: 'Ірина Коваль', discount_percent: 10 },
+    bill_id: 90,
+    ...over,
+  });
+
+  let roomPhones: Array<Record<string, unknown>> = [];
+  let handle: (method: string, path: string, body?: Record<string, unknown>) => unknown = () => undefined;
+
+  beforeEach(() => {
+    roomPhones = [offer(), offer({ id: 301, table_id: 12, table_name: '7', phone: '380501112233', customer: null })];
+    handle = () => undefined;
+    listCustomers.mockResolvedValue([]);
+    posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'get' && path === '/bills/90') return bill;
+      if (method === 'get' && path === '/guest-orders') return { orders: [], sent: [], calls: [], phones: roomPhones };
+      const custom = handle(method, path, body);
+      if (custom !== undefined) return custom;
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+  });
+
+  it('shows this table’s phone with the card it matches, and not the other table’s', async () => {
+    renderWithProviders(<BillPage />, { route: '/tables/90' });
+    const card = await screen.findByTestId('guest-phone-300');
+    expect(card).toHaveTextContent('+380 67 555 01 23');
+    expect(card).toHaveTextContent('Ірина Коваль');
+    expect(card).toHaveTextContent('знижка 10%');
+    expect(screen.queryByTestId('guest-phone-301')).toBeNull();
+  });
+
+  it('hides the offer once its card is already on the bill', async () => {
+    bill = { ...bill, customer_id: 41, customer: IRYNA };
+    renderWithProviders(<BillPage />, { route: '/tables/90' });
+    await screen.findByTestId('bill-customer');
+    await waitFor(() => expect(posRequest).toHaveBeenCalledWith('get', '/guest-orders', undefined));
+    expect(screen.queryByTestId('guest-phone-300')).toBeNull();
+  });
+
+  it('«Привʼязати» puts the card on the bill, then marks the offer linked', async () => {
+    handle = (method, path, body) => {
+      if (method === 'patch' && path === '/bills/90') return { ...bill, customer_id: body?.customer_id, customer: IRYNA };
+      if (method === 'post' && path === '/guest-phones/300/linked') {
+        roomPhones = roomPhones.filter((p) => p.id !== 300);
+        return { status: 'linked', already: false };
+      }
+      return undefined;
+    };
+    renderWithProviders(<BillPage />, { route: '/tables/90' });
+    await userEvent.click(await screen.findByTestId('guest-phone-link-300'));
+    await waitFor(() => expect(screen.getByTestId('bill-customer')).toHaveTextContent('−10%'));
+    const writes = posRequest.mock.calls.filter((c) => c[0] !== 'get').map((c) => `${c[0]} ${c[1]}`);
+    expect(writes).toEqual(['patch /bills/90', 'post /guest-phones/300/linked']);
+    expect(posRequest).toHaveBeenCalledWith('patch', '/bills/90', { customer_id: 41 });
+    expect(posRequest).toHaveBeenCalledWith('post', '/guest-phones/300/linked', { customer_id: 41 });
+    await waitFor(() => expect(screen.queryByTestId('guest-phone-300')).toBeNull());
+  });
+
+  it('«Не зараз» sets the offer aside and touches no bill', async () => {
+    handle = (method, path) => {
+      if (method === 'post' && path === '/guest-phones/300/dismiss') {
+        roomPhones = roomPhones.filter((p) => p.id !== 300);
+        return { status: 'dismissed' };
+      }
+      return undefined;
+    };
+    renderWithProviders(<BillPage />, { route: '/tables/90' });
+    await userEvent.click(await screen.findByTestId('guest-phone-dismiss-300'));
+    await waitFor(() => expect(screen.queryByTestId('guest-phone-300')).toBeNull());
+    const writes = posRequest.mock.calls.filter((c) => c[0] !== 'get').map((c) => `${c[0]} ${c[1]}`);
+    expect(writes).toEqual(['post /guest-phones/300/dismiss']);
+  });
+
+  it('with no matching card, «Створити клієнта» opens the new-client form with the number filled in', async () => {
+    roomPhones = [offer({ customer: null })];
+    renderWithProviders(<BillPage />, { route: '/tables/90' });
+    const card = await screen.findByTestId('guest-phone-300');
+    expect(card).toHaveTextContent('Такого клієнта ще немає');
+    expect(within(card).queryByTestId('guest-phone-link-300')).toBeNull();
+    await userEvent.click(within(card).getByTestId('guest-phone-create-300'));
+    expect(await screen.findByPlaceholderText('Телефон *')).toHaveValue('+380 67 555 01 23');
+  });
+});

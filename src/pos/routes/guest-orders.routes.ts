@@ -30,6 +30,13 @@ import {
   rejectGuestOrder,
 } from '../guest-orders.service.js';
 import { WaiterCallConflict, WaiterCallNotFound, answerCall } from '../waiter-calls.service.js';
+import {
+  GuestPhoneConflict,
+  GuestPhoneError,
+  GuestPhoneNotFound,
+  dismissPhone,
+  markPhoneLinked,
+} from '../guest-phones.service.js';
 
 function idOf(value: unknown): number | null {
   const id = Number(value);
@@ -94,6 +101,43 @@ export function registerGuestOrdersRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       if (error instanceof WaiterCallNotFound) return reply.code(404).send({ error: error.message });
       if (error instanceof WaiterCallConflict) return reply.code(409).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // A phone a guest left (phase Q11), closed after the waiter put a card on
+  // the table's bill through the bill's own PATCH. Idempotent; an offer the
+  // guest took back or that expired is a 409 the screen drops.
+  fastify.post('/guest-phones/:id/linked', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth) return;
+    const id = idOf((request.params as { id: string }).id);
+    if (id == null) return reply.code(404).send({ error: 'Номер не знайдено' });
+    try {
+      return await markPhoneLinked({
+        storeId: auth.storeId,
+        staffId: auth.staffId,
+        phoneId: id,
+        customerId: (request.body as { customer_id?: unknown } | undefined)?.customer_id,
+      });
+    } catch (error) {
+      if (error instanceof GuestPhoneNotFound) return reply.code(404).send({ error: error.message });
+      if (error instanceof GuestPhoneConflict) return reply.code(409).send({ error: error.message });
+      if (error instanceof GuestPhoneError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // «Не зараз» on a guest's phone. Idempotent.
+  fastify.post('/guest-phones/:id/dismiss', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth) return;
+    const id = idOf((request.params as { id: string }).id);
+    if (id == null) return reply.code(404).send({ error: 'Номер не знайдено' });
+    try {
+      return await dismissPhone({ storeId: auth.storeId, staffId: auth.staffId, phoneId: id });
+    } catch (error) {
+      if (error instanceof GuestPhoneNotFound) return reply.code(404).send({ error: error.message });
       throw error;
     }
   });

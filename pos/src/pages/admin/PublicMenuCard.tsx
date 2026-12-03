@@ -57,6 +57,12 @@ interface PublicMenuSettings {
    */
   call_enabled?: boolean;
   /**
+   * Guests at a keyed table may leave their phone for the waiter to put their
+   * customer card on the bill (phase Q11). Absent from an older backend —
+   * then there is no switch to show.
+   */
+  phone_enabled?: boolean;
+  /**
    * Guests may leave feedback from any QR (phase F3). Absent from an older
    * backend — then there is no switch to show.
    */
@@ -187,6 +193,15 @@ export function PublicMenuCard() {
           : 'Кнопки виклику з меню гостей прибрано.'
     );
 
+  const togglePhone = (enabled: boolean) =>
+    run(
+      () => api.posRequest<PublicMenuSettings>('patch', '/store/public-menu', { phone_enabled: enabled }),
+      (view) =>
+        view.phone_enabled
+          ? 'Гості за столом зможуть залишити номер, а офіціант — додати їхню картку до рахунку.'
+          : 'Поле номера з меню гостей прибрано.'
+    );
+
   const toggleFeedback = (enabled: boolean) =>
     run(
       () => api.posRequest<PublicMenuSettings>('patch', '/store/public-menu', { feedback_enabled: enabled }),
@@ -272,6 +287,8 @@ export function PublicMenuCard() {
   const showOrderingSwitch = ownerTools && (tables > 0 || settings.ordering_enabled === true);
   // Phases Q8/Q9 exist only where the backend reports their fields.
   const showCallSwitch = ownerTools && typeof settings.call_enabled === 'boolean' && (tables > 0 || settings.call_enabled);
+  const showPhoneSwitch =
+    ownerTools && typeof settings.phone_enabled === 'boolean' && (tables > 0 || settings.phone_enabled);
   // Feedback needs no tables (it works from the venue's QR), so it sits with
   // the published menu — and stays once on, so an owner can always turn it off.
   const showFeedbackSwitch = typeof settings.feedback_enabled === 'boolean' && (Boolean(live) || settings.feedback_enabled);
@@ -451,6 +468,28 @@ export function PublicMenuCard() {
               залу й відповідає «Іду». Працює лише за QR столу з ключем — друкуйте QR кнопкою «QR для всіх
               столів». Вмикайте, коли офіціанти вже мають модуль «Столи», що показує виклики, — інакше на
               виклик ніхто не прийде.
+            </p>
+          </div>
+        )}
+
+        {showPhoneSwitch && (
+          <div className="space-y-1.5">
+            <label className="min-h-11 flex items-center gap-3 text-[15px] text-sq-text">
+              <input
+                type="checkbox"
+                className={CHECKBOX}
+                checked={settings.phone_enabled === true}
+                disabled={saving}
+                onChange={(e) => void togglePhone(e.target.checked)}
+              />
+              <span>Гість може залишити номер для знижки</span>
+            </label>
+            <p className="pl-8 text-[13px] leading-relaxed text-sq-muted">
+              Під назвою стола в меню з’являється «Маєте знижку постійного гостя? Залиште номер». Офіціант
+              бачить номер на екрані стола, з карткою клієнта, якщо вона є, і одним дотиком додає її до
+              рахунку — разом зі знижкою. Гостю не показується, чи є такий клієнт. Перевіряйте ім’я з гостем:
+              номер можна ввести будь-який. Додайте в правила закладу, що номер гостя використовується для
+              пошуку його картки клієнта.
             </p>
           </div>
         )}

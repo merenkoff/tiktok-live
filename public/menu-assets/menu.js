@@ -1043,6 +1043,14 @@
   var callUrl = document.body.getAttribute('data-call-url');
   if (callUrl) initCall(callUrl);
 
+  /* The guest's phone for the waiter (phase Q11). A line under the table's
+     name opens a sheet with one field; the number goes to the waiters'
+     screens, where a waiter puts the guest's customer card on the bill. The
+     page never learns whether the number is known — only «passed» and, once
+     a waiter acted, «added». The line under the name says where it stands. */
+  var phoneUrl = document.body.getAttribute('data-phone-url');
+  if (phoneUrl) initPhone(phoneUrl);
+
   /* Feedback (phase F3). One tap on a face is already feedback; the chips, the
      words and the phone unfold under it on the same sheet. Sent once per
      sheet (`client_uuid` made when it opens), remembered in sessionStorage so
@@ -1318,6 +1326,144 @@
     // at once rather than making them find the button. A remembered visit
     // still shows «Дякуємо» — `open` checks that itself.
     if (window.location.hash === '#feedback') open(null);
+  }
+
+  function initPhone(endpoint) {
+    var params = new URLSearchParams(window.location.search);
+    var query = '?t=' + encodeURIComponent(params.get('t') || '') + '&k=' + encodeURIComponent(params.get('k') || '');
+    var opener = document.querySelector('[data-phone-open]');
+    var state = document.querySelector('[data-phone-state]');
+    var sheet = document.querySelector('[data-phone-sheet]');
+    var closer = document.querySelector('[data-phone-close]');
+    var form = document.querySelector('[data-phone-form]');
+    var input = document.querySelector('[data-phone-input]');
+    var send = document.querySelector('[data-phone-send]');
+    var error = document.querySelector('[data-phone-error]');
+    var done = document.querySelector('[data-phone-done]');
+    if (!opener || !state || !sheet || !closer || !form || !input || !send || !error || !done) return;
+
+    var POLL_MS = 15000;
+    var view = null;                       // what the server last said
+    var busy = false;
+
+    function node(tag, className, text) {
+      var el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text != null) el.textContent = text;
+      return el;
+    }
+    function words(v) {
+      if (!v) return null;
+      if (v.status === 'pending') return 'Номер ' + v.masked + ' передано офіціанту';
+      if (v.status === 'linked') return 'Офіціант додав вас до рахунку';
+      return null;
+    }
+    function paint() {
+      var line = words(view);
+      state.textContent = line || '';
+      state.hidden = !line;
+      opener.hidden = !!(view && view.status === 'linked');
+      opener.textContent = view && view.status === 'pending' ? 'Змінити номер' : 'Маєте знижку постійного гостя? Залиште номер';
+    }
+    function showError(text) {
+      error.textContent = text;
+      error.hidden = !text;
+    }
+    function gone() {
+      view = null;
+      opener.hidden = true;
+      state.textContent = 'Передати номер з телефону зараз не можна — скажіть його офіціанту.';
+      state.hidden = false;
+      close();
+    }
+    function load() {
+      return fetch(endpoint + query, { cache: 'no-store', headers: { Accept: 'application/json' } })
+        .then(function (response) {
+          if (response.status === 404) { gone(); return null; }
+          return response.ok ? response.json() : null;
+        })
+        .then(function (data) { if (data && 'phone' in data) { view = data.phone; paint(); } })
+        .catch(function () { /* offline: keep what is on screen */ });
+    }
+    function finish() {
+      form.hidden = true;
+      done.textContent = '';
+      done.appendChild(node('h3', null, 'Передали офіціанту'));
+      done.appendChild(node('p', null, 'Офіціант знайде вашу картку й додасть її до рахунку. Якщо номер не той — відкрийте ще раз і змініть.'));
+      var cancel = node('button', 'link-btn', 'Забрати номер');
+      cancel.type = 'button';
+      cancel.addEventListener('click', function () {
+        fetch(endpoint + '/cancel' + query, { method: 'POST' })
+          .then(function () { return load(); })
+          .then(function () { close(); })
+          .catch(function () { /* offline: the number stays as it was */ });
+      });
+      done.appendChild(cancel);
+      done.hidden = false;
+    }
+    function submit(event) {
+      event.preventDefault();
+      if (busy) return;
+      var phone = input.value.trim();
+      if (!phone) { showError('Вкажіть номер телефону'); input.focus(); return; }
+      busy = true;
+      send.disabled = true;
+      showError('');
+      fetch(endpoint + query, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ phone: phone })
+      })
+        .then(function (response) {
+          return response.json().then(function (data) { return { status: response.status, data: data }; }, function () { return { status: response.status, data: null }; });
+        })
+        .then(function (result) {
+          busy = false;
+          send.disabled = false;
+          if (result.status === 201 || result.status === 200) {
+            view = result.data;
+            paint();
+            finish();
+          } else if (result.status === 404) {
+            gone();
+          } else {
+            showError(result.data && result.data.error ? result.data.error : 'Не вдалося передати. Спробуйте ще раз.');
+          }
+        })
+        .catch(function () {
+          busy = false;
+          send.disabled = false;
+          // Sending again is safe: the table keeps one number, the latest.
+          showError('Немає зв’язку. Спробуйте ще раз.');
+        });
+    }
+    function open() {
+      form.hidden = false;
+      done.hidden = true;
+      showError('');
+      sheet.hidden = false;
+      document.body.classList.add('bill-open');
+      input.focus();
+    }
+    function close() {
+      sheet.hidden = true;
+      document.body.classList.remove('bill-open');
+    }
+
+    opener.addEventListener('click', open);
+    closer.addEventListener('click', close);
+    form.addEventListener('submit', submit);
+    sheet.addEventListener('click', function (event) { if (event.target === sheet) close(); });
+    document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && !sheet.hidden) close(); });
+    // Only a number still waiting for a waiter costs a request now and then.
+    window.setInterval(function () {
+      if (document.hidden || !view || view.status !== 'pending') return;
+      load();
+    }, POLL_MS);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && view) load();
+    });
+    load();
   }
 
   function initCall(endpoint) {
