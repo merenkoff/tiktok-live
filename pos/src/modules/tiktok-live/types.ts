@@ -110,6 +110,18 @@ export interface LiveBroadcast {
   live: boolean;
 }
 
+/** A broadcast in the review's list (ЕФ4, `GET /live/broadcasts`): when, and what it left. */
+export interface LiveBroadcastSummary extends LiveBroadcast {
+  claims: number;
+  buyers: number;
+  /** Claims that hold goods or became an order. */
+  held: number;
+  held_cents: number;
+  waitlist: number;
+  /** Rows still waiting for the desk. */
+  action: number;
+}
+
 export interface LiveDesk {
   /** Absent from a server built before ЕФ3. */
   store_id?: number;

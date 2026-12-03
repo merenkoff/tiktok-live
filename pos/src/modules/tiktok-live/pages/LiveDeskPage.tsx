@@ -14,9 +14,12 @@
 // without `api.posRequest`, or a server without the desk's routes, gets the
 // feed it had before (`LegacyDesk`). Below a laptop's width the same desk is
 // one column for one hand (ЕФ3-Б, `PhoneDesk`): the frame, the three newest
-// claims drawn large, the rest a tap away.
+// claims drawn large, the rest a tap away. Since ЕФ4 the same screen has two
+// more views beside the desk, chosen by `?view=`: «Підготовка» (the list of
+// goods for the next broadcast, §6.2) and «Розбір» (who took what, §6.3).
 
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePosShell } from '../lib/hostPlatform';
 import { useLiveAuth } from '../hooks/useLiveAuth';
 import { useLiveLogs } from '../hooks/useLiveLogs';
@@ -34,6 +37,10 @@ import { FramePanel } from '../components/FramePanel';
 import { ClaimsPanel } from '../components/ClaimsPanel';
 import { ChatPanel } from '../components/ChatPanel';
 import { PhoneDesk } from '../components/PhoneDesk';
+import { ReviewView } from '../components/ReviewView';
+import { PrepView } from '../components/PrepView';
+import { useReview } from '../hooks/useReview';
+import { usePrepList } from '../hooks/usePrepList';
 import type { LiveBuyerRef, SessionLog } from '../types';
 import type { LiveDiagnostic, LiveFailureReason } from '../lib/diagnostics';
 import { AlertTriangle, Download, MessageCircle, ShoppingBag, Video, WifiOff, Wrench, type Glyph } from '@pos/platform/ui';
@@ -97,10 +104,18 @@ export function LiveDeskPage() {
   const reloadFrame = frameState.reload;
   const framePick = frameState.pick;
   const onDeskFrame = desk.onDeskFrame;
+  const [params, setParams] = useSearchParams();
+  const view = viewOf(params.get('view'));
+  const review = useReview(ready && desk.unavailable === null && view === 'review');
+  const prep = usePrepList(desk.desk?.store_id ?? null, ready && desk.desk !== null);
+  const placeInReview = review.place;
   const { logs, isConnected, reconnect } = useLiveLogs(ready, {
     onConnected: desk.refresh,
     onDeskFrame: (frame) => {
       onDeskFrame(frame);
+      if (frame.type === 'liveClaim' && (desk.desk?.store_id === undefined || frame.storeId === desk.desk.store_id)) {
+        placeInReview(frame.claim);
+      }
       // A claim of the product in the frame changes what is free there.
       if (frame.type === 'liveClaim' && frame.claim.product && frame.claim.product.id === framePick?.productId) {
         reloadFrame();
@@ -169,7 +184,44 @@ export function LiveDeskPage() {
       logs={logs}
       isConnected={isConnected}
       reconnect={reconnect}
+      view={view}
+      onView={(next) => setParams(next === 'desk' ? {} : { view: next })}
+      review={review}
+      prep={prep}
     />
+  );
+}
+
+type DeskView = 'desk' | 'prep' | 'review';
+
+function viewOf(raw: string | null): DeskView {
+  return raw === 'prep' || raw === 'review' ? raw : 'desk';
+}
+
+const VIEWS: Array<{ id: DeskView; label: string }> = [
+  { id: 'desk', label: 'Пульт' },
+  { id: 'prep', label: 'Підготовка' },
+  { id: 'review', label: 'Розбір' },
+];
+
+function ViewTabs({ view, onView, block }: { view: DeskView; onView: (v: DeskView) => void; block?: boolean }) {
+  return (
+    <div className={`${block ? 'grid w-full grid-cols-3' : 'inline-flex'} rounded-sq bg-sq-sidebar p-0.5`} role="tablist" data-testid="desk-views">
+      {VIEWS.map((v) => (
+        <button
+          key={v.id}
+          type="button"
+          role="tab"
+          aria-selected={view === v.id}
+          onClick={() => onView(v.id)}
+          className={`h-9 rounded-[8px] px-3 text-[15px] font-medium ${
+            view === v.id ? 'bg-white text-sq-heading shadow-card' : 'text-sq-secondary'
+          }`}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -183,6 +235,10 @@ function DeskScreen({
   logs,
   isConnected,
   reconnect,
+  view,
+  onView,
+  review,
+  prep,
 }: {
   username: string | null;
   live: LiveState;
@@ -191,6 +247,10 @@ function DeskScreen({
   logs: SessionLog[];
   isConnected: boolean;
   reconnect: () => void;
+  view: DeskView;
+  onView: (view: DeskView) => void;
+  review: ReturnType<typeof useReview>;
+  prep: ReturnType<typeof usePrepList>;
 }) {
   const claims = desk.desk?.claims ?? [];
   const broadcast = desk.desk?.broadcast ?? null;
@@ -279,7 +339,18 @@ function DeskScreen({
           </button>
         )}
         {broadcast && !broadcast.live && broadcast.ended_at && (
-          <> · ефір закінчився о {new Date(broadcast.ended_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}, броні тримаються ще {holdText}</>
+          <>
+            {' '}· ефір закінчився о {new Date(broadcast.ended_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}, броні тримаються ще {holdText}
+            {' · '}
+            <button
+              type="button"
+              onClick={() => onView('review')}
+              className="font-medium text-sq-blue hover:underline"
+              data-testid="desk-to-review"
+            >
+              Розібрати ефір
+            </button>
+          </>
         )}
       </p>
       {live.actionError && <p className="text-sm text-sq-danger">{live.actionError}</p>}
@@ -294,8 +365,47 @@ function DeskScreen({
       error={frameState.error}
       onShow={frameState.show}
       dense={!wide}
+      prepared={prep.list}
     />
   );
+
+  if (view !== 'desk') {
+    return (
+      <div
+        className="flex-1 min-h-0 overflow-auto bg-sq-bg text-sq-text"
+        data-testid="live-desk"
+        data-layout={wide ? 'laptop' : 'phone'}
+        data-view={view}
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 md:px-7">
+          {wide && (
+            <div className="flex items-center gap-3">
+              <Video size={24} className="shrink-0" />
+              <h1 className="text-2xl font-bold text-sq-heading">Прямий ефір</h1>
+            </div>
+          )}
+          {statusPill}
+          <span className={wide ? 'ml-auto' : 'w-full'}>
+            <ViewTabs view={view} onView={onView} block={!wide} />
+          </span>
+        </div>
+        <div className="animate-fade-up px-4 pb-8 md:px-7">
+          {view === 'review' ? (
+            <ReviewView review={review} large={!wide} />
+          ) : (
+            <PrepView
+              prep={prep}
+              pick={frameState.pick}
+              onShow={(pick) => {
+                frameState.show(pick);
+                onView('desk');
+              }}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!wide) {
     return (
@@ -308,6 +418,7 @@ function DeskScreen({
           </>
         }
         status={connection}
+        tabs={<ViewTabs view={view} onView={onView} block />}
         frame={framePanel}
         isActive={live.isActive}
         start={
@@ -346,6 +457,7 @@ function DeskScreen({
         {statusPill}
         {totalsLine}
         <div className="ml-auto flex flex-wrap items-center gap-3">
+          <ViewTabs view={view} onView={onView} />
           {soundButton}
           <SessionControl
             isActive={live.isActive}

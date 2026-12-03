@@ -174,3 +174,16 @@ export function deskRequest<T>(method: 'get' | 'post', path: string, body?: unkn
   if (!hasDeskApi()) return Promise.reject(new HostTooOldError(['api.posRequest']));
   return (host.api as unknown as { posRequest: PosRequest }).posRequest<T>(method, path, body);
 }
+
+// ── Optional capability: printing a sheet (ЕФ4) ────────────────────────────
+//
+// The review's list and the preparation's cards go to the OS print dialog. The
+// host's `triggerPrint` drives it through AppKit on macOS, where a webview's
+// `window.print()` silently does nothing; a host without it gets the plain call.
+
+/** Open the print dialog for whatever `.act-print-area` is on the page. */
+export function printSheet(): void {
+  const hostPrint = (host as { triggerPrint?: unknown }).triggerPrint;
+  if (typeof hostPrint === 'function') (hostPrint as () => void)();
+  else window.print();
+}

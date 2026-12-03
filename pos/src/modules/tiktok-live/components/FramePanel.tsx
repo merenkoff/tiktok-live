@@ -9,8 +9,9 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { deskApi, deskError } from '../lib/deskApi';
-import { cellLabel, frameHint, frameRows, money } from '../lib/deskWords';
+import { cellLabel, frameHint, framePrice, frameRows } from '../lib/deskWords';
 import type { FramePick } from '../hooks/useFrame';
+import type { PrepItem } from '../lib/prepList';
 import type { LiveFindItem, LiveFrame } from '../types';
 import { Search, X } from '@pos/platform/ui';
 
@@ -21,18 +22,11 @@ interface FramePanelProps {
   onShow: (pick: FramePick | null) => void;
   /** The phone (ЕФ3-Б): a whole size ladder on one row, so the claims stay in sight. */
   dense?: boolean;
+  /** «Підготовка до ефіру» (ЕФ4): the list's goods, one tap each into the frame. */
+  prepared?: PrepItem[];
 }
 
-function priceText(frame: LiveFrame): { now: string; was: string | null } | null {
-  const prices = frame.variants.map((v) => v.price_cents);
-  if (prices.length === 0) return null;
-  const lo = Math.min(...prices);
-  const hi = Math.max(...prices);
-  const was = frame.variants.find((v) => v.price_cents === lo)?.compare_at_cents ?? null;
-  return { now: lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`, was: was && was > lo ? money(was) : null };
-}
-
-export function FramePanel({ frame, pick, error, onShow, dense = false }: FramePanelProps) {
+export function FramePanel({ frame, pick, error, onShow, dense = false, prepared = [] }: FramePanelProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<LiveFindItem[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -61,7 +55,7 @@ export function FramePanel({ frame, pick, error, onShow, dense = false }: FrameP
     }
   }
 
-  const price = frame ? priceText(frame) : null;
+  const price = frame ? framePrice(frame) : null;
   const hint = frame ? frameHint(frame) : null;
   const rows = frame ? frameRows(frame) : [];
 
@@ -123,6 +117,29 @@ export function FramePanel({ frame, pick, error, onShow, dense = false }: FrameP
               </button>
             ))
           )}
+        </div>
+      )}
+
+      {prepared.length > 0 && !results && (
+        <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1" data-testid="frame-prepared">
+          <span className="shrink-0 self-center text-xs font-medium text-sq-secondary">Зі списку:</span>
+          {prepared.map((item) => {
+            const current = pick?.productId === item.productId && (pick.code ?? null) === item.code;
+            return (
+              <button
+                key={`${item.productId}:${item.code ?? ''}`}
+                type="button"
+                aria-pressed={current}
+                onClick={() => onShow({ productId: item.productId, code: item.code })}
+                title={item.name}
+                className={`min-h-9 shrink-0 rounded-sq px-3 text-sm font-semibold ring-1 ring-inset ${
+                  current ? 'bg-sq-blue text-white ring-sq-blue' : 'bg-white text-sq-heading ring-sq-divider hover:bg-sq-sidebar'
+                }`}
+              >
+                {item.code ?? item.name}
+              </button>
+            );
+          })}
         </div>
       )}
 

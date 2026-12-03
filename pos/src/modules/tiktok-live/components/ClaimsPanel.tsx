@@ -8,7 +8,7 @@
 // (no size, not from the catalogue) carries its sizes as buttons; a hold or a
 // queue place can be cancelled, which hands the goods to the next in the queue.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { SizeChips } from './SizeChips';
 import {
   buyerName,
@@ -138,6 +138,7 @@ export function ClaimRow({
   onChoose,
   onCancel,
   large = false,
+  bind,
 }: {
   claim: LiveClaim;
   frame: LiveFrame | null;
@@ -146,6 +147,8 @@ export function ClaimRow({
   onChoose: ClaimsPanelProps['onChoose'];
   onCancel: ClaimsPanelProps['onCancel'];
   large?: boolean;
+  /** The review's «Прив'язати до товару» (ЕФ4), in place of «+ до» the frame. */
+  bind?: ReactNode;
 }) {
   const tone = claimTone(claim);
   const [error, setError] = useState<string | null>(null);
@@ -213,7 +216,9 @@ export function ClaimRow({
 
           {claim.status === 'unmatched' && (
             <div className="mt-2">
-              {!frame ? (
+              {bind ? (
+                bind
+              ) : !frame ? (
                 <p className="text-sm text-sq-muted">Покажіть товар у кадрі, щоб приписати заявку до нього.</p>
               ) : assigning ? (
                 <SizeChips

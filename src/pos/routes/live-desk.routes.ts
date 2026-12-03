@@ -19,6 +19,7 @@ import {
   chooseClaimVariant,
   liveDeskAvailable,
   LiveDeskError,
+  listBroadcasts,
   readDesk,
 } from '../live-desk.service.js';
 import { findLiveProducts, liveFrame } from '../live-frame.service.js';
@@ -54,6 +55,13 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       return refused(reply, error);
     }
+  });
+
+  /** The store's broadcasts, newest first, with what each left (ЕФ4: «Розбір ефіру»). */
+  fastify.get('/live/broadcasts', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return { broadcasts: await listBroadcasts(auth.storeId) };
   });
 
   /** «Зараз у кадрі»: what the host typed or scanned — a code, a barcode, words (ЕФ3). */
