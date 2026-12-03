@@ -27,6 +27,7 @@ import { FREE_QTY_SQL } from './online-store/sql.js';
 import { normalizeSaleCode, SaleCodeError } from './sale-code.js';
 import { skuSeries, type SkuSeries } from './sku-series.js';
 import { parseClaimComment, resolveClaim, type ClaimParse, type ClaimResolution, type ClaimVariant } from './live-claims.js';
+import { invalidateLiveCodes } from './live-desk.service.js';
 
 type DbClient = Pick<PoolClient, 'query'>;
 
@@ -202,6 +203,7 @@ export async function replaceProductSaleCodes(
       );
     }
     await client.query('COMMIT');
+    invalidateLiveCodes(storeId);
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     // The unique index decides a race the read above could not see.
@@ -221,6 +223,7 @@ export async function archiveProductSaleCodes(db: DbClient, storeId: number, pro
     `UPDATE pos_sale_codes SET archived_at = NOW() WHERE product_id = $1 AND store_id = $2 AND archived_at IS NULL`,
     [productId, storeId]
   );
+  invalidateLiveCodes(storeId);
 }
 
 /**
@@ -236,6 +239,7 @@ export async function restoreProductSaleCodes(db: DbClient, storeId: number, pro
         AND archived_at = (SELECT MAX(archived_at) FROM pos_sale_codes WHERE product_id = $1 AND store_id = $2)`,
     [productId, storeId]
   );
+  invalidateLiveCodes(storeId);
 }
 
 /**

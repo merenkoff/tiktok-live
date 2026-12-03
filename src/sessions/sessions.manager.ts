@@ -10,6 +10,7 @@ import type { User, UserSettings, Session, SessionLog } from '../core/types.js';
 import * as sessionsService from './sessions.service.js';
 import * as usersService from '../users/users.service.js';
 import { liveNovaPoshtaCredentials } from '../pos/delivery/settings.service.js';
+import { endBroadcast } from '../pos/live-desk.service.js';
 
 export interface ActiveSession {
   user: User;
@@ -18,6 +19,8 @@ export interface ActiveSession {
   tiktokManager?: any;
   telegramManager?: any;
   logs: SessionLog[];
+  /** The store desk this broadcast's comments land on (track ЕФ, ЕФ2), if any. */
+  liveDesk?: { storeId: number; broadcastId: number };
 }
 
 export class SessionManager extends EventEmitter {
@@ -99,6 +102,15 @@ export class SessionManager extends EventEmitter {
       // Stop managers
       if (active.tiktokManager) {
         await active.tiktokManager.disconnect();
+      }
+      // The desk's holds start their term at «Стоп» (a `streamEnd` may have
+      // ended the broadcast already — then this does nothing).
+      if (active.liveDesk) {
+        try {
+          await endBroadcast(active.liveDesk.storeId, 'stop');
+        } catch (error) {
+          logger.error('Live desk: could not end the broadcast', { error, user_id });
+        }
       }
       if (active.telegramManager) {
         await active.telegramManager.stop();

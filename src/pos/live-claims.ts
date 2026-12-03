@@ -124,14 +124,22 @@ export function parseClaimComment(comment: string, knownCodes: ReadonlySet<strin
     if (chosen.qty !== undefined) quantity = chosen.qty;
   }
 
-  // The size: the first of what is left that reads as one — two tokens first
-  // («3-6 міс», «3-4 роки», «104 см»), then one; a short token with a digit
-  // is kept as written for an exact match against the model's own sizes.
+  // The size: what follows the code first, then what precedes it («беру с A12
+  // М» is M, not the «с» of «беру с»); within each, two tokens first («3-6
+  // міс», «3-4 роки», «104 см»), then one. A lone Cyrillic «с» BEFORE the code
+  // is the preposition. A short token with a digit is kept as written for an
+  // exact match against the model's own sizes.
   let sizeText: string | null = null;
   const free = tokens.map((t, i) => (used.has(i) ? null : t));
-  for (let i = 0; i < free.length && sizeText === null; i += 1) {
+  const all = free.map((_, i) => i);
+  const first = chosen ? Math.min(...chosen.at) : free.length;
+  const last = chosen ? Math.max(...chosen.at) : -1;
+  const order = chosen ? [...all.filter((i) => i > last), ...all.filter((i) => i < first)] : all;
+  const preposition = (i: number) => i < first && /^с$/i.test(free[i] ?? '');
+  for (const i of order) {
+    if (sizeText !== null) break;
     const a = free[i];
-    if (a === null) continue;
+    if (a === null || preposition(i)) continue;
     const b = free[i + 1];
     if (b != null && parseSize(`${a} ${b}`)) {
       sizeText = `${a} ${b}`;
@@ -143,8 +151,11 @@ export function parseClaimComment(comment: string, knownCodes: ReadonlySet<strin
     }
   }
   if (sizeText === null) {
-    const at = free.findIndex((t) => t !== null && t.length <= 8 && /\d/.test(t));
-    if (at >= 0) {
+    const at = order.find((i) => {
+      const t = free[i];
+      return t !== null && t.length <= 8 && /\d/.test(t);
+    });
+    if (at !== undefined) {
       sizeText = free[at];
       free[at] = null;
     }

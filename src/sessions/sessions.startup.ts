@@ -8,6 +8,7 @@ import { logger } from '../logger.js';
 import { sessionManager } from './sessions.manager.js';
 import { TikTokInstance } from '../tiktok/tiktok.instance.js';
 import { TelegramInstance } from '../telegram/telegram.instance.js';
+import { catalogStoreForNickname, openBroadcast } from '../pos/live-desk.service.js';
 // import * as usersService from '../users/users.service.js';
 
 /**
@@ -36,6 +37,22 @@ export async function startUserSession(userId: number): Promise<void> {
 
       // Set in manager
       sessionManager.setTikTokManager(userId, tiktokInstance);
+
+      // A store that sells this account's broadcast from its catalogue gets
+      // the comments as claims on its desk (track ЕФ, ЕФ2). Without one — or
+      // if this fails — the broadcast runs the old way.
+      try {
+        const catalog = await catalogStoreForNickname(activeSession.settings.tiktok_username);
+        if (catalog.storeId !== null) {
+          const broadcast = await openBroadcast(catalog.storeId, activeSession.session.id);
+          activeSession.liveDesk = { storeId: catalog.storeId, broadcastId: broadcast.id };
+          tiktokInstance.setLiveDesk(activeSession.liveDesk);
+        } else if (catalog.reason === 'ambiguous') {
+          logger.warn(`Live desk: several stores sell as @${activeSession.settings.tiktok_username}; no desk`);
+        }
+      } catch (error) {
+        logger.error(`Live desk: could not open a broadcast for user ${userId}`, { error });
+      }
 
       // Connect to TikTok LIVE
       await tiktokInstance.connect();
