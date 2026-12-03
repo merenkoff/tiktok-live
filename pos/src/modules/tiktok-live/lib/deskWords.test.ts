@@ -17,6 +17,7 @@ import {
   frameHint,
   frameRows,
   joinWords,
+  latestClaims,
   mergeClaim,
   money,
 } from './deskWords';
@@ -89,6 +90,22 @@ describe('deskWords', () => {
     const changed = mergeClaim(list, claim(1, { status: 'cancelled' }));
     expect(changed.map((c) => `${c.id}:${c.status}`)).toEqual(['2:held', '1:cancelled']);
     expect(filterClaims(changed, 'held').map((c) => c.id)).toEqual([2]);
+  });
+
+  it('picks the newest open claims for the phone and counts the rows left waiting', () => {
+    const list = [
+      claim(1, { status: 'needs_size' }),
+      claim(2, { status: 'unmatched' }),
+      claim(3),
+      claim(4, { status: 'cancelled' }),
+      claim(5, { status: 'waitlist' }),
+      claim(6),
+    ];
+    const latest = latestClaims(list);
+    expect(latest.shown.map((c) => c.id)).toEqual([6, 5, 3]);
+    expect(latest.moreAction).toBe(2);
+    expect(latestClaims(list, 5)).toEqual({ shown: [list[5], list[4], list[2], list[1], list[0]], moreAction: 0 });
+    expect(latestClaims([claim(1, { status: 'expired' })])).toEqual({ shown: [], moreAction: 0 });
   });
 
   it('adds up what the broadcast holds', () => {

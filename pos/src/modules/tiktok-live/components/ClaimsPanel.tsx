@@ -55,10 +55,25 @@ interface ClaimsPanelProps {
   onChoose: (claimId: number, variantId: number) => Promise<string | null>;
   onCancel: (claimId: number) => Promise<string | null>;
   emptyText: string;
+  /** Held by the caller when it opens the list on a tab (the phone's «Ще N чекають на дію»). */
+  filter?: ClaimFilter;
+  onFilterChange?: (filter: ClaimFilter) => void;
 }
 
-export function ClaimsPanel({ claims, frame, choicesOf, busy, onChoose, onCancel, emptyText }: ClaimsPanelProps) {
-  const [filter, setFilter] = useState<ClaimFilter>('all');
+export function ClaimsPanel({
+  claims,
+  frame,
+  choicesOf,
+  busy,
+  onChoose,
+  onCancel,
+  emptyText,
+  filter: heldFilter,
+  onFilterChange,
+}: ClaimsPanelProps) {
+  const [ownFilter, setOwnFilter] = useState<ClaimFilter>('all');
+  const filter = heldFilter ?? ownFilter;
+  const setFilter = onFilterChange ?? setOwnFilter;
   const shown = filterClaims(claims, filter);
   const count = (f: ClaimFilter) => filterClaims(claims, f).length;
 
@@ -114,13 +129,15 @@ function time(iso: string): string {
   return new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 }
 
-function ClaimRow({
+/** One claim with its one action — in the list, and drawn large on the phone (ЕФ3-Б). */
+export function ClaimRow({
   claim,
   frame,
   choices,
   busy,
   onChoose,
   onCancel,
+  large = false,
 }: {
   claim: LiveClaim;
   frame: LiveFrame | null;
@@ -128,6 +145,7 @@ function ClaimRow({
   busy: boolean;
   onChoose: ClaimsPanelProps['onChoose'];
   onCancel: ClaimsPanelProps['onCancel'];
+  large?: boolean;
 }) {
   const tone = claimTone(claim);
   const [error, setError] = useState<string | null>(null);
@@ -153,34 +171,42 @@ function ClaimRow({
 
   return (
     <div
-      className="py-3 shadow-[0_1px_0_rgb(var(--sq-divider-rgb))] last:shadow-none"
+      className={`${large ? 'py-4' : 'py-3'} shadow-[0_1px_0_rgb(var(--sq-divider-rgb))] last:shadow-none`}
       data-testid="claim-row"
       data-status={claim.status}
     >
       <div className="flex items-start gap-3">
-        <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${DOT[tone]}`} />
+        <span
+          aria-hidden
+          className={`shrink-0 rounded-full ${large ? 'mt-2 h-3 w-3' : 'mt-1.5 h-2.5 w-2.5'} ${DOT[tone]}`}
+        />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="font-semibold text-sq-heading">{buyerName(claim)}</span>
-            <span className="text-[15px] text-sq-text">{claimSubject(claim)}</span>
-            <span className={`text-sm font-medium ${STATUS[tone]}`} data-testid="claim-status">
+            <span className={`font-semibold text-sq-heading ${large ? 'text-[19px]' : ''}`}>{buyerName(claim)}</span>
+            <span className={`text-sq-text ${large ? 'text-[17px] font-medium' : 'text-[15px]'}`}>{claimSubject(claim)}</span>
+            <span className={`font-medium ${large ? 'text-[15px]' : 'text-sm'} ${STATUS[tone]}`} data-testid="claim-status">
               {claimStatusText(claim)}
             </span>
             <span className="ml-auto text-xs tabular-nums text-sq-muted">{time(claim.created_at)}</span>
           </div>
           {claim.comment && (
-            <p className="mt-0.5 truncate text-sm text-sq-secondary" title={claim.comment}>
+            <p className={`mt-0.5 truncate text-sq-secondary ${large ? 'text-[15px]' : 'text-sm'}`} title={claim.comment}>
               «{claim.comment}»{claim.source === 'manual' && ' · вручну'}
             </p>
           )}
           {claim.note && <p className="mt-0.5 text-sm text-sq-warning">{claim.note}</p>}
 
           {claim.status === 'needs_size' && (
-            <div className="mt-2">
+            <div className={large ? 'mt-3' : 'mt-2'}>
               {choices === undefined ? (
                 <p className="text-sm text-sq-muted">Читаю розміри…</p>
               ) : (
-                <SizeChips variants={sizes} disabled={busy} onPick={(id) => void run(() => onChoose(claim.id, id))} />
+                <SizeChips
+                  variants={sizes}
+                  large={large}
+                  disabled={busy}
+                  onPick={(id) => void run(() => onChoose(claim.id, id))}
+                />
               )}
             </div>
           )}
@@ -192,6 +218,7 @@ function ClaimRow({
               ) : assigning ? (
                 <SizeChips
                   variants={frame.variants}
+                  large={large}
                   disabled={busy}
                   onPick={(id) => void run(() => onChoose(claim.id, id))}
                 />
@@ -199,7 +226,9 @@ function ClaimRow({
                 <button
                   type="button"
                   onClick={() => setAssigning(true)}
-                  className="inline-flex min-h-9 items-center rounded-sq bg-sq-blue/10 px-3 text-sm font-semibold text-sq-blue hover:bg-sq-blue/15"
+                  className={`inline-flex items-center rounded-sq bg-sq-blue/10 font-semibold text-sq-blue hover:bg-sq-blue/15 ${
+                    large ? 'min-h-12 px-4 text-[17px]' : 'min-h-9 px-3 text-sm'
+                  }`}
                 >
                   + до {frameName}
                 </button>
@@ -218,14 +247,18 @@ function ClaimRow({
                     type="button"
                     disabled={busy}
                     onClick={() => void run(() => onCancel(claim.id))}
-                    className="min-h-8 rounded-sq bg-sq-danger px-3 text-sm font-semibold text-white disabled:opacity-50"
+                    className={`rounded-sq bg-sq-danger font-semibold text-white disabled:opacity-50 ${
+                      large ? 'min-h-11 px-4 text-[15px]' : 'min-h-8 px-3 text-sm'
+                    }`}
                   >
                     Так, скасувати
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirming(false)}
-                    className="min-h-8 rounded-sq px-3 text-sm font-medium text-sq-secondary hover:bg-sq-sidebar"
+                    className={`rounded-sq font-medium text-sq-secondary hover:bg-sq-sidebar ${
+                      large ? 'min-h-11 px-4 text-[15px]' : 'min-h-8 px-3 text-sm'
+                    }`}
                   >
                     Ні
                   </button>
@@ -234,7 +267,7 @@ function ClaimRow({
                 <button
                   type="button"
                   onClick={() => setConfirming(true)}
-                  className="text-sm font-medium text-sq-secondary hover:text-sq-danger"
+                  className={`font-medium text-sq-secondary hover:text-sq-danger ${large ? 'min-h-11 text-[15px]' : 'text-sm'}`}
                 >
                   Скасувати
                 </button>

@@ -174,55 +174,59 @@ async function signIn(page: Page, opts: { down?: boolean; configured?: boolean }
   return sent;
 }
 
+/** A comment arrives a moment after the stream opens, and the claim it made. */
+function sendCommentAndClaim(ws: { send: (message: string) => void }) {
+  setTimeout(() => {
+    ws.send(
+      JSON.stringify({
+        type: 'log',
+        log: {
+          id: 1,
+          session_id: 11,
+          user_id: 7,
+          log_type: 'tiktok_comment',
+          message: '🎬 Comment from olena_k: A12 98',
+          data: { comment: 'A12 98', tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
+          created_at: new Date().toISOString(),
+        },
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'liveClaim',
+        storeId: 1,
+        claim: {
+          id: 40,
+          broadcast_id: null,
+          status: 'held',
+          reason: null,
+          note: null,
+          source: 'comment',
+          comment: 'A12 98',
+          code: 'A12',
+          quantity: 1,
+          requested: 1,
+          size_text: '98',
+          expires_at: null,
+          created_at: new Date().toISOString(),
+          held_at: new Date().toISOString(),
+          closed_at: null,
+          online_order_id: null,
+          waitlist_position: null,
+          buyer: { id: 1, tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
+          product: { id: 5, name: 'Сукня «Ромашка»' },
+          variant: { id: 51, label: 'біла · 98', price_cents: 69000 },
+        },
+      })
+    );
+  }, 200);
+}
+
 test('the desk: the bridged token on every LIVE call, start, a comment down the socket, stop', async ({ page }) => {
   const socketUrls: string[] = [];
   await page.routeWebSocket('**/api/sessions/logs/stream**', (ws) => {
     socketUrls.push(ws.url());
-    // A comment arrives a moment after the stream opens, and the claim it made.
-    setTimeout(() => {
-      ws.send(
-        JSON.stringify({
-          type: 'log',
-          log: {
-            id: 1,
-            session_id: 11,
-            user_id: 7,
-            log_type: 'tiktok_comment',
-            message: '🎬 Comment from olena_k: A12 98',
-            data: { comment: 'A12 98', tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
-            created_at: new Date().toISOString(),
-          },
-        })
-      );
-      ws.send(
-        JSON.stringify({
-          type: 'liveClaim',
-          storeId: 1,
-          claim: {
-            id: 40,
-            broadcast_id: null,
-            status: 'held',
-            reason: null,
-            note: null,
-            source: 'comment',
-            comment: 'A12 98',
-            code: 'A12',
-            quantity: 1,
-            requested: 1,
-            size_text: '98',
-            expires_at: null,
-            created_at: new Date().toISOString(),
-            held_at: new Date().toISOString(),
-            closed_at: null,
-            online_order_id: null,
-            waitlist_position: null,
-            buyer: { id: 1, tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
-            product: { id: 5, name: 'Сукня «Ромашка»' },
-            variant: { id: 51, label: 'біла · 98', price_cents: 69000 },
-          },
-        })
-      );
-    }, 200);
+    sendCommentAndClaim(ws);
   });
   const sent = await signIn(page);
 
@@ -249,6 +253,32 @@ test('the desk: the bridged token on every LIVE call, start, a comment down the 
   const liveCalls = sent.filter((s) => s.path.startsWith('/sessions'));
   expect(liveCalls.map((s) => s.path)).toEqual(expect.arrayContaining(['/sessions/start', '/sessions/stop']));
   for (const call of liveCalls) expect(call.auth).toBe(`Bearer ${LIVE_TOKEN}`);
+});
+
+test('on a phone the desk is one column: the frame, the newest claims large, the chat a tap away', async ({ page }) => {
+  await page.routeWebSocket('**/api/sessions/logs/stream**', (ws) => sendCommentAndClaim(ws));
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto('/live');
+  await expect(page.getByTestId('live-desk')).toHaveAttribute('data-layout', 'phone');
+  await page.getByTestId('session-start').click();
+  await expect(page.getByTestId('session-status')).toContainText('Активна');
+
+  const recent = page.getByTestId('desk-recent');
+  await expect(recent.getByTestId('claim-row')).toContainText('@olena_k');
+  await expect(page.getByTestId('desk-frame')).toBeVisible();
+  // The chat waits behind its button; the page does not scroll sideways.
+  await expect(page.getByTestId('desk-chat')).toHaveCount(0);
+  await page.getByTestId('desk-open-chat').click();
+  await expect(page.getByTestId('chat-list').getByText('A12 98')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // «Стоп» asks first.
+  await page.getByTestId('session-stop-ask').click();
+  await expect(page.getByText(/взяті речі триматимуться ще 2 год/)).toBeVisible();
+  await page.getByTestId('session-stop').click();
+  await expect(page.getByTestId('session-status')).toContainText('Зупинена');
 });
 
 test('the owner’s settings go out as one PUT, and the bot token is never echoed', async ({ page }) => {

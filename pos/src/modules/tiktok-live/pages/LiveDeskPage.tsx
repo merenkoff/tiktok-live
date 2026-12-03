@@ -12,7 +12,9 @@
 // «Зараз у кадрі» with its sizes and what is free, the claims the chat made with
 // one action each, and the whole chat with «+» beside every comment. A shell
 // without `api.posRequest`, or a server without the desk's routes, gets the
-// feed it had before (`LegacyDesk`).
+// feed it had before (`LegacyDesk`). Below a laptop's width the same desk is
+// one column for one hand (ЕФ3-Б, `PhoneDesk`): the frame, the three newest
+// claims drawn large, the rest a tap away.
 
 import { useEffect, useState } from 'react';
 import { usePosShell } from '../lib/hostPlatform';
@@ -23,6 +25,7 @@ import { useLiveDesk } from '../hooks/useLiveDesk';
 import { useFrame } from '../hooks/useFrame';
 import { useDeskChime } from '../hooks/useDeskChime';
 import { useClaimChoices } from '../hooks/useClaimChoices';
+import { useIsWide } from '../hooks/useIsWide';
 import { deskTotals, elapsed, money } from '../lib/deskWords';
 import { LiveLogs } from '../components/LiveLogs';
 import { SessionControl } from '../components/SessionControl';
@@ -30,7 +33,8 @@ import { SupportCode } from '../components/SupportCode';
 import { FramePanel } from '../components/FramePanel';
 import { ClaimsPanel } from '../components/ClaimsPanel';
 import { ChatPanel } from '../components/ChatPanel';
-import type { SessionLog } from '../types';
+import { PhoneDesk } from '../components/PhoneDesk';
+import type { LiveBuyerRef, SessionLog } from '../types';
 import type { LiveDiagnostic, LiveFailureReason } from '../lib/diagnostics';
 import { AlertTriangle, Download, MessageCircle, ShoppingBag, Video, WifiOff, Wrench, type Glyph } from '@pos/platform/ui';
 
@@ -195,6 +199,7 @@ function DeskScreen({
   const choicesOf = useClaimChoices(claims, desk.arrival?.seq ?? 0);
   const [now, setNow] = useState(() => Date.now());
   const onAir = broadcast?.live ?? false;
+  const wide = useIsWide();
 
   useEffect(() => {
     if (!onAir) return;
@@ -206,46 +211,142 @@ function DeskScreen({
     ? 'Ефір іде без каталогу: у магазині ще немає кодів продажу. Додайте їх на картці товару («Коди продажу (ефір)») — і заявки з чату з’являться тут.'
     : 'Заявки з’являться тут, щойно покупці напишуть код товару й розмір — наприклад, «A12 98».';
 
+  // Every write reads the frame again: what is free there is what changed.
+  const after = (failed: string | null) => {
+    if (!failed) frameState.reload();
+    return failed;
+  };
+  const onChoose = async (id: number, variantId: number) => after(await desk.chooseVariant(id, variantId));
+  const onCancel = async (id: number) => after(await desk.cancel(id));
+  const onAdd = async (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
+    after(await desk.add(buyer, variantId, comment));
+  const holdText = holdWords(desk.desk?.settings.hold_minutes ?? 0);
+
+  const statusPill = (
+    <span
+      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold ${
+        onAir ? 'bg-[#FF3D7A]/10 text-[#D8215F]' : 'ring-1 ring-inset ring-sq-divider text-sq-secondary'
+      }`}
+      data-testid="session-status"
+    >
+      <span aria-hidden className={`h-2 w-2 rounded-full ${onAir ? 'bg-[#FF3D7A]' : 'bg-sq-muted'}`} />
+      {onAir && broadcast
+        ? `В ефірі ${elapsed(broadcast.started_at, now)}`
+        : live.isActive
+          ? 'Активна'
+          : 'Зупинена'}
+    </span>
+  );
+
+  const totalsLine = (
+    <span className="text-[15px] text-sq-secondary" data-testid="desk-totals">
+      Взято <b className="text-sq-heading tabular-nums">{totals.held}</b>
+      {totals.heldCents > 0 && <> · <b className="text-sq-heading tabular-nums">{money(totals.heldCents)}</b></>}
+      {totals.queue > 0 && <> · черга {totals.queue}</>}
+      {totals.action > 0 && (
+        <>
+          {' · '}
+          <b className="text-sq-danger">{wide ? `потребують дії ${totals.action}` : `дія ${totals.action}`}</b>
+        </>
+      )}
+    </span>
+  );
+
+  const soundButton = (
+    <button
+      type="button"
+      onClick={chime.toggle}
+      aria-pressed={chime.on}
+      className={`min-h-9 rounded-sq px-3 text-sm font-medium ring-1 ring-inset ring-sq-divider hover:bg-white ${
+        chime.on ? 'text-sq-secondary' : 'text-sq-muted'
+      }`}
+    >
+      {wide ? (chime.on ? 'Звук увімкнено' : 'Звук вимкнено') : chime.on ? 'Звук' : 'Без звуку'}
+    </button>
+  );
+
+  const connection = (
+    <div className="space-y-1">
+      <p className="text-sm text-sq-secondary">
+        {username ? `Акаунт @${username} · ` : ''}
+        Зв’язок:{' '}
+        <span className={isConnected ? 'text-sq-success-ink' : 'text-sq-danger'}>
+          {isConnected ? 'наживо' : 'немає'}
+        </span>
+        {!isConnected && (
+          <button type="button" onClick={reconnect} className="ml-2 font-medium text-sq-blue hover:underline">
+            Перепідключити
+          </button>
+        )}
+        {broadcast && !broadcast.live && broadcast.ended_at && (
+          <> · ефір закінчився о {new Date(broadcast.ended_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}, броні тримаються ще {holdText}</>
+        )}
+      </p>
+      {live.actionError && <p className="text-sm text-sq-danger">{live.actionError}</p>}
+      {desk.loadError && <p className="text-sm text-sq-danger">{desk.loadError}</p>}
+    </div>
+  );
+
+  const framePanel = (
+    <FramePanel
+      frame={frameState.frame}
+      pick={frameState.pick}
+      error={frameState.error}
+      onShow={frameState.show}
+      dense={!wide}
+    />
+  );
+
+  if (!wide) {
+    return (
+      <PhoneDesk
+        bar={
+          <>
+            {statusPill}
+            {totalsLine}
+            <span className="ml-auto">{soundButton}</span>
+          </>
+        }
+        status={connection}
+        frame={framePanel}
+        isActive={live.isActive}
+        start={
+          <SessionControl
+            isActive={false}
+            onStart={() => void live.start()}
+            onStop={() => void live.stop()}
+            isStarting={live.isStarting}
+            isStopping={live.isStopping}
+            block
+          />
+        }
+        isStopping={live.isStopping}
+        onStop={() => void live.stop()}
+        holdText={holdText}
+        claims={claims}
+        frameData={frameState.frame}
+        choicesOf={choicesOf}
+        busy={desk.busy}
+        onChoose={onChoose}
+        onCancel={onCancel}
+        onAdd={onAdd}
+        logs={logs}
+        emptyText={emptyText}
+      />
+    );
+  }
+
   return (
-    <div className="flex-1 min-h-0 overflow-auto bg-sq-bg text-sq-text" data-testid="live-desk">
+    <div className="flex-1 min-h-0 overflow-auto bg-sq-bg text-sq-text" data-testid="live-desk" data-layout="laptop">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 md:px-7">
         <div className="flex items-center gap-3">
           <Video size={24} className="shrink-0" />
           <h1 className="text-2xl font-bold text-sq-heading">Прямий ефір</h1>
         </div>
-        <span
-          className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold ${
-            onAir ? 'bg-[#FF3D7A]/10 text-[#D8215F]' : 'ring-1 ring-inset ring-sq-divider text-sq-secondary'
-          }`}
-          data-testid="session-status"
-        >
-          <span aria-hidden className={`h-2 w-2 rounded-full ${onAir ? 'bg-[#FF3D7A]' : 'bg-sq-muted'}`} />
-          {onAir && broadcast
-            ? `В ефірі ${elapsed(broadcast.started_at, now)}`
-            : live.isActive
-              ? 'Активна'
-              : 'Зупинена'}
-        </span>
-        <span className="text-[15px] text-sq-secondary" data-testid="desk-totals">
-          Взято <b className="text-sq-heading tabular-nums">{totals.held}</b>
-          {totals.heldCents > 0 && <> · <b className="text-sq-heading tabular-nums">{money(totals.heldCents)}</b></>}
-          {totals.queue > 0 && <> · черга {totals.queue}</>}
-          {totals.action > 0 && (
-            <>
-              {' · '}
-              <b className="text-sq-danger">потребують дії {totals.action}</b>
-            </>
-          )}
-        </span>
+        {statusPill}
+        {totalsLine}
         <div className="ml-auto flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={chime.toggle}
-            aria-pressed={chime.on}
-            className="min-h-9 rounded-sq px-3 text-sm font-medium text-sq-secondary ring-1 ring-inset ring-sq-divider hover:bg-white"
-          >
-            {chime.on ? 'Звук увімкнено' : 'Звук вимкнено'}
-          </button>
+          {soundButton}
           <SessionControl
             isActive={live.isActive}
             onStart={() => void live.start()}
@@ -256,64 +357,25 @@ function DeskScreen({
         </div>
       </div>
 
-      <div className="space-y-1 px-4 md:px-7">
-        <p className="text-sm text-sq-secondary">
-          {username ? `Акаунт @${username} · ` : ''}
-          Зв’язок:{' '}
-          <span className={isConnected ? 'text-sq-success-ink' : 'text-sq-danger'}>
-            {isConnected ? 'наживо' : 'немає'}
-          </span>
-          {!isConnected && (
-            <button type="button" onClick={reconnect} className="ml-2 font-medium text-sq-blue hover:underline">
-              Перепідключити
-            </button>
-          )}
-          {broadcast && !broadcast.live && broadcast.ended_at && (
-            <> · ефір закінчився о {new Date(broadcast.ended_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}, броні тримаються ще {holdWords(desk.desk?.settings.hold_minutes ?? 0)}</>
-          )}
-        </p>
-        {live.actionError && <p className="text-sm text-sq-danger">{live.actionError}</p>}
-        {desk.loadError && <p className="text-sm text-sq-danger">{desk.loadError}</p>}
-      </div>
+      <div className="px-4 md:px-7">{connection}</div>
 
       <div className="animate-fade-up grid gap-5 px-4 pb-6 pt-4 md:px-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         {/* On a laptop the frame and the claims fill the screen and only the
             list scrolls — a long broadcast must not push the frame away. */}
         <div className="grid gap-5 lg:col-span-2 lg:h-[calc(100dvh-190px)] lg:min-h-[460px] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-        <FramePanel
-          frame={frameState.frame}
-          pick={frameState.pick}
-          error={frameState.error}
-          onShow={frameState.show}
-        />
-        <ClaimsPanel
-          claims={claims}
-          frame={frameState.frame}
-          choicesOf={choicesOf}
-          busy={desk.busy}
-          onChoose={async (id, variantId) => {
-            const failed = await desk.chooseVariant(id, variantId);
-            if (!failed) frameState.reload();
-            return failed;
-          }}
-          onCancel={async (id) => {
-            const failed = await desk.cancel(id);
-            if (!failed) frameState.reload();
-            return failed;
-          }}
-          emptyText={emptyText}
-        />
+          {framePanel}
+          <ClaimsPanel
+            claims={claims}
+            frame={frameState.frame}
+            choicesOf={choicesOf}
+            busy={desk.busy}
+            onChoose={onChoose}
+            onCancel={onCancel}
+            emptyText={emptyText}
+          />
         </div>
         <div className="lg:col-span-2">
-          <ChatPanel
-            logs={logs}
-            frame={frameState.frame}
-            onAdd={async (buyer, variantId, comment) => {
-              const failed = await desk.add(buyer, variantId, comment);
-              if (!failed) frameState.reload();
-              return failed;
-            }}
-          />
+          <ChatPanel logs={logs} frame={frameState.frame} onAdd={onAdd} />
         </div>
       </div>
     </div>

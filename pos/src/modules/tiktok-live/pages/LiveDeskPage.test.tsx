@@ -378,4 +378,87 @@ describe('LiveDeskPage', () => {
     expect(deskCancel).toHaveBeenCalledWith(1);
     await waitFor(() => expect(screen.getByTestId('claim-row')).toHaveAttribute('data-status', 'cancelled'));
   });
+  describe('on a phone', () => {
+    beforeEach(() => {
+      // Narrower than Tailwind's `lg`: the one-column desk (ЕФ3-Б).
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('draws the three newest open claims large and keeps an older one that waits a tap away', async () => {
+      deskRead.mockResolvedValue(
+        deskWith([
+          claim(1, { status: 'needs_size', reason: 'no_size', variant: null, size_text: null, comment: 'A12' }),
+          claim(2),
+          claim(3, { status: 'cancelled', reason: 'desk' }),
+          claim(4),
+          claim(5, { status: 'waitlist', waitlist_position: 1 }),
+          claim(6),
+        ])
+      );
+      renderWithProviders(<LiveDeskPage />);
+
+      const recent = await screen.findByTestId('desk-recent');
+      expect(screen.getByTestId('live-desk')).toHaveAttribute('data-layout', 'phone');
+      // The cancelled claim is history, not one of the three.
+      expect(within(recent).getAllByTestId('claim-row').map((r) => r.getAttribute('data-status'))).toEqual([
+        'held',
+        'waitlist',
+        'held',
+      ]);
+      expect(screen.getByTestId('desk-totals')).toHaveTextContent('Взято 3 · 2 070 ₴ · черга 1 · дія 1');
+      // The whole list and the chat are not on screen until asked for.
+      expect(screen.queryByTestId('desk-claims')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('desk-chat')).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId('desk-more-action'));
+      const list = await screen.findByTestId('desk-claims');
+      expect(within(list).getAllByTestId('claim-row').map((r) => r.getAttribute('data-status'))).toEqual(['needs_size']);
+      expect(within(list).getByRole('tab', { name: /Дія/ })).toHaveAttribute('aria-selected', 'true');
+
+      await userEvent.click(screen.getByTestId('desk-open-chat'));
+      expect(screen.queryByTestId('desk-claims')).not.toBeInTheDocument();
+      expect(await screen.findByTestId('desk-chat')).toBeInTheDocument();
+    });
+
+    it('chooses a size in one tap on a large row', async () => {
+      const waiting = claim(4, { status: 'needs_size', reason: 'no_size', variant: null, size_text: null, comment: 'A12' });
+      deskRead.mockResolvedValue(deskWith([waiting]));
+      deskChoose.mockResolvedValue(claim(4, { status: 'held', variant: { id: 52, label: 'біла · 104', price_cents: 69000 } }));
+      renderWithProviders(<LiveDeskPage />);
+
+      const recent = await screen.findByTestId('desk-recent');
+      await userEvent.click(await within(recent).findByRole('button', { name: /104/ }));
+      expect(deskChoose).toHaveBeenCalledWith(4, 52);
+      await waitFor(() => expect(within(recent).getByTestId('claim-row')).toHaveAttribute('data-status', 'held'));
+    });
+
+    it('starts from a full-width button and asks before it stops', async () => {
+      renderWithProviders(<LiveDeskPage />);
+      const start = await screen.findByTestId('session-start');
+      expect(start.className).toContain('w-full');
+
+      getCurrentSession.mockResolvedValue(running);
+      await userEvent.click(start);
+      await userEvent.click(await screen.findByTestId('session-stop-ask'));
+      expect(stopSession).not.toHaveBeenCalled();
+      expect(screen.getByText(/взяті речі триматимуться ще 2 год/)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Ні, ще ведемо' }));
+      expect(screen.queryByTestId('session-stop')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByTestId('session-stop-ask'));
+      getCurrentSession.mockResolvedValue(null);
+      await userEvent.click(screen.getByTestId('session-stop'));
+      expect(stopSession).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId('session-start')).toBeInTheDocument();
+    });
+  });
 });

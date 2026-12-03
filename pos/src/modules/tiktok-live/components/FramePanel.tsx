@@ -19,6 +19,8 @@ interface FramePanelProps {
   pick: FramePick | null;
   error: string | null;
   onShow: (pick: FramePick | null) => void;
+  /** The phone (ЕФ3-Б): a whole size ladder on one row, so the claims stay in sight. */
+  dense?: boolean;
 }
 
 function priceText(frame: LiveFrame): { now: string; was: string | null } | null {
@@ -30,7 +32,7 @@ function priceText(frame: LiveFrame): { now: string; was: string | null } | null
   return { now: lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`, was: was && was > lo ? money(was) : null };
 }
 
-export function FramePanel({ frame, pick, error, onShow }: FramePanelProps) {
+export function FramePanel({ frame, pick, error, onShow, dense = false }: FramePanelProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<LiveFindItem[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -139,7 +141,7 @@ export function FramePanel({ frame, pick, error, onShow }: FramePanelProps) {
               <img
                 src={frame.product.thumb_url ?? frame.product.image_url ?? undefined}
                 alt=""
-                className="h-24 w-24 shrink-0 rounded-sq object-cover"
+                className={`shrink-0 rounded-sq object-cover ${dense ? 'h-16 w-16' : 'h-24 w-24'}`}
               />
             )}
             <div className="min-w-0">
@@ -174,28 +176,32 @@ export function FramePanel({ frame, pick, error, onShow }: FramePanelProps) {
             </div>
           </div>
 
-          <div className="mt-4 space-y-3" data-testid="frame-grid">
+          <div className={`space-y-3 ${dense ? 'mt-3' : 'mt-4'}`} data-testid="frame-grid">
             {rows.map((row) => (
               <div key={row.colour ?? '—'}>
                 {row.colour && <div className="mb-1.5 text-sm font-medium text-sq-secondary">{row.colour}</div>}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-2">
+                <div
+                  className={`grid ${
+                    dense ? 'grid-cols-[repeat(auto-fill,minmax(56px,1fr))] gap-1.5' : 'grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-2'
+                  }`}
+                >
                   {row.variants.map((v) => (
                     <div
                       key={v.id}
-                      className={`rounded-sq px-2 py-2 text-center ring-1 ring-inset ${
+                      className={`rounded-sq text-center ring-1 ring-inset ${dense ? 'px-1 py-1.5' : 'px-2 py-2'} ${
                         v.free > 0 ? 'bg-white ring-sq-divider' : 'bg-sq-empty ring-transparent'
                       }`}
                       data-testid="frame-cell"
                     >
-                      <div className="text-[15px] font-semibold text-sq-heading">{cellLabel(v)}</div>
+                      <div className={`font-semibold text-sq-heading ${dense ? 'text-sm' : 'text-[15px]'}`}>{cellLabel(v)}</div>
                       <div
-                        className={`text-[26px] font-bold leading-tight tabular-nums ${
+                        className={`font-bold leading-tight tabular-nums ${dense ? 'text-[22px]' : 'text-[26px]'} ${
                           v.free > 0 ? 'text-sq-success-ink' : 'text-sq-muted'
                         }`}
                       >
                         {v.free}
                       </div>
-                      <div className="min-h-4 text-xs text-sq-secondary">
+                      <div className={`min-h-4 text-sq-secondary ${dense ? 'text-[11px] leading-tight' : 'text-xs'}`}>
                         {v.held > 0 && <span>взято {v.held}</span>}
                         {v.held > 0 && v.waitlist > 0 && ' · '}
                         {v.waitlist > 0 && <span className="text-sq-warning">черга {v.waitlist}</span>}
@@ -208,7 +214,10 @@ export function FramePanel({ frame, pick, error, onShow }: FramePanelProps) {
           </div>
 
           {hint && (
-            <p className="mt-4 rounded-sq bg-sq-sidebar px-3 py-2.5 text-[15px] font-medium text-sq-heading" data-testid="frame-hint">
+            <p
+              className={`rounded-sq bg-sq-sidebar px-3 py-2.5 text-[15px] font-medium text-sq-heading ${dense ? 'mt-3' : 'mt-4'}`}
+              data-testid="frame-hint"
+            >
               «{hint}»
             </p>
           )}

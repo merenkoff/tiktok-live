@@ -19,6 +19,8 @@ interface SessionControlProps {
   onStop: () => void;
   isStarting: boolean;
   isStopping: boolean;
+  /** As wide as its column — the phone's start button (ЕФ3-Б). */
+  block?: boolean;
 }
 
 export function SessionControl({
@@ -27,7 +29,9 @@ export function SessionControl({
   onStop,
   isStarting,
   isStopping,
+  block = false,
 }: SessionControlProps) {
+  const width = block ? 'w-full' : '';
   if (!isActive) {
     return (
       <button
@@ -35,7 +39,7 @@ export function SessionControl({
         onClick={onStart}
         disabled={isStarting}
         data-testid="session-start"
-        className={`inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 rounded-xl text-[17px] font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${LIVE_BUTTON}`}
+        className={`inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 rounded-xl text-[17px] font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${LIVE_BUTTON} ${width}`}
       >
         {isStarting ? (
           'Запускаємо…'
@@ -56,7 +60,7 @@ export function SessionControl({
       onClick={onStop}
       disabled={isStopping}
       data-testid="session-stop"
-      className="inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 rounded-xl bg-white ring-1 ring-sq-divider text-[17px] font-semibold text-red-600 transition-colors hover:bg-sq-sidebar disabled:cursor-not-allowed disabled:opacity-50"
+      className={`inline-flex items-center justify-center gap-2.5 min-h-[52px] px-6 rounded-xl bg-white ring-1 ring-sq-divider text-[17px] font-semibold text-red-600 transition-colors hover:bg-sq-sidebar disabled:cursor-not-allowed disabled:opacity-50 ${width}`}
     >
       {isStopping ? (
         'Зупиняємо…'
