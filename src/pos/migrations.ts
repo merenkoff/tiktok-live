@@ -292,6 +292,9 @@ export const POS_MIGRATIONS = [
   // A guest leaves their phone in the QR menu for the waiter to put their
   // customer card on the bill (phase Q11, TechDocs/POS_QR_MENU.md).
   '141_pos_guest_phones.sql',
+  // The number a guest left joins the guest's own record in the people base
+  // once a waiter links the card (TechDocs/POS_PEOPLE_SHARE.md).
+  '142_pos_guest_phone_share.sql',
 ] as const;
 
 export function readMigration(file: string): string {

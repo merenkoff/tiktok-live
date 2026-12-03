@@ -28,7 +28,7 @@ import {
   lastHopAt,
   withoutHopParams,
 } from '../pos/people-share/hop.js';
-import { exportPeopleEvents, type PeopleEvent, type Poster } from '../pos/people-share/export.js';
+import { BATCH, SOURCES, type PeopleEvent } from '../pos/people-share/export.js';
 
 const PHONE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
@@ -230,13 +230,13 @@ describe.skipIf(!hasDb)('guest hop — the trip and the pair', () => {
 
   it('sends the transport site’s id with the guest’s opens', async () => {
     await pool.query(`UPDATE pos_menu_opens SET opened_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1`, [shares.storeId]);
-    await pool.query(`DELETE FROM pos_people_share_cursors`);
-    const events: PeopleEvent[] = [];
-    const post: Poster = async (_cfg, body) => {
-      events.push(...(JSON.parse(body) as { events: PeopleEvent[] }).events);
-      return { ok: true, status: 200 };
-    };
-    await exportPeopleEvents({ url: 'https://people.test/people/events', secret: 'hop-secret' }, { post });
+    // The source is read directly, from just before this store's first open:
+    // the sender keeps one cursor per source for every store, and running it
+    // here would move the cursor another test file is watching.
+    const source = SOURCES.find((s) => s.name === 'menu_opens')!;
+    const first = await pool.query(`SELECT COALESCE(MIN(id), 1) - 1 AS before FROM pos_menu_opens WHERE store_id = $1`, [shares.storeId]);
+    const rows = await pool.query(source.sql, [Number(first.rows[0].before), BATCH]);
+    const events = rows.rows.map(source.event).filter((e): e is PeopleEvent => e !== null);
     const mine = events.filter((e) => e.place.id === shares.slug && e.guestId === GUEST);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.every((e) => e.webId === '0f4c2a8e-aaaa-bbbb-cccc-111122223333')).toBe(true);

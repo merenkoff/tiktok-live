@@ -90,6 +90,14 @@ const OF_THIS_VISIT = `NOT EXISTS (
 /** A customer's phone `c` fits an offer's `g`: the same digits, or the same last nine (067… and +380 67…). */
 const PHONE_FITS = `(c.phone = g.phone OR (length(c.phone) >= 9 AND right(c.phone, 9) = right(g.phone, 9)))`;
 
+/**
+ * What a row's `share_seq` becomes when it is linked (migration 142): its place
+ * in the queue the people-share export reads — only for a row whose guest
+ * carries the cookie of a store that shares. `row` is the table's name or alias
+ * in that UPDATE.
+ */
+const shareSeq = (row: string): string => `CASE WHEN ${row}.guest_id IS NOT NULL THEN nextval('pos_guest_phone_share_seq') END`;
+
 type PhoneStatus = 'pending' | 'linked' | 'dismissed' | 'expired' | 'cancelled';
 
 /** What the guest's phone is told about its table's offer. */
@@ -174,7 +182,8 @@ export async function settlePhones(storeId: number): Promise<void> {
   );
   await pool.query(
     `UPDATE pos_guest_phones g
-        SET status = 'linked', customer_id = b.customer_id, handled_at = NOW(), updated_at = NOW()
+        SET status = 'linked', customer_id = b.customer_id, handled_at = NOW(), updated_at = NOW(),
+            share_seq = ${shareSeq('g')}
        FROM pos_bills b
        JOIN pos_customers c ON c.id = b.customer_id AND c.store_id = b.store_id
       WHERE g.store_id = $1 AND g.status = 'pending'
@@ -186,13 +195,25 @@ export async function settlePhones(storeId: number): Promise<void> {
 
 // ── the guest ───────────────────────────────────────────────────────
 
-async function replaceLive(storeId: number, tableId: number, phone: string): Promise<Record<string, unknown> | null> {
+/** The people-share cookie a row may keep: a short plain id, or nothing. */
+function guestIdOrNull(value: string | null | undefined): string | null {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
+}
+
+async function replaceLive(
+  storeId: number,
+  tableId: number,
+  phone: string,
+  guestId: string | null
+): Promise<Record<string, unknown> | null> {
+  // The number AND whose browser typed it: another phone at the table writes
+  // over both, so a cookie never stays beside a number it did not type.
   const updated = await pool.query(
     `UPDATE pos_guest_phones
-        SET phone = $3, updated_at = NOW(), expires_at = NOW() + make_interval(mins => $4)
+        SET phone = $3, guest_id = $5, updated_at = NOW(), expires_at = NOW() + make_interval(mins => $4)
       WHERE store_id = $1 AND table_id = $2 AND status = 'pending'
       RETURNING *`,
-    [storeId, tableId, phone, PHONE_TTL_MINUTES]
+    [storeId, tableId, phone, PHONE_TTL_MINUTES, guestId]
   );
   return updated.rows[0] ?? null;
 }
@@ -201,9 +222,19 @@ async function replaceLive(storeId: number, tableId: number, phone: string): Pro
  * A guest leaves a phone. A table's live offer takes the new number instead of
  * a second row. Bounded per table, and the number a waiter put aside a moment
  * ago is not offered again — the guest is told to say it out loud instead.
+ *
+ * `guestId` is the browser's people-share cookie, given by the route only for
+ * a store that shares its guests (migration 142): it is what lets the number
+ * join that browser's record in the people base once a waiter links the card.
  */
-export async function submitPhone(storeId: number, table: MenuTable, raw: unknown): Promise<GuestPhoneView> {
+export async function submitPhone(
+  storeId: number,
+  table: MenuTable,
+  raw: unknown,
+  guestId: string | null = null
+): Promise<GuestPhoneView> {
   const phone = normalizeGuestPhone(raw);
+  const guest = guestIdOrNull(guestId);
   takeSendSlot(storeId, table.id);
   await settlePhones(storeId);
   const aside = await pool.query(
@@ -217,20 +248,20 @@ export async function submitPhone(storeId: number, table: MenuTable, raw: unknow
   if (aside.rows.length > 0) {
     throw new GuestPhoneTooMany('Офіціант уже бачив цей номер. Якщо картка потрібна — скажіть йому про це.');
   }
-  const replaced = await replaceLive(storeId, table.id, phone);
+  const replaced = await replaceLive(storeId, table.id, phone, guest);
   if (replaced) return viewOf(replaced);
   try {
     const inserted = await pool.query(
-      `INSERT INTO pos_guest_phones (store_id, table_id, phone, expires_at)
-       VALUES ($1, $2, $3, NOW() + make_interval(mins => $4))
+      `INSERT INTO pos_guest_phones (store_id, table_id, phone, guest_id, expires_at)
+       VALUES ($1, $2, $3, $5, NOW() + make_interval(mins => $4))
        RETURNING *`,
-      [storeId, table.id, phone, PHONE_TTL_MINUTES]
+      [storeId, table.id, phone, PHONE_TTL_MINUTES, guest]
     );
     return viewOf(inserted.rows[0]);
   } catch (error) {
     // Two phones at one table sending at once: the loser writes over the winner's row.
     if (typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505') {
-      const won = await replaceLive(storeId, table.id, phone);
+      const won = await replaceLive(storeId, table.id, phone, guest);
       if (won) return viewOf(won);
     }
     throw error;
@@ -415,7 +446,8 @@ export async function linkPhone(input: LinkPhoneInput): Promise<{ status: 'linke
       }
       await client.query(
         `UPDATE pos_guest_phones
-            SET status = 'linked', customer_id = $2, handled_at = NOW(), handled_by = $3, updated_at = NOW()
+            SET status = 'linked', customer_id = $2, handled_at = NOW(), handled_by = $3, updated_at = NOW(),
+                share_seq = ${shareSeq('pos_guest_phones')}
           WHERE id = $1`,
         [offer.id, customerId, input.staffId]
       );

@@ -87,7 +87,7 @@ import { MarketerFieldError, assertMarketerMenuPatch } from '../marketer.js';
 import { withMenuJournal } from './products.routes.js';
 import { saveProductImage } from '../uploads.service.js';
 import { errorMessage } from './_shared.js';
-import { tagGuestFeedback, tagGuestOrder } from '../people-share/guest-cookie.js';
+import { guestIdForStore, tagGuestFeedback, tagGuestOrder } from '../people-share/guest-cookie.js';
 
 /** A guest's request for dishes answers with these statuses; anything else is a real 500. */
 function sendGuestOrderError(reply: FastifyReply, error: unknown): unknown {
@@ -197,11 +197,15 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
   // offer takes a new number instead of a second row. The answer never says
   // whether the number is one of the store's customers. A table that sends
   // too often, or the number a waiter has just put aside, is a 429 in words.
+  // For a store that shares its guests the row keeps the browser's own cookie,
+  // so the number can join that browser's record in the people base once a
+  // waiter links the card (migration 142) — never before, and never otherwise.
   fastify.post('/public/menu/:token/phone', { bodyLimit: 1024 }, async (request, reply) => {
     const ctx = await phoneContext(request, reply);
     if (!ctx) return;
     try {
-      const view = await submitPhone(ctx.storeId, ctx.table, (request.body as { phone?: unknown } | undefined)?.phone);
+      const guestId = await guestIdForStore(request, ctx.storeId);
+      const view = await submitPhone(ctx.storeId, ctx.table, (request.body as { phone?: unknown } | undefined)?.phone, guestId);
       return reply.code(201).send(view);
     } catch (error) {
       if (error instanceof GuestPhoneTooMany) return reply.code(429).send({ error: error.message });
