@@ -13,7 +13,7 @@
 // copied once is UPDATED the next time, never made twice. A first match is
 // looked for in this order: the map, the same barcode in B, the same article,
 // the same name (and caption) — then a new card. The preview names each match
-// («буде зв'язано з наявною «Маргарита»») and the owner may undo it
+// («буде зв’язано з наявною «Маргарита»») and the owner may undo it
 // (`links: { [sourceId]: 'new' }`) or point at another card of B.
 //
 // What is copied: the card (name, description, the guest's composition,
@@ -1044,7 +1044,7 @@ async function copyOne(run: Run, plan: Plan): Promise<CopyProductResult> {
     target = await targetCard(run, plan.forced);
     if (!target || !target.is_active) return { ...result, status: 'refuse', reason: 'Обрану картку в цьому магазині не знайдено' };
     if (takenByOther(run, card.id, target.id)) {
-      return { ...result, status: 'refuse', reason: `«${target.name}» уже зв'язана з іншою карткою того магазину` };
+      return { ...result, status: 'refuse', reason: `«${target.name}» уже зв’язана з іншою карткою того магазину` };
     }
     result.matched_by = 'chosen';
   } else {
