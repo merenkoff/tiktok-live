@@ -116,6 +116,20 @@ async function mockLive(page: Page, { configured = true } = {}) {
     return route.fulfill({ json: { ok: true, username: 'demo_shop_bot' } });
   });
 
+  // The broadcast desk (ЕФ3): one broadcast, no claims until the socket brings one.
+  await page.route('**/api/pos/live/desk', (route) =>
+    route.fulfill({
+      json: {
+        store_id: 1,
+        broadcast: state.running
+          ? { id: 3, started_at: new Date(Date.now() - 65_000).toISOString(), ended_at: null, end_reason: null, live: true }
+          : null,
+        settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 },
+        claims: [],
+      },
+    })
+  );
+
   await page.route('**/api/sessions/**', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') {
@@ -164,7 +178,7 @@ test('the desk: the bridged token on every LIVE call, start, a comment down the 
   const socketUrls: string[] = [];
   await page.routeWebSocket('**/api/sessions/logs/stream**', (ws) => {
     socketUrls.push(ws.url());
-    // A comment arrives a moment after the stream opens.
+    // A comment arrives a moment after the stream opens, and the claim it made.
     setTimeout(() => {
       ws.send(
         JSON.stringify({
@@ -174,8 +188,37 @@ test('the desk: the bridged token on every LIVE call, start, a comment down the 
             session_id: 11,
             user_id: 7,
             log_type: 'tiktok_comment',
-            message: 'олена_к: беру сукню M',
+            message: '🎬 Comment from olena_k: A12 98',
+            data: { comment: 'A12 98', tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
             created_at: new Date().toISOString(),
+          },
+        })
+      );
+      ws.send(
+        JSON.stringify({
+          type: 'liveClaim',
+          storeId: 1,
+          claim: {
+            id: 40,
+            broadcast_id: null,
+            status: 'held',
+            reason: null,
+            note: null,
+            source: 'comment',
+            comment: 'A12 98',
+            code: 'A12',
+            quantity: 1,
+            requested: 1,
+            size_text: '98',
+            expires_at: null,
+            created_at: new Date().toISOString(),
+            held_at: new Date().toISOString(),
+            closed_at: null,
+            online_order_id: null,
+            waitlist_position: null,
+            buyer: { id: 1, tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' },
+            product: { id: 5, name: 'Сукня «Ромашка»' },
+            variant: { id: 51, label: 'біла · 98', price_cents: 69000 },
           },
         })
       );
@@ -191,7 +234,11 @@ test('the desk: the bridged token on every LIVE call, start, a comment down the 
   await expect(page.getByTestId('session-status')).toContainText('Активна');
   await expect(page.getByTestId('session-stop')).toBeVisible();
 
-  await expect(page.getByText('олена_к: беру сукню M')).toBeVisible();
+  // The comment in the chat, and the claim it made on the desk.
+  await expect(page.getByTestId('chat-list').getByText('A12 98')).toBeVisible();
+  await expect(page.getByTestId('claim-row')).toContainText('@olena_k');
+  await expect(page.getByTestId('claim-row')).toContainText('взято');
+  await expect(page.getByTestId('desk-totals')).toContainText('Взято 1');
   expect(socketUrls.some((u) => u.includes(`token=${LIVE_TOKEN}`))).toBe(true);
 
   await page.getByTestId('session-stop').click();

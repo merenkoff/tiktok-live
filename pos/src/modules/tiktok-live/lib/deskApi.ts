@@ -1,0 +1,48 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+
+// The broadcast desk's calls (track ЕФ, ЕФ3; server `src/pos/routes/live-desk.routes.ts`).
+// Every refusal comes back as `{ error, code }` in Ukrainian — `deskError`
+// turns whatever failed into the sentence the desk shows.
+
+import { deskRequest } from './hostPlatform';
+import type { LiveBuyerRef, LiveClaim, LiveDesk, LiveFindItem, LiveFrame } from '../types';
+
+/** HTTP status of an axios-shaped error, without importing axios into this chunk. */
+export function deskStatus(error: unknown): number | null {
+  const status = (error as { response?: { status?: unknown } })?.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/** The server's own sentence, else a plain one. */
+export function deskError(error: unknown, fallback = 'Не вдалося — спробуйте ще раз.'): string {
+  const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
+  if (data && typeof data.error === 'string' && data.error.trim() !== '') return data.error;
+  if (deskStatus(error) === null) return 'Немає зв’язку з сервером — перевірте інтернет.';
+  return fallback;
+}
+
+export const deskApi = {
+  read: () => deskRequest<LiveDesk>('get', '/live/desk'),
+  find: (q: string) =>
+    deskRequest<{ items: LiveFindItem[] }>('get', `/live/frame/find?q=${encodeURIComponent(q)}`).then((r) => r.items),
+  frame: (productId: number, code?: string | null) =>
+    deskRequest<LiveFrame>(
+      'get',
+      `/live/frame/${productId}${code ? `?code=${encodeURIComponent(code)}` : ''}`
+    ),
+  chooseVariant: (claimId: number, variantId: number, quantity?: number) =>
+    deskRequest<LiveClaim>('post', `/live/claims/${claimId}/variant`, {
+      variant_id: variantId,
+      ...(quantity ? { quantity } : {}),
+    }),
+  cancel: (claimId: number) => deskRequest<LiveClaim>('post', `/live/claims/${claimId}/cancel`),
+  add: (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
+    deskRequest<LiveClaim>('post', '/live/claims', {
+      ...buyer,
+      variant_id: variantId,
+      ...(comment ? { comment } : {}),
+    }),
+};

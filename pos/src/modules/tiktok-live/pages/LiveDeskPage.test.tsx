@@ -5,14 +5,22 @@
 // Screen-level smoke tests: the three bootstrap states the operator can land
 // in, and that the feed + controls are wired to the hooks underneath.
 
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@host/test/utils';
 import { FakeWebSocket, installFakeWebSocket } from '../test-support';
 import { HostTooOldError } from '../lib/hostPlatform';
 import { resetReportedFailures } from '../lib/diagnostics';
-import type { LiveSession, SessionLog } from '../types';
+import type {
+  LiveBuyerRef,
+  LiveClaim,
+  LiveDesk,
+  LiveFindItem,
+  LiveFrame,
+  LiveSession,
+  SessionLog,
+} from '../types';
 
 const actual = await vi.importActual<typeof import('../lib/liveClient')>('../lib/liveClient');
 
@@ -39,7 +47,77 @@ vi.mock('../lib/liveClient', async () => {
   };
 });
 
+const deskRead = vi.fn<[], Promise<LiveDesk>>();
+const deskFind = vi.fn<[string], Promise<LiveFindItem[]>>();
+const deskFrame = vi.fn<[number, (string | null)?], Promise<LiveFrame>>();
+const deskChoose = vi.fn<[number, number], Promise<LiveClaim>>();
+const deskCancel = vi.fn<[number], Promise<LiveClaim>>();
+const deskAdd = vi.fn<[LiveBuyerRef, number, string?], Promise<LiveClaim>>();
+
+vi.mock('../lib/deskApi', async () => {
+  const real = await vi.importActual<typeof import('../lib/deskApi')>('../lib/deskApi');
+  return {
+    ...real,
+    deskApi: {
+      read: () => deskRead(),
+      find: (q: string) => deskFind(q),
+      frame: (id: number, code?: string | null) => deskFrame(id, code),
+      chooseVariant: (claim: number, variant: number) => deskChoose(claim, variant),
+      cancel: (claim: number) => deskCancel(claim),
+      add: (buyer: LiveBuyerRef, variant: number, comment?: string) => deskAdd(buyer, variant, comment),
+    },
+  };
+});
+
 const { LiveDeskPage } = await import('./LiveDeskPage');
+
+const STORE = 7;
+
+function claim(id: number, overrides: Partial<LiveClaim> = {}): LiveClaim {
+  return {
+    id,
+    broadcast_id: 1,
+    status: 'held',
+    reason: null,
+    note: null,
+    source: 'comment',
+    comment: 'A12 98',
+    code: 'A12',
+    quantity: 1,
+    requested: 1,
+    size_text: '98',
+    expires_at: null,
+    created_at: new Date(Date.now() - (100 - id) * 1000).toISOString(),
+    held_at: null,
+    closed_at: null,
+    online_order_id: null,
+    waitlist_position: null,
+    buyer: { id: id + 100, tiktok_user_id: `70${id}`, handle: `buyer_${id}`, nickname: null },
+    product: { id: 5, name: 'Сукня «Ромашка»' },
+    variant: { id: 51, label: 'біла · 98', price_cents: 69000 },
+    ...overrides,
+  };
+}
+
+const FRAME: LiveFrame = {
+  product: { id: 5, name: 'Сукня «Ромашка»', image_url: null, thumb_url: null },
+  code: 'A12',
+  filter: {},
+  codes: [{ code: 'A12', filter: {} }],
+  variants: [
+    { id: 51, label: 'біла · 98', attributes: { color: 'біла', size: '98' }, price_cents: 69000, compare_at_cents: 89000, stock: 1, free: 0, held: 1, waitlist: 1 },
+    { id: 52, label: 'біла · 104', attributes: { color: 'біла', size: '104' }, price_cents: 69000, compare_at_cents: 89000, stock: 2, free: 2, held: 0, waitlist: 0 },
+  ],
+};
+
+function deskWith(claims: LiveClaim[], live = true): LiveDesk {
+  return {
+    store_id: STORE,
+    broadcast: { id: 1, started_at: new Date(Date.now() - 42_000).toISOString(), ended_at: null, end_reason: null, live },
+    settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 },
+    claims,
+  };
+}
 
 const running: LiveSession = {
   id: 1,
@@ -75,6 +153,13 @@ describe('LiveDeskPage', () => {
     getSessionLogs.mockReset().mockResolvedValue([]);
     startSession.mockReset().mockResolvedValue(running);
     stopSession.mockReset().mockResolvedValue({ success: true });
+    deskRead.mockReset().mockResolvedValue({ ...deskWith([]), broadcast: null });
+    deskFind.mockReset().mockResolvedValue([]);
+    deskFrame.mockReset().mockResolvedValue(FRAME);
+    deskChoose.mockReset();
+    deskCancel.mockReset();
+    deskAdd.mockReset();
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -147,12 +232,12 @@ describe('LiveDeskPage', () => {
     expect(screen.queryByTestId('live-support-code')).not.toBeInTheDocument();
   });
 
-  it('shows a stopped broadcast with the start control and an empty feed', async () => {
+  it('shows a stopped broadcast with the start control and an empty desk', async () => {
     renderWithProviders(<LiveDeskPage />);
 
     expect(await screen.findByTestId('session-start')).toBeInTheDocument();
     expect(screen.getByTestId('session-status')).toHaveTextContent('Зупинена');
-    expect(screen.getByText(/Повідомлень поки немає/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Заявки з’являться тут/)).toBeInTheDocument();
     expect(screen.getByText(/@demo_live/)).toBeInTheDocument();
   });
 
@@ -166,11 +251,12 @@ describe('LiveDeskPage', () => {
     expect(startSession).toHaveBeenCalledTimes(1);
     expect(await screen.findByTestId('session-stop')).toBeInTheDocument();
     expect(screen.getByTestId('session-status')).toHaveTextContent('Активна');
-    // Timer counts from `started_at`, not from the click.
-    expect(await screen.findByText(/^00:01:0\d$/)).toBeInTheDocument();
+    // A session with no catalogue broadcast says why the desk stays empty.
+    expect(await screen.findByText(/Ефір іде без каталогу/)).toBeInTheDocument();
   });
 
-  it('renders the backlog and live frames, and counts them by type', async () => {
+  it('falls back to the feed it had when the server has no desk', async () => {
+    deskRead.mockRejectedValue(axiosError(404));
     getCurrentSession.mockResolvedValue(running);
     getSessionLogs.mockResolvedValue([log(1), log(2, { log_type: 'order', message: 'Замовлення #1' })]);
 
@@ -182,6 +268,7 @@ describe('LiveDeskPage', () => {
 
     await waitFor(() => expect(screen.getAllByTestId('live-log-row')).toHaveLength(2));
     expect(screen.getByText('Замовлення #1')).toBeInTheDocument();
+    expect(await screen.findByText(/^00:01:0\d$/)).toBeInTheDocument();
 
     await act(async () => {
       FakeWebSocket.last().emit({
@@ -191,5 +278,104 @@ describe('LiveDeskPage', () => {
     });
     await waitFor(() => expect(screen.getAllByTestId('live-log-row')).toHaveLength(3));
     expect(screen.getByText('Збій')).toBeInTheDocument();
+  });
+
+  it('shows the claims with their status and the broadcast with its time and totals', async () => {
+    deskRead.mockResolvedValue(
+      deskWith([
+        claim(1),
+        claim(2, { status: 'waitlist', waitlist_position: 1, held_at: null }),
+        claim(3, { status: 'unmatched', reason: 'unknown_code', code: null, product: null, variant: null, comment: 'беру' }),
+      ])
+    );
+    renderWithProviders(<LiveDeskPage />);
+
+    const rows = await screen.findAllByTestId('claim-row');
+    // Newest first.
+    expect(rows.map((r) => r.getAttribute('data-status'))).toEqual(['unmatched', 'waitlist', 'held']);
+    expect(screen.getByText('у черзі #1')).toBeInTheDocument();
+    expect(screen.getByText('не з каталогу')).toBeInTheDocument();
+    expect(screen.getByTestId('session-status')).toHaveTextContent(/В ефірі 00:4\d/);
+    expect(screen.getByTestId('desk-totals')).toHaveTextContent('Взято 1 · 690 ₴ · черга 1 · потребують дії 1');
+    // Nothing in the frame: the unmatched row says how to give it a product.
+    expect(screen.getByText(/Покажіть товар у кадрі, щоб приписати/)).toBeInTheDocument();
+  });
+
+  it('asks the size in one tap: the row carries its sizes and the choice holds the goods', async () => {
+    const waiting = claim(4, { status: 'needs_size', reason: 'no_size', variant: null, size_text: null, comment: 'A12' });
+    deskRead.mockResolvedValue(deskWith([waiting]));
+    deskChoose.mockResolvedValue(claim(4, { status: 'held', variant: { id: 52, label: 'біла · 104', price_cents: 69000 } }));
+    renderWithProviders(<LiveDeskPage />);
+
+    const row = await screen.findByTestId('claim-row');
+    const size = await within(row).findByRole('button', { name: /104/ });
+    expect(deskFrame).toHaveBeenCalledWith(5, 'A12');
+    await userEvent.click(size);
+
+    expect(deskChoose).toHaveBeenCalledWith(4, 52);
+    await waitFor(() => expect(screen.getByTestId('claim-row')).toHaveAttribute('data-status', 'held'));
+  });
+
+  it('puts a product into the frame by its code, with the sizes and what to say', async () => {
+    deskRead.mockResolvedValue(deskWith([]));
+    deskFind.mockResolvedValue([
+      { product_id: 5, name: 'Сукня «Ромашка»', image_url: null, thumb_url: null, codes: ['A12'], match: 'code', code: 'A12' },
+    ]);
+    renderWithProviders(<LiveDeskPage />);
+
+    await userEvent.type(await screen.findByTestId('frame-search'), 'а12{Enter}');
+    expect(deskFind).toHaveBeenCalledWith('а12');
+    expect(await screen.findByTestId('frame-name')).toHaveTextContent('Сукня «Ромашка»');
+    expect(screen.getAllByTestId('frame-cell')).toHaveLength(2);
+    expect(screen.getByTestId('frame-hint')).toHaveTextContent('Ще є: 104. 98 — закінчився, пишіть у чергу.');
+    // Kept on this device: a reload in the middle of a broadcast keeps the frame.
+    expect(JSON.parse(localStorage.getItem(`tiktok-live:frame:${STORE}`) ?? '{}')).toEqual({ productId: 5, code: 'A12' });
+  });
+
+  it('adds a claim live from the socket and gives a chat comment the product in the frame', async () => {
+    deskRead.mockResolvedValue(deskWith([]));
+    localStorage.setItem(`tiktok-live:frame:${STORE}`, JSON.stringify({ productId: 5, code: 'A12' }));
+    getSessionLogs.mockResolvedValue([
+      log(9, {
+        message: '🎬 Comment from mama_ivy: беру',
+        data: { comment: 'беру', tiktok_user_id: '7009', handle: 'mama_ivy', nickname: 'Іва' },
+      }),
+    ]);
+    deskAdd.mockResolvedValue(claim(20, { source: 'manual', comment: 'беру', variant: { id: 52, label: 'біла · 104', price_cents: 69000 } }));
+    renderWithProviders(<LiveDeskPage />);
+
+    await screen.findByTestId('frame-name');
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+    await act(async () => {
+      FakeWebSocket.last().open();
+    });
+
+    // Another store's frame is not this desk's.
+    await act(async () => {
+      FakeWebSocket.last().emit({ type: 'liveClaim', storeId: STORE + 1, claim: claim(30) });
+    });
+    await act(async () => {
+      FakeWebSocket.last().emit({ type: 'liveClaim', storeId: STORE, claim: claim(31) });
+    });
+    await waitFor(() => expect(screen.getAllByTestId('claim-row')).toHaveLength(1));
+    expect(screen.getByText('@buyer_31')).toBeInTheDocument();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Додати заявку для @mama_ivy' }));
+    await userEvent.click(within(screen.getByTestId('chat-list')).getByRole('button', { name: /104/ }));
+    expect(deskAdd).toHaveBeenCalledWith({ tiktok_user_id: '7009', handle: 'mama_ivy', nickname: 'Іва' }, 52, 'беру');
+    await waitFor(() => expect(screen.getAllByTestId('claim-row')).toHaveLength(2));
+  });
+
+  it('cancels a hold only after a second tap', async () => {
+    deskRead.mockResolvedValue(deskWith([claim(1)]));
+    deskCancel.mockResolvedValue(claim(1, { status: 'cancelled', reason: 'desk' }));
+    renderWithProviders(<LiveDeskPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+    expect(deskCancel).not.toHaveBeenCalled();
+    expect(screen.getByText(/Річ отримає наступний у черзі/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Так, скасувати' }));
+    expect(deskCancel).toHaveBeenCalledWith(1);
+    await waitFor(() => expect(screen.getByTestId('claim-row')).toHaveAttribute('data-status', 'cancelled'));
   });
 });

@@ -7,15 +7,30 @@
 // `AdminLayout`) already provides those — plus the states that only exist here:
 // the POS→LIVE token bridge resolving, and a store that isn't connected to a
 // TikTok account yet.
+//
+// Since ЕФ3 (TechDocs/POS_LIVE_DESK.md §6.1) the screen is the broadcast desk:
+// «Зараз у кадрі» with its sizes and what is free, the claims the chat made with
+// one action each, and the whole chat with «+» beside every comment. A shell
+// without `api.posRequest`, or a server without the desk's routes, gets the
+// feed it had before (`LegacyDesk`).
 
 import { useEffect, useState } from 'react';
 import { usePosShell } from '../lib/hostPlatform';
 import { useLiveAuth } from '../hooks/useLiveAuth';
 import { useLiveLogs } from '../hooks/useLiveLogs';
 import { useLiveSession } from '../hooks/useLiveSession';
+import { useLiveDesk } from '../hooks/useLiveDesk';
+import { useFrame } from '../hooks/useFrame';
+import { useDeskChime } from '../hooks/useDeskChime';
+import { useClaimChoices } from '../hooks/useClaimChoices';
+import { deskTotals, elapsed, money } from '../lib/deskWords';
 import { LiveLogs } from '../components/LiveLogs';
 import { SessionControl } from '../components/SessionControl';
 import { SupportCode } from '../components/SupportCode';
+import { FramePanel } from '../components/FramePanel';
+import { ClaimsPanel } from '../components/ClaimsPanel';
+import { ChatPanel } from '../components/ChatPanel';
+import type { SessionLog } from '../types';
 import type { LiveDiagnostic, LiveFailureReason } from '../lib/diagnostics';
 import { AlertTriangle, Download, MessageCircle, ShoppingBag, Video, WifiOff, Wrench, type Glyph } from '@pos/platform/ui';
 
@@ -72,30 +87,22 @@ export function LiveDeskPage() {
   const shell = usePosShell();
   const { status, username, diagnostic, refresh } = useLiveAuth();
   const ready = status === 'ready';
-  const {
-    session,
-    isActive,
-    isError,
-    diagnostic: pollDiagnostic,
-    isStarting,
-    isStopping,
-    actionError,
-    start,
-    stop,
-  } = useLiveSession(ready);
-  const { logs, isConnected, reconnect } = useLiveLogs(ready);
-  const [duration, setDuration] = useState('00:00:00');
-
-  const startedAt = session?.started_at ?? null;
-  useEffect(() => {
-    if (!isActive || !startedAt) {
-      setDuration('00:00:00');
-      return;
-    }
-    setDuration(formatDuration(startedAt));
-    const timer = setInterval(() => setDuration(formatDuration(startedAt)), 1000);
-    return () => clearInterval(timer);
-  }, [isActive, startedAt]);
+  const live = useLiveSession(ready);
+  const desk = useLiveDesk(ready);
+  const frameState = useFrame(desk.desk?.store_id ?? null, ready && desk.desk !== null);
+  const reloadFrame = frameState.reload;
+  const framePick = frameState.pick;
+  const onDeskFrame = desk.onDeskFrame;
+  const { logs, isConnected, reconnect } = useLiveLogs(ready, {
+    onConnected: desk.refresh,
+    onDeskFrame: (frame) => {
+      onDeskFrame(frame);
+      // A claim of the product in the frame changes what is free there.
+      if (frame.type === 'liveClaim' && frame.claim.product && frame.claim.product.id === framePick?.productId) {
+        reloadFrame();
+      }
+    },
+  });
 
   if (status === 'loading') {
     return <CenteredCard title="Підключення до TikTok LIVE…" />;
@@ -132,6 +139,236 @@ export function LiveDeskPage() {
     );
   }
 
+  if (desk.unavailable) {
+    return (
+      <LegacyDesk
+        username={username}
+        live={live}
+        logs={logs}
+        isConnected={isConnected}
+        reconnect={reconnect}
+        notice={
+          desk.unavailable === 'host'
+            ? 'Пульт із заявками потребує новішої версії каси — оновіть застосунок. Поки що — стрічка ефіру.'
+            : null
+        }
+      />
+    );
+  }
+
+  return (
+    <DeskScreen
+      username={username}
+      live={live}
+      desk={desk}
+      frameState={frameState}
+      logs={logs}
+      isConnected={isConnected}
+      reconnect={reconnect}
+    />
+  );
+}
+
+type LiveState = ReturnType<typeof useLiveSession>;
+
+function DeskScreen({
+  username,
+  live,
+  desk,
+  frameState,
+  logs,
+  isConnected,
+  reconnect,
+}: {
+  username: string | null;
+  live: LiveState;
+  desk: ReturnType<typeof useLiveDesk>;
+  frameState: ReturnType<typeof useFrame>;
+  logs: SessionLog[];
+  isConnected: boolean;
+  reconnect: () => void;
+}) {
+  const claims = desk.desk?.claims ?? [];
+  const broadcast = desk.desk?.broadcast ?? null;
+  const totals = deskTotals(claims);
+  const chime = useDeskChime(desk.arrival);
+  const choicesOf = useClaimChoices(claims, desk.arrival?.seq ?? 0);
+  const [now, setNow] = useState(() => Date.now());
+  const onAir = broadcast?.live ?? false;
+
+  useEffect(() => {
+    if (!onAir) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [onAir]);
+
+  const emptyText = live.isActive && !broadcast
+    ? 'Ефір іде без каталогу: у магазині ще немає кодів продажу. Додайте їх на картці товару («Коди продажу (ефір)») — і заявки з чату з’являться тут.'
+    : 'Заявки з’являться тут, щойно покупці напишуть код товару й розмір — наприклад, «A12 98».';
+
+  return (
+    <div className="flex-1 min-h-0 overflow-auto bg-sq-bg text-sq-text" data-testid="live-desk">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 md:px-7">
+        <div className="flex items-center gap-3">
+          <Video size={24} className="shrink-0" />
+          <h1 className="text-2xl font-bold text-sq-heading">Прямий ефір</h1>
+        </div>
+        <span
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold ${
+            onAir ? 'bg-[#FF3D7A]/10 text-[#D8215F]' : 'ring-1 ring-inset ring-sq-divider text-sq-secondary'
+          }`}
+          data-testid="session-status"
+        >
+          <span aria-hidden className={`h-2 w-2 rounded-full ${onAir ? 'bg-[#FF3D7A]' : 'bg-sq-muted'}`} />
+          {onAir && broadcast
+            ? `В ефірі ${elapsed(broadcast.started_at, now)}`
+            : live.isActive
+              ? 'Активна'
+              : 'Зупинена'}
+        </span>
+        <span className="text-[15px] text-sq-secondary" data-testid="desk-totals">
+          Взято <b className="text-sq-heading tabular-nums">{totals.held}</b>
+          {totals.heldCents > 0 && <> · <b className="text-sq-heading tabular-nums">{money(totals.heldCents)}</b></>}
+          {totals.queue > 0 && <> · черга {totals.queue}</>}
+          {totals.action > 0 && (
+            <>
+              {' · '}
+              <b className="text-sq-danger">потребують дії {totals.action}</b>
+            </>
+          )}
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={chime.toggle}
+            aria-pressed={chime.on}
+            className="min-h-9 rounded-sq px-3 text-sm font-medium text-sq-secondary ring-1 ring-inset ring-sq-divider hover:bg-white"
+          >
+            {chime.on ? 'Звук увімкнено' : 'Звук вимкнено'}
+          </button>
+          <SessionControl
+            isActive={live.isActive}
+            onStart={() => void live.start()}
+            onStop={() => void live.stop()}
+            isStarting={live.isStarting}
+            isStopping={live.isStopping}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1 px-4 md:px-7">
+        <p className="text-sm text-sq-secondary">
+          {username ? `Акаунт @${username} · ` : ''}
+          Зв’язок:{' '}
+          <span className={isConnected ? 'text-sq-success-ink' : 'text-sq-danger'}>
+            {isConnected ? 'наживо' : 'немає'}
+          </span>
+          {!isConnected && (
+            <button type="button" onClick={reconnect} className="ml-2 font-medium text-sq-blue hover:underline">
+              Перепідключити
+            </button>
+          )}
+          {broadcast && !broadcast.live && broadcast.ended_at && (
+            <> · ефір закінчився о {new Date(broadcast.ended_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}, броні тримаються ще {holdWords(desk.desk?.settings.hold_minutes ?? 0)}</>
+          )}
+        </p>
+        {live.actionError && <p className="text-sm text-sq-danger">{live.actionError}</p>}
+        {desk.loadError && <p className="text-sm text-sq-danger">{desk.loadError}</p>}
+      </div>
+
+      <div className="animate-fade-up grid gap-5 px-4 pb-6 pt-4 md:px-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        {/* On a laptop the frame and the claims fill the screen and only the
+            list scrolls — a long broadcast must not push the frame away. */}
+        <div className="grid gap-5 lg:col-span-2 lg:h-[calc(100dvh-190px)] lg:min-h-[460px] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <FramePanel
+          frame={frameState.frame}
+          pick={frameState.pick}
+          error={frameState.error}
+          onShow={frameState.show}
+        />
+        <ClaimsPanel
+          claims={claims}
+          frame={frameState.frame}
+          choicesOf={choicesOf}
+          busy={desk.busy}
+          onChoose={async (id, variantId) => {
+            const failed = await desk.chooseVariant(id, variantId);
+            if (!failed) frameState.reload();
+            return failed;
+          }}
+          onCancel={async (id) => {
+            const failed = await desk.cancel(id);
+            if (!failed) frameState.reload();
+            return failed;
+          }}
+          emptyText={emptyText}
+        />
+        </div>
+        <div className="lg:col-span-2">
+          <ChatPanel
+            logs={logs}
+            frame={frameState.frame}
+            onAdd={async (buyer, variantId, comment) => {
+              const failed = await desk.add(buyer, variantId, comment);
+              if (!failed) frameState.reload();
+              return failed;
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** «2 год», «90 хв» — how long a hold lasts after the broadcast. */
+function holdWords(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60} год`;
+  return `${minutes} хв`;
+}
+
+/**
+ * The feed as it was before the desk (ЕФ3): for a shell without `api.posRequest`
+ * or a server without the desk's routes — «Старт / Стоп» and the log still work.
+ */
+function LegacyDesk({
+  username,
+  live,
+  logs,
+  isConnected,
+  reconnect,
+  notice,
+}: {
+  username: string | null;
+  live: LiveState;
+  logs: SessionLog[];
+  isConnected: boolean;
+  reconnect: () => void;
+  notice: string | null;
+}) {
+  const {
+    session,
+    isActive,
+    isError,
+    diagnostic: pollDiagnostic,
+    isStarting,
+    isStopping,
+    actionError,
+    start,
+    stop,
+  } = live;
+  const [duration, setDuration] = useState('00:00:00');
+
+  const startedAt = session?.started_at ?? null;
+  useEffect(() => {
+    if (!isActive || !startedAt) {
+      setDuration('00:00:00');
+      return;
+    }
+    setDuration(formatDuration(startedAt));
+    const timer = setInterval(() => setDuration(formatDuration(startedAt)), 1000);
+    return () => clearInterval(timer);
+  }, [isActive, startedAt]);
+
   const orderCount = logs.filter((l) => l.log_type === 'order').length;
   const commentCount = logs.filter((l) => l.log_type === 'tiktok_comment').length;
   const errorCount = logs.filter((l) => l.log_type === 'error').length;
@@ -158,6 +395,7 @@ export function LiveDeskPage() {
       </div>
 
       <div className="animate-fade-up space-y-5 px-4 md:px-7 pb-6">
+        {notice && <p className="rounded-card bg-white px-5 py-3 text-[15px] text-sq-secondary shadow-card">{notice}</p>}
         <section className="rounded-card bg-white shadow-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-5">
             <p className="text-[15px] text-sq-secondary">

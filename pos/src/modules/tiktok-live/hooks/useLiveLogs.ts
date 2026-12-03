@@ -13,12 +13,27 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveSocket } from '../lib/liveSocket';
 import { liveClient } from '../lib/liveClient';
 import { liveWsUrl } from '../lib/wsUrl';
-import type { SessionLog } from '../types';
+import type { LiveBroadcast, LiveClaim, SessionLog } from '../types';
 
 const RECONNECT_MS = 5000;
 const MAX_LOGS = 1000;
 
-export function useLiveLogs(enabled: boolean) {
+/** A desk frame the logs socket also carries (ЕФ2): a claim or the broadcast changed. */
+export type DeskFrame =
+  | { type: 'liveClaim'; storeId: number; claim: LiveClaim }
+  | { type: 'liveBroadcast'; storeId: number; broadcast: LiveBroadcast };
+
+export interface LiveLogsOptions {
+  /** Every desk frame, as it arrives. */
+  onDeskFrame?: (frame: DeskFrame) => void;
+  /** The socket is (re)open — whatever was missed while it was down must be read again. */
+  onConnected?: () => void;
+}
+
+export function useLiveLogs(enabled: boolean, options: LiveLogsOptions = {}) {
+  // The latest callbacks, read when a frame arrives — the socket outlives renders.
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
   const [logs, setLogs] = useState<SessionLog[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef<LiveSocket | null>(null);
@@ -59,6 +74,7 @@ export function useLiveLogs(enabled: boolean) {
         .then(() => {
           if (!mountedRef.current) return;
           setIsConnected(true);
+          optionsRef.current.onConnected?.();
 
           void liveClient
             .getSessionLogs(100)
@@ -72,6 +88,9 @@ export function useLiveLogs(enabled: boolean) {
           socket.onLog((log) => {
             if (mountedRef.current) setLogs((prev) => [...prev, log].slice(-MAX_LOGS));
           });
+
+          socket.on('liveClaim', (frame) => optionsRef.current.onDeskFrame?.(frame as DeskFrame));
+          socket.on('liveBroadcast', (frame) => optionsRef.current.onDeskFrame?.(frame as DeskFrame));
 
           socket.onDisconnect(retry);
         })

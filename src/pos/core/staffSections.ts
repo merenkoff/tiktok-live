@@ -44,6 +44,8 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /live/settings/test-telegram',
     // The broadcast desk (track ЕФ, ЕФ2).
     'GET /live/desk',
+    'GET /live/frame/find',
+    'GET /live/frame/:productId',
     'POST /live/claims',
     'POST /live/claims/:id/variant',
     'POST /live/claims/:id/cancel',

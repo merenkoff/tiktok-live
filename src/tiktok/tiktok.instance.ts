@@ -162,10 +162,19 @@ export class TikTokInstance extends EventEmitter {
       const comment = data.content;
   
       logger.info(`🎬 Comment from ${uniqueId}: ${comment}`);
+      // Who wrote it travels with the line, so the desk's «+» beside a comment
+      // (ЕФ3) can name the buyer by the same permanent TikTok id a code would.
+      const tiktokUserId = data.user?.userId ?? data.user?.id;
       await sessionManager.addLog(
         this.userId,
         'tiktok_comment',
-        `🎬 Comment from ${uniqueId}: ${comment}`
+        `🎬 Comment from ${uniqueId}: ${comment}`,
+        {
+          comment: typeof comment === 'string' ? comment : String(comment ?? ''),
+          tiktok_user_id: tiktokUserId != null ? String(tiktokUserId) : null,
+          handle: data.user?.displayId ?? data.user?.uniqueId ?? null,
+          nickname: data.user?.nickname ?? null,
+        }
       );
 
       if (!uniqueId || !comment) {
