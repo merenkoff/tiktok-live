@@ -95,3 +95,12 @@ export function formatGuestPhone(digits: string): string {
   }
   return d ? `+${d}` : '';
 }
+
+/**
+ * What to type into the customer search for a guest's number: its last nine
+ * digits — the part a card saved as «067…» and one saved as «380 67…» share,
+ * and the part the server matched the cards by.
+ */
+export function phoneSearchTerm(digits: string): string {
+  return digits.replace(/\D/g, '').slice(-9);
+}

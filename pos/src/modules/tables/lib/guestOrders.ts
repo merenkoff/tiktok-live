@@ -7,7 +7,7 @@
 // waiter feels — which lines can go in, what the button says, how long the
 // guest has been waiting — are testable without rendering anything.
 
-import type { GuestOrder, GuestOrderLine, LowFeedback, SentGuestOrder, WaiterCall, WaiterCallKind } from './types';
+import type { GuestOrder, GuestOrderLine, GuestPhone, LowFeedback, SentGuestOrder, WaiterCall, WaiterCallKind } from './types';
 
 /** The guest has been waiting «3 хв»; never negative, whatever the two clocks say. */
 export function minutesWaiting(createdAt: string, nowMs: number = Date.now()): number {
@@ -116,9 +116,11 @@ export interface TableAlerts {
   sent: number;
   /** The lowest score a guest gave from this table lately, or null (F6). */
   low: number | null;
+  /** A guest left their phone for the customer card and nobody has answered (Q11). */
+  phone: boolean;
 }
 
-export const NO_ALERTS: TableAlerts = { requests: 0, waiter: false, bill: false, sent: 0, low: null };
+export const NO_ALERTS: TableAlerts = { requests: 0, waiter: false, bill: false, sent: 0, low: null, phone: false };
 
 /** Per table, everything the guests' phones are saying. */
 export function alertsByTable(feed: {
@@ -126,6 +128,7 @@ export function alertsByTable(feed: {
   sent: readonly SentGuestOrder[];
   calls: readonly WaiterCall[];
   feedback?: readonly LowFeedback[];
+  phones?: readonly GuestPhone[];
 }): Map<number, TableAlerts> {
   const map = new Map<number, TableAlerts>();
   const at = (tableId: number): TableAlerts => {
@@ -143,13 +146,21 @@ export function alertsByTable(feed: {
     const entry = at(low.table_id);
     entry.low = entry.low == null ? low.score : Math.min(entry.low, low.score);
   }
+  for (const phone of feed.phones ?? []) at(phone.table_id).phone = true;
   return map;
 }
 
 /** How many separate things want the waiter at a table — what a hall tab counts. */
 export function alertCount(alerts: TableAlerts | undefined): number {
   if (!alerts) return 0;
-  return alerts.requests + alerts.sent + (alerts.waiter ? 1 : 0) + (alerts.bill ? 1 : 0) + (alerts.low != null ? 1 : 0);
+  return (
+    alerts.requests +
+    alerts.sent +
+    (alerts.waiter ? 1 : 0) +
+    (alerts.bill ? 1 : 0) +
+    (alerts.low != null ? 1 : 0) +
+    (alerts.phone ? 1 : 0)
+  );
 }
 
 /**
@@ -162,12 +173,15 @@ export function alertKeys(feed: {
   sent: readonly SentGuestOrder[];
   calls: readonly WaiterCall[];
   feedback?: readonly LowFeedback[];
+  phones?: readonly GuestPhone[];
 }): Set<string> {
   return new Set([
     ...feed.orders.map((o) => `order:${o.id}`),
     ...feed.sent.map((o) => `sent:${o.id}`),
     ...feed.calls.map((c) => `call:${c.id}`),
     ...(feed.feedback ?? []).map((f) => `feedback:${f.id}`),
+    // By id, not by number: a corrected digit keeps its row and must not ring twice.
+    ...(feed.phones ?? []).map((p) => `phone:${p.id}`),
   ]);
 }
 
@@ -177,12 +191,19 @@ export function sentCaption(order: SentGuestOrder): string {
 }
 
 /** The header over the room's list: «2 виклики · 1 на кухні · 3 запити», only what there is. */
-export function feedHeadline(counts: { requests: number; sent: number; calls: number; feedback?: number }): string {
+export function feedHeadline(counts: {
+  requests: number;
+  sent: number;
+  calls: number;
+  feedback?: number;
+  phones?: number;
+}): string {
   const parts: string[] = [];
   if (counts.calls > 0) parts.push(plural(counts.calls, 'виклик', 'виклики', 'викликів'));
   if ((counts.feedback ?? 0) > 0) parts.push(plural(counts.feedback!, 'низька оцінка', 'низькі оцінки', 'низьких оцінок'));
   if (counts.sent > 0) parts.push(`${counts.sent} на кухні без офіціанта`);
   if (counts.requests > 0) parts.push(requestsLabel(counts.requests));
+  if ((counts.phones ?? 0) > 0) parts.push(plural(counts.phones!, 'номер для знижки', 'номери для знижки', 'номерів для знижки'));
   return parts.join(' · ');
 }
 
@@ -197,10 +218,16 @@ export interface ElsewhereEntry {
 /**
  * What the REST of the room is saying while the waiter is on one bill: a call
  * at table 5 must not wait until they walk back to the map. Ordered by
- * urgency — a call first, then an order already cooking, then a request.
+ * urgency — a call first, then an order already cooking, then a request, and
+ * last a phone left for a discount card (Q11), which waits until the bill.
  */
 export function elsewhere(
-  feed: { orders: readonly GuestOrder[]; sent: readonly SentGuestOrder[]; calls: readonly WaiterCall[] },
+  feed: {
+    orders: readonly GuestOrder[];
+    sent: readonly SentGuestOrder[];
+    calls: readonly WaiterCall[];
+    phones?: readonly GuestPhone[];
+  },
   currentTableId: number | null
 ): ElsewhereEntry[] {
   const names = new Map<number, string>();
@@ -211,6 +238,7 @@ export function elsewhere(
     const prev = rank.get(tableId);
     if (!prev || score > prev.score) rank.set(tableId, { score, words });
   };
+  for (const phone of feed.phones ?? []) note(phone.table_id, phone.table_name, 0, 'залишив номер для знижки');
   for (const order of feed.orders) note(order.table_id, order.table_name, 1, 'запит');
   for (const order of feed.sent) note(order.table_id, order.table_name, 2, 'замовив сам');
   for (const call of feed.calls) {

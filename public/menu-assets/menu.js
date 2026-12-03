@@ -1348,6 +1348,7 @@
     var send = document.querySelector('[data-phone-send]');
     var error = document.querySelector('[data-phone-error]');
     var done = document.querySelector('[data-phone-done]');
+    var taker = document.querySelector('[data-phone-cancel]');
     if (!opener || !state || !sheet || !closer || !form || !input || !send || !error || !done) return;
 
     var POLL_MS = 15000;
@@ -1372,6 +1373,9 @@
       state.hidden = !line;
       opener.hidden = !!(view && view.status === 'linked');
       opener.textContent = view && view.status === 'pending' ? 'Змінити номер' : 'Маєте знижку постійного гостя? Залиште номер';
+      // The number can be taken back for as long as it waits — not only on the
+      // «Передали офіціанту» pane right after sending.
+      if (taker) taker.hidden = !(view && view.status === 'pending');
     }
     function showError(text) {
       error.textContent = text;
@@ -1380,9 +1384,20 @@
     function gone() {
       view = null;
       opener.hidden = true;
+      if (taker) taker.hidden = true;
       state.textContent = 'Передати номер з телефону зараз не можна — скажіть його офіціанту.';
       state.hidden = false;
-      close();
+      // Only our own sheet: `bill-open` on <body> is shared with the bill, the
+      // cart and the dish, and one of those may be open over a quiet poll.
+      if (!sheet.hidden) close();
+    }
+    function takeBack() {
+      if (busy) return;
+      busy = true;
+      fetch(endpoint + '/cancel' + query, { method: 'POST' })
+        .then(function () { return load(); })
+        .then(function () { busy = false; if (!sheet.hidden) close(); })
+        .catch(function () { busy = false; /* offline: the number stays as it was */ });
     }
     function load() {
       return fetch(endpoint + query, { cache: 'no-store', headers: { Accept: 'application/json' } })
@@ -1400,12 +1415,7 @@
       done.appendChild(node('p', null, 'Офіціант знайде вашу картку й додасть її до рахунку. Якщо номер не той — відкрийте ще раз і змініть.'));
       var cancel = node('button', 'link-btn', 'Забрати номер');
       cancel.type = 'button';
-      cancel.addEventListener('click', function () {
-        fetch(endpoint + '/cancel' + query, { method: 'POST' })
-          .then(function () { return load(); })
-          .then(function () { close(); })
-          .catch(function () { /* offline: the number stays as it was */ });
-      });
+      cancel.addEventListener('click', takeBack);
       done.appendChild(cancel);
       done.hidden = false;
     }
@@ -1460,6 +1470,7 @@
 
     opener.addEventListener('click', open);
     closer.addEventListener('click', close);
+    if (taker) taker.addEventListener('click', takeBack);
     form.addEventListener('submit', submit);
     sheet.addEventListener('click', function (event) { if (event.target === sheet) close(); });
     document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && !sheet.hidden) close(); });

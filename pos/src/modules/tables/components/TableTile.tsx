@@ -9,7 +9,7 @@
 // and everything else is a line of small text under it. A free table shows its
 // seats and nothing more — there is nothing else true about it.
 
-import { Bell, ChefHat, Pencil, Receipt, Star, User } from '@pos/platform/ui';
+import { Bell, ChefHat, Pencil, Percent, Receipt, Star, User } from '@pos/platform/ui';
 import type { TableSeat, TableTone } from '../lib/hallMap';
 import { guestsLabel, isEmptySummary, kitchenState, seatedFor, seatsLabel, tableTone, tileSum } from '../lib/hallMap';
 
@@ -54,6 +54,8 @@ export interface TableTileProps {
   sentUnseen?: number;
   /** The lowest score a guest gave from this table lately, nobody having walked over (F6). */
   lowScore?: number | null;
+  /** A guest left their phone for the customer card and nobody has answered yet (Q11). */
+  phoneLeft?: boolean;
 }
 
 export function TableTile({
@@ -66,6 +68,7 @@ export function TableTile({
   calling,
   sentUnseen = 0,
   lowScore = null,
+  phoneLeft = false,
 }: TableTileProps): JSX.Element {
   const callsWaiter = calling?.waiter === true;
   const callsBill = calling?.bill === true;
@@ -99,7 +102,7 @@ export function TableTile({
           className={`absolute top-3 w-2.5 h-2.5 rounded-full ${round ? 'right-[18%]' : 'right-3.5'} ${TONE[tone].dot}`}
         />
       )}
-      {(kitchen || guestWaiting > 0 || callsWaiter || callsBill || sentUnseen > 0 || lowScore != null || (bill && bill.draft_count > 0)) && (
+      {(kitchen || guestWaiting > 0 || callsWaiter || callsBill || sentUnseen > 0 || lowScore != null || phoneLeft || (bill && bill.draft_count > 0)) && (
         // Wraps rather than running over the tone dot on the right: a busy
         // table at dinner can carry four marks at once.
         <span
@@ -136,6 +139,16 @@ export function TableTile({
               <Star size={14} aria-hidden />
               {lowScore}
               <span className="sr-only">Низька оцінка з телефону</span>
+            </span>
+          )}
+          {phoneLeft && (
+            <span
+              data-testid={`table-phone-${table.id}`}
+              title="Гість залишив номер для знижки"
+              className="h-5 px-1 rounded-md bg-[#F4C77E]/40 inline-flex items-center"
+            >
+              <Percent size={14} aria-hidden />
+              <span className="sr-only">Гість залишив номер для знижки</span>
             </span>
           )}
           {sentUnseen > 0 && (
@@ -229,12 +242,14 @@ export function ToneLegend({
   callBill = false,
   sent = false,
   low = false,
+  phone = false,
 }: {
   guest?: boolean;
   callWaiter?: boolean;
   callBill?: boolean;
   sent?: boolean;
   low?: boolean;
+  phone?: boolean;
 }): JSX.Element {
   const dots: Record<TableTone, string> = {
     free: 'bg-sq-divider',
@@ -280,6 +295,12 @@ export function ToneLegend({
         <span className="flex items-center gap-1.5">
           <Star size={14} className="text-sq-danger" aria-hidden />
           Низька оцінка з телефону
+        </span>
+      )}
+      {phone && (
+        <span className="flex items-center gap-1.5">
+          <Percent size={14} aria-hidden />
+          Номер для знижки
         </span>
       )}
     </div>

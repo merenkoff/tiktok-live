@@ -38,13 +38,14 @@ import { useAuthStore, useOfflineStatus, usePosShell } from '@pos/platform';
 import { Bell } from '@pos/platform/ui';
 import { GuestAlertsPanel } from '../components/GuestAlertsPanel';
 import { GuestOrdersPanel } from '../components/GuestOrdersPanel';
+import { GuestPhoneNotice } from '../components/GuestPhoneCard';
 import type { AcceptOutcome } from '../components/GuestOrdersPanel';
 import { GuestsSheet } from '../components/GuestsSheet';
 import { TableTile, ToneLegend } from '../components/TableTile';
 import { hallExtent, seatsOfHall, visibleHalls } from '../lib/hallMap';
 import type { TableSeat } from '../lib/hallMap';
 import { alertCount, alertKeys, alertsByTable, feedHeadline, refusedLineId } from '../lib/guestOrders';
-import type { GuestOrder, LowFeedback, SentGuestOrder, WaiterCall } from '../lib/types';
+import type { GuestOrder, GuestPhone, LowFeedback, SentGuestOrder, WaiterCall } from '../lib/types';
 import { useGuestOrders } from '../lib/useGuestOrders';
 import { useChimeSetting, useNotifyChime } from '../lib/useNotifyChime';
 import { serverMessage, useHallMap } from '../lib/useHallMap';
@@ -70,7 +71,7 @@ export function HallMapPage(): JSX.Element {
     mirrored: shell !== 'web',
     storeId,
   });
-  const { orders: requests, sent, calls, feedback, loaded, refresh: refreshRequests } = useGuestOrders({ online });
+  const { orders: requests, sent, calls, feedback, phones, loaded, refresh: refreshRequests } = useGuestOrders({ online });
   const [chime, setChime] = useChimeSetting();
   const [hallId, setHallId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,10 +97,21 @@ export function HallMapPage(): JSX.Element {
     if (arrivalNote) setNoteState({ text: arrivalNote, warn: arrivalWarn });
   }, [arrivalNote, arrivalWarn]);
 
-  const alerts = useMemo(() => alertsByTable({ orders: requests, sent, calls, feedback }), [requests, sent, calls, feedback]);
-  const keys = useMemo(() => alertKeys({ orders: requests, sent, calls, feedback }), [requests, sent, calls, feedback]);
+  const alerts = useMemo(
+    () => alertsByTable({ orders: requests, sent, calls, feedback, phones }),
+    [requests, sent, calls, feedback, phones]
+  );
+  const keys = useMemo(
+    () => alertKeys({ orders: requests, sent, calls, feedback, phones }),
+    [requests, sent, calls, feedback, phones]
+  );
   useNotifyChime(keys, loaded, chime);
-  const anyAlert = requests.length + sent.length + calls.length + feedback.length > 0;
+  const anyAlert = requests.length + sent.length + calls.length + feedback.length + phones.length > 0;
+  // A phone a guest left (Q11) is answered on the table's own screen: linking
+  // writes that bill. A free table opens without being seated.
+  const openPhone = (phone: GuestPhone): void => {
+    void navigate(phone.bill_id != null ? `/tables/${phone.bill_id}` : `/tables/table/${phone.table_id}`);
+  };
 
   useEffect(() => {
     if (note == null) return;
@@ -366,6 +378,7 @@ export function HallMapPage(): JSX.Element {
             callBill={calls.some((c) => c.kind === 'bill')}
             sent={sent.length > 0}
             low={feedback.length > 0}
+            phone={phones.length > 0}
           />
         )}
         <button
@@ -412,7 +425,13 @@ export function HallMapPage(): JSX.Element {
         <section className="mx-4 md:mx-7 mb-3 max-h-[45vh] overflow-auto space-y-2.5" data-testid="tables-requests">
           <p className="text-[13px] font-semibold text-sq-secondary">
             З телефонів гостей ·{' '}
-            {feedHeadline({ requests: requests.length, sent: sent.length, calls: calls.length, feedback: feedback.length })}
+            {feedHeadline({
+              requests: requests.length,
+              sent: sent.length,
+              calls: calls.length,
+              feedback: feedback.length,
+              phones: phones.length,
+            })}
           </p>
           <GuestAlertsPanel
             calls={calls}
@@ -432,6 +451,9 @@ export function HallMapPage(): JSX.Element {
             onAccept={acceptRequest}
             onReject={rejectRequest}
           />
+          {phones.map((phone) => (
+            <GuestPhoneNotice key={phone.id} phone={phone} busy={busy} onOpen={openPhone} />
+          ))}
         </section>
       )}
 
@@ -482,6 +504,7 @@ export function HallMapPage(): JSX.Element {
               calling={alerts.get(seat.table.id)}
               sentUnseen={alerts.get(seat.table.id)?.sent ?? 0}
               lowScore={alerts.get(seat.table.id)?.low ?? null}
+              phoneLeft={alerts.get(seat.table.id)?.phone === true}
               onOpen={open}
             />
           ))}

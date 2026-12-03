@@ -545,8 +545,11 @@ export function renderMenuPage(
   const seat = table
     ? `<p class="at-table"><b>${escapeHtml(tableLabel(table.name))}</b> · ${escapeHtml(table.hall)}</p>` +
       (phone
-        ? '<p class="phone-ask"><button type="button" class="link-btn" data-phone-open>Маєте знижку постійного гостя? Залиште номер</button>' +
-          '<span class="phone-state" data-phone-state aria-live="polite" hidden></span></p>'
+        ? // The state first, then what can be done about it: «Змінити номер»,
+          // and «Забрати номер» for as long as the number waits for a waiter.
+          '<p class="phone-ask"><span class="phone-state" data-phone-state aria-live="polite" hidden></span>' +
+          '<button type="button" class="link-btn" data-phone-open>Маєте знижку постійного гостя? Залиште номер</button>' +
+          '<button type="button" class="link-btn" data-phone-cancel hidden>Забрати номер</button></p>'
         : '')
     : '';
   // The size is in attributes, not a style: the page's CSP has no inline style.

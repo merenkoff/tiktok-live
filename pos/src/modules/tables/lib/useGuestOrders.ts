@@ -94,6 +94,7 @@ export function useGuestOrders({ online, tableId = null }: GuestOrdersOptions): 
       setOrders([]);
       setSent([]);
       setCalls([]);
+      setFeedback([]);
       setPhones([]);
       setLoaded(false);
       return;

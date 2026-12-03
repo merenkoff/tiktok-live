@@ -11,9 +11,13 @@
 -- waiter sees whose card it is and decides.
 --
 -- Like a waiter call (068), an offer is a note about a moment: one live offer
--- per table, a time-to-live, cascading with its table and store. The phone is
--- personal data the guest gave for this visit only: `wipeGuestPhones` clears
--- the column once the offer is old (guest-phones.service.ts).
+-- per table, a time-to-live, cascading with its table and store. It belongs to
+-- one VISIT: the table's bill closing ends it, so the next party at that table
+-- neither sees it nor is offered on their bill (`settlePhones` in
+-- guest-phones.service.ts works that out from `pos_bills.closed_at`). The
+-- phone is personal data the guest gave for this visit only: `wipeGuestPhones`
+-- DELETES the rows, phone and all, once they are two days old — nothing here
+-- is a record to report on.
 --
 -- Re-runnable: the migration runner applies every file on every boot.
 
@@ -27,8 +31,9 @@ CREATE TABLE IF NOT EXISTS pos_guest_phones (
     store_id BIGINT NOT NULL REFERENCES pos_stores(id) ON DELETE CASCADE,
     table_id BIGINT NOT NULL REFERENCES pos_tables(id) ON DELETE CASCADE,
     -- Digits only, a Ukrainian local number widened to 380… (the form
-    -- `pos_customers.phone` is matched against). NULL once wiped.
-    phone TEXT,
+    -- `pos_customers.phone` is matched against). Never empty: an old offer is
+    -- deleted, not blanked.
+    phone TEXT NOT NULL,
     -- 'pending' — waiting for a waiter; 'linked' — a waiter put a customer on
     -- the table's bill; 'dismissed' — «Не зараз»; 'expired' — nobody looked in
     -- time; 'cancelled' — the guest took it back.
@@ -38,9 +43,13 @@ CREATE TABLE IF NOT EXISTS pos_guest_phones (
     expires_at TIMESTAMPTZ NOT NULL,
     handled_at TIMESTAMPTZ,
     handled_by BIGINT REFERENCES pos_staff(id) ON DELETE SET NULL,
-    -- The card the waiter put on the bill, for the record.
+    -- The card the waiter put on the bill — for as long as the row lives.
     customer_id BIGINT REFERENCES pos_customers(id) ON DELETE SET NULL
 );
+
+-- A database that made the table while `phone` was still nullable.
+DELETE FROM pos_guest_phones WHERE phone IS NULL;
+ALTER TABLE pos_guest_phones ALTER COLUMN phone SET NOT NULL;
 
 ALTER TABLE pos_guest_phones DROP CONSTRAINT IF EXISTS pos_guest_phones_status_check;
 ALTER TABLE pos_guest_phones ADD CONSTRAINT pos_guest_phones_status_check
@@ -54,6 +63,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_pos_guest_phones_live
   WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_pos_guest_phones_store
   ON pos_guest_phones (store_id, created_at DESC);
+
+-- «Did a bill of this table close after the number was left?» is asked for
+-- every live offer on every read; a table collects thousands of closed bills.
+CREATE INDEX IF NOT EXISTS idx_pos_bills_table_closed
+  ON pos_bills (store_id, table_id, closed_at)
+  WHERE status <> 'open';
 
 COMMENT ON COLUMN pos_stores.public_menu_phone IS
   'Guests at a table may leave their phone in the QR menu for the waiter to find their customer card. Off until the owner switches it on.';

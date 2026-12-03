@@ -81,6 +81,7 @@ import {
   customerPercent,
   discountableCents,
   formatGuestPhone,
+  phoneSearchTerm,
   isSyncedCustomer,
   shortCustomerName,
   shownCustomer,
@@ -172,7 +173,10 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   const [guestsOpen, setGuestsOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   /** A guest's number no card has yet: the picker opens on «Новий» with it typed. */
-  const [phoneOffer, setPhoneOffer] = useState<GuestPhone | null>(null);
+  // A guest's number that needs the customer list: no card has it yet
+  // («Створити клієнта», the form already holding the number) or several do
+  // («Обрати клієнта», the list already searched by it).
+  const [phonePick, setPhonePick] = useState<{ offer: GuestPhone; mode: 'create' | 'pick' } | null>(null);
   const wide = useIsWide();
   const vertical = useVertical();
   const sizeLabel = vertical.attributes.find((a) => a.key === 'size')?.label ?? 'Розмір';
@@ -214,12 +218,14 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     [roomPhones, tableId, billCustomerId]
   );
   const others = useMemo(
-    () => elsewhere({ orders: roomRequests, sent: roomSent, calls: roomCalls }, tableId),
-    [roomRequests, roomSent, roomCalls, tableId]
+    () => elsewhere({ orders: roomRequests, sent: roomSent, calls: roomCalls, phones: roomPhones }, tableId),
+    [roomRequests, roomSent, roomCalls, roomPhones, tableId]
   );
+  // A number left at ANY table rings here too: this screen is where a waiter
+  // is while the rest of the room goes on.
   const feedKeys = useMemo(
-    () => alertKeys({ orders: roomRequests, sent: roomSent, calls: roomCalls }),
-    [roomRequests, roomSent, roomCalls]
+    () => alertKeys({ orders: roomRequests, sent: roomSent, calls: roomCalls, phones: roomPhones }),
+    [roomRequests, roomSent, roomCalls, roomPhones]
   );
   const [chime] = useChimeSetting();
   useNotifyChime(feedKeys, feedLoaded, chime);
@@ -480,9 +486,12 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   };
 
   /**
-   * A phone a guest left (Q11): put the card on the bill the header's way —
-   * seating a free table first — then close the offer. A guest who took the
-   * number back in the meantime changes nothing: the card is already on.
+   * «Привʼязати» on a phone a guest left (Q11). One request: the server puts
+   * the card on this table's bill — seating a free table for it — and closes
+   * the offer together, or refuses both in words (the guest took the number
+   * back, typed another one, the visit ended) and the bill stays as it was.
+   * Through the write queue, so it cannot overtake the taps before it, and its
+   * answer is the bill as it stands.
    */
   const linkPhone = async (offer: GuestPhone, customerId: number): Promise<boolean> => {
     if (!online) {
@@ -495,16 +504,10 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
       notice('Цього клієнта створено без мережі, і він ще не дійшов до сервера. Зачекайте, поки каса синхронізується, і оберіть його ще раз');
       return false;
     }
-    const ok = await setCustomer(customerId);
-    if (!ok) return false;
-    try {
-      await tablesApi.markGuestPhoneLinked(offer.id, customerId);
-    } catch {
-      // Taken back or expired: the next read drops the card either way.
-    } finally {
-      void refreshRequests();
-    }
-    return true;
+    const ok = await runFree(async () => (await tablesApi.linkGuestPhone(offer.id, customerId, offer.phone)).bill);
+    // Either way the card on screen is stale now: linked, or no longer what it said.
+    void refreshRequests();
+    return ok;
   };
 
   /** «Не зараз» on a guest's phone: off this screen and every other. */
@@ -514,7 +517,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
       return false;
     }
     try {
-      await tablesApi.dismissGuestPhone(offer.id);
+      await tablesApi.dismissGuestPhone(offer.id, offer.phone);
       return true;
     } catch (err) {
       notice(serverMessage(err, 'Не вдалося відкласти'));
@@ -757,8 +760,10 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
               key={offer.id}
               phone={offer}
               busy={busy || answering}
+              current={bill?.customer ?? null}
               onLink={(o) => (o.customer ? linkPhone(o, o.customer.id) : Promise.resolve(false))}
-              onCreate={setPhoneOffer}
+              onCreate={(o) => setPhonePick({ offer: o, mode: 'create' })}
+              onPick={(o) => setPhonePick({ offer: o, mode: 'pick' })}
               onDismiss={dismissPhone}
             />
           ))}
@@ -859,16 +864,17 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
         />
       )}
 
-      {phoneOffer && (
+      {phonePick && (
         <CustomerPicker
           currentId={bill?.customer_id ?? null}
-          initialPhone={formatGuestPhone(phoneOffer.phone)}
+          initialPhone={phonePick.mode === 'create' ? formatGuestPhone(phonePick.offer.phone) : undefined}
+          initialQuery={phonePick.mode === 'pick' ? phoneSearchTerm(phonePick.offer.phone) : undefined}
           onSelect={(c) => {
-            const offer = phoneOffer;
-            setPhoneOffer(null);
+            const { offer } = phonePick;
+            setPhonePick(null);
             if (c) void linkPhone(offer, c.id);
           }}
-          onClose={() => setPhoneOffer(null)}
+          onClose={() => setPhonePick(null)}
         />
       )}
 

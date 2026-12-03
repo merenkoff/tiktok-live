@@ -35,7 +35,7 @@ import {
   GuestPhoneError,
   GuestPhoneNotFound,
   dismissPhone,
-  markPhoneLinked,
+  linkPhone,
 } from '../guest-phones.service.js';
 
 function idOf(value: unknown): number | null {
@@ -56,6 +56,20 @@ function sendError(reply: FastifyReply, error: unknown): unknown {
     return reply.code(409).send({ error: error.message });
   }
   if (error instanceof GuestOrderError || error instanceof bills.BillError || error instanceof modifiers.ModifierError) {
+    return reply.code(400).send({ error: error.message });
+  }
+  throw error;
+}
+
+/** A guest's phone (Q11): its own refusals, and the bill's when «Привʼязати» opens or writes one. */
+function sendPhoneError(reply: FastifyReply, error: unknown): unknown {
+  if (error instanceof GuestPhoneNotFound || error instanceof bills.BillNotFound) {
+    return reply.code(404).send({ error: error.message });
+  }
+  if (error instanceof GuestPhoneConflict || error instanceof bills.BillConflict) {
+    return reply.code(409).send({ error: error.message });
+  }
+  if (error instanceof GuestPhoneError || error instanceof bills.BillError) {
     return reply.code(400).send({ error: error.message });
   }
   throw error;
@@ -105,40 +119,45 @@ export function registerGuestOrdersRoutes(fastify: FastifyInstance): void {
     }
   });
 
-  // A phone a guest left (phase Q11), closed after the waiter put a card on
-  // the table's bill through the bill's own PATCH. Idempotent; an offer the
-  // guest took back or that expired is a 409 the screen drops.
+  // «Привʼязати» on a phone a guest left (phase Q11): the card goes on the
+  // table's bill — opened for it when the table is free — and the offer closes,
+  // in one transaction. `phone` is the number the waiter's card showed: an
+  // offer that holds another by now, was taken back or expired is a 409 that
+  // leaves the bill as it was. Idempotent; the answer carries the bill.
   fastify.post('/guest-phones/:id/linked', async (request, reply) => {
     const auth = await ensurePosAuth(request, reply);
     if (!auth) return;
     const id = idOf((request.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Номер не знайдено' });
+    const body = (request.body ?? {}) as { customer_id?: unknown; phone?: unknown };
     try {
-      return await markPhoneLinked({
+      return await linkPhone({
         storeId: auth.storeId,
         staffId: auth.staffId,
         phoneId: id,
-        customerId: (request.body as { customer_id?: unknown } | undefined)?.customer_id,
+        customerId: body.customer_id,
+        phone: body.phone,
       });
     } catch (error) {
-      if (error instanceof GuestPhoneNotFound) return reply.code(404).send({ error: error.message });
-      if (error instanceof GuestPhoneConflict) return reply.code(409).send({ error: error.message });
-      if (error instanceof GuestPhoneError) return reply.code(400).send({ error: error.message });
-      throw error;
+      return sendPhoneError(reply, error);
     }
   });
 
-  // «Не зараз» on a guest's phone. Idempotent.
+  // «Не зараз» on a guest's phone. Idempotent; `phone` as above.
   fastify.post('/guest-phones/:id/dismiss', async (request, reply) => {
     const auth = await ensurePosAuth(request, reply);
     if (!auth) return;
     const id = idOf((request.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Номер не знайдено' });
     try {
-      return await dismissPhone({ storeId: auth.storeId, staffId: auth.staffId, phoneId: id });
+      return await dismissPhone({
+        storeId: auth.storeId,
+        staffId: auth.staffId,
+        phoneId: id,
+        phone: (request.body as { phone?: unknown } | undefined)?.phone,
+      });
     } catch (error) {
-      if (error instanceof GuestPhoneNotFound) return reply.code(404).send({ error: error.message });
-      throw error;
+      return sendPhoneError(reply, error);
     }
   });
 

@@ -19,10 +19,15 @@ interface Props {
    * waiter's to ask.
    */
   initialPhone?: string;
+  /**
+   * Open with the list already searched by this — the last digits of a
+   * guest's number that several cards fit, for the waiter to pick among them.
+   */
+  initialQuery?: string;
 }
 
-export function CustomerPicker({ onClose, onSelect, currentId, initialPhone }: Props) {
-  const [q, setQ] = useState('');
+export function CustomerPicker({ onClose, onSelect, currentId, initialPhone, initialQuery }: Props) {
+  const [q, setQ] = useState(initialQuery ?? '');
   const [list, setList] = useState<PosCustomer[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(Boolean(initialPhone));

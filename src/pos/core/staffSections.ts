@@ -100,6 +100,8 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /guest-orders/:id/accept',
     'POST /guest-orders/:id/reject',
     'POST /waiter-calls/:id/answer',
+    'POST /guest-phones/:id/linked',
+    'POST /guest-phones/:id/dismiss',
   ],
   // «Роздача» (TechDocs/POS_PASS.md): a seller the owner keeps off the floor
   // marks no plate as carried.

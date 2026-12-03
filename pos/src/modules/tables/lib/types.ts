@@ -306,8 +306,10 @@ export interface GuestPhone {
   phone: string;
   created_at: string;
   expires_at: string;
-  /** The store's customer with this number, or null — none, or two that fit equally. */
+  /** The store's customer with this number, or null — none, or several that fit equally (`matches`). */
   customer: { id: number; name: string; discount_percent: number } | null;
+  /** How many of the store's cards fit the number; above one with no `customer`, the waiter picks. */
+  matches?: number;
   bill_id: number | null;
 }
 

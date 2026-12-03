@@ -56,7 +56,7 @@ import {
   createCall,
   listOwnCalls,
 } from '../waiter-calls.service.js';
-import { GuestPhoneError, cancelOwnPhone, getOwnPhone, submitPhone } from '../guest-phones.service.js';
+import { GuestPhoneError, GuestPhoneTooMany, cancelOwnPhone, getOwnPhone, submitPhone } from '../guest-phones.service.js';
 import {
   AUTO_KITCHEN_MODES,
   PublicMenuBadRequest,
@@ -195,7 +195,8 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
 
   // A guest leaves their phone for the waiter (phase Q11). The table's live
   // offer takes a new number instead of a second row. The answer never says
-  // whether the number is one of the store's customers.
+  // whether the number is one of the store's customers. A table that sends
+  // too often, or the number a waiter has just put aside, is a 429 in words.
   fastify.post('/public/menu/:token/phone', { bodyLimit: 1024 }, async (request, reply) => {
     const ctx = await phoneContext(request, reply);
     if (!ctx) return;
@@ -203,6 +204,7 @@ export function registerPublicMenuRoutes(fastify: FastifyInstance): void {
       const view = await submitPhone(ctx.storeId, ctx.table, (request.body as { phone?: unknown } | undefined)?.phone);
       return reply.code(201).send(view);
     } catch (error) {
+      if (error instanceof GuestPhoneTooMany) return reply.code(429).send({ error: error.message });
       if (error instanceof GuestPhoneError) return reply.code(400).send({ error: error.message });
       throw error;
     }
