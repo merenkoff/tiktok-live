@@ -921,6 +921,8 @@ export async function addManualClaim(
 }
 
 export interface LiveDeskView {
+  /** Whose desk — the WebSocket's frames name their store, and a LIVE account may serve several. */
+  store_id: number;
   broadcast: LiveBroadcastView | null;
   settings: Omit<LiveDeskSettings, 'timezone'>;
   claims: LiveClaimView[];
@@ -942,6 +944,7 @@ export async function readDesk(storeId: number, broadcastId?: number): Promise<L
   const settings = await readLiveSettings(pool, storeId);
   const { timezone: _tz, ...shown } = settings;
   return {
+    store_id: storeId,
     broadcast: row ? broadcastView(row) : null,
     settings: shown,
     // Before the store's first broadcast, the claims taken by hand.

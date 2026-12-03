@@ -153,3 +153,24 @@ export function testLiveTelegram(): Promise<{ ok: boolean; username: string | nu
     return Promise.reject(error);
   }
 }
+
+// ── Optional capability: the broadcast desk (ЕФ3) ──────────────────────────
+//
+// The desk's claims and frame are POS routes (`/api/pos/live/*`, the seller's
+// own session), reached through the host's `api.posRequest` — the primitive
+// every online module uses. Optional for the same reason as the settings: a
+// shell without it still gets the old feed and «Старт / Стоп», with a line that
+// says the desk needs an update, rather than no broadcast screen at all.
+
+type PosRequest = <T>(method: 'get' | 'post', path: string, body?: unknown) => Promise<T>;
+
+/** Does this shell let the module call POS routes? */
+export function hasDeskApi(): boolean {
+  return hasFn((host.api as { posRequest?: unknown } | undefined)?.posRequest);
+}
+
+/** `host.api.posRequest`, called as a METHOD — it reads its axios client off `this`. */
+export function deskRequest<T>(method: 'get' | 'post', path: string, body?: unknown): Promise<T> {
+  if (!hasDeskApi()) return Promise.reject(new HostTooOldError(['api.posRequest']));
+  return (host.api as unknown as { posRequest: PosRequest }).posRequest<T>(method, path, body);
+}

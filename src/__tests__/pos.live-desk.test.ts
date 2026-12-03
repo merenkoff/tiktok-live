@@ -352,6 +352,51 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     expect(bad.statusCode).toBe(409);
   });
 
+  it('finds the product for the frame by code, barcode or words (ЕФ3)', async () => {
+    await pool.query(`UPDATE pos_variants SET barcode = '2900000001234' WHERE id = $1`, [v104]);
+    const find = (q: string, token = store.sellerToken) =>
+      app.inject({ method: 'GET', url: `/api/pos/live/frame/find?q=${encodeURIComponent(q)}`, headers: auth(token) });
+
+    const byCode = await find('а 12'); // Cyrillic «а», a space — the code as a buyer writes it
+    expect(byCode.statusCode).toBe(200);
+    expect(byCode.json().items[0]).toMatchObject({ product_id: productId, match: 'code', code: 'A12', codes: ['A12'] });
+
+    expect((await find('2900000001234')).json().items[0]).toMatchObject({ product_id: productId, match: 'barcode' });
+    expect((await find('ромаш')).json().items.map((i: { product_id: number }) => i.product_id)).toEqual([productId]);
+    expect((await find('нічого такого')).json().items).toEqual([]);
+    expect((await find('  ')).statusCode).toBe(400);
+    expect((await find('A12', bare.sellerToken)).statusCode).toBe(404);
+  });
+
+  it('draws the frame: sizes in order, free, held and queued (ЕФ3)', async () => {
+    const { id: broadcastId } = await openBroadcast(store.storeId, null);
+    await comment('A12 98', buyer(), broadcastId); // the last 98 — held
+    await comment('A12 98', buyer(), broadcastId); // the next one queues
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/pos/live/frame/${productId}?code=a12`,
+      headers: auth(store.sellerToken),
+    });
+    expect(res.statusCode).toBe(200);
+    const frame = res.json();
+    expect(frame).toMatchObject({ code: 'A12', filter: {}, product: { id: productId, name: 'Сукня «Ромашка»' } });
+    expect(frame.variants.map((v: { id: number }) => v.id)).toEqual([v98, v104]);
+    expect(frame.variants[0]).toMatchObject({ stock: 1, free: 0, held: 1, waitlist: 1 });
+    expect(frame.variants[1]).toMatchObject({ stock: 2, free: 2, held: 0, waitlist: 0 });
+
+    const desk = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) });
+    expect(desk.json().store_id).toBe(store.storeId);
+
+    const foreign = await app.inject({
+      method: 'GET',
+      url: `/api/pos/live/frame/${productId}`,
+      headers: auth(bare.sellerToken),
+    });
+    expect(foreign.statusCode).toBe(404);
+    const missing = await app.inject({ method: 'GET', url: '/api/pos/live/frame/999999999', headers: auth(store.sellerToken) });
+    expect(missing.json()).toMatchObject({ code: 'product_not_found' });
+  });
+
   it('resumes an open broadcast and ends one left open past 12 hours', async () => {
     const a = await openBroadcast(store.storeId, null);
     expect((await openBroadcast(store.storeId, null)).id).toBe(a.id);

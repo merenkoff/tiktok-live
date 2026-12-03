@@ -21,6 +21,7 @@ import {
   LiveDeskError,
   readDesk,
 } from '../live-desk.service.js';
+import { findLiveProducts, liveFrame } from '../live-frame.service.js';
 
 function idParam(raw: unknown): number | null {
   const n = Number(raw);
@@ -50,6 +51,30 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     if (broadcastId === null) return reply.code(400).send({ error: 'broadcast_id — номер ефіру.' });
     try {
       return await readDesk(auth.storeId, broadcastId);
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** «Зараз у кадрі»: what the host typed or scanned — a code, a barcode, words (ЕФ3). */
+  fastify.get('/live/frame/find', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return { items: await findLiveProducts(auth.storeId, (request.query as { q?: unknown } | undefined)?.q) };
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** One product in the frame: every size, free right now, held and queued (ЕФ3). */
+  fastify.get('/live/frame/:productId', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    const id = idParam((request.params as { productId?: string }).productId);
+    if (id === null) return reply.code(404).send({ error: 'Такого товару немає.', code: 'product_not_found' });
+    try {
+      return await liveFrame(auth.storeId, id, (request.query as { code?: unknown } | undefined)?.code);
     } catch (error) {
       return refused(reply, error);
     }

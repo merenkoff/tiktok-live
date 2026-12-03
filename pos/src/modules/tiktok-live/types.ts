@@ -71,3 +71,86 @@ export interface LiveSettingsPatch {
   novaposhta_merchant_name?: string | null;
   reservation_timeout_minutes?: number;
 }
+
+// ── The broadcast desk (track ЕФ, ЕФ2–ЕФ3) ─────────────────────────────
+// Mirrors of `src/pos/live-desk.service.ts` and `src/pos/live-frame.service.ts`.
+
+export type LiveClaimStatus = 'held' | 'waitlist' | 'needs_size' | 'unmatched' | 'cancelled' | 'expired' | 'ordered';
+
+export interface LiveClaim {
+  id: number;
+  broadcast_id: number | null;
+  status: LiveClaimStatus;
+  /** Why it is so: `no_size`, `ambiguous`, `no_such_size`, `unknown_code`, `waitlist_full`, `blocked`, `desk`, `expired`… */
+  reason: string | null;
+  /** A remark the server left, e.g. «написали 110» on a single-variant code. */
+  note: string | null;
+  source: string;
+  comment: string;
+  code: string | null;
+  quantity: number;
+  requested: number;
+  size_text: string | null;
+  expires_at: string | null;
+  created_at: string;
+  held_at: string | null;
+  closed_at: string | null;
+  online_order_id: number | null;
+  waitlist_position: number | null;
+  buyer: { id: number; tiktok_user_id: string; handle: string | null; nickname: string | null } | null;
+  product: { id: number; name: string } | null;
+  variant: { id: number; label: string; price_cents: number } | null;
+}
+
+export interface LiveBroadcast {
+  id: number;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  live: boolean;
+}
+
+export interface LiveDesk {
+  /** Absent from a server built before ЕФ3. */
+  store_id?: number;
+  broadcast: LiveBroadcast | null;
+  settings: { hold_minutes: number; night_pause: boolean; waitlist_limit: number };
+  claims: LiveClaim[];
+}
+
+export interface LiveFindItem {
+  product_id: number;
+  name: string;
+  image_url: string | null;
+  thumb_url: string | null;
+  codes: string[];
+  match: 'code' | 'barcode' | 'name';
+  code: string | null;
+}
+
+export interface LiveFrameVariant {
+  id: number;
+  label: string;
+  attributes: Record<string, unknown>;
+  price_cents: number;
+  compare_at_cents: number | null;
+  stock: number;
+  free: number;
+  held: number;
+  waitlist: number;
+}
+
+export interface LiveFrame {
+  product: { id: number; name: string; image_url: string | null; thumb_url: string | null };
+  code: string | null;
+  filter: Record<string, string>;
+  codes: Array<{ code: string; filter: Record<string, string> }>;
+  variants: LiveFrameVariant[];
+}
+
+/** A buyer the desk names by hand («+»): the permanent TikTok id when the chat line had one. */
+export interface LiveBuyerRef {
+  tiktok_user_id?: string | null;
+  handle?: string | null;
+  nickname?: string | null;
+}
