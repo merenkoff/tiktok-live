@@ -79,6 +79,12 @@ export interface BillState {
   /** The guests' count: seats a free table with it, or changes it on the open bill. */
   setGuests: (guests: number) => Promise<boolean>;
   /**
+   * The customer on the bill (the header's «Клієнт»), or null to take them
+   * off. Seats a free table first, so a waiter can name the guest before
+   * the first dish.
+   */
+  setCustomer: (customerId: number | null) => Promise<boolean>;
+  /**
    * Runs a blocking `write` against the open bill, keeps whatever bill it
    * answers with, and shows a refusal. `stock` says the write moves stock, so
    * the menu should refresh. Refused while there is no bill yet.
@@ -432,6 +438,23 @@ export function useBill(
     [enqueue]
   );
 
+  const setCustomer = useCallback(
+    (customerId: number | null): Promise<boolean> =>
+      enqueue(async (id) => {
+        if (id != null) return tablesApi.updateBill(id, { customer_id: customerId });
+        const table = tableIdRef.current;
+        if (table == null) throw new Error(NO_BILL);
+        // The bill opens FOR the customer, in one request: the server checks
+        // them before it makes the bill, so a customer it refuses leaves the
+        // table free rather than seated with an empty bill.
+        const opened = await tablesApi.seatTable(table, { customerId, clientUuid: seatUuidRef.current });
+        // Somebody seated it a moment ago (the bill was already there): ours is the newer word.
+        if (opened.bill.customer_id === customerId) return opened.bill;
+        return tablesApi.updateBill(opened.bill.id, { customer_id: customerId });
+      }, false),
+    [enqueue]
+  );
+
   return {
     bill,
     billId,
@@ -448,6 +471,7 @@ export function useBill(
     reload,
     addLine,
     setGuests,
+    setCustomer,
     run,
     runFree,
   };

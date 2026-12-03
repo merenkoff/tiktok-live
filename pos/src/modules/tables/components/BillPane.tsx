@@ -22,7 +22,10 @@ export interface BillPaneProps {
   draft: DraftLineView[];
   summary: DraftSummary;
   /** What the rounds locked — the money. */
+  /** What is owed, after the customer's discount when there is one. */
   owedCents: number;
+  /** The bill customer's discount, drawn above «До сплати»; null with none. */
+  discount?: { label: string; cents: number } | null;
   busy: boolean;
   online: boolean;
   /** Some tap is still waiting for the server: nothing that fires may run. */
@@ -54,6 +57,7 @@ export function BillPane({
   draft,
   summary,
   owedCents,
+  discount = null,
   busy,
   online,
   hasPending,
@@ -251,6 +255,12 @@ export function BillPane({
               {summary.exact ? '' : '≈ '}
               {formatUah(summary.cents)}
             </span>
+          </div>
+        )}
+        {discount && discount.cents > 0 && (
+          <div className="flex items-baseline justify-between text-sm font-semibold text-sq-success-ink" data-testid="bill-discount">
+            <span>{discount.label}</span>
+            <span className="tabular-nums">−{formatUah(discount.cents)}</span>
           </div>
         )}
         <div className="flex items-baseline justify-between">

@@ -731,6 +731,8 @@ export async function completeSaleTx(
       weight_source?: WeightSource | null;
       /** The unit the line was locked in — a «під запис» line's own snapshot. */
       unit?: string;
+      /** A table's dish fired under a markdown: a cart discount passes it by. */
+      has_product_discount?: boolean;
     }
   > = params.preorder_id
     ? await preorders.lockedLines(client, params.storeId, params.preorder_id)
@@ -985,7 +987,10 @@ export async function completeSaleTx(
       compare_at_unit_cents: null,
       pre_discount_total: pre,
       note: line.note,
-      has_product_discount: false,
+      // A table's dish that was under a markdown when its round fired keeps
+      // that price and takes no cart discount on top — the till's own rule
+      // (`allocateCartDiscount`). A pre-order or a debt line never says so.
+      has_product_discount: line.has_product_discount === true,
       ...(components ? { components } : {}),
       ...(promised.snapshot.length > 0
         ? { modifiers: promised.snapshot, modifier_components: promised.components }

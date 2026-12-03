@@ -144,6 +144,18 @@ describe('HallMapPage', () => {
     expect(free).toHaveTextContent('2 місця');
   });
 
+  it("names the bill's customer on the tile, and nobody when there is none", async () => {
+    bills = [{ ...bills[0], customer_name: 'Ірина Коваль' }];
+    const { unmount } = renderWithProviders(<HallMapPage />);
+    expect(await screen.findByTestId('table-customer-11')).toHaveTextContent('Ірина Коваль');
+    unmount();
+
+    bills = [{ ...bills[0], customer_name: null }];
+    renderWithProviders(<HallMapPage />);
+    await screen.findByTestId('table-tile-11');
+    expect(screen.queryByTestId('table-customer-11')).toBeNull();
+  });
+
   it('reads out what the bill screen left for it: the money is taken, the receipt is not registered yet', async () => {
     routeState = {
       note: 'Оплату прийнято, але чек у ПРРО ще не зареєстровано — система повторить спробу сама. Не пробивайте його вдруге.',

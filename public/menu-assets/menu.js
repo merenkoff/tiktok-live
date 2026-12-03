@@ -559,6 +559,14 @@
         });
         target.appendChild(block);
       });
+      // The card percent of the customer the waiter put on the bill: the server
+      // has already taken it off «До сплати»; here it is only said, as text.
+      if (bill.discount_label && bill.discount_text) {
+        var discount = node('div', 'bill-discount');
+        discount.appendChild(node('span', null, bill.discount_label));
+        discount.appendChild(node('b', null, bill.discount_text));
+        target.appendChild(discount);
+      }
       var total = node('div', 'bill-total');
       total.appendChild(node('span', null, 'До сплати'));
       total.appendChild(node('b', null, bill.to_pay_text));

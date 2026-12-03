@@ -39,6 +39,12 @@
 // reason: a waiter on table 3's bill must still learn that table 5 is calling.
 // The rest of the room is one line under the header («Інші столи…» → «До
 // залу») and the same chime as on the map.
+//
+// The customer sits in the header beside the guests (the till's «Клієнт
+// чека», same picker): «+ Клієнт», or «Ірина К. −10%». Naming one seats a
+// free table, like the guests' count. Their card percent shows as its own
+// line above «До сплати», on the pay sheet and on the pre-bill, and the
+// server takes it off when the bill is paid — the screen only shows the sum.
 
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -52,7 +58,7 @@ import {
   useVertical,
 } from '@pos/platform';
 import type { CatalogItem, ReceiptPaperWidth } from '@pos/platform';
-import { ArrowLeft, ExciseStampSheet, ModifierSheet } from '@pos/platform/ui';
+import { ArrowLeft, CustomerPicker, ExciseStampSheet, ModifierSheet } from '@pos/platform/ui';
 import type { ExciseStampLine } from '@pos/platform/ui';
 import { BillBar } from '../components/BillBar';
 import { BillPane } from '../components/BillPane';
@@ -66,8 +72,17 @@ import { PaySheet } from '../components/PaySheet';
 import { countsByProduct, draftSummary, draftView, rowsNeedingStamps } from '../lib/draft';
 import type { DraftLineView } from '../lib/draft';
 import { isEmptyBill } from '../lib/bill';
-import { isSettled, payableLines } from '../lib/pay';
+import { isSettled, lineCents, payableLines } from '../lib/pay';
 import { buildPrecheck } from '../lib/precheck';
+import {
+  customerDiscountCents,
+  customerDiscountLabel,
+  customerPercent,
+  discountableCents,
+  isSyncedCustomer,
+  shortCustomerName,
+  shownCustomer,
+} from '../lib/customer';
 import { useBill } from '../lib/useBill';
 import type { BillTarget } from '../lib/useBill';
 import { useGuestOrders } from '../lib/useGuestOrders';
@@ -142,6 +157,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     reload,
     addLine,
     setGuests,
+    setCustomer,
     run,
     runFree,
   } = useBill(
@@ -152,6 +168,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     { online, mirrored: shell !== 'web', storeId }
   );
   const [guestsOpen, setGuestsOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
   const wide = useIsWide();
   const vertical = useVertical();
   const sizeLabel = vertical.attributes.find((a) => a.key === 'size')?.label ?? 'Розмір';
@@ -278,7 +295,9 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     // assign them, and would narrow both to their initial value below.
     const outcome = { settled: false, warning: null as string | null };
     const ok = await run(async (id) => {
-      const paid = await tablesApi.payBill(id, parts, cashRounding);
+      // With what the pay sheet drew: the server refuses a payment whose
+      // screen is behind the bill's customer rather than ring another sum.
+      const paid = await tablesApi.payBill(id, parts, cashRounding, shownCustomer(bill));
       outcome.settled = isSettled(paid.bill);
       outcome.warning = paid.warning ?? null;
       return paid.bill;
@@ -510,6 +529,19 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
     if (ok) navigate('/tables', { state: { note: `Стіл ${table?.name ?? ''} вільний` } });
   };
 
+  /** The picker's answer: a customer, or «Без клієнта». Nothing to write when it is the same one. */
+  const changeCustomer = (customerId: number | null): void => {
+    setCustomerOpen(false);
+    if (customerId === (bill?.customer_id ?? null)) return;
+    // A card the till made without a network lives on this device under an id
+    // of its own until it syncs; the bill is the server's and cannot name it.
+    if (customerId != null && !isSyncedCustomer(customerId)) {
+      notice('Цього клієнта створено без мережі, і він ще не дійшов до сервера. Зачекайте, поки каса синхронізується, і оберіть його ще раз');
+      return;
+    }
+    void setCustomer(customerId);
+  };
+
   const changeGuests = async (n: number): Promise<void> => {
     setGuestsOpen(false);
     await setGuests(n);
@@ -519,6 +551,17 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
   // nothing on a receipt, and no tap still on its way.
   const canClose = bill != null && isEmptyBill(bill) && pending.length === 0 && !stale;
   const tableName = table?.name ?? '';
+  // What is owed after the customer's card percent — the server's own sum:
+  // of the dishes nobody has paid for yet (a split's paid lines owe nothing
+  // and take no discount twice), the percent passing by a dish that was
+  // fired under a markdown. `fired_total_cents` is the whole evening, which
+  // is the tile's figure, not this one.
+  const percent = customerPercent(bill);
+  const unpaid = owedLines.map(({ line }) => line);
+  const unpaidCents = unpaid.reduce((sum, line) => sum + lineCents(line), 0);
+  const discountCents = customerDiscountCents(discountableCents(unpaid), percent);
+  const owedCents = unpaidCents - discountCents;
+  const customer = bill?.customer ?? null;
 
   const pane = (
     <BillPane
@@ -526,7 +569,8 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
       precheckPrinted={bill?.precheck_printed_at != null}
       draft={draft}
       summary={summary}
-      owedCents={bill?.fired_total_cents ?? 0}
+      owedCents={owedCents}
+      discount={discountCents > 0 ? { label: customerDiscountLabel(percent), cents: discountCents } : null}
       busy={busy}
       online={online}
       hasPending={pending.length > 0}
@@ -565,7 +609,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
           <ArrowLeft size={20} />
           {table?.hall_name || 'Зала'}
         </button>
-        <div className={`min-w-0 flex-1 ${wide ? '' : 'text-center pr-16'}`}>
+        <div className={`min-w-0 flex-1 ${wide ? '' : 'text-center'}`}>
           <p className="truncate text-xl font-bold text-sq-heading">Стіл {tableName}</p>
           <p className="truncate text-[13px] text-sq-muted">
             {/* The count is a button: the guests are set here, and setting them seats a free table. */}
@@ -583,6 +627,26 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
               : ' · стіл вільний'}
           </p>
         </div>
+        {/* The customer: the till's «Клієнт чека». Naming one seats a free table. */}
+        <button
+          type="button"
+          className={`shrink-0 max-w-[45%] md:max-w-[240px] min-h-11 inline-flex items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold disabled:opacity-40 ${
+            customer ? 'bg-white ring-1 ring-sq-divider text-sq-heading' : 'bg-sq-blue/[0.08] text-sq-blue'
+          }`}
+          data-testid="bill-customer"
+          disabled={!online || busy || stale}
+          onClick={() => setCustomerOpen(true)}
+          title={customer ? [customer.name, customer.phone].filter(Boolean).join(' · ') : undefined}
+        >
+          {customer ? (
+            <>
+              <span className="truncate">{wide ? customer.name : shortCustomerName(customer)}</span>
+              {percent > 0 && <span className="shrink-0 text-sq-success-ink">−{percent}%</span>}
+            </>
+          ) : (
+            '+ Клієнт'
+          )}
+        </button>
       </header>
 
       {stale && (
@@ -667,7 +731,8 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
           draft={draft}
           rounds={bill?.rounds ?? []}
           summary={summary}
-          owedCents={bill?.fired_total_cents ?? 0}
+          owedCents={owedCents}
+          discountPercent={discountCents > 0 ? percent : 0}
           hasPending={pending.length > 0}
           busy={busy}
           online={online}
@@ -694,6 +759,7 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
           onClose={() => setPaying(false)}
           onPay={(p, step) => void pay(p, step)}
           quote={dualRegister ? (p, step) => tablesApi.payQuote(bill.id, p, step) : null}
+          discountPercent={percent}
           // The opaque sheet covers the bill's banner: a refusal is read here.
           error={banner}
         />
@@ -711,6 +777,14 @@ export function BillPage({ target: given }: { target?: BillTarget } = {}): JSX.E
             setStampSheet(null);
             fire();
           }}
+        />
+      )}
+
+      {customerOpen && (
+        <CustomerPicker
+          currentId={bill?.customer_id ?? null}
+          onSelect={(c) => changeCustomer(c?.id ?? null)}
+          onClose={() => setCustomerOpen(false)}
         />
       )}
 

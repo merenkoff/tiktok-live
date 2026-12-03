@@ -331,7 +331,17 @@ export interface PrecheckData {
   printed_at: string;
   waiter_name: string;
   items: PrecheckItem[];
+  /** Σ of the lines, before any discount. */
   total_cents: number;
+  /**
+   * The bill customer's card discount (the table's «Клієнт»): printed as its
+   * own line under the subtotal, and «РАЗОМ» then reads the sum after it.
+   * Absent with none, and ignored by a Rust build older than it — which then
+   * prints the subtotal as the total, as it always did.
+   */
+  discount_cents?: number;
+  /** «Знижка клієнта 10%» — the words for that line. */
+  discount_label?: string;
   /**
    * The feedback sheet keyed to this table (`Bill.feedback_url`), printed as
    * the QR «Оцініть нас» between the total and the closing line (phase F7).

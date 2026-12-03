@@ -46,6 +46,10 @@ export const REQUIRED_HOST_API = [
   'getMeta',
   'usePosShell',
 ] as const;
+// Not listed: `cashierApi`, which the bill's «Клієнт» picker (the till's own,
+// bundled from `@pos/platform/ui`) searches through. Every host since the
+// platform seam has it, and a check here would refuse the whole screen for
+// the sake of one sheet.
 
 /** The host shell is older than this module — it lacks part of the contract. */
 export class HostTooOldError extends Error {

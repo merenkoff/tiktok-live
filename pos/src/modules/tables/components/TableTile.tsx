@@ -198,6 +198,16 @@ export function TableTile({
             {guestsLabel(bill.guests)}
             {bill.opened_by_name ? ` · ${bill.opened_by_name}` : ''}
           </span>
+          {bill.customer_name && (
+            // The customer the waiter put on the bill: the next waiter, and
+            // the till, know whose table it is without opening it.
+            <span
+              className="text-xs font-semibold text-sq-text truncate max-w-full"
+              data-testid={`table-customer-${table.id}`}
+            >
+              {bill.customer_name}
+            </span>
+          )}
           <span className="sr-only">{TONE_LABEL[tone]}</span>
         </>
       ) : (

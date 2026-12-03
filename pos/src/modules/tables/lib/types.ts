@@ -43,6 +43,11 @@ export interface OpenBillSummary {
    */
   opened_by?: number | null;
   opened_by_name: string;
+  /**
+   * The customer on the bill, for the tile — «Ірина Коваль». Null with none;
+   * absent from an older backend, which reads the same.
+   */
+  customer_name?: string | null;
   /** Set when the pre-bill was printed: the guests asked for the bill. */
   precheck_printed_at: string | null;
   /** Money owed — fired rounds at their locked price. */
@@ -133,6 +138,15 @@ export interface BillRound {
   total_cents: number;
 }
 
+/** The customer on a bill, as the header chip and the pre-bill name them. */
+export interface BillCustomer {
+  id: number;
+  name: string;
+  phone: string | null;
+  /** The card's personal discount, whole percent, 0 for none. */
+  discount_percent: number;
+}
+
 export interface Bill {
   id: number;
   bill_no: number;
@@ -144,6 +158,12 @@ export interface Bill {
   guests: number;
   note: string | null;
   customer_id: number | null;
+  /**
+   * The customer the waiter put on the bill (the header's «Клієнт»). Paying
+   * rings the sale to them and takes their card percent off on the server.
+   * Absent from an older backend, which reads as none.
+   */
+  customer?: BillCustomer | null;
   precheck_printed_at: string | null;
   /** Null while a bill a guest's order opened (Q9) has no waiter yet. */
   opened_by: number | null;
