@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useEffect, useState } from 'react';
-import { assetUrl } from '@pos/platform';
+import { PhotoThumb } from '../PhotoThumb';
 import { formatUah, formatUahCompact } from '../../lib/money';
 import { useDragScroll } from '../../hooks/useDragScroll';
 import {
@@ -131,7 +131,7 @@ export function ModifierSheet({
   }
 
   const caption = current ? lineCaption(current.label, resolved.error ? [] : resolved.names) : '';
-  const image = assetUrl((current ?? variants[0])?.image_url ?? null);
+  const pictured = current ?? variants[0];
   const minPrice = variants.length ? Math.min(...variants.map((v) => v.price_cents)) : null;
   // S · M · L, not the catalogue's alphabetical L · M · S: a size row reads
   // cheapest first. A stable sort, so equal prices keep the catalogue order.
@@ -152,13 +152,17 @@ export function ModifierSheet({
       >
         <div aria-hidden className="w-10 h-[5px] rounded-full bg-sq-divider self-center mt-2 shrink-0" />
         <div className="px-6 pt-2.5 pb-3.5 flex items-center gap-3.5 shadow-[0_1px_0_#E6E8EC] shrink-0">
-          {image ? (
-            <img src={image} alt="" className="w-14 h-14 rounded-xl object-cover shrink-0" />
-          ) : (
-            <div aria-hidden className="w-14 h-14 rounded-xl bg-sq-sidebar grid place-items-center shrink-0">
-              <Coffee size={24} />
-            </div>
-          )}
+          <PhotoThumb
+            imageUrl={pictured?.image_url}
+            thumbUrl={pictured?.thumb_url}
+            size={56}
+            className="w-14 h-14 rounded-xl object-cover shrink-0"
+            fallback={
+              <div aria-hidden className="w-14 h-14 rounded-xl bg-sq-sidebar grid place-items-center shrink-0">
+                <Coffee size={24} />
+              </div>
+            }
+          />
           <div className="min-w-0 flex-1">
             <h3 className="text-[21px] leading-tight font-bold text-sq-heading truncate">{productName}</h3>
             {minPrice != null && (

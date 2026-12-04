@@ -53,3 +53,7 @@ export type { PageHeaderProps, SectionHeadProps, SegmentedProps } from '../compo
 // resolves by name stays `NAV_ICONS`. Generated — edit the SVGs, run
 // `node scripts/gen-icons.mjs` at the repo root.
 export * from './glyphs';
+// A product's picture wherever it is drawn small: the thumbnail, then the
+// photo, then the caller's placeholder — lazily, so a list of the whole
+// catalogue does not unpack every original at once (see the component).
+export { PhotoThumb } from '../components/PhotoThumb';

@@ -1,5 +1,5 @@
 {
-  "platformVersion": 25,
+  "platformVersion": 26,
   "exports": {
     "platform": [
       "CASH_ROUNDING_STEPS",
@@ -192,6 +192,7 @@
       "Pencil",
       "Percent",
       "Phone",
+      "PhotoThumb",
       "PieChart",
       "Plus",
       "PriceTagsPrintable",
