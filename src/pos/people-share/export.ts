@@ -21,7 +21,13 @@
 //                           phone in the people base;
 //   customer_added        — a customer card made at the till: name and phone;
 //   pos_sale              — a sale to a customer: the total, name and phone;
-//   online_order          — a website order: the total, buyer's name and phone;
+//   online_order          — a website order: the total, buyer's name and phone,
+//                           and — when the order came from the storefront with
+//                           the guest's mark — that mark, so the order is the
+//                           guest's own and not a person of its own;
+//   store_open /          — a page of the storefront (`shop/`) a guest opened,
+//   product_open            with the guest's mark: a product page says which
+//                           product, any other page is the store opening;
 //   review                — a guest's feedback from the menu: the score, the
 //                           chips (as the page words them), the comment, the
 //                           rated dishes and the phone the guest left, with the
@@ -219,20 +225,47 @@ export const SOURCES: Source[] = [
   },
   {
     name: 'online_orders',
-    sql: `SELECT o.id, o.customer_id, o.total_cents, o.source, o.buyer_name, o.buyer_phone, o.created_at AS at, ${STORE_COLUMNS}
+    sql: `SELECT o.id, o.customer_id, o.guest_id, o.total_cents, o.source, o.buyer_name, o.buyer_phone, o.created_at AS at,
+                 w.web_id, ${STORE_COLUMNS}
             FROM pos_online_orders o
             JOIN pos_stores s ON s.id = o.store_id AND s.people_share
+            LEFT JOIN pos_people_guest_web w ON w.guest_id = o.guest_id
            WHERE o.id > $1 AND o.created_at >= s.people_share_at AND o.created_at < NOW() - ${LAG}
            ORDER BY o.id LIMIT $2`,
     event: (r) => ({
       id: `ls:oorder:${r.id}`,
-      guestId: r.customer_id != null ? `cust:${r.customer_id}` : `order:${r.id}`,
+      // The browser's own mark when the storefront gave one; else the till's
+      // customer, else the order by itself.
+      guestId: text(r.guest_id) ?? (r.customer_id != null ? `cust:${r.customer_id}` : `order:${r.id}`),
       kind: 'online_order',
       at: iso(r.at),
       place: place(r),
       detail: { total_cents: Number(r.total_cents), from: text(r.source) },
       phone: text(r.buyer_phone),
       name: text(r.buyer_name),
+      webId: text(r.web_id),
+    }),
+  },
+  {
+    // A page of the storefront with the guest's mark (migration 143). No phone
+    // and no cut-off by `people_share_at`: a row exists only if it was written
+    // while the store shared, and it says nothing about who the guest is.
+    name: 'shop_opens',
+    sql: `SELECT o.id, o.guest_id, o.page, o.tag, o.opened_at AS at, p.name AS product_name, w.web_id, ${STORE_COLUMNS}
+            FROM pos_shop_opens o
+            JOIN pos_stores s ON s.id = o.store_id AND s.people_share
+            LEFT JOIN pos_products p ON p.id = o.product_id AND p.store_id = o.store_id
+            LEFT JOIN pos_people_guest_web w ON w.guest_id = o.guest_id
+           WHERE o.id > $1 AND o.opened_at < NOW() - ${LAG}
+           ORDER BY o.id LIMIT $2`,
+    event: (r) => ({
+      id: `ls:sopen:${r.id}`,
+      guestId: String(r.guest_id),
+      kind: r.page === 'product' ? 'product_open' : 'store_open',
+      at: iso(r.at),
+      place: place(r),
+      detail: { product: r.page === 'product' ? text(r.product_name) : undefined, tag: text(r.tag) },
+      webId: text(r.web_id),
     }),
   },
   {

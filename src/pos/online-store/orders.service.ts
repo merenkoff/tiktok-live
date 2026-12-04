@@ -587,10 +587,15 @@ function isUniqueViolation(error: unknown): boolean {
  * A buyer places an order. One transaction: lock the shelves, check what is
  * free, find or make the customer, number the order, write it — its reserve
  * starts the moment it commits. A repeated `client_uuid` is the same order.
+ *
+ * `guestId` is the guest's mark (`ls_guest` on the storefront, passed by its
+ * relay) for a store that shares its guests — the order then joins that guest's
+ * record in the people base. It is written with the order and never changed.
  */
 export async function createOnlineOrder(
   store: ShopStore,
-  input: OrderInput
+  input: OrderInput,
+  options: { guestId?: string | null } = {}
 ): Promise<{ order: BuyerOrderView; created: boolean }> {
   const clean = cleanOrder(store, input);
 
@@ -630,9 +635,9 @@ export async function createOnlineOrder(
     const head = await client.query(
       `INSERT INTO pos_online_orders
          (store_id, number, client_uuid, customer_id, buyer_name, buyer_phone, delivery, payment,
-          comment, total_cents, reserved_until, source)
+          comment, total_cents, reserved_until, source, guest_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
-               NOW() + ($11 || ' minutes')::interval, 'web')
+               NOW() + ($11 || ' minutes')::interval, 'web', $12)
        RETURNING id`,
       [
         store.id,
@@ -646,6 +651,7 @@ export async function createOnlineOrder(
         clean.comment,
         total,
         String(store.settings.hold_minutes),
+        options.guestId ?? null,
       ]
     );
     const orderId = Number(head.rows[0].id);

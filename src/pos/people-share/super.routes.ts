@@ -27,7 +27,7 @@ export interface PeopleShareView {
   people_city: string | null;
   /** The two variables are set: events really leave for the people base. */
   export_configured: boolean;
-  /** Different guest cookies on this store's menu in the last 30 days. */
+  /** Different guest cookies on this store's menu and storefront in the last 30 days. */
   guests_30d: number;
 }
 
@@ -36,9 +36,14 @@ const CITY_RE = /^[A-Za-z]{2,40}$/;
 export async function peopleShareOf(storeId: number): Promise<PeopleShareView | null> {
   const found = await pool.query(
     `SELECT s.people_share, s.people_share_at, s.people_city,
-            (SELECT count(DISTINCT o.guest_id)::int FROM pos_menu_opens o
-              WHERE o.store_id = s.id AND o.guest_id IS NOT NULL
-                AND o.opened_at >= NOW() - INTERVAL '30 days') AS guests_30d
+            (SELECT count(*)::int FROM (
+                SELECT o.guest_id FROM pos_menu_opens o
+                 WHERE o.store_id = $1 AND o.guest_id IS NOT NULL
+                   AND o.opened_at >= NOW() - INTERVAL '30 days'
+                UNION
+                SELECT x.guest_id FROM pos_shop_opens x
+                 WHERE x.store_id = $1 AND x.opened_at >= NOW() - INTERVAL '30 days'
+              ) g) AS guests_30d
        FROM pos_stores s WHERE s.id = $1`,
     [storeId]
   );

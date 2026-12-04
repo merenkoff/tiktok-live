@@ -295,6 +295,7 @@ export const POS_MIGRATIONS = [
   // The number a guest left joins the guest's own record in the people base
   // once a waiter links the card (TechDocs/POS_PEOPLE_SHARE.md).
   '142_pos_guest_phone_share.sql',
+  '143_pos_shop_guest.sql',
 ] as const;
 
 export function readMigration(file: string): string {

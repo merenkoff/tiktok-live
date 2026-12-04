@@ -30,6 +30,7 @@ import {
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
 import { takeDirectorySlot } from '../online-store/np-limit.js';
+import { shopGuestHop, shopGuestLink, shopGuestOfRequest, shopGuestOpen } from '../people-share/shop-guest.js';
 import { findShopByHost } from '../store-domains.service.js';
 import {
   cancelOnlineOrder,
@@ -125,12 +126,41 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
       logger.warn('Online order honeypot filled', { storeId: store.id });
       return reply.code(201).send({ received: true });
     }
+    // The storefront's relay says whose browser this is (`X-Shop-Guest`) for a
+    // store that shares its guests; the order then joins that guest's record.
+    const guestId = await shopGuestOfRequest(request, store.id);
     try {
-      const { order, created } = await createOnlineOrder(store, body);
+      const { order, created } = await createOnlineOrder(store, body, { guestId });
       return reply.code(created ? 201 : 200).send(order);
     } catch (error) {
       return sendOrderError(reply, error);
     }
+  });
+
+  // The guest's mark on the storefront (migration 143, shop-guest.ts): the
+  // storefront has no secret and no settings, so it asks and this API signs and
+  // keeps. A store that does not share its guests answers 204 to all three —
+  // nothing to do — and a store that is not there, the one 404 of every
+  // storefront route.
+  fastify.post('/public/shop/:key/guest/hop', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const hop = await shopGuestHop(store.id, request.body);
+    return hop ?? reply.code(204).send();
+  });
+
+  fastify.post('/public/shop/:key/guest/link', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const linked = await shopGuestLink(store.id, request.body);
+    return linked === null ? reply.code(204).send() : { linked };
+  });
+
+  fastify.post('/public/shop/:key/guest/open', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    await shopGuestOpen(store.id, request.body);
+    return reply.code(204).send();
   });
 
   fastify.get('/public/shop/:key/orders/:uuid', async (request, reply) => {
