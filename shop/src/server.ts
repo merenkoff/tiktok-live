@@ -27,7 +27,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { ApiError, CODE_RE, isStoreCode, StorefrontApi } from './api.js';
+import { ApiError, CODE_RE, isStoreCode, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
 import { hostOf, isSharedHost, type ShopConfig } from './config.js';
 import type { Html } from './html.js';
 import {
@@ -37,6 +37,7 @@ import {
   checkoutPage,
   homePage,
   infoPage,
+  liveCartPage,
   missingPage,
   orderPage,
   productPage,
@@ -379,6 +380,22 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return send(reply, checkoutPage(ctx), 200, 'no-store');
     });
 
+    // ЕФ5, path (в): a broadcast buyer's personal cart, from the link the
+    // seller sent. Personal, so never cached or indexed; a token we do not
+    // know is the same «not found» as any other page.
+    app.get(`${prefix}/l/:token`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const token = (request.params as { token: string }).token;
+      try {
+        const cart = await api.liveCart(ctx.shop.code, token);
+        if (!cart) return send(reply, missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        return send(reply, liveCartPage(ctx, token, cart), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
     app.get(`${prefix}/order/:uuid`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
@@ -425,6 +442,34 @@ export function buildServer(options: BuildOptions): FastifyInstance {
           body: JSON.stringify(request.body ?? {}),
         })
       );
+    });
+
+    app.post(`${prefix}/api/live/:token/orders`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const token = (request.params as { token: string }).token;
+      if (!LIVE_TOKEN_RE.test(token)) return reply.code(404).send({ error: 'Посилання не знайдено' });
+      return relay(reply, () =>
+        api.raw(code, `/live/${token}/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request.body ?? {}),
+        })
+      );
+    });
+
+    /** The page was opened by a person (its script ran): the seller's «відкрито». */
+    app.post(`${prefix}/api/live/:token/seen`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const token = (request.params as { token: string }).token;
+      if (!LIVE_TOKEN_RE.test(token)) return reply.code(404).send({ error: 'Посилання не знайдено' });
+      try {
+        const answer = await api.raw(code, `/live/${token}/seen`, { method: 'POST' });
+        return reply.code(answer.status >= 200 && answer.status < 300 ? 204 : answer.status || 502).header('Cache-Control', 'no-store').send();
+      } catch {
+        return reply.code(503).header('Cache-Control', 'no-store').send();
+      }
     });
 
     app.get(`${prefix}/api/np/cities`, async (request, reply) => {

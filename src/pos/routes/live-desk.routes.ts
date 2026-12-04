@@ -23,6 +23,8 @@ import {
   readDesk,
 } from '../live-desk.service.js';
 import { findLiveProducts, liveFrame } from '../live-frame.service.js';
+import { buyerLinks, deskLinks } from '../live-link.service.js';
+import { logger } from '../../logger.js';
 
 function idParam(raw: unknown): number | null {
   const n = Number(raw);
@@ -50,8 +52,33 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     const raw = (request.query as { broadcast_id?: string } | undefined)?.broadcast_id;
     const broadcastId = raw === undefined || raw === '' ? undefined : idParam(raw);
     if (broadcastId === null) return reply.code(400).send({ error: 'broadcast_id — номер ефіру.' });
+    let desk;
     try {
-      return await readDesk(auth.storeId, broadcastId);
+      desk = await readDesk(auth.storeId, broadcastId);
+    } catch (error) {
+      return refused(reply, error);
+    }
+    // ЕФ5: each buyer's link and the orders their claims became. Never the
+    // reason the desk does not open — without it «Розбір» shows no links.
+    try {
+      return { ...desk, ...(await deskLinks(auth.storeId, desk.claims)) };
+    } catch (error) {
+      logger.warn('Live desk: links unreadable', { storeId: auth.storeId, error: error instanceof Error ? error.message : String(error) });
+      return desk;
+    }
+  });
+
+  /**
+   * The buyers' personal links to their cart on the storefront (ЕФ5, path (в)),
+   * a token made for whoever has none; `given: true` — the desk is copying or
+   * sharing them now («посилання надіслано»).
+   */
+  fastify.post('/live/buyers/links', { bodyLimit: 8192 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    const body = (request.body ?? {}) as { buyer_ids?: unknown; given?: unknown };
+    try {
+      return { links: await buyerLinks(auth.storeId, body.buyer_ids, { given: body.given === true }) };
     } catch (error) {
       return refused(reply, error);
     }

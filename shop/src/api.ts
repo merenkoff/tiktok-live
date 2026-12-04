@@ -8,7 +8,7 @@
 // at the till may take that long to appear. Catalogue pages and products are
 // not cached: «є / немає» must be what the shelf says now.
 
-import type { BuyerOrder, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
+import type { BuyerOrder, LiveCart, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
 
 export type Fetch = typeof fetch;
 
@@ -34,6 +34,8 @@ export function isStoreCode(code: string): boolean {
   return CODE_RE.test(code) && !RESERVED_CODES.has(code);
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A broadcast buyer's link token (ЕФ5): 24 base64url characters, as the API makes them. */
+export const LIVE_TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
 
 export class ApiError extends Error {
   constructor(
@@ -168,6 +170,12 @@ export class StorefrontApi {
 
   product(code: string, id: number): Promise<ShopProduct | null> {
     return this.json<ShopProduct>(code, `/products/${id}`);
+  }
+
+  /** A broadcast buyer's cart by their link's token, or null (an unknown token is the API's 404). */
+  liveCart(code: string, token: string): Promise<LiveCart | null> {
+    if (!LIVE_TOKEN_RE.test(token)) return Promise.resolve(null);
+    return this.json<LiveCart>(code, `/live/${token}`);
   }
 
   order(code: string, uuid: string): Promise<BuyerOrder | null> {

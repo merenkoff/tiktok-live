@@ -14,6 +14,7 @@ import { HostTooOldError } from '../lib/hostPlatform';
 import { resetReportedFailures } from '../lib/diagnostics';
 import type {
   LiveBroadcastSummary,
+  LiveBuyerLink,
   LiveBuyerRef,
   LiveClaim,
   LiveDesk,
@@ -56,6 +57,7 @@ const deskCancel = vi.fn<[number], Promise<LiveClaim>>();
 const deskAdd = vi.fn<[LiveBuyerRef, number, string?], Promise<LiveClaim>>();
 const deskReadBroadcast = vi.fn<[number], Promise<LiveDesk>>();
 const deskBroadcasts = vi.fn<[], Promise<LiveBroadcastSummary[]>>();
+const deskLinks = vi.fn<[readonly number[], boolean?], Promise<LiveBuyerLink[]>>();
 
 vi.mock('../lib/deskApi', async () => {
   const real = await vi.importActual<typeof import('../lib/deskApi')>('../lib/deskApi');
@@ -70,6 +72,7 @@ vi.mock('../lib/deskApi', async () => {
       add: (buyer: LiveBuyerRef, variant: number, comment?: string) => deskAdd(buyer, variant, comment),
       readBroadcast: (id: number) => deskReadBroadcast(id),
       broadcasts: () => deskBroadcasts(),
+      links: (ids: readonly number[], given?: boolean) => deskLinks(ids, given),
     },
   };
 });
@@ -166,6 +169,14 @@ describe('LiveDeskPage', () => {
     deskAdd.mockReset();
     deskReadBroadcast.mockReset();
     deskBroadcasts.mockReset().mockResolvedValue([]);
+    deskLinks.mockReset().mockImplementation(async (ids, given) =>
+      ids.map((id) => ({
+        buyer_id: id,
+        url: `https://shop.the-live.shop/evelin/l/tok${id}`,
+        given_at: given ? new Date().toISOString() : null,
+        opened_at: null,
+      }))
+    );
     localStorage.clear();
   });
 
@@ -524,6 +535,63 @@ describe('LiveDeskPage', () => {
       deskReadBroadcast.mockResolvedValue({ ...reviewDesk([]), broadcast: { ...ENDED, id: 1 } });
       await userEvent.selectOptions(screen.getByTestId('review-broadcast'), '1');
       expect(deskReadBroadcast).toHaveBeenLastCalledWith(1);
+      vi.unstubAllGlobals();
+    });
+
+    it('gives each buyer their own link: made as the review opens, copied with the message, then «sent» (ЕФ5)', async () => {
+      const paid = claim(7, { broadcast_id: 2, status: 'ordered', online_order_id: 9 });
+      deskBroadcasts.mockResolvedValue([summary(2)]);
+      deskReadBroadcast.mockResolvedValue({
+        ...reviewDesk([held, paid]),
+        links: true,
+        buyers: [
+          { id: 101, link: { made: false, given_at: null, opened_at: null } },
+          { id: 107, link: { made: true, given_at: '2026-12-02T18:20:00.000Z', opened_at: '2026-12-02T18:30:00.000Z' } },
+        ],
+        orders: [{ id: 9, number: 'І-9', status: 'shipped', status_text: 'відправлене', sold: true, total_cents: 69000 }],
+      });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      renderWithProviders(<LiveDeskPage />, { route: '/live?view=review' });
+
+      const buyers = await screen.findByTestId('review-buyers');
+      // The links of those who hold goods are made at once, without a «sent» stamp.
+      await waitFor(() => expect(deskLinks).toHaveBeenCalledWith([101], false));
+      const [first, second] = within(buyers).getAllByTestId('review-buyer');
+      expect(within(first!).getByTestId('review-link-state')).toHaveTextContent('Посилання ще не надіслано');
+      expect(within(second!).getByTestId('review-link-state')).toHaveTextContent('Оплачено · І-9');
+      expect(within(second!).queryByTestId('review-copy')).not.toBeInTheDocument();
+      expect(screen.getByTestId('review-links-count')).toHaveTextContent('посилання надіслано 0 з 1');
+
+      await userEvent.click(within(first!).getByTestId('review-copy'));
+      const text = writeText.mock.calls[0]![0] as string;
+      expect(text).toContain('Оформіть доставку й оплату за вашим посиланням: https://shop.the-live.shop/evelin/l/tok101');
+      expect(text).not.toContain('Нової Пошти');
+      await waitFor(() => expect(deskLinks).toHaveBeenLastCalledWith([101], true));
+      await waitFor(() => expect(within(first!).getByTestId('review-link-state')).toHaveTextContent('Посилання надіслано'));
+      expect(within(first!).getByTestId('review-copy')).toHaveTextContent('Скопійовано');
+
+      // «Посилання всім»: one short list, the next message a reminder.
+      await userEvent.click(screen.getByTestId('review-links-all'));
+      const rows = within(screen.getByTestId('review-links-list')).getAllByTestId('review-link-row');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveTextContent('@buyer_1');
+      expect(within(rows[0]!).getByTestId('review-copy')).toHaveTextContent('Скопіювати нагадування');
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps the old message and says why where the storefront is off (ЕФ5)', async () => {
+      deskBroadcasts.mockResolvedValue([summary(2)]);
+      deskReadBroadcast.mockResolvedValue({ ...reviewDesk([held]), links: false, buyers: [], orders: [] });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      renderWithProviders(<LiveDeskPage />, { route: '/live?view=review' });
+
+      expect(await screen.findByTestId('review-links-off')).toHaveTextContent('інтернет-магазин');
+      expect(screen.queryByTestId('review-links-all')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByTestId('review-copy'));
+      expect(writeText.mock.calls[0]![0]).toContain('Нової Пошти');
+      expect(deskLinks).not.toHaveBeenCalled();
       vi.unstubAllGlobals();
     });
 

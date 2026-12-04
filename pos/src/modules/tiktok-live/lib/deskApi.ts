@@ -8,7 +8,15 @@
 // turns whatever failed into the sentence the desk shows.
 
 import { deskRequest } from './hostPlatform';
-import type { LiveBroadcastSummary, LiveBuyerRef, LiveClaim, LiveDesk, LiveFindItem, LiveFrame } from '../types';
+import type {
+  LiveBroadcastSummary,
+  LiveBuyerLink,
+  LiveBuyerRef,
+  LiveClaim,
+  LiveDesk,
+  LiveFindItem,
+  LiveFrame,
+} from '../types';
 
 /** HTTP status of an axios-shaped error, without importing axios into this chunk. */
 export function deskStatus(error: unknown): number | null {
@@ -43,6 +51,14 @@ export const deskApi = {
       variant_id: variantId,
       ...(quantity ? { quantity } : {}),
     }),
+  /**
+   * The buyers' personal links to their cart (ЕФ5), made for whoever has none;
+   * `given` — the desk is copying or sharing them now.
+   */
+  links: (buyerIds: readonly number[], given = false) =>
+    deskRequest<{ links: LiveBuyerLink[] }>('post', '/live/buyers/links', { buyer_ids: buyerIds, given }).then(
+      (r) => r.links
+    ),
   cancel: (claimId: number) => deskRequest<LiveClaim>('post', `/live/claims/${claimId}/cancel`),
   add: (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
     deskRequest<LiveClaim>('post', '/live/claims', {

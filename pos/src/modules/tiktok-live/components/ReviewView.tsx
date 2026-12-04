@@ -6,10 +6,16 @@
 // host turns from the camera to her buyers. First what still waits for her —
 // a claim with no size, one not from the catalogue — each with its action; then
 // every buyer with what they took, the sum, until when it is held and the
-// message she sends them; then who queues for what. The buyer's own link and
-// payment come with ЕФ5, so the message asks for the delivery details in words.
+// message she sends them; then who queues for what.
+//
+// ЕФ5 (path (в)): where the storefront is on, the message carries the buyer's
+// own link to their cart — delivery and payment there — and every buyer says
+// where they stand: link not sent, sent, opened, ordered, paid. «Посилання всім»
+// lays the buyers out as one short list to send down. The links are made as the
+// review opens (no stamp), so a tap copies at once — a browser lets a page
+// write to the clipboard or open the share sheet only straight from the tap.
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClaimRow } from './ClaimsPanel';
 import { BindProduct } from './BindProduct';
 import { PrintSheet } from './PrintSheet';
@@ -24,11 +30,14 @@ import {
   buyersWord,
   claimCents,
   groupByBuyer,
+  holdingClaims,
   isOpenGroup,
   itemText,
+  linkState,
   waitlistGroups,
   whenText,
   type BuyerGroup,
+  type LinkTone,
 } from '../lib/reviewWords';
 
 type Review = ReturnType<typeof useReview>;
@@ -44,6 +53,33 @@ export function ReviewView({ review, large = false }: { review: Review; large?: 
   const waits = waitlistGroups(claims);
   const totals = deskTotals(claims);
   const [showClosed, setShowClosed] = useState(false);
+  const [allLinks, setAllLinks] = useState(false);
+  const linksOn = review.desk?.links === true;
+  const { giveLinks, links } = review;
+
+  // Make the links of everyone who holds goods before anyone taps: the tap
+  // then copies at once (no stamp here — «надіслано» is the tap's).
+  const wanted = useMemo(
+    () =>
+      linksOn
+        ? open
+            .filter((g) => g.buyerId != null && holdingClaims(g).length > 0 && !links.has(g.buyerId))
+            .map((g) => g.buyerId!)
+            .join(',')
+        : '',
+    [linksOn, open, links]
+  );
+  const askedRef = useRef('');
+  useEffect(() => {
+    if (!wanted || wanted === askedRef.current) return;
+    askedRef.current = wanted;
+    void giveLinks(wanted.split(',').map(Number), false);
+  }, [wanted, giveLinks]);
+  const sendable = open.filter((g) => holdingClaims(g).length > 0);
+  const sent = sendable.filter((g) => {
+    const tone = linkState(g, review.desk?.buyers?.find((b) => b.id === g.buyerId), review.desk?.orders).tone;
+    return tone !== 'none';
+  }).length;
 
   return (
     <div className="space-y-4" data-testid="live-review">
@@ -131,10 +167,54 @@ export function ReviewView({ review, large = false }: { review: Review; large?: 
 
       {open.length > 0 && (
         <section className="space-y-3" data-testid="review-buyers">
-          <h3 className="sq-section-label px-1">Покупці · {open.length}</h3>
-          {open.map((g) => (
-            <BuyerCard key={g.key} group={g} busy={review.busy} onCancelMany={review.cancelMany} />
-          ))}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+            <h3 className="sq-section-label">Покупці · {open.length}</h3>
+            {linksOn && sendable.length > 0 && (
+              <>
+                <span className="text-sm text-sq-secondary" data-testid="review-links-count">
+                  посилання надіслано {sent} з {sendable.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAllLinks((v) => !v)}
+                  aria-pressed={allLinks}
+                  className={`ml-auto min-h-10 rounded-sq px-3 text-sm font-semibold ${
+                    allLinks ? 'bg-sq-blue text-white' : 'bg-sq-blue/10 text-sq-blue hover:bg-sq-blue/15'
+                  }`}
+                  data-testid="review-links-all"
+                >
+                  {allLinks ? 'Усі картки' : 'Посилання всім'}
+                </button>
+              </>
+            )}
+          </div>
+          {review.desk?.links === false && (
+            <p className="px-1 text-sm text-sq-secondary" data-testid="review-links-off">
+              Особисті посилання на кошик з’являться, коли в магазині увімкнено інтернет-магазин. Поки що повідомлення
+              просить надіслати дані доставки.
+            </p>
+          )}
+          {allLinks && linksOn ? (
+            <div className="rounded-card bg-white px-4 py-1 shadow-card md:px-5" data-testid="review-links-list">
+              {sendable.map((g) => (
+                <LinkRow key={g.key} group={g} review={review} large={large} />
+              ))}
+              <p className="py-3 text-sm text-sq-secondary">
+                Кожне посилання — особисте: людина бачить лише свої речі й оформлює доставку та оплату на сайті.
+              </p>
+            </div>
+          ) : (
+            open.map((g) => (
+              <BuyerCard
+                key={g.key}
+                group={g}
+                busy={review.busy}
+                onCancelMany={review.cancelMany}
+                review={review}
+                large={large}
+              />
+            ))
+          )}
         </section>
       )}
 
@@ -227,34 +307,169 @@ function CancelLink({ busy, onCancel }: { busy: boolean; onCancel: () => Promise
   );
 }
 
+const TONE_CLASS: Record<LinkTone, string> = {
+  none: 'text-sq-secondary',
+  sent: 'text-sq-secondary',
+  opened: 'text-sq-blue',
+  ordered: 'font-semibold text-sq-blue',
+  paid: 'font-semibold text-sq-success-ink',
+};
+
+/** Can this browser open the phone's share sheet (Viber, Telegram…)? */
+function canShare(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+/**
+ * One buyer's message and how it leaves: copied, or the phone's share sheet.
+ * The link is the one the review made in advance; if it is not there yet, the
+ * tap asks for it first (and a browser may then refuse the clipboard — the
+ * text is shown to copy by hand).
+ */
+function useSend(group: BuyerGroup, review: Review) {
+  const desk = review.desk;
+  const linksOn = desk?.links === true && group.buyerId != null;
+  const buyer = desk?.buyers?.find((b) => b.id === group.buyerId);
+  const url = group.buyerId != null ? (review.links.get(group.buyerId)?.url ?? null) : null;
+  const holding = holdingClaims(group).length > 0;
+  const state =
+    (linksOn && holding) || group.held.some((c) => c.online_order_id != null)
+      ? linkState(group, buyer, desk?.orders)
+      : null;
+  const reminder = linksOn && holding && !!buyer?.link.given_at;
+  const message = buyerMessage(group, Date.now(), { link: linksOn ? url : null, reminder });
+  const [done, setDone] = useState<'copied' | 'shared' | null>(null);
+  const [manual, setManual] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function deliver(how: 'copy' | 'share') {
+    setError(null);
+    setManual(null);
+    let link = linksOn ? url : null;
+    if (linksOn && holding && !link) {
+      const answer = await review.giveLinks([group.buyerId!], true);
+      if ('error' in answer) setError(answer.error);
+      else link = answer.links[0]?.url ?? null;
+    }
+    const text = buyerMessage(group, Date.now(), { link, reminder });
+    if (!text) return;
+    const stamp = () => {
+      // «Надіслано» once the text left; the link was made already.
+      if (linksOn && holding && url) {
+        void review.giveLinks([group.buyerId!], true).then((a) => {
+          if ('error' in a) setError(a.error);
+        });
+      }
+    };
+    if (how === 'share') {
+      try {
+        await navigator.share({ text });
+        setDone('shared');
+        stamp();
+      } catch (e) {
+        if ((e as { name?: string })?.name !== 'AbortError') setManual(text);
+      }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setDone('copied');
+      stamp();
+      setTimeout(() => setDone((d) => (d === 'copied' ? null : d)), 2000);
+    } catch {
+      // A webview without clipboard access: the text, selected, to copy by hand.
+      setManual(text);
+      stamp();
+    }
+  }
+
+  return { message, state, reminder, done, manual, error, deliver };
+}
+
+function SendButtons({ send, large }: { send: ReturnType<typeof useSend>; large: boolean }) {
+  if (!send.message) return null;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void send.deliver('copy')}
+        className="min-h-10 rounded-sq bg-sq-blue/10 px-3 text-sm font-semibold text-sq-blue hover:bg-sq-blue/15"
+        data-testid="review-copy"
+      >
+        {send.done === 'copied' ? 'Скопійовано' : send.reminder ? 'Скопіювати нагадування' : 'Скопіювати повідомлення'}
+      </button>
+      {large && canShare() && (
+        <button
+          type="button"
+          onClick={() => void send.deliver('share')}
+          className="min-h-10 rounded-sq bg-sq-blue px-3 text-sm font-semibold text-white"
+          data-testid="review-share"
+        >
+          {send.done === 'shared' ? 'Надіслано' : 'Надіслати…'}
+        </button>
+      )}
+    </>
+  );
+}
+
+function ManualText({ text }: { text: string }) {
+  return (
+    <textarea
+      readOnly
+      value={text}
+      rows={Math.min(10, text.split('\n').length + 1)}
+      onFocus={(e) => e.currentTarget.select()}
+      autoFocus
+      className="mt-3 w-full rounded-sq bg-sq-sidebar p-3 text-[15px] text-sq-text outline-none"
+      data-testid="review-message"
+    />
+  );
+}
+
+/** One line of «Посилання всім»: who, how much, where they stand, and the button. */
+function LinkRow({ group, review, large }: { group: BuyerGroup; review: Review; large: boolean }) {
+  const send = useSend(group, review);
+  const holding = holdingClaims(group);
+  const cents = holding.reduce((sum, c) => sum + claimCents(c), 0);
+  return (
+    <div className="border-b border-sq-divider py-3 last:border-b-0" data-testid="review-link-row">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="min-w-0 text-[15px] font-semibold text-sq-heading">{group.name}</span>
+        {cents > 0 && <span className="text-[15px] tabular-nums text-sq-text">{money(cents)}</span>}
+        {send.state && (
+          <span className={`text-sm ${TONE_CLASS[send.state.tone]}`} data-testid="review-link-state">
+            {send.state.text}
+          </span>
+        )}
+        <span className="ml-auto flex flex-wrap gap-2">
+          <SendButtons send={send} large={large} />
+        </span>
+      </div>
+      {send.error && <p className="mt-1 text-sm text-sq-danger">{send.error}</p>}
+      {send.manual && <ManualText text={send.manual} />}
+    </div>
+  );
+}
+
 function BuyerCard({
   group,
   busy,
   onCancelMany,
+  review,
+  large,
 }: {
   group: BuyerGroup;
   busy: ReadonlySet<number>;
   onCancelMany: (ids: readonly number[]) => Promise<string | null>;
+  review: Review;
+  large: boolean;
 }) {
-  const message = buyerMessage(group);
-  const [copied, setCopied] = useState<'ok' | 'manual' | null>(null);
+  const send = useSend(group, review);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const releasable = [...group.held.filter((c) => c.status === 'held'), ...group.queue].map((c) => c.id);
   const working = releasable.some((id) => busy.has(id));
   const holds = group.held.some((c) => c.status === 'held');
-
-  async function copy() {
-    if (!message) return;
-    try {
-      await navigator.clipboard.writeText(message);
-      setCopied('ok');
-      setTimeout(() => setCopied((c) => (c === 'ok' ? null : c)), 2000);
-    } catch {
-      // A webview without clipboard access: the text, selected, to copy by hand.
-      setCopied('manual');
-    }
-  }
 
   return (
     <article className="rounded-card bg-white p-4 shadow-card md:p-5" data-testid="review-buyer">
@@ -270,6 +485,11 @@ function BuyerCard({
         )}
         {group.action.length > 0 && <span className="text-sm font-medium text-sq-danger">дія {group.action.length}</span>}
       </div>
+      {send.state && (
+        <p className={`mt-1 text-sm ${TONE_CLASS[send.state.tone]}`} data-testid="review-link-state">
+          {send.state.text}
+        </p>
+      )}
 
       <ul className="mt-2 space-y-1">
         {group.held.map((c) => (
@@ -288,16 +508,7 @@ function BuyerCard({
       </ul>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {message && (
-          <button
-            type="button"
-            onClick={() => void copy()}
-            className="min-h-10 rounded-sq bg-sq-blue/10 px-3 text-sm font-semibold text-sq-blue hover:bg-sq-blue/15"
-            data-testid="review-copy"
-          >
-            {copied === 'ok' ? 'Скопійовано' : 'Скопіювати повідомлення'}
-          </button>
-        )}
+        <SendButtons send={send} large={large} />
         {releasable.length > 0 &&
           (asking ? (
             <>
@@ -333,18 +544,8 @@ function BuyerCard({
             </button>
           ))}
       </div>
-      {error && <p className="mt-2 text-sm text-sq-danger">{error}</p>}
-      {copied === 'manual' && message && (
-        <textarea
-          readOnly
-          value={message}
-          rows={Math.min(10, message.split('\n').length + 1)}
-          onFocus={(e) => e.currentTarget.select()}
-          autoFocus
-          className="mt-3 w-full rounded-sq bg-sq-sidebar p-3 text-[15px] text-sq-text outline-none"
-          data-testid="review-message"
-        />
-      )}
+      {(error || send.error) && <p className="mt-2 text-sm text-sq-danger">{error ?? send.error}</p>}
+      {send.manual && <ManualText text={send.manual} />}
     </article>
   );
 }

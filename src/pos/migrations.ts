@@ -295,6 +295,9 @@ export const POS_MIGRATIONS = [
   // The number a guest left joins the guest's own record in the people base
   // once a waiter links the card (TechDocs/POS_PEOPLE_SHARE.md).
   '142_pos_guest_phone_share.sql',
+  // A broadcast buyer's personal link to their cart on the storefront and the
+  // order placed from it (track ЕФ, phase ЕФ5, TechDocs/POS_LIVE_DESK.md §15).
+  '143_pos_live_buyer_links.sql',
 ] as const;
 
 export function readMigration(file: string): string {

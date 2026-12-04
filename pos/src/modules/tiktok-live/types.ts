@@ -128,6 +128,41 @@ export interface LiveDesk {
   broadcast: LiveBroadcast | null;
   settings: { hold_minutes: number; night_pause: boolean; waitlist_limit: number };
   claims: LiveClaim[];
+  /**
+   * ЕФ5 (path (в)); all three absent from an older server. `links` — the
+   * storefront is on, so a buyer may get a personal link to their cart.
+   */
+  links?: boolean;
+  /** The link state of the buyers the claims name. */
+  buyers?: LiveDeskBuyer[];
+  /** The site orders the claims became (`status: 'ordered'`). */
+  orders?: LiveDeskOrder[];
+}
+
+/** A buyer's personal link, as the desk knows it (ЕФ5). */
+export interface LiveDeskBuyer {
+  id: number;
+  link: { made: boolean; given_at: string | null; opened_at: string | null };
+}
+
+/** A site order a broadcast cart became, by its state (ЕФ5). */
+export interface LiveDeskOrder {
+  id: number;
+  /** «І-12». */
+  number: string;
+  status: string;
+  status_text: string;
+  /** A sale closed it — paid at the till or rung before the parcel left. */
+  sold: boolean;
+  total_cents: number;
+}
+
+/** `POST /live/buyers/links` (ЕФ5): a buyer's link to their cart on the storefront. */
+export interface LiveBuyerLink {
+  buyer_id: number;
+  url: string;
+  given_at: string | null;
+  opened_at: string | null;
 }
 
 export interface LiveFindItem {

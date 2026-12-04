@@ -42,6 +42,7 @@ import {
   canSell,
   deliveryLine,
   eventText,
+  liveSourceText,
   nextStep,
   PAYMENT_WORDS,
   phoneText,
@@ -204,6 +205,11 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
 
       <section className="sq-card p-4 mb-4">
         <p className="text-[17px] font-semibold text-sq-heading">{order.buyer_name}</p>
+        {liveSourceText(order) && (
+          <p className="mt-0.5 text-sm font-medium text-sq-blue" data-testid="order-live-source">
+            {liveSourceText(order)}
+          </p>
+        )}
         <a className="inline-flex items-center gap-1.5 text-sq-blue mt-1" href={`tel:+${order.buyer_phone}`}>
           <Phone size={16} />
           {phoneText(order.buyer_phone)}
