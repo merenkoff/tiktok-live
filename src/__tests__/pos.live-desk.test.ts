@@ -397,6 +397,26 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     expect(missing.json()).toMatchObject({ code: 'product_not_found' });
   });
 
+  it('lists the broadcasts with what each left, newest first (ЕФ4)', async () => {
+    const first = await openBroadcast(store.storeId, null);
+    await comment('A12 98', buyer(), first.id); // held
+    await comment('A12', buyer(), first.id); // which size?
+    await endBroadcast(store.storeId, 'stop');
+    const second = await openBroadcast(store.storeId, null);
+    const b = buyer();
+    await comment('A12 104 x2', b, second.id); // two held by one buyer
+    await comment('A12 98', buyer(), second.id); // the last 98 is gone — queued
+
+    const res = await app.inject({ method: 'GET', url: '/api/pos/live/broadcasts', headers: auth(store.sellerToken) });
+    expect(res.statusCode).toBe(200);
+    const [now, before] = res.json().broadcasts;
+    expect(now).toMatchObject({ id: second.id, live: true, claims: 2, buyers: 2, held: 1, held_cents: 100000, waitlist: 1, action: 0 });
+    expect(before).toMatchObject({ id: first.id, live: false, claims: 2, buyers: 2, held: 1, held_cents: 10000, action: 1 }) // the seeded 98 costs 100 ₴;
+
+    const none = await app.inject({ method: 'GET', url: '/api/pos/live/broadcasts', headers: auth(bare.sellerToken) });
+    expect(none.statusCode).toBe(404);
+  });
+
   it('resumes an open broadcast and ends one left open past 12 hours', async () => {
     const a = await openBroadcast(store.storeId, null);
     expect((await openBroadcast(store.storeId, null)).id).toBe(a.id);

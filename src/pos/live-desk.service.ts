@@ -928,6 +928,49 @@ export interface LiveDeskView {
   claims: LiveClaimView[];
 }
 
+/** A broadcast in the list «Розбір ефіру» picks from (ЕФ4): when, and what it left. */
+export interface LiveBroadcastSummary extends LiveBroadcastView {
+  claims: number;
+  buyers: number;
+  /** Claims that hold goods or became an order. */
+  held: number;
+  /** What those are worth, at the variants' prices now. */
+  held_cents: number;
+  waitlist: number;
+  /** Rows still waiting for the desk: no size, not from the catalogue. */
+  action: number;
+}
+
+/** The store's broadcasts, newest first (ЕФ4): the list the review picks from. */
+export async function listBroadcasts(storeId: number, limit = 30): Promise<LiveBroadcastSummary[]> {
+  const { rows } = await pool.query(
+    `SELECT b.*,
+            COUNT(c.id)::int AS claims,
+            COUNT(DISTINCT c.buyer_id)::int AS buyers,
+            COUNT(c.id) FILTER (WHERE c.status IN ('held', 'ordered'))::int AS held,
+            COALESCE(SUM(v.price_cents * c.quantity) FILTER (WHERE c.status IN ('held', 'ordered')), 0)::bigint AS held_cents,
+            COUNT(c.id) FILTER (WHERE c.status = 'waitlist')::int AS waitlist,
+            COUNT(c.id) FILTER (WHERE c.status IN ('needs_size', 'unmatched'))::int AS action
+       FROM pos_live_broadcasts b
+       LEFT JOIN pos_live_claims c ON c.broadcast_id = b.id AND c.store_id = b.store_id
+       LEFT JOIN pos_variants v ON v.id = c.variant_id
+      WHERE b.store_id = $1
+      GROUP BY b.id
+      ORDER BY (b.ended_at IS NULL) DESC, b.started_at DESC, b.id DESC
+      LIMIT $2`,
+    [storeId, Math.max(1, Math.min(100, limit))]
+  );
+  return rows.map((row) => ({
+    ...broadcastView(row),
+    claims: Number(row.claims),
+    buyers: Number(row.buyers),
+    held: Number(row.held),
+    held_cents: Number(row.held_cents),
+    waitlist: Number(row.waitlist),
+    action: Number(row.action),
+  }));
+}
+
 /** The desk: the store's current (or a named) broadcast and its claims, newest first. */
 export async function readDesk(storeId: number, broadcastId?: number): Promise<LiveDeskView> {
   let row: Record<string, unknown> | null;

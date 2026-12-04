@@ -23,6 +23,8 @@ interface PhoneDeskProps {
   bar: ReactNode;
   /** The account, the connection and what went wrong. */
   status: ReactNode;
+  /** «Пульт · Підготовка · Розбір» (ЕФ4). */
+  tabs?: ReactNode;
   frame: ReactNode;
   isActive: boolean;
   start: ReactNode;
@@ -63,6 +65,7 @@ export function PhoneDesk(props: PhoneDeskProps) {
       </div>
 
       <div className="animate-fade-up space-y-4 px-4 pb-8 pt-3">
+        {props.tabs}
         {!props.isActive && props.start}
         {props.status}
         {props.frame}

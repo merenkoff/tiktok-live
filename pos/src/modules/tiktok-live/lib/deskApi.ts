@@ -8,7 +8,7 @@
 // turns whatever failed into the sentence the desk shows.
 
 import { deskRequest } from './hostPlatform';
-import type { LiveBuyerRef, LiveClaim, LiveDesk, LiveFindItem, LiveFrame } from '../types';
+import type { LiveBroadcastSummary, LiveBuyerRef, LiveClaim, LiveDesk, LiveFindItem, LiveFrame } from '../types';
 
 /** HTTP status of an axios-shaped error, without importing axios into this chunk. */
 export function deskStatus(error: unknown): number | null {
@@ -26,6 +26,11 @@ export function deskError(error: unknown, fallback = 'Не вдалося — с
 
 export const deskApi = {
   read: () => deskRequest<LiveDesk>('get', '/live/desk'),
+  /** One broadcast's desk — the review of a past one (ЕФ4). */
+  readBroadcast: (broadcastId: number) => deskRequest<LiveDesk>('get', `/live/desk?broadcast_id=${broadcastId}`),
+  /** The store's broadcasts, newest first (ЕФ4). */
+  broadcasts: () =>
+    deskRequest<{ broadcasts: LiveBroadcastSummary[] }>('get', '/live/broadcasts').then((r) => r.broadcasts),
   find: (q: string) =>
     deskRequest<{ items: LiveFindItem[] }>('get', `/live/frame/find?q=${encodeURIComponent(q)}`).then((r) => r.items),
   frame: (productId: number, code?: string | null) =>

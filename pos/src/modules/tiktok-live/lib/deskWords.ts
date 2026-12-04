@@ -222,6 +222,16 @@ export function frameHint(frame: Pick<LiveFrame, 'variants'>): string | null {
   return `${say} ${joinWords(gone)} — ${gone.length === 1 ? 'закінчився' : 'закінчились'}, пишіть у чергу.`;
 }
 
+/** «690 ₴» or «590 ₴ – 690 ₴», with the old price when the cheapest is marked down. */
+export function framePrice(frame: Pick<LiveFrame, 'variants'>): { now: string; was: string | null } | null {
+  const prices = frame.variants.map((v) => v.price_cents);
+  if (prices.length === 0) return null;
+  const lo = Math.min(...prices);
+  const hi = Math.max(...prices);
+  const was = frame.variants.find((v) => v.price_cents === lo)?.compare_at_cents ?? null;
+  return { now: lo === hi ? money(lo) : `${money(lo)} – ${money(hi)}`, was: was && was > lo ? money(was) : null };
+}
+
 /** The sizes a claim may be given from a frame: those of its product only. */
 export function choicesFor(frame: LiveFrame | null, claim: Pick<LiveClaim, 'product'>): LiveFrameVariant[] {
   if (!frame) return [];

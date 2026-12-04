@@ -281,6 +281,86 @@ test('on a phone the desk is one column: the frame, the newest claims large, the
   await expect(page.getByTestId('session-status')).toContainText('Зупинена');
 });
 
+/** A broadcast that ended, with a buyer, a queue and a row the desk must answer (ЕФ4). */
+async function mockReview(page: Page) {
+  const ended = { id: 2, started_at: '2026-12-02T17:00:00.000Z', ended_at: '2026-12-02T18:10:00.000Z', end_reason: 'stop', live: false };
+  const base = {
+    reason: null,
+    note: null,
+    source: 'comment',
+    requested: 1,
+    held_at: null,
+    closed_at: null,
+    online_order_id: null,
+    broadcast_id: 2,
+    created_at: '2026-12-02T17:05:00.000Z',
+  };
+  const olena = { id: 1, tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена' };
+  const dress = { id: 5, name: 'Сукня «Ромашка»' };
+  const claims = [
+    { ...base, id: 41, status: 'held', comment: 'A12 98', code: 'A12', quantity: 1, size_text: '98', expires_at: '2026-12-02T20:10:00.000Z', waitlist_position: null, buyer: olena, product: dress, variant: { id: 51, label: 'біла · 98', price_cents: 69000 } },
+    { ...base, id: 42, status: 'waitlist', comment: 'A12 104', code: 'A12', quantity: 1, size_text: '104', expires_at: null, waitlist_position: 1, buyer: { id: 2, tiktok_user_id: '7002', handle: 'mama_ivy', nickname: null }, product: dress, variant: { id: 52, label: 'біла · 104', price_cents: 69000 } },
+    { ...base, id: 43, status: 'unmatched', reason: 'unknown_code', comment: 'Z99 98 беру', code: null, quantity: 1, size_text: null, expires_at: null, waitlist_position: null, buyer: { id: 3, tiktok_user_id: '7003', handle: 'vika', nickname: null }, product: null, variant: null },
+  ];
+  const frame = {
+    product: { id: 5, name: 'Сукня «Ромашка»', image_url: null, thumb_url: null },
+    code: 'A12',
+    filter: { color: 'біла' },
+    codes: [{ code: 'A12', filter: { color: 'біла' } }],
+    variants: [
+      { id: 51, label: 'біла · 98', attributes: { color: 'біла', size: '98' }, price_cents: 69000, compare_at_cents: 89000, stock: 1, free: 0, held: 1, waitlist: 0 },
+      { id: 52, label: 'біла · 104', attributes: { color: 'біла', size: '104' }, price_cents: 69000, compare_at_cents: 89000, stock: 2, free: 0, held: 2, waitlist: 1 },
+      { id: 53, label: 'біла · 110', attributes: { color: 'біла', size: '110' }, price_cents: 69000, compare_at_cents: 89000, stock: 3, free: 3, held: 0, waitlist: 0 },
+    ],
+  };
+  await page.route('**/api/pos/live/broadcasts', (route) =>
+    route.fulfill({ json: { broadcasts: [{ ...ended, claims: 3, buyers: 3, held: 1, held_cents: 69000, waitlist: 1, action: 1 }] } })
+  );
+  await page.route('**/api/pos/live/desk?broadcast_id=2', (route) =>
+    route.fulfill({ json: { store_id: 1, broadcast: ended, settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 }, claims } })
+  );
+  await page.route('**/api/pos/live/frame/find?**', (route) =>
+    route.fulfill({ json: { items: [{ product_id: 5, name: 'Сукня «Ромашка»', image_url: null, thumb_url: null, codes: ['A12'], match: 'code', code: 'A12' }] } })
+  );
+  await page.route('**/api/pos/live/frame/5?**', (route) => route.fulfill({ json: frame }));
+}
+
+test('after a broadcast: the review by buyers, and the list for the next one with its cards', async ({ page }) => {
+  await signIn(page);
+  await mockReview(page);
+
+  await page.goto('/live?view=review');
+  const buyers = page.getByTestId('review-buyers');
+  await expect(buyers.getByTestId('review-buyer').first()).toContainText('@olena_k');
+  await expect(buyers.getByTestId('review-buyer-sum').first()).toContainText('690');
+  await expect(page.getByTestId('review-actions').getByTestId('claim-row')).toContainText('@vika');
+  await expect(page.getByTestId('review-waitlist')).toContainText('@mama_ivy');
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/review-laptop.png`, fullPage: true });
+
+  await page.getByRole('tab', { name: 'Підготовка' }).click();
+  await expect(page).toHaveURL(/view=prep/);
+  const search = page.getByTestId('prep-search');
+  await search.getByTestId('product-search-input').fill('A12');
+  await search.getByRole('button', { name: 'Додати' }).click();
+  await search.getByRole('button', { name: 'A12' }).click();
+  await expect(page.getByTestId('prep-row')).toContainText('Частини розмірів уже немає');
+  await expect(page.locator('.act-print-area')).toContainText('A12');
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/prep-laptop.png`, fullPage: true });
+
+  await page.getByTestId('prep-show').click();
+  await expect(page.getByTestId('frame-prepared').getByRole('button', { name: 'A12' })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/live?view=review');
+  await expect(page.getByTestId('live-desk')).toHaveAttribute('data-layout', 'phone');
+  await expect(page.getByTestId('review-buyer').first()).toContainText('@olena_k');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.E2E_SHOTS) {
+    await page.waitForTimeout(600); // the page's fade-in
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/review-phone.png`, fullPage: true });
+  }
+});
+
 test('the owner’s settings go out as one PUT, and the bot token is never echoed', async ({ page }) => {
   const sent = await signIn(page);
 
