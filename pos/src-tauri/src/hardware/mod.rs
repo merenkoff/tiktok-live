@@ -5,6 +5,7 @@
 mod catalog;
 pub mod encoding;
 pub mod kitchen_ticket;
+pub mod label;
 pub mod precheck;
 pub mod os_printers;
 pub mod receipt;

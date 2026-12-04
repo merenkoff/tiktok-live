@@ -3,9 +3,9 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { Link } from 'react-router-dom';
-import { assetUrl } from '@pos/platform';
 import type { PosTag, Product } from '@pos/platform';
-import { ChevronDown, PackageLine } from '@pos/platform/ui';
+import { ChevronDown } from '@pos/platform/ui';
+import { RowThumb } from './RowThumb';
 import { TagDot } from './TagDot';
 import { VariantsTable } from './VariantsTable';
 import { checkboxClass, chipClass } from './formStyles';
@@ -72,13 +72,7 @@ export function ProductRow({
             onChange={onToggleSelect}
           />
         )}
-        <div className="w-10 h-10 rounded-lg bg-sq-empty overflow-hidden grid place-items-center">
-          {product.image_url ? (
-            <img src={assetUrl(product.image_url) ?? undefined} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <PackageLine size={20} className="text-sq-muted" />
-          )}
-        </div>
+        <RowThumb imageUrl={product.image_url ?? null} />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {archived ? (

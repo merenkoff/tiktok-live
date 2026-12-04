@@ -4,7 +4,8 @@
 
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, assetUrl, useAuthStore } from '@pos/platform';
+import { api, useAuthStore } from '@pos/platform';
+import { PhotoThumb } from '../../components/PhotoThumb';
 import { formatSignedUah, formatUah } from '../../lib/money';
 import { displayUnit, formatQuantity, isWeighed } from '../../lib/weighed';
 import { toCsv, downloadCsv } from '../../lib/csv';
@@ -492,10 +493,9 @@ function SectionHead({ title }: { title: string }) {
 }
 
 function Thumb({ url }: { url: string | null }) {
-  const src = url ? assetUrl(url) : null;
   return (
     <span className="w-8 h-8 rounded-lg bg-sq-empty overflow-hidden shrink-0">
-      {src && <img src={src} alt="" className="w-full h-full object-cover" />}
+      <PhotoThumb imageUrl={url} size={32} />
     </span>
   );
 }

@@ -407,3 +407,30 @@ export async function printSlip(
     slip: { ...slip, attribution: storeAttribution() },
   });
 }
+
+/**
+ * One price label for the Rust `print_label` command: the head's rows, the
+ * blank rows that carry the roll on to the next gap, and the cut
+ * (`lib/labelRaster.ts`; `hardware/label.rs` says why it is a picture and why
+ * the cut is the one that does not feed).
+ */
+export interface LabelJob {
+  /** Dots in a row — a multiple of 8. */
+  width_dots: number;
+  /** Rows of picture in `data`; 0 moves the roll and cuts with nothing printed. */
+  rows: number;
+  /** Base64 of `rows × width_dots / 8` bytes, the leftmost dot in the high bit, 1 = black. */
+  data: string;
+  /** Blank rows after the picture. */
+  feed_rows: number;
+  cut: boolean;
+}
+
+/**
+ * Send one label to a named OS printer as a raw job. No character profile is
+ * involved (it is a picture) and it is not counted toward reporting one: that
+ * count is of documents whose Cyrillic the owner has seen come out right.
+ */
+export function printLabel(printerName: string, label: LabelJob): Promise<void> {
+  return invoke('print_label', { printerName, label });
+}

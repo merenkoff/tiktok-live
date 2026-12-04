@@ -19,8 +19,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Camera, Flower2, Trash2, X } from '@pos/platform/ui';
-import { api, assetUrl, cashierApi, formatUah, useVertical } from '@pos/platform';
+import { Camera, Flower2, PhotoThumb, Trash2, X } from '@pos/platform/ui';
+import { api, cashierApi, formatUah, useVertical } from '@pos/platform';
 import { BouquetPhoto } from '../bench/BouquetPhoto';
 import type { CatalogItem } from '@pos/platform';
 
@@ -145,7 +145,6 @@ export default function ShowcasePage() {
           data-testid="showcase-list"
         >
           {showcase.map((item) => {
-            const photo = assetUrl(item.image_url);
             return (
               <li
                 key={item.variant_id}
@@ -167,11 +166,12 @@ export default function ShowcasePage() {
                   }
                   data-testid="showcase-photo"
                 >
-                  {photo ? (
-                    <img src={photo} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <Camera size={40} className="text-sq-muted" />
-                  )}
+                  <PhotoThumb
+                    imageUrl={item.image_url}
+                    thumbUrl={item.thumb_url}
+                    size={264}
+                    fallback={<Camera size={40} className="text-sq-muted" />}
+                  />
                 </button>
                 <div className="flex-1 min-w-0 px-4 pt-3 pb-1">
                   <p className="text-[17px] font-semibold text-sq-text truncate">{item.product_name}</p>

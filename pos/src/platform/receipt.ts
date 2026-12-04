@@ -13,6 +13,9 @@ export {
   // A feature module's own non-fiscal slip (phase Г2) — host-owned for the
   // same reason as the pre-bill.
   printSlip,
+  // A price label as the head's own dots (clothing L2b) — host-owned like the
+  // rest: the picture is the module's, the road to the printer is not.
+  printLabel,
   RECEIPT_PAPER_WIDTHS,
   DEFAULT_RECEIPT_PAPER_WIDTH,
 } from '../lib/printer';
@@ -28,6 +31,7 @@ export type {
   SlipItem,
   SlipTotal,
   SlipData,
+  LabelJob,
 } from '../lib/printer';
 // Which printer a module's station prints to on this device (Г2):
 // `resolveModuleStationPrinter(getMeta, moduleId, stationId)`.
