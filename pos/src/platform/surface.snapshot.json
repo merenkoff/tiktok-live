@@ -81,6 +81,7 @@
       "packToBase",
       "parseWeightInput",
       "priceOfComponents",
+      "printLabel",
       "printPrecheck",
       "printReceipt",
       "printSlip",

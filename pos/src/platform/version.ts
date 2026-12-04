@@ -194,9 +194,9 @@ export const POS_API_CLIENT_VERSION = 2;
 // 26 (2026-12-04): `PhotoThumb` in `@pos/platform/ui` — a product's picture
 //     wherever it is drawn small (the thumbnail, then the photo, then the
 //     caller's placeholder, lazily), so a module's list stops unpacking every
-//     original at once; and `printLabel` / `listLabelPrinters`' data types —
-//     a price label sent to the receipt printer as the head's own dots, with
-//     no print dialog (`TechDocs/POS_CLOTHING.md` «L2b»).
+//     original at once; and `printLabel` with its `LabelJob` — a price label
+//     sent to the receipt printer as the head's own dots, with no print
+//     dialog (`TechDocs/POS_CLOTHING.md` «L2b»).
 export const PLATFORM_VERSION = 26;
 
 /**

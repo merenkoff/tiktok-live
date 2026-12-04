@@ -42,6 +42,7 @@ const EXPECTED_COMMANDS = [
   'list_printers',
   'print_encoding_test',
   'print_kitchen_ticket',
+  'print_label',
   'print_precheck',
   'print_receipt',
   'print_slip',
