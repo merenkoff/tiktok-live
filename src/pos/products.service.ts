@@ -465,6 +465,9 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[],
       compare_at_cents:
         row.compare_at_cents == null ? null : Number(row.compare_at_cents),
       is_active: row.is_active,
+      // When the variant was entered: a size added to an old card is newer
+      // than the card — what the list's «Відбір» by day reads.
+      created_at: row.created_at,
       quantity: Number(row.quantity),
       components: components.get(Number(row.id)) ?? [],
       // How it arrives, not how it is counted (migration 054).

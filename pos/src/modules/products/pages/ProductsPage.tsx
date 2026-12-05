@@ -21,6 +21,7 @@ import {
   Home,
   Inbox,
   LayoutGrid,
+  ListOrdered,
   Package,
   PageHeader,
   Percent,
@@ -34,6 +35,7 @@ import { MarkdownDialog } from '../components/MarkdownDialog';
 import { countPhrase } from '../data/markdownsApi';
 import { restoreProduct, setTillHome } from '../data/productsApi';
 import { offersTillHome } from '../lib/tillHomeOffer';
+import { ListNarrowPanel } from '../components/ListNarrowPanel';
 import { PriceTagsDialog } from '../components/PriceTagsDialog';
 import { ProductRow } from '../components/ProductRow';
 import { TagColorSwatches } from '../components/TagColorSwatches';
@@ -42,6 +44,15 @@ import { captionClass, checkboxClass, panelFieldClass } from '../components/form
 import { productMatchesQuery } from '../components/productSearch';
 import { flattenTags, tagPathLabel } from '../components/tagLabels';
 import { readListParams, writeListParams, type TagFilter } from '../lib/listParams';
+import {
+  NO_NARROW,
+  articleSeries,
+  fittingVariants,
+  isNarrowed,
+  readNarrow,
+  writeNarrow,
+  type Narrow,
+} from '../lib/listNarrow';
 import { assignRegister, registerChoices } from '../lib/registerChoices';
 import { useMenuOnly } from '../lib/menuOnly';
 import { hasGap, menuProducts, pruneTags } from '../lib/menuGaps';
@@ -79,6 +90,7 @@ export function ProductsPage() {
   const menuOnly = useMenuOnly();
   const registers = useMemo(() => (menuOnly ? [] : registerChoices(fiscal)), [fiscal, menuOnly]);
   const [savingTagId, setSavingTagId] = useState<number | null>(null);
+  const [narrowOpen, setNarrowOpen] = useState(false);
 
   const vertical = useVertical();
   // The view is the address: the search words (every one of which has to
@@ -88,6 +100,10 @@ export function ProductsPage() {
   const setQuery = (q: string) => setSearchParams((prev) => writeListParams(prev, { q }), { replace: true });
   const setFilterTag = (tag: TagFilter) =>
     setSearchParams((prev) => writeListParams(prev, { tag }), { replace: true });
+  // «Відбір» — article numbers per series and the days the goods were entered
+  // (`lib/listNarrow.ts`). In the address like the words and the tag.
+  const narrow = useMemo(() => readNarrow(searchParams), [searchParams]);
+  const setNarrow = (next: Narrow) => setSearchParams((prev) => writeNarrow(prev, next), { replace: true });
   // What the card gets so «← Товари» lands on this same view.
   const cardState = { list: location.search };
 
@@ -134,10 +150,17 @@ export function ProductsPage() {
   // The archive is the one view that shows archived cards; every other view
   // hides them, exactly as before.
   const inArchive = filterTag === 'archived';
+  // Offered only where the shop numbers its goods in series — a café's list of
+  // dishes has no articles and gains no button — and never to the marketer,
+  // whose list shows none. A «Відбір» that came with the address still applies.
+  const series = useMemo(() => (menuOnly ? [] : articleSeries(listed)), [menuOnly, listed]);
+  const narrowed = !menuOnly && !inArchive && isNarrowed(narrow);
+  const offersNarrow = !menuOnly && !inArchive && (series.length > 0 || narrowed);
   const visible = listed.filter((p) => {
     if (inArchive) return !p.is_active && productMatchesQuery(p, query);
     if (!p.is_active) return false;
     if (!productMatchesQuery(p, query)) return false;
+    if (narrowed && fittingVariants(p, narrow).length === 0) return false;
     if (filterTag === 'needs_review') return Boolean(p.needs_review);
     if (filterTag === 'no_photo') return menuOnly ? hasGap(p, 'photo') : !p.image_url;
     if (filterTag === 'no_description') return hasGap(p, 'description');
@@ -150,6 +173,10 @@ export function ProductsPage() {
     if (filterTag === 'all') return true;
     return p.tag_ids?.includes(filterTag);
   });
+
+  // How many variants the «Відбір» keeps among the cards shown — the number of
+  // price tags' worth of goods it found.
+  const fittingCount = narrowed ? visible.reduce((n, p) => n + fittingVariants(p, narrow).length, 0) : 0;
 
   const live = listed.filter((p) => p.is_active);
   const needsReviewCount = live.filter((p) => p.needs_review).length;
@@ -494,14 +521,50 @@ export function ProductsPage() {
         </aside>
 
         <div className="space-y-4 min-w-0">
-          <input
-            type="search"
-            className="sq-input"
-            aria-label="Пошук товарів"
-            placeholder={menuOnly ? 'Пошук: назва страви' : 'Пошук: назва, колір, розмір, артикул, штрихкод'}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <div className="flex items-center gap-2">
+            <input
+              type="search"
+              className="sq-input min-w-0 flex-1"
+              aria-label="Пошук товарів"
+              placeholder={menuOnly ? 'Пошук: назва страви' : 'Пошук: назва, колір, розмір, артикул, штрихкод'}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {offersNarrow && (
+              <button
+                type="button"
+                className="sq-btn-quiet shrink-0"
+                aria-expanded={narrowOpen || narrowed}
+                onClick={() => setNarrowOpen((open) => !open)}
+                data-testid="narrow-toggle"
+              >
+                <ListOrdered size={20} />
+                Відбір
+              </button>
+            )}
+          </div>
+          {offersNarrow && (narrowOpen || narrowed) && (
+            <ListNarrowPanel series={series} narrow={narrow} onChange={setNarrow} />
+          )}
+          {narrowed && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[14px] text-sq-secondary" data-testid="narrow-summary">
+              <span>
+                За відбором: {visible.length} {ukPlural(visible.length, 'товар', 'товари', 'товарів')},{' '}
+                {fittingCount} {ukPlural(fittingCount, 'варіант', 'варіанти', 'варіантів')}. Цінники надрукуються лише для
+                цих варіантів.
+              </span>
+              <button
+                type="button"
+                className="font-semibold text-sq-blue"
+                onClick={() => {
+                  setNarrow(NO_NARROW);
+                  setNarrowOpen(false);
+                }}
+              >
+                Скинути відбір
+              </button>
+            </p>
+          )}
           {visible.length > 0 && !inArchive && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[13px]">
               {selected.size < visible.length && (
@@ -630,7 +693,11 @@ export function ProductsPage() {
 
           {tagsOpen && (
             <PriceTagsDialog
-              products={products.filter((p) => selected.has(p.id))}
+              // Under a «Відбір» only the variants it keeps: a size numbered
+              // before the bound already has its tag on the rail.
+              products={products
+                .filter((p) => selected.has(p.id))
+                .map((p) => (narrowed ? { ...p, variants: fittingVariants(p, narrow) } : p))}
               storeName={storeName}
               onClose={() => setTagsOpen(false)}
               onBarcodeGenerated={() => void reload()}
