@@ -1,7 +1,5 @@
 # ---- Stage 1: build the marketing site (site/) ----
 FROM node:20-alpine AS site-builder
-# TEMPORARY (reverted in the next commit): a data-only Railway fork must not start any app.
-RUN echo "data-only fork: no app is built" && exit 1
 WORKDIR /app/site
 COPY site/package*.json ./
 RUN npm ci

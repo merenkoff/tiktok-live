@@ -2,8 +2,6 @@
 # root directory is `shop/`. One service serves every store, by path
 # (`shop.the-live.shop/<code>`) and later by its own domain (ІМ6).
 FROM node:20-alpine AS build
-# TEMPORARY (reverted in the next commit): a data-only Railway fork must not start any app.
-RUN echo "data-only fork: no app is built" && exit 1
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
