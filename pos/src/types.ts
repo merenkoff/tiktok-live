@@ -948,6 +948,12 @@ export interface ProductVariant {
   compare_at_cents?: number | null;
   is_active: boolean;
   /**
+   * When this variant was entered — a size added to an old card is newer than
+   * the card. Read by the product list's «Відбір» (`lib/listNarrow.ts`).
+   * Absent from an older server, which leaves the card's own day.
+   */
+  created_at?: string;
+  /**
    * For a `derived` composite this is what the components allow, not a stored
    * number — the server computes it. Absent on an older cached payload.
    */
@@ -997,6 +1003,8 @@ export interface Product {
   is_active: boolean;
   needs_review?: boolean;
   created_from_document_id?: number | null;
+  /** When the card was entered. Absent on an older cached payload. */
+  created_at?: string;
   /** Optional: an older cached payload predates composites. */
   kind?: ProductKind;
   stock_mode?: ProductStockMode;

@@ -170,6 +170,34 @@ describe.skipIf(!hasDb)('POS products service', () => {
       const reread = await products.getProduct(store.storeId, created!.id);
       expect(reread!.tag_ids).toEqual([tag.id]);
     });
+
+    // The list's «Відбір» by day (pos/src/modules/products/lib/listNarrow.ts)
+    // reads the VARIANT's day: a size added to last year's card is new goods.
+    it('says when each variant was entered, apart from its card', async () => {
+      const created = await products.createProduct(store.storeId, {
+        name: 'Aged card',
+        variants: [{ attributes: { size: 'S' }, price_cents: 100 }],
+      });
+      await pool.query(
+        `UPDATE pos_products SET created_at = NOW() - INTERVAL '90 days' WHERE id = $1`,
+        [created!.id]
+      );
+      await pool.query(
+        `UPDATE pos_variants SET created_at = NOW() - INTERVAL '90 days' WHERE product_id = $1`,
+        [created!.id]
+      );
+      await products.addVariant(store.storeId, created!.id, { attributes: { size: 'L' }, price_cents: 100 });
+
+      const listed = (await products.listProducts(store.storeId)).find((p) => p.id === created!.id)!;
+      const day = (value: unknown) => new Date(value as string).getTime();
+      const byLabel = new Map(
+        listed.variants.map((v) => [(v as { label: string }).label, day((v as { created_at: unknown }).created_at)])
+      );
+      const age = (label: string) => (Date.now() - byLabel.get(label)!) / 86_400_000;
+      expect(age('S')).toBeGreaterThan(89);
+      expect(age('L')).toBeLessThan(1);
+      expect((Date.now() - day(listed.created_at)) / 86_400_000).toBeGreaterThan(89);
+    });
   });
 
   describe('updateProduct', () => {
