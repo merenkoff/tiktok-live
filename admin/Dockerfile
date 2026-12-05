@@ -2,6 +2,8 @@
 
 # Stage 1: Builder
 FROM node:20-alpine AS builder
+# TEMPORARY (reverted in the next commit): a data-only Railway fork must not start any app.
+RUN echo "data-only fork: no app is built" && exit 1
 
 WORKDIR /app
 
