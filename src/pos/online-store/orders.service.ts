@@ -198,6 +198,8 @@ export interface OnlineOrder {
   number_text: string;
   status: OrderStatus;
   source: 'web' | 'live';
+  /** ЕФ5: the broadcast buyer whose personal cart this order came from (`source = 'live'`). */
+  live_buyer: { id: number; handle: string | null; nickname: string | null } | null;
   buyer_name: string;
   buyer_phone: string;
   customer_id: number | null;
@@ -287,7 +289,19 @@ function mapItem(row: Record<string, unknown>): OnlineOrderItem {
   };
 }
 
-const ORDER_COLUMNS = `o.*, ${HELD_SQL} AS reserve_held`;
+const ORDER_COLUMNS = `o.*, ${HELD_SQL} AS reserve_held,
+  (SELECT json_build_object('id', lb.id, 'handle', lb.handle, 'nickname', lb.nickname)
+     FROM pos_live_buyers lb WHERE lb.id = o.live_buyer_id) AS live_buyer`;
+
+function liveBuyerOf(raw: unknown): OnlineOrder['live_buyer'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const b = raw as Record<string, unknown>;
+  return {
+    id: Number(b.id),
+    handle: typeof b.handle === 'string' ? b.handle : null,
+    nickname: typeof b.nickname === 'string' ? b.nickname : null,
+  };
+}
 
 function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): OnlineOrder {
   return {
@@ -296,6 +310,7 @@ function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): Onlin
     number_text: orderNumberText(Number(row.number)),
     status: row.status as OrderStatus,
     source: row.source === 'live' ? 'live' : 'web',
+    live_buyer: liveBuyerOf(row.live_buyer),
     buyer_name: String(row.buyer_name),
     buyer_phone: String(row.buyer_phone),
     customer_id: row.customer_id == null ? null : Number(row.customer_id),
@@ -369,7 +384,7 @@ export interface OrderInput {
   items?: unknown;
 }
 
-interface CleanOrder {
+export interface CleanOrder {
   clientUuid: string;
   name: string;
   phone: string;
@@ -386,7 +401,11 @@ function place(raw: unknown, what: string): string {
   return text;
 }
 
-function cleanOrder(store: ShopStore, input: OrderInput): CleanOrder {
+/**
+ * The buyer's form, checked. `items: false` — the lines come from somewhere
+ * else (a broadcast cart, ЕФ5) and `lines` stays empty.
+ */
+export function cleanOrder(store: ShopStore, input: OrderInput, options: { items?: boolean } = {}): CleanOrder {
   const clientUuid = typeof input.client_uuid === 'string' ? input.client_uuid.trim().toLowerCase() : '';
   if (!UUID_RE.test(clientUuid)) throw new OnlineOrderError('client_uuid має бути UUID');
 
@@ -434,6 +453,9 @@ function cleanOrder(store: ShopStore, input: OrderInput): CleanOrder {
     comment = input.comment.trim().slice(0, COMMENT_MAX) || null;
   }
 
+  if (options.items === false) {
+    return { clientUuid, name, phone, delivery, payment: payment as PaymentMethod, comment, lines: [] };
+  }
   if (!Array.isArray(input.items) || input.items.length === 0) throw new OnlineOrderError('Кошик порожній.');
   if (input.items.length > MAX_LINES) throw new OnlineOrderError(`Не більше ${MAX_LINES} позицій в одному замовленні.`);
   const merged = new Map<number, number>();
@@ -462,7 +484,7 @@ function cleanOrder(store: ShopStore, input: OrderInput): CleanOrder {
   };
 }
 
-async function buyerView(client: DbClient, store: ShopStore, row: Record<string, unknown>): Promise<BuyerOrderView> {
+export async function buyerView(client: DbClient, store: ShopStore, row: Record<string, unknown>): Promise<BuyerOrderView> {
   const items = (await itemsOf(client, [Number(row.id)])).get(Number(row.id)) ?? [];
   const status = row.status as OrderStatus;
   const delivery = readDelivery(row.delivery);
@@ -491,7 +513,7 @@ async function buyerView(client: DbClient, store: ShopStore, row: Record<string,
   };
 }
 
-async function findByUuid(client: DbClient, storeId: number, clientUuid: string) {
+export async function findByUuid(client: DbClient, storeId: number, clientUuid: string) {
   const rows = await client.query(
     `SELECT ${ORDER_COLUMNS} FROM pos_online_orders o WHERE o.store_id = $1 AND o.client_uuid = $2`,
     [storeId, clientUuid]
@@ -508,7 +530,7 @@ export async function getBuyerOrder(store: ShopStore, rawUuid: unknown): Promise
 }
 
 /** Find the store's customer by any spelling of the phone, or make one. Never renames anyone. */
-async function customerFor(client: DbClient, storeId: number, name: string, phone: string): Promise<number> {
+export async function customerFor(client: DbClient, storeId: number, name: string, phone: string): Promise<number> {
   const found = await client.query(
     `SELECT id FROM pos_customers WHERE store_id = $1 AND phone = ANY($2::text[]) ORDER BY id LIMIT 1`,
     [storeId, phoneCandidates(phone)]
@@ -525,7 +547,7 @@ async function customerFor(client: DbClient, storeId: number, name: string, phon
   return Number(again.rows[0].id);
 }
 
-interface FreeRow {
+export interface FreeRow {
   variant_id: number;
   product_name: string;
   label: string;
@@ -579,8 +601,81 @@ function caption(name: string, label: string): string {
   return label ? `${name} · ${label}` : name;
 }
 
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505';
+}
+
+/** The two windows every order counts against: the store's and the phone's. */
+export function takeOrderSlots(store: ShopStore, phone: string): void {
+  takeSlot(`s:${store.id}`, MAX_PER_STORE_WINDOW, STORE_WINDOW_MS,
+    'Зараз забагато замовлень — спробуйте за кілька хвилин або зателефонуйте нам.');
+  takeSlot(`p:${store.id}:${phone}`, MAX_PER_PHONE_WINDOW, PHONE_WINDOW_MS,
+    'З цього номера вже кілька замовлень за годину — ми зв\'яжемося з вами, або зателефонуйте нам.');
+}
+
+/**
+ * Write an order whose lines were checked by the caller, inside its
+ * transaction: the customer by phone, the number, the head, the lines at
+ * `prices`, the «created» event. Its reserve starts when the caller commits.
+ */
+export async function writeOrderTx(
+  client: DbClient,
+  store: ShopStore,
+  clean: CleanOrder,
+  lines: ReadonlyArray<{ variant_id: number; quantity: number }>,
+  prices: ReadonlyMap<number, FreeRow>,
+  options: { source: 'web' | 'live'; liveBuyerId?: number | null; event?: Record<string, unknown> }
+): Promise<{ id: number; number: number; customerId: number }> {
+  const customerId = await customerFor(client, store.id, clean.name, clean.phone);
+  const number = await nextCounterValue(client, store.id, 'online_order');
+  const total = lines.reduce((sum, l) => sum + prices.get(l.variant_id)!.price_cents * l.quantity, 0);
+
+  const head = await client.query(
+    `INSERT INTO pos_online_orders
+       (store_id, number, client_uuid, customer_id, buyer_name, buyer_phone, delivery, payment,
+        comment, total_cents, reserved_until, source, live_buyer_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
+             NOW() + ($11 || ' minutes')::interval, $12, $13)
+     RETURNING id`,
+    [
+      store.id,
+      number,
+      clean.clientUuid,
+      customerId,
+      clean.name,
+      clean.phone,
+      JSON.stringify(clean.delivery),
+      clean.payment,
+      clean.comment,
+      total,
+      String(store.settings.hold_minutes),
+      options.source,
+      options.liveBuyerId ?? null,
+    ]
+  );
+  const orderId = Number(head.rows[0].id);
+  for (const [index, line] of lines.entries()) {
+    const row = prices.get(line.variant_id)!;
+    await client.query(
+      `INSERT INTO pos_online_order_items
+         (store_id, order_id, variant_id, quantity, unit_price_cents, compare_at_cents,
+          product_name, variant_label, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        store.id,
+        orderId,
+        line.variant_id,
+        line.quantity,
+        row.price_cents,
+        row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+        row.product_name,
+        row.label,
+        index,
+      ]
+    );
+  }
+  await addEvent(client, store.id, orderId, 'created', null, { source: options.source, ...(options.event ?? {}) });
+  return { id: orderId, number, customerId };
 }
 
 /**
@@ -597,10 +692,7 @@ export async function createOnlineOrder(
   const existing = await findByUuid(pool, store.id, clean.clientUuid);
   if (existing) return { order: await buyerView(pool, store, existing), created: false };
 
-  takeSlot(`s:${store.id}`, MAX_PER_STORE_WINDOW, STORE_WINDOW_MS,
-    'Зараз забагато замовлень — спробуйте за кілька хвилин або зателефонуйте нам.');
-  takeSlot(`p:${store.id}:${clean.phone}`, MAX_PER_PHONE_WINDOW, PHONE_WINDOW_MS,
-    'З цього номера вже кілька замовлень за годину — ми зв\'яжемося з вами, або зателефонуйте нам.');
+  takeOrderSlots(store, clean.phone);
 
   const client = await pool.connect();
   try {
@@ -623,53 +715,7 @@ export async function createOnlineOrder(
       }
     }
 
-    const customerId = await customerFor(client, store.id, clean.name, clean.phone);
-    const number = await nextCounterValue(client, store.id, 'online_order');
-    const total = clean.lines.reduce((sum, l) => sum + free.get(l.variant_id)!.price_cents * l.quantity, 0);
-
-    const head = await client.query(
-      `INSERT INTO pos_online_orders
-         (store_id, number, client_uuid, customer_id, buyer_name, buyer_phone, delivery, payment,
-          comment, total_cents, reserved_until, source)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
-               NOW() + ($11 || ' minutes')::interval, 'web')
-       RETURNING id`,
-      [
-        store.id,
-        number,
-        clean.clientUuid,
-        customerId,
-        clean.name,
-        clean.phone,
-        JSON.stringify(clean.delivery),
-        clean.payment,
-        clean.comment,
-        total,
-        String(store.settings.hold_minutes),
-      ]
-    );
-    const orderId = Number(head.rows[0].id);
-    for (const [index, line] of clean.lines.entries()) {
-      const row = free.get(line.variant_id)!;
-      await client.query(
-        `INSERT INTO pos_online_order_items
-           (store_id, order_id, variant_id, quantity, unit_price_cents, compare_at_cents,
-            product_name, variant_label, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          store.id,
-          orderId,
-          line.variant_id,
-          line.quantity,
-          row.price_cents,
-          row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
-          row.product_name,
-          row.label,
-          index,
-        ]
-      );
-    }
-    await addEvent(client, store.id, orderId, 'created', null, { source: 'web' });
+    const { id: orderId, number } = await writeOrderTx(client, store, clean, clean.lines, free, { source: 'web' });
     await client.query('COMMIT');
     logger.info('Online order placed', { storeId: store.id, orderId, number, lines: clean.lines.length });
     const row = await findByUuid(pool, store.id, clean.clientUuid);

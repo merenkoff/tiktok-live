@@ -10,11 +10,20 @@
 //
 // Same rule as the desk: a read that started before an answer or a frame is
 // dropped (`seqRef`), or it would put back the claim just changed.
+//
+// ЕФ5: the buyers' personal links. The address of a link is known only once the
+// server has made it (`POST /live/buyers/links`), so it is kept here by buyer;
+// whether it was sent or opened, and the orders the claims became, come with
+// every read — which runs again every half a minute while the review is open,
+// because a buyer opens the link and orders long after the host sent it.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { deskApi, deskError, deskStatus } from '../lib/deskApi';
 import { mergeClaim, sortClaims } from '../lib/deskWords';
-import type { LiveBroadcastSummary, LiveClaim, LiveDesk } from '../types';
+import type { LiveBroadcastSummary, LiveBuyerLink, LiveClaim, LiveDesk } from '../types';
+
+/** How often an open review reads its broadcast again: links opened, orders placed. */
+export const REVIEW_REFRESH_MS = 30_000;
 
 export function useReview(active: boolean) {
   /** `null` while reading; an empty list when the server keeps no list (an older one). */
@@ -24,6 +33,7 @@ export function useReview(active: boolean) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
+  const [links, setLinks] = useState<ReadonlyMap<number, LiveBuyerLink>>(new Map());
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -78,6 +88,16 @@ export function useReview(active: boolean) {
     if (active && chosen !== null) void read(chosen);
   }, [active, chosen, read]);
 
+  // A buyer opens the link and orders on their own time: read again now and then.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void read(chosen);
+    }, REVIEW_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, chosen, read]);
+
   const shownId = desk?.broadcast?.id ?? null;
   const shownRef = useRef<number | null>(null);
   useEffect(() => {
@@ -90,6 +110,56 @@ export function useReview(active: boolean) {
     seqRef.current += 1;
     setDesk((d) => (d ? { ...d, claims: mergeClaim(d.claims, claim) } : d));
   }, []);
+
+  // A claim became an order the review has not read yet (the buyer ordered from
+  // their link): read the broadcast again for the order's number and state.
+  const missingOrder =
+    desk?.orders !== undefined &&
+    desk.claims.some((c) => c.online_order_id != null && !desk.orders!.some((o) => o.id === c.online_order_id));
+  useEffect(() => {
+    if (active && missingOrder) void read(shownRef.current);
+  }, [active, missingOrder, read]);
+
+  /**
+   * The buyers' links, made where missing. `given` — the host is copying or
+   * sharing them now, which the server stamps («надіслано»). The answer is the
+   * links, or the server's sentence (a store whose storefront is off).
+   */
+  const giveLinks = useCallback(
+    async (buyerIds: readonly number[], given: boolean): Promise<{ links: LiveBuyerLink[] } | { error: string }> => {
+      try {
+        const answer = await deskApi.links(buyerIds, given);
+        if (mountedRef.current) {
+          setLinks((m) => {
+            const next = new Map(m);
+            for (const l of answer) next.set(l.buyer_id, l);
+            return next;
+          });
+          setDesk((d) => {
+            if (!d?.buyers) return d;
+            const byId = new Map(answer.map((l) => [l.buyer_id, l]));
+            const known = new Set(d.buyers.map((b) => b.id));
+            return {
+              ...d,
+              buyers: [
+                ...d.buyers.map((b) => {
+                  const l = byId.get(b.id);
+                  return l ? { ...b, link: { made: true, given_at: l.given_at, opened_at: l.opened_at } } : b;
+                }),
+                ...answer
+                  .filter((l) => !known.has(l.buyer_id))
+                  .map((l) => ({ id: l.buyer_id, link: { made: true, given_at: l.given_at, opened_at: l.opened_at } })),
+              ],
+            };
+          });
+        }
+        return { links: answer };
+      } catch (e) {
+        return { error: deskError(e, 'Не вдалося зробити посилання.') };
+      }
+    },
+    []
+  );
 
   const act = useCallback(
     async (claimId: number, run: () => Promise<LiveClaim>): Promise<string | null> => {
@@ -144,5 +214,7 @@ export function useReview(active: boolean) {
     chooseVariant,
     cancel,
     cancelMany,
+    links,
+    giveLinks,
   };
 }

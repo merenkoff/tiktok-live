@@ -316,9 +316,33 @@ async function mockReview(page: Page) {
   await page.route('**/api/pos/live/broadcasts', (route) =>
     route.fulfill({ json: { broadcasts: [{ ...ended, claims: 3, buyers: 3, held: 1, held_cents: 69000, waitlist: 1, action: 1 }] } })
   );
+  // ЕФ5: the storefront is on — every buyer may get a personal link.
   await page.route('**/api/pos/live/desk?broadcast_id=2', (route) =>
-    route.fulfill({ json: { store_id: 1, broadcast: ended, settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 }, claims } })
+    route.fulfill({
+      json: {
+        store_id: 1,
+        broadcast: ended,
+        settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 },
+        claims,
+        links: true,
+        buyers: [{ id: 1, link: { made: false, given_at: null, opened_at: null } }],
+        orders: [],
+      },
+    })
   );
+  await page.route('**/api/pos/live/buyers/links', async (route) => {
+    const body = route.request().postDataJSON() as { buyer_ids: number[]; given: boolean };
+    await route.fulfill({
+      json: {
+        links: body.buyer_ids.map((id) => ({
+          buyer_id: id,
+          url: `https://shop.the-live.shop/evelin/l/token${id}aaaaaaaaaaaaaaaaaa`,
+          given_at: body.given ? new Date().toISOString() : null,
+          opened_at: null,
+        })),
+      },
+    });
+  });
   await page.route('**/api/pos/live/frame/find?**', (route) =>
     route.fulfill({ json: { items: [{ product_id: 5, name: 'Сукня «Ромашка»', image_url: null, thumb_url: null, codes: ['A12'], match: 'code', code: 'A12' }] } })
   );
@@ -335,7 +359,18 @@ test('after a broadcast: the review by buyers, and the list for the next one wit
   await expect(buyers.getByTestId('review-buyer-sum').first()).toContainText('690');
   await expect(page.getByTestId('review-actions').getByTestId('claim-row')).toContainText('@vika');
   await expect(page.getByTestId('review-waitlist')).toContainText('@mama_ivy');
+  // ЕФ5: the buyer's link, sent with the message, and the list «Посилання всім».
+  const olena = buyers.getByTestId('review-buyer').first();
+  await expect(olena.getByTestId('review-link-state')).toContainText('Посилання ще не надіслано');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await olena.getByTestId('review-copy').click();
+  await expect(olena.getByTestId('review-link-state')).toContainText('Посилання надіслано');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/evelin/l/token1');
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/review-laptop.png`, fullPage: true });
+  await page.getByTestId('review-links-all').click();
+  await expect(page.getByTestId('review-link-row')).toHaveCount(1);
+  await expect(page.getByTestId('review-link-row').getByTestId('review-copy')).toContainText('Скопіювати нагадування');
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/review-links-laptop.png`, fullPage: true });
 
   await page.getByRole('tab', { name: 'Підготовка' }).click();
   await expect(page).toHaveURL(/view=prep/);

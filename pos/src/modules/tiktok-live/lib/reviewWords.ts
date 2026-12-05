@@ -6,16 +6,19 @@
 // pure functions. After «Стоп» the host turns from the camera to her buyers:
 // who took what and for how much, the message she sends each of them, what
 // still waits for her (no size, not from the catalogue) and who queues for
-// what. The buyer's own link and payment come with ЕФ5 — until then the
-// message asks for the delivery details in words.
+// what. Since ЕФ5 (path (в)) the message carries the buyer's own link to
+// their cart on the storefront — delivery and payment there; a store without
+// a storefront still asks for the delivery details in words.
 
 import { buyerName, claimSubject, claimTone, money, sortClaims } from './deskWords';
-import type { LiveBroadcast, LiveClaim } from '../types';
+import type { LiveBroadcast, LiveClaim, LiveDeskBuyer, LiveDeskOrder } from '../types';
 
 /** One buyer of a broadcast, with their claims by what the desk does with them. */
 export interface BuyerGroup {
   /** The buyer's id, or the claim's when the server named nobody. */
   key: string;
+  /** The server's buyer, for their link (ЕФ5); null when the claim names nobody. */
+  buyerId: number | null;
   name: string;
   /** Holds and orders — the goods set aside for them. */
   held: LiveClaim[];
@@ -58,6 +61,7 @@ export function groupByBuyer(claims: readonly LiveClaim[]): BuyerGroup[] {
     if (!g) {
       g = {
         key,
+        buyerId: claim.buyer?.id ?? null,
         name: buyerName(claim),
         held: [],
         queue: [],
@@ -106,22 +110,44 @@ export function whenText(iso: string, now: number = Date.now()): string {
   return `${at.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' })}, ${time}`;
 }
 
+/** The goods that still hold for the buyer — not those already ordered. */
+export function holdingClaims(g: BuyerGroup): LiveClaim[] {
+  return g.held.filter((c) => c.status === 'held');
+}
+
+export interface MessageOptions {
+  /** The buyer's own link to their cart on the storefront (ЕФ5). */
+  link?: string | null;
+  /** A second message to someone who has not ordered yet. */
+  reminder?: boolean;
+}
+
 /**
  * The message the host sends one buyer from the review — into Viber, Telegram
  * or Instagram, by hand, because she knows whom she writes to (§7, path (в)).
- * Null when there is nothing to tell them.
+ * With the buyer's link it sends them to their cart for delivery and payment;
+ * without one it asks for the details in words. Goods already ordered are not
+ * listed again. Null when there is nothing to tell them.
  */
-export function buyerMessage(g: BuyerGroup, now: number = Date.now()): string | null {
-  if (g.held.length === 0 && g.queue.length === 0) return null;
+export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: MessageOptions = {}): string | null {
+  const holding = holdingClaims(g);
+  if (holding.length === 0 && g.queue.length === 0) return null;
   const lines: string[] = [];
-  const hello = g.name.startsWith('@') ? `Вітаємо, ${g.name}!` : 'Вітаємо!';
-  if (g.held.length > 0) {
-    lines.push(`${hello} З ефіру за вами:`);
-    for (const c of g.held) {
+  const named = g.name.startsWith('@');
+  const hello = named ? `Вітаємо, ${g.name}!` : 'Вітаємо!';
+  if (holding.length > 0) {
+    lines.push(
+      options.reminder
+        ? `${named ? `Нагадуємо, ${g.name}:` : 'Нагадуємо:'} з ефіру за вами досі чекають:`
+        : `${hello} З ефіру за вами:`
+    );
+    let sum = 0;
+    for (const c of holding) {
       const cents = claimCents(c);
+      sum += cents;
       lines.push(`• ${itemText(c)}${cents > 0 ? ` — ${money(cents)}` : ''}`);
     }
-    if (g.held.length > 1 && g.heldCents > 0) lines.push(`Разом: ${money(g.heldCents)}.`);
+    if (holding.length > 1 && sum > 0) lines.push(`Разом: ${money(sum)}.`);
     if (g.holdUntil) lines.push(`Тримаємо до ${whenText(g.holdUntil, now)}.`);
   } else {
     lines.push(hello);
@@ -133,10 +159,54 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now()): string | 
         : `У черзі: ${g.queue.map((c) => itemText(c)).join('; ')} — напишемо, щойно звільниться.`
     );
   }
-  if (g.held.length > 0) {
-    lines.push('Напишіть, будь ласка, ім’я, телефон і місто з відділенням Нової Пошти — і ми все надішлемо.');
+  if (holding.length > 0) {
+    lines.push(
+      options.link
+        ? `Оформіть доставку й оплату за вашим посиланням: ${options.link}`
+        : 'Напишіть, будь ласка, ім’я, телефон і місто з відділенням Нової Пошти — і ми все надішлемо.'
+    );
   }
   return lines.join('\n');
+}
+
+/** Where a buyer of the review stands with their link and order (ЕФ5). */
+export type LinkTone = 'none' | 'sent' | 'opened' | 'ordered' | 'paid';
+
+export interface LinkState {
+  tone: LinkTone;
+  text: string;
+}
+
+/** The orders a buyer's claims of this broadcast became, as the desk knows them. */
+export function ordersOf(g: BuyerGroup, orders: readonly LiveDeskOrder[] | undefined): LiveDeskOrder[] {
+  const ids = new Set(g.held.map((c) => c.online_order_id).filter((id): id is number => id != null));
+  return (orders ?? []).filter((o) => ids.has(o.id));
+}
+
+/**
+ * «Оплачено · І-12», «Замовлення І-12 · нове», «Посилання відкрито 18:42»,
+ * «Посилання надіслано 18:20», «Посилання ще не надіслано». An order says more
+ * than a link; a link opened after it was last sent says more than «sent».
+ */
+export function linkState(
+  g: BuyerGroup,
+  buyer: LiveDeskBuyer | undefined,
+  orders: readonly LiveDeskOrder[] | undefined,
+  now: number = Date.now()
+): LinkState {
+  const own = ordersOf(g, orders);
+  const unpaid = own.filter((o) => !o.sold);
+  const pending = holdingClaims(g).length > 0;
+  if (own.length > 0 && !pending) {
+    if (unpaid.length === 0) return { tone: 'paid', text: `Оплачено · ${own.map((o) => o.number).join(', ')}` };
+    return { tone: 'ordered', text: unpaid.map((o) => `Замовлення ${o.number} · ${o.status_text}`).join('; ') };
+  }
+  const link = buyer?.link;
+  const opened = link?.opened_at && (!link.given_at || link.opened_at >= link.given_at) ? link.opened_at : null;
+  const head = own.length > 0 ? `${own.map((o) => `Замовлення ${o.number}`).join(', ')} · ще не все: ` : '';
+  if (opened) return { tone: 'opened', text: `${head}Посилання відкрито ${whenText(opened, now)}` };
+  if (link?.given_at) return { tone: 'sent', text: `${head}Посилання надіслано ${whenText(link.given_at, now)}` };
+  return { tone: 'none', text: `${head}Посилання ще не надіслано` };
 }
 
 /** One size somebody queues for, with the queue in its order. */

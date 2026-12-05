@@ -8,7 +8,7 @@
 // is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
-import type { BuyerOrder, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
+import type { BuyerOrder, LiveCart, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
@@ -399,16 +399,28 @@ export function cartPage(ctx: PageCtx): Html {
 }
 
 export function checkoutPage(ctx: PageCtx): Html {
-  const { shop } = ctx;
-  const methods = shop.delivery_methods;
-  const payments = shop.payment_methods;
   return layout(ctx, {
-    title: `Оформлення замовлення — ${shop.name}`,
+    title: `Оформлення замовлення — ${ctx.shop.name}`,
     path: '/checkout',
     noindex: true,
     body: html`<h1>Оформлення замовлення</h1>
-<form class="checkout" data-checkout novalidate>
-  <section class="box" data-summary><p class="muted">Завантаження кошика…</p></section>
+${checkoutForm(ctx, html`<section class="box" data-summary><p class="muted">Завантаження кошика…</p></section>`)}`,
+  });
+}
+
+/**
+ * The checkout form: who, where, how to pay. The site's cart fills `summary`
+ * from this browser; a broadcast cart (ЕФ5) draws its lines on the server and
+ * names its token and the claims it showed, which the order must match.
+ */
+function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[] }): Html {
+  const { shop } = ctx;
+  const methods = shop.delivery_methods;
+  const payments = shop.payment_methods;
+  return html`<form class="checkout" data-checkout${
+    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}"` : ''
+  } novalidate>
+  ${summary}
   <section class="box">
     <h2>Отримувач</h2>
     <label>Ім’я та прізвище<input name="name" autocomplete="name" required maxlength="100"></label>
@@ -453,7 +465,77 @@ export function checkoutPage(ctx: PageCtx): Html {
   <p class="warn" data-checkout-error role="alert" hidden></p>
   <button type="submit" class="btn big" data-submit>Підтвердити замовлення</button>
 </form>
-<noscript><p class="warn">Для оформлення потрібен JavaScript.</p></noscript>`,
+<noscript><p class="warn">Для оформлення потрібен JavaScript.</p></noscript>`;
+}
+
+/** «04.12, 20:10» in Kyiv. */
+export function kyivWhen(at: string): string {
+  return new Date(at).toLocaleString('uk-UA', {
+    timeZone: 'Europe/Kyiv',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** «ви 2-і в черзі» — the form the desk's message uses too. */
+function queuePlace(position: number): string {
+  return `ви ${position}-і в черзі`;
+}
+
+/**
+ * `/<code>/l/<token>` (ЕФ5, path (в)): what the buyer took in a broadcast and
+ * still holds, with the site's own checkout under it. Never indexed, never
+ * cached — the link is personal and the holds change.
+ */
+export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html {
+  const hello = cart.buyer.name ? html`<p class="muted">Вітаємо, ${cart.buyer.name}!</p>` : '';
+  const holds = cart.live
+    ? 'Речі тримаємо за вами, поки йде ефір, і ще кілька годин після нього.'
+    : cart.hold_until
+      ? `Речі тримаємо за вами до ${kyivWhen(cart.hold_until)}.`
+      : '';
+  const lines = html`<section class="box" data-live-summary>
+  <h2>Ваші речі з ефіру</h2>
+  <ul class="lines">${cart.items.map((item) => {
+    const picture = imageUrl(ctx, item.thumb_url ?? item.image_url);
+    return html`<li><span class="line-main">${picture ? html`<img src="${picture}" alt="" width="56" height="56" loading="lazy">` : ''}<span>${item.name}${
+      item.label ? html` <span class="muted">· ${item.label}</span>` : ''
+    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}</span></span><span>${
+      item.compare_at_cents ? html`<s class="muted">${uah(item.compare_at_cents * item.quantity)}</s> ` : ''
+    }${uah(item.price_cents * item.quantity)}</span></li>`;
+  })}</ul>
+  <p class="total"><span>Разом</span><strong>${uah(cart.total_cents)}</strong></p>
+  ${holds ? html`<p class="muted">${holds}</p>` : ''}
+</section>`;
+  const waitlist = cart.waitlist.length
+    ? html`<section class="box"><h2>У черзі</h2><ul class="lines">${cart.waitlist.map(
+        (w) => html`<li><span>${w.name}${w.label ? html` <span class="muted">· ${w.label}</span>` : ''}</span><span class="muted">${queuePlace(w.position)}</span></li>`
+      )}</ul><p class="muted">Щойно річ звільниться, вона перейде до вас — продавець напише.</p></section>`
+    : '';
+  const orders = cart.orders.length
+    ? html`<section class="box"><h2>Ваші замовлення</h2><ul class="lines">${cart.orders.map(
+        (o) => html`<li><a href="${ctx.root}/order/${o.client_uuid}">Замовлення ${o.number}</a><span>${o.status_text} · ${uah(o.total_cents)}</span></li>`
+      )}</ul></section>`
+    : '';
+  const body =
+    cart.items.length > 0
+      ? html`<h1>Ваш кошик з ефіру</h1>
+${hello}
+${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
+${waitlist || orders ? html`<div class="live-after">${waitlist}${orders}</div>` : ''}`
+      : html`<h1>Ваш кошик з ефіру</h1>
+${hello}
+<p class="empty" data-live-empty>Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.</p>
+${orders}
+${waitlist}
+<p><a href="${ctx.root}/">До каталогу</a></p>`;
+  return layout(ctx, {
+    title: `Ваш кошик з ефіру — ${ctx.shop.name}`,
+    path: `/l/${token}`,
+    noindex: true,
+    body: html`<div data-live data-live-token="${token}">${body}</div>`,
   });
 }
 
@@ -469,7 +551,7 @@ export function orderPage(ctx: PageCtx, order: BuyerOrder): Html {
     body: html`<div class="thanks" data-order-done>
 <h1>Дякуємо! Замовлення ${order.number}</h1>
 <p class="status">Стан: ${order.status_text}</p>
-${order.hold_until ? html`<p class="muted">Товар зарезервовано за вами до ${new Date(order.hold_until).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.</p>` : ''}
+${order.hold_until ? html`<p class="muted">Товар зарезервовано за вами до ${kyivWhen(order.hold_until)}.</p>` : ''}
 <section class="box">
   <ul class="lines">${order.items.map(
     (item) => html`<li><span>${item.name}${item.label ? html` <span class="muted">· ${item.label}</span>` : ''} × ${item.quantity}</span><span>${uah(item.unit_price_cents * item.quantity)}</span></li>`

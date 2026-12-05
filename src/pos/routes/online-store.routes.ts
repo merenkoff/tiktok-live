@@ -44,6 +44,7 @@ import {
   restoreReserve,
   updateOnlineOrder,
 } from '../online-store/orders.service.js';
+import { createLiveOrder, markLiveCartSeen, readLiveCart } from '../live-link.service.js';
 import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
@@ -128,6 +129,43 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     try {
       const { order, created } = await createOnlineOrder(store, body);
       return reply.code(created ? 201 : 200).send(order);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  // ЕФ5, path (в): a broadcast buyer's personal cart. An unknown token is the
+  // store's own 404, so a guess learns nothing about which tokens exist.
+  const NO_CART = { error: 'Посилання не знайдено' };
+  const tokenOf = (request: FastifyRequest) => (request.params as { token?: string }).token;
+
+  fastify.get('/public/shop/:key/live/:token', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const cart = await readLiveCart(store, tokenOf(request));
+    if (!cart) return reply.code(404).send(NO_CART);
+    return cart;
+  });
+
+  fastify.post('/public/shop/:key/live/:token/seen', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    if (!(await markLiveCartSeen(store, tokenOf(request)))) return reply.code(404).send(NO_CART);
+    return reply.code(204).send();
+  });
+
+  fastify.post('/public/shop/:key/live/:token/orders', { bodyLimit: 8192 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof body.website === 'string' && body.website.trim() !== '') {
+      logger.warn('Live cart order honeypot filled', { storeId: store.id });
+      return reply.code(201).send({ received: true });
+    }
+    try {
+      const placed = await createLiveOrder(store, tokenOf(request), body);
+      if (!placed) return reply.code(404).send(NO_CART);
+      return reply.code(placed.created ? 201 : 200).send(placed.order);
     } catch (error) {
       return sendOrderError(reply, error);
     }

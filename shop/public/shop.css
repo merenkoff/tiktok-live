@@ -81,6 +81,7 @@ h2{font-size:18px;margin:0 0 10px}
 .suggest button:hover{background:var(--bg)}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .thanks .status{font-size:18px}
+.live-after{margin-top:28px}
 .foot{margin-top:48px;background:var(--card);border-top:1px solid var(--line);padding:24px 0 12px}
 .foot-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px}
 .foot p{margin:4px 0}

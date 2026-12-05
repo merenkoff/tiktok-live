@@ -11,6 +11,7 @@ import {
   deliveryLine,
   eventText,
   itemsCount,
+  liveSourceText,
   nextStep,
   phoneText,
   reserveText,
@@ -104,5 +105,14 @@ describe('online-store words', () => {
     expect(itemsCount(order())).toBe('2 речі');
     expect(itemsCount(order({ items: [{ ...order().items[0], quantity: 1 }] }))).toBe('1 річ');
     expect(itemsCount(order({ items: [{ ...order().items[0], quantity: 11 }] }))).toBe('11 речей');
+  });
+
+  it('names the broadcast buyer of an order from a personal cart (ЕФ5)', () => {
+    expect(liveSourceText(order())).toBeNull();
+    expect(liveSourceText(order({ source: 'live', live_buyer: { id: 1, handle: 'olena_k', nickname: 'Олена' } }))).toBe(
+      'З ефіру · @olena_k'
+    );
+    expect(liveSourceText(order({ source: 'live', live_buyer: { id: 1, handle: null, nickname: 'Олена' } }))).toBe('З ефіру · Олена');
+    expect(liveSourceText(order({ source: 'live' }))).toBe('З ефіру');
   });
 });

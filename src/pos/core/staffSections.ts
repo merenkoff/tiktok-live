@@ -50,6 +50,7 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /live/claims',
     'POST /live/claims/:id/variant',
     'POST /live/claims/:id/cancel',
+    'POST /live/buyers/links',
   ],
   stocktake: ['POST /stock/counts'],
   // The website's orders (track ІМ); the storefront's settings are the owner's.

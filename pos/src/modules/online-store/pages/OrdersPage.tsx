@@ -168,6 +168,7 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
                 <span className="flex-1 min-w-[160px]">
                   {order.buyer_name}
                   <span className="text-sq-muted"> · {itemsCount(order)}</span>
+                  {order.source === 'live' && <span className="text-sq-blue"> · з ефіру</span>}
                 </span>
                 <span className="font-semibold">{formatUah(order.total_cents)}</span>
                 <span className="basis-full text-[13px] text-sq-muted">{reserveText(order)}</span>

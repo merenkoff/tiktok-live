@@ -84,7 +84,7 @@ function emit(event: LiveDeskEvent): void {
   }
 }
 
-async function emitClaims(storeId: number, ids: readonly number[]): Promise<void> {
+export async function emitClaims(storeId: number, ids: readonly number[]): Promise<void> {
   if (ids.length === 0) return;
   try {
     for (const claim of await claimViews(pool, storeId, { ids })) emit({ storeId, kind: 'claim', claim });
