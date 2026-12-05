@@ -21,6 +21,7 @@ import {
   costMilliOfDraft,
   variantDraftOf,
   variantPayload,
+  clearedArticles,
 } from './productDraft';
 
 function variant(over: Partial<ProductVariant> = {}): ProductVariant {
@@ -193,6 +194,27 @@ describe('variantPayload — the whole row, as the server replaces it', () => {
       pack_qty: 12,
       pack_label: 'ящик',
     });
+  });
+
+  it('sends a code only when this card changed it, once it knows what the card read', () => {
+    const read = { ...v, sku: '', barcode: '4820000000017' };
+    // The card read no article; only the price was typed — neither code goes.
+    const body = variantPayload({ ...read, price: '450' }, 'omit', false, read);
+    expect(body).not.toHaveProperty('sku');
+    expect(body).not.toHaveProperty('barcode');
+    expect(body).toMatchObject({ price_cents: 45000 });
+    // Spaces around a code are not a change.
+    expect(variantPayload({ ...read, barcode: ' 4820000000017 ' }, 'omit', false, read)).not.toHaveProperty('barcode');
+    // A typed article goes, alone; an emptied barcode goes as the empty string that clears it.
+    expect(variantPayload({ ...read, sku: ' 0000164 ' }, 'omit', false, read)).toMatchObject({ sku: '0000164' });
+    expect(variantPayload({ ...read, barcode: '' }, 'omit', false, read)).toMatchObject({ barcode: '' });
+  });
+
+  it('names the stored articles a draft would erase — and only those', () => {
+    const row = (id: number, sku: string) => ({ ...variantDraftOf(variant()), id, label: `р${id}`, sku });
+    const snapshot = { variants: [row(1, '0000164'), row(2, '0000165'), row(3, ''), row(4, '0000166')] } as never;
+    const draft = { variants: [row(1, '  '), row(2, '0000999'), row(3, ''), /* 4 archived meanwhile */] } as never;
+    expect(clearedArticles(snapshot, draft)).toEqual([{ id: 1, label: 'р1', sku: '0000164' }]);
   });
 
   it('reads and sends the bottle’s size (ДК5): an emptied box clears it, never left out', () => {

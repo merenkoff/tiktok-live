@@ -313,8 +313,9 @@ export interface VariantPayload {
    * café's marketer, who is never sent it (track МР).
    */
   cost_milli?: number;
-  sku: string;
-  barcode: string;
+  /** Absent = the server keeps what it has (see `variantPayload`'s `was`). */
+  sku?: string;
+  barcode?: string;
   pack_qty: number | null;
   pack_label: string;
   bottle_ml: number | null;
@@ -323,22 +324,33 @@ export interface VariantPayload {
   components?: ProductComponentInput[];
 }
 
-/** The body of `PATCH /variants/:id` for one row — the whole row, as the server replaces it. */
+/**
+ * The body of `PATCH /variants/:id` for one row — the whole row, as the server
+ * replaces it, EXCEPT the two codes: with `was` (the row as this card read it)
+ * the article and the barcode travel only when this card changed them. A card
+ * opened before another tab or device gave the variant its article holds an
+ * empty box that nobody emptied, and sending it with a new price erased the
+ * article without a word. The server keeps a code that is absent.
+ */
 export function variantPayload(
   v: VariantDraft,
   components: ComponentsMode,
   /** The café's marketer: the purchase price is not its to send (track МР). */
-  menuOnly = false
+  menuOnly = false,
+  was?: VariantDraft
 ): VariantPayload {
+  const sku = v.sku.trim();
+  const barcode = v.barcode.trim();
   return {
     attributes: v.attributes,
     unit: v.unit,
     price_cents: uahInputToCents(v.price),
     compare_at_cents: v.compareAtCents ?? null,
     ...(menuOnly ? {} : { cost_milli: costMilliOfDraft(v) }),
-    // An empty string clears the field, which is what an emptied box means.
-    sku: v.sku.trim(),
-    barcode: v.barcode.trim(),
+    // An empty string clears the field, which is what an emptied box means —
+    // but only a box THIS card emptied.
+    ...(was && was.sku.trim() === sku ? {} : { sku }),
+    ...(was && was.barcode.trim() === barcode ? {} : { barcode }),
     // Sent as a pair every time: the form owns both halves, and sending one
     // alone is what the server refuses by name.
     pack_qty: packQty(v.pack.qty),
@@ -405,6 +417,23 @@ export interface ProductDiff {
   groups: boolean;
   /** The rows the server will be asked to write. */
   variants: VariantDraft[];
+}
+
+/**
+ * The variants whose stored article this draft would erase. The page asks
+ * before it saves them: an article is the one code the shop invents itself, so
+ * once it is gone nothing can say what it was.
+ */
+export function clearedArticles(
+  snapshot: ProductDraft,
+  draft: ProductDraft
+): { id: number; label: string; sku: string }[] {
+  const now = new Map(draft.variants.map((v) => [v.id, v]));
+  return snapshot.variants.flatMap((was) => {
+    const sku = was.sku.trim();
+    const v = now.get(was.id);
+    return sku !== '' && v && v.sku.trim() === '' ? [{ id: was.id, label: v.label, sku }] : [];
+  });
 }
 
 export function diffProduct(snapshot: ProductDraft, draft: ProductDraft): ProductDiff {
