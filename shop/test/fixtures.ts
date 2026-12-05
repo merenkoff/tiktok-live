@@ -52,6 +52,8 @@ export interface Call {
   url: string;
   method: string;
   body: string | null;
+  /** The request's headers, names in lower case. */
+  headers: Record<string, string>;
 }
 
 export function fakeApi(overrides: Record<string, { status: number; body: unknown } | (() => never)> = {}) {
@@ -65,11 +67,18 @@ export function fakeApi(overrides: Record<string, { status: number; body: unknow
   };
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ url: url.pathname + url.search, method: init?.method ?? 'GET', body: (init?.body as string) ?? null });
+    calls.push({
+      url: url.pathname + url.search,
+      method: init?.method ?? 'GET',
+      body: (init?.body as string) ?? null,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    });
     const answer = answers[url.pathname + url.search] ?? answers[url.pathname];
     if (typeof answer === 'function') answer();
     const found = (answer as { status: number; body: unknown } | undefined) ?? { status: 404, body: { error: 'Магазин не знайдено' } };
-    return new Response(JSON.stringify(found.body), { status: found.status, headers: { 'content-type': 'application/json' } });
+    // A 204 has no body at all, and a Response refuses to be made with one.
+    const bare = found.status === 204 || found.status === 205 || found.status === 304;
+    return new Response(bare ? null : JSON.stringify(found.body), { status: found.status, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
   return { fetchImpl, calls };
 }

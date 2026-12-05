@@ -22,6 +22,17 @@
 // calls the cart and the checkout make (the order, Nova Poshta's address book,
 // the cart's fresh prices) on to the POS API, so the browser needs no CORS and
 // never learns where the API lives.
+//
+// The guest's mark (guest.ts): for a store that shares its guests with the
+// people base (`guest_mark` in its description), on the shared address only, a
+// person browsing a page gets the `ls_guest` cookie and, once in 30 days per
+// store, goes quietly out through the transport site (302 to its hop page,
+// back to the same page with `_hop` and `_w`, 302 to the clean address) — the
+// API signs the trip and keeps the pair, this server only passes things along
+// and holds no secret. Every browse page then tells the API it was opened (not
+// waited for), and the order relay carries the mark. None of it is allowed to
+// stand in front of a page: an API that does not answer in a second and a half
+// or does not know the calls leaves the page exactly as it was.
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +40,21 @@ import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { ApiError, CODE_RE, isStoreCode, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
 import { hostOf, isSharedHost, type ShopConfig } from './config.js';
+import {
+  campaignTag,
+  guestCookieHeader,
+  guestIdOf,
+  hopCookieHeader,
+  hopDue,
+  hopOut,
+  hopReturn,
+  isPersonNavigation,
+  newGuestId,
+  userAgentOf,
+  WEB_ID_RE,
+  withoutHopParams,
+  type GuestPage,
+} from './guest.js';
 import type { Html } from './html.js';
 import {
   bareNotFound,
@@ -132,7 +158,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    // A route may set its own (the trip out through the transport site sends no referrer).
+    if (!reply.hasHeader('Referrer-Policy')) reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (String(reply.getHeader('content-type') ?? '').startsWith('text/html')) {
       reply.header('Content-Security-Policy', csp(config.apiBase));
     }
@@ -222,6 +249,112 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     return at ? ctxOf(at) : null;
   }
 
+  // ── the guest's mark (guest.ts) ────────────────────────────────
+
+  /** The host buyers see the shared address on: the mark and its trip live there and nowhere else. */
+  const publicHost = (() => {
+    try {
+      return new URL(config.publicBase).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  })();
+  /** `Secure` on the mark's cookies wherever the shared address is https — a developer's http one still works in a browser. */
+  const secureCookies = config.publicBase.startsWith('https://');
+
+  /**
+   * Whether this request is a person's page of a store that puts the mark on
+   * its guests: the store says so, it is the shared address (a store's own
+   * domain keeps its guests unmarked), the host is the public one the cookie
+   * and the way back belong to, and the request is a person's page, not a
+   * crawler's, a preview's or a prefetch's.
+   */
+  function marked(request: FastifyRequest, at: Where): boolean {
+    return (
+      at.shop.guest_mark === true &&
+      at.host === undefined &&
+      hostOf(request.headers.host) === publicHost &&
+      isPersonNavigation(request)
+    );
+  }
+
+  /**
+   * Run before a browse page is drawn. Answers with a 302 and returns true when
+   * the page must not be sent: the trip out through the transport site, or the
+   * clean address after the way back. Anything that goes wrong — the API does
+   * not answer, does not know the calls, does not like the token — returns
+   * false and the page is drawn as it always was.
+   */
+  async function guestGate(request: FastifyRequest, reply: FastifyReply, at: Where): Promise<boolean> {
+    if (!marked(request, at)) return false;
+    const code = at.shop.code;
+    const guestId = guestIdOf(request.headers);
+    const query = (request.query ?? {}) as Record<string, unknown>;
+
+    if (query._hop !== undefined) {
+      // Back from the transport site. The page opens as it is — and the browser
+      // is never sent round again from here — unless the API says the token is
+      // this browser's, fresh and its own: then the pair is kept and the browser
+      // goes on to the clean address.
+      const token = typeof query._hop === 'string' ? query._hop : '';
+      const webId = typeof query._w === 'string' && WEB_ID_RE.test(query._w) ? query._w : '';
+      if (guestId && token && webId && (await api.guestLink(code, guestId, token, webId))) {
+        await reply
+          .code(302)
+          .header('Location', `${at.root}${withoutHopParams(at.rest)}`)
+          .header('Cache-Control', 'private, no-store')
+          .send();
+        return true;
+      }
+      return false;
+    }
+
+    const nowS = Math.floor(now() / 1000);
+    if (!hopDue(request.headers, nowS)) return false;
+    const id = guestId ?? newGuestId();
+    const trip = await api.guestHop(code, id, userAgentOf(request.headers));
+    if (!trip) return false;
+    // The mark is written only when absent and only here; the trip's own cookie
+    // carries the time, so the next one is counted from it.
+    const cookies = [hopCookieHeader(code, nowS, secureCookies)];
+    if (!guestId) cookies.unshift(guestCookieHeader(id, secureCookies));
+    await reply
+      .code(302)
+      .header('Set-Cookie', cookies)
+      .header('Location', hopOut(trip.url, hopReturn(config.publicBase, at.root, at.rest, trip.token)))
+      .header('Cache-Control', 'private, no-store')
+      .header('Referrer-Policy', 'no-referrer')
+      .send();
+    return true;
+  }
+
+  /**
+   * A browse page the guest opened, told to the API — not waited for, and only
+   * for a browser that carries the mark. Called for a page that is drawn, so a
+   * 404 is no open.
+   */
+  function noteOpen(request: FastifyRequest, at: Where, page: GuestPage, productId?: number): void {
+    if (!marked(request, at)) return;
+    const guestId = guestIdOf(request.headers);
+    if (!guestId) return;
+    const tag = campaignTag(request.query);
+    void api.guestOpen(at.shop.code, {
+      guest_id: guestId,
+      page,
+      ...(productId ? { product_id: productId } : {}),
+      ...(tag ? { tag } : {}),
+      ua: userAgentOf(request.headers),
+    });
+  }
+
+  /** A browse page: the store, the guest's trip if one is due, then the page's context. Null after answering. */
+  async function browseOf(request: FastifyRequest, reply: FastifyReply): Promise<{ at: Where; ctx: PageCtx } | null> {
+    const at = await where(request, reply);
+    if (!at) return null;
+    if (await guestGate(request, reply, at)) return null;
+    return { at, ctx: ctxOf(at) };
+  }
+
   /**
    * The store code a browser call is for, never redirected: the path's code on
    * the shared host (checked, not looked up — the API answers its own 404),
@@ -304,12 +437,14 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   for (const prefix of STORE_PREFIXES) {
     app.get(`${prefix}/`, async (request, reply) => {
-      const ctx = await storeOf(request, reply);
-      if (!ctx) return;
+      const browse = await browseOf(request, reply);
+      if (!browse) return;
+      const { at, ctx } = browse;
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
         const found = await api.catalog(ctx.shop.code, { page });
         if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        noteOpen(request, at, 'home');
         return send(reply, homePage(ctx, found));
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
@@ -318,8 +453,9 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     });
 
     app.get(`${prefix}/c/:id`, async (request, reply) => {
-      const ctx = await storeOf(request, reply);
-      if (!ctx) return;
+      const browse = await browseOf(request, reply);
+      if (!browse) return;
+      const { at, ctx } = browse;
       const id = positiveInt((request.params as { id: string }).id);
       const category = ctx.shop.categories.find((c) => c.id === id);
       if (!category) return send(reply, missingPage(ctx, 'Категорію не знайдено'), 404);
@@ -327,6 +463,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       try {
         const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
         if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        noteOpen(request, at, 'category');
         return send(reply, categoryPage(ctx, category, found));
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
@@ -335,27 +472,34 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     });
 
     app.get(`${prefix}/search`, async (request, reply) => {
-      const ctx = await storeOf(request, reply);
-      if (!ctx) return;
+      const browse = await browseOf(request, reply);
+      if (!browse) return;
+      const { at, ctx } = browse;
       const query = request.query as { q?: string; page?: string };
       const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
       try {
         const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
+        noteOpen(request, at, 'search');
         return send(reply, searchPage(ctx, q, found), 200, 'no-store');
       } catch (error) {
-        if (error instanceof ApiError && error.status === 400) return send(reply, searchPage(ctx, q, null), 200, 'no-store');
+        if (error instanceof ApiError && error.status === 400) {
+          noteOpen(request, at, 'search');
+          return send(reply, searchPage(ctx, q, null), 200, 'no-store');
+        }
         return failed(reply, error);
       }
     });
 
     app.get(`${prefix}/p/:id`, async (request, reply) => {
-      const ctx = await storeOf(request, reply);
-      if (!ctx) return;
+      const browse = await browseOf(request, reply);
+      if (!browse) return;
+      const { at, ctx } = browse;
       const id = positiveInt((request.params as { id: string }).id);
       if (!id) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
       try {
         const product = await api.product(ctx.shop.code, id);
         if (!product) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
+        noteOpen(request, at, 'product', product.id);
         return send(reply, productPage(ctx, product));
       } catch (error) {
         return failed(reply, error);
@@ -363,9 +507,10 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     });
 
     app.get(`${prefix}/info`, async (request, reply) => {
-      const ctx = await storeOf(request, reply);
-      if (!ctx) return;
-      return send(reply, infoPage(ctx), 200, 'public, max-age=60');
+      const browse = await browseOf(request, reply);
+      if (!browse) return;
+      noteOpen(request, browse.at, 'info');
+      return send(reply, infoPage(browse.ctx), 200, 'public, max-age=60');
     });
 
     app.get(`${prefix}/cart`, async (request, reply) => {
@@ -435,10 +580,13 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     app.post(`${prefix}/api/orders`, async (request, reply) => {
       const code = await codeFor(request, reply);
       if (!code) return;
+      // The guest's mark, when the browser has one: the API keeps it with the
+      // order only for a store that shares its guests, and decides that itself.
+      const guestId = guestIdOf(request.headers);
       return relay(reply, () =>
         api.raw(code, '/orders', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...(guestId ? { 'x-shop-guest': guestId } : {}) },
           body: JSON.stringify(request.body ?? {}),
         })
       );

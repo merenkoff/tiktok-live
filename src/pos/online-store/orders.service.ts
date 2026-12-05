@@ -624,7 +624,13 @@ export async function writeOrderTx(
   clean: CleanOrder,
   lines: ReadonlyArray<{ variant_id: number; quantity: number }>,
   prices: ReadonlyMap<number, FreeRow>,
-  options: { source: 'web' | 'live'; liveBuyerId?: number | null; event?: Record<string, unknown> }
+  options: {
+    source: 'web' | 'live';
+    liveBuyerId?: number | null;
+    /** The guest's mark on the storefront (shop-guest.ts); only the site's own order carries one. */
+    guestId?: string | null;
+    event?: Record<string, unknown>;
+  }
 ): Promise<{ id: number; number: number; customerId: number }> {
   const customerId = await customerFor(client, store.id, clean.name, clean.phone);
   const number = await nextCounterValue(client, store.id, 'online_order');
@@ -633,9 +639,9 @@ export async function writeOrderTx(
   const head = await client.query(
     `INSERT INTO pos_online_orders
        (store_id, number, client_uuid, customer_id, buyer_name, buyer_phone, delivery, payment,
-        comment, total_cents, reserved_until, source, live_buyer_id)
+        comment, total_cents, reserved_until, source, live_buyer_id, guest_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
-             NOW() + ($11 || ' minutes')::interval, $12, $13)
+             NOW() + ($11 || ' minutes')::interval, $12, $13, $14)
      RETURNING id`,
     [
       store.id,
@@ -651,6 +657,7 @@ export async function writeOrderTx(
       String(store.settings.hold_minutes),
       options.source,
       options.liveBuyerId ?? null,
+      options.guestId ?? null,
     ]
   );
   const orderId = Number(head.rows[0].id);
@@ -682,10 +689,15 @@ export async function writeOrderTx(
  * A buyer places an order. One transaction: lock the shelves, check what is
  * free, find or make the customer, number the order, write it — its reserve
  * starts the moment it commits. A repeated `client_uuid` is the same order.
+ *
+ * `guestId` is the guest's mark (`ls_guest` on the storefront, passed by its
+ * relay) for a store that shares its guests — the order then joins that guest's
+ * record in the people base. It is written with the order and never changed.
  */
 export async function createOnlineOrder(
   store: ShopStore,
-  input: OrderInput
+  input: OrderInput,
+  options: { guestId?: string | null } = {}
 ): Promise<{ order: BuyerOrderView; created: boolean }> {
   const clean = cleanOrder(store, input);
 
@@ -715,7 +727,10 @@ export async function createOnlineOrder(
       }
     }
 
-    const { id: orderId, number } = await writeOrderTx(client, store, clean, clean.lines, free, { source: 'web' });
+    const { id: orderId, number } = await writeOrderTx(client, store, clean, clean.lines, free, {
+      source: 'web',
+      guestId: options.guestId ?? null,
+    });
     await client.query('COMMIT');
     logger.info('Online order placed', { storeId: store.id, orderId, number, lines: clean.lines.length });
     const row = await findByUuid(pool, store.id, clean.clientUuid);
