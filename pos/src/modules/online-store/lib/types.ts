@@ -42,6 +42,8 @@ export interface OnlineOrder {
   number_text: string;
   status: OrderStatus;
   source: 'web' | 'live';
+  /** ЕФ5: the broadcast buyer whose personal cart became this order; absent from an older server. */
+  live_buyer?: { id: number; handle: string | null; nickname: string | null } | null;
   buyer_name: string;
   buyer_phone: string;
   customer_id: number | null;

@@ -8,7 +8,7 @@
 // reason beside the switch, so the barista sees both and confuses neither.
 
 import { useCallback, useEffect, useState } from 'react';
-import { assetUrl } from '@pos/platform';
+import { PhotoThumb } from '@pos/platform/ui';
 import { refreshCatalog } from '../lib/hostPlatform';
 import * as kitchenApi from './kitchenApi';
 import { groupStopList, serverMessage, type StopListEntry } from './lib/kitchen';
@@ -73,7 +73,6 @@ export function StopListTab({ onCount }: { onCount?: (stopped: number) => void }
       )}
       <ul className="divide-y divide-sq-divider rounded-card bg-white shadow-card overflow-hidden">
         {(rows ?? []).map((row) => {
-          const src = assetUrl(row.image_url);
           return (
             <li
               key={row.product_id}
@@ -81,7 +80,7 @@ export function StopListTab({ onCount }: { onCount?: (stopped: number) => void }
               data-testid={`stop-list-${row.product_id}`}
             >
               <div className="w-11 h-11 rounded-xl bg-sq-empty overflow-hidden shrink-0">
-                {src && <img src={src} alt="" className="w-full h-full object-cover" />}
+                <PhotoThumb imageUrl={row.image_url} size={44} />
               </div>
               <div className="flex-1 min-w-0">
                 <p className={`text-base font-semibold truncate ${row.stop_listed ? 'text-sq-muted line-through' : 'text-sq-text'}`}>

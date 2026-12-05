@@ -18,6 +18,8 @@ import {
   type TagRotation,
 } from '../../../lib/priceTagMedia';
 import type { PriceTag } from '../../../lib/priceTag';
+import type { DirectPlanResult } from '../lib/labelPrint';
+import { LabelDotsPreview } from './LabelPrinterSettings';
 
 const chipOn =
   'inline-flex items-center min-h-9 px-3 rounded-[10px] text-[15px] tabular-nums transition-colors bg-sq-blue/[0.08] ring-2 ring-inset ring-sq-blue text-sq-blue font-semibold';
@@ -49,15 +51,21 @@ function parseMm(text: string): number | null {
  * The preview is the very component that prints (`PriceLabel`), on the first
  * tag of the list, so a caption cut short or a barcode that came out too
  * small is seen here and not at the counter.
+ *
+ * With `direct` — the label goes straight to the receipt printer — the preview
+ * is the job's own dots instead, under the strip the head cannot reach, and
+ * the warnings are that road's.
  */
 export function LabelSettings({
   value,
   onChange,
   sample,
+  direct = null,
 }: {
   value: LabelSpec;
   onChange: (next: LabelSpec) => void;
   sample: PriceTag;
+  direct?: DirectPlanResult | null;
 }) {
   // Typed text, not numbers: «5» on the way to «58» must not snap to the
   // 20 mm floor while the owner is still typing.
@@ -72,6 +80,8 @@ export function LabelSettings({
     PREVIEW_MAX.w / (layout.page.w * MM_PX),
     PREVIEW_MAX.h / (layout.page.h * MM_PX)
   );
+
+  const warnings = direct ? (direct.ok ? direct.plan.warnings : []) : layout.warnings;
 
   function set(next: Partial<LabelSpec>) {
     const label = normalizeLabel({ ...value, ...next });
@@ -180,25 +190,29 @@ export function LabelSettings({
         </div>
       </div>
 
-      <figure className="shrink-0 flex flex-col items-center" aria-label="Попередній вигляд наліпки">
-        <figcaption className="text-[12px] text-sq-muted mb-1.5">↑ цей край виходить із принтера першим</figcaption>
-        <div
-          data-testid="label-preview"
-          className="ring-1 ring-sq-divider rounded-[3px] overflow-hidden bg-white shadow-[0_1px_4px_rgba(0,0,0,.08)]"
-          style={{ width: layout.page.w * MM_PX * scale, height: layout.page.h * MM_PX * scale }}
-        >
-          <div style={{ transform: `scale(${scale})`, transformOrigin: '0 0' }}>
-            <PriceLabel tag={sample} layout={layout} />
+      {direct ? (
+        <LabelDotsPreview label={value} plan={direct} sample={sample} />
+      ) : (
+        <figure className="shrink-0 flex flex-col items-center" aria-label="Попередній вигляд наліпки">
+          <figcaption className="text-[12px] text-sq-muted mb-1.5">↑ цей край виходить із принтера першим</figcaption>
+          <div
+            data-testid="label-preview"
+            className="ring-1 ring-sq-divider rounded-[3px] overflow-hidden bg-white shadow-[0_1px_4px_rgba(0,0,0,.08)]"
+            style={{ width: layout.page.w * MM_PX * scale, height: layout.page.h * MM_PX * scale }}
+          >
+            <div style={{ transform: `scale(${scale})`, transformOrigin: '0 0' }}>
+              <PriceLabel tag={sample} layout={layout} />
+            </div>
           </div>
-        </div>
-        <p className="text-[12px] text-sq-muted mt-1.5 tabular-nums">
-          {formatMm(layout.page.w)} × {formatMm(layout.page.h)} мм
-        </p>
-      </figure>
+          <p className="text-[12px] text-sq-muted mt-1.5 tabular-nums">
+            {formatMm(layout.page.w)} × {formatMm(layout.page.h)} мм
+          </p>
+        </figure>
+      )}
 
-      {layout.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="w-full space-y-1.5">
-          {layout.warnings.map((w) => (
+          {warnings.map((w) => (
             <p key={w} className="rounded-xl bg-amber-50 text-amber-800 px-4 py-2.5 text-sm">
               {WARNING_TEXT[w]}
             </p>

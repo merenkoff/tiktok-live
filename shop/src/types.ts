@@ -90,3 +90,25 @@ export interface BuyerOrder {
   ttn: string | null;
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
 }
+
+/** A broadcast buyer's personal cart (ЕФ5): `GET /public/shop/:code/live/:token`. */
+export interface LiveCart {
+  buyer: { name: string | null };
+  items: Array<{
+    claim_id: number;
+    product_id: number;
+    variant_id: number;
+    name: string;
+    label: string;
+    quantity: number;
+    price_cents: number;
+    compare_at_cents: number | null;
+    image_url: string | null;
+    thumb_url: string | null;
+  }>;
+  total_cents: number;
+  live: boolean;
+  hold_until: string | null;
+  waitlist: Array<{ name: string; label: string; position: number }>;
+  orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
+}

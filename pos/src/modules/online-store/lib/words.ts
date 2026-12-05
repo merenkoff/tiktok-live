@@ -195,3 +195,11 @@ export function splitBuyerName(full: string): { first: string; last: string; mid
   // «Коваль Олена Петрівна» — three words read as the documents write them.
   return { last: words[0], first: words[1], middle: words.slice(2).join(' ') };
 }
+
+/** «З ефіру · @olena_k» — an order from a broadcast buyer's personal cart (ЕФ5); null for a site order. */
+export function liveSourceText(order: Pick<OnlineOrder, 'source' | 'live_buyer'>): string | null {
+  if (order.source !== 'live') return null;
+  const b = order.live_buyer;
+  const who = b?.handle ? `@${b.handle.replace(/^@/, '')}` : (b?.nickname ?? null);
+  return who ? `З ефіру · ${who}` : 'З ефіру';
+}

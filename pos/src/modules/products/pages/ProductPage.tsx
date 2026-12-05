@@ -53,6 +53,7 @@ import {
   rowName,
   variantDraftOf,
   variantPayload,
+  clearedArticles,
   type ComponentsMode,
   type ProductDraft,
   type VariantDraft,
@@ -76,7 +77,8 @@ interface CardLocationState {
 type Confirm =
   | { kind: 'leave'; href: string }
   | { kind: 'discard' }
-  | { kind: 'archiveVariant'; id: number };
+  | { kind: 'archiveVariant'; id: number }
+  | { kind: 'clearSku'; skus: string[] };
 
 /** A variant write that failed, with the row it was for — so the page can say which. */
 class RowFailure extends Error {
@@ -271,10 +273,13 @@ function ProductCard({ id }: { id: string | undefined }) {
     });
   }
 
-  async function writeVariants(rows: VariantDraft[], mode: ComponentsMode): Promise<void> {
+  async function writeVariants(rows: VariantDraft[], mode: ComponentsMode, before: ProductDraft): Promise<void> {
+    // The article and the barcode go only when THIS card changed them: a card
+    // read before another tab gave the variant its article must not erase it.
+    const was = new Map(before.variants.map((v) => [v.id, v]));
     for (const row of rows) {
       try {
-        await api.updateVariant(row.id, variantPayload(row, mode, menuOnly));
+        await api.updateVariant(row.id, variantPayload(row, mode, menuOnly, was.get(row.id)));
       } catch (err) {
         throw new RowFailure(row, err);
       }
@@ -310,11 +315,12 @@ function ProductCard({ id }: { id: string | undefined }) {
       // one after it becomes excise — the other rows keep their order.
       const hadBottle = new Set(before.variants.filter((v) => (v.bottleMl ?? '').trim() !== '').map((v) => v.id));
       const clearing = changed.filter((v) => hadBottle.has(v.id) && (v.bottleMl ?? '').trim() === '');
-      await writeVariants(clearing, current.shape ? 'keep' : 'omit');
+      await writeVariants(clearing, current.shape ? 'keep' : 'omit', before);
       if (d.details) await api.updateProduct(productId, details);
       await writeVariants(
         changed.filter((v) => !clearing.includes(v)),
-        current.shape ? 'keep' : 'omit'
+        current.shape ? 'keep' : 'omit',
+        before
       );
       return;
     }
@@ -322,13 +328,13 @@ function ProductCard({ id }: { id: string | undefined }) {
     if (current.shape === '') {
       const hadComposition = new Set(before.variants.filter((v) => v.components.length > 0).map((v) => v.id));
       const toClear = current.variants.filter((v) => hadComposition.has(v.id) || changed.includes(v));
-      await writeVariants(toClear, 'clear');
+      await writeVariants(toClear, 'clear', before);
       await api.updateProduct(productId, { ...details, kind: 'simple' });
       return;
     }
 
     await api.updateProduct(productId, { ...details, kind: 'composite', stock_mode: 'own' });
-    await writeVariants(changed, 'keep');
+    await writeVariants(changed, 'keep', before);
     if (current.shape === 'derived') {
       await api.updateProduct(productId, { stock_mode: 'derived' });
     }
@@ -392,6 +398,11 @@ function ProductCard({ id }: { id: string | undefined }) {
       await createNew();
       return;
     }
+    await saveEdits(false);
+  }
+
+  /** `confirmed` — the owner has already agreed to erase the articles this save clears. */
+  async function saveEdits(confirmed: boolean) {
     if (!draft || !snapshot || !diff || saving || !dirty) return;
     setError(null);
     setFlash(null);
@@ -407,6 +418,13 @@ function ProductCard({ id }: { id: string | undefined }) {
     if (unpriced.length > 0) {
       setRowErrors(Object.fromEntries(unpriced.map((v) => [v.id, 'Вкажіть ціну'])));
       setError('Вкажіть ціну');
+      return;
+    }
+    // An emptied article is asked about before it is written: it is the one
+    // code the shop invents itself, and nothing can bring it back afterwards.
+    const cleared = clearedArticles(snapshot, draft);
+    if (!confirmed && cleared.length > 0) {
+      setConfirm({ kind: 'clearSku', skus: cleared.map((c) => c.sku) });
       return;
     }
 
@@ -458,6 +476,7 @@ function ProductCard({ id }: { id: string | undefined }) {
   function runConfirm(c: Confirm) {
     setConfirm(null);
     if (c.kind === 'leave') navigate(c.href);
+    else if (c.kind === 'clearSku') void saveEdits(true);
     else if (c.kind === 'discard') {
       if (mode === 'create') {
         setDraft(emptyDraft());
@@ -773,6 +792,19 @@ function ProductCard({ id }: { id: string | undefined }) {
               title="Скасувати зміни?"
               message={mode === 'create' ? 'Картка очиститься.' : 'Картка повернеться до збереженого.'}
               confirmLabel="Скасувати зміни"
+              tone="danger"
+              onConfirm={() => runConfirm(confirm)}
+              onCancel={() => setConfirm(null)}
+            />
+          ) : confirm.kind === 'clearSku' ? (
+            <ConfirmSheet
+              title={confirm.skus.length === 1 ? 'Стерти артикул?' : 'Стерти артикули?'}
+              message={
+                confirm.skus.length === 1
+                  ? `Артикул ${confirm.skus[0]} буде стерто. Пошук за ним більше не знайде цей товар.`
+                  : `Артикули ${confirm.skus.join(', ')} буде стерто. Пошук за ними більше не знайде ці товари.`
+              }
+              confirmLabel={confirm.skus.length === 1 ? 'Стерти артикул' : 'Стерти артикули'}
               tone="danger"
               onConfirm={() => runConfirm(confirm)}
               onCancel={() => setConfirm(null)}

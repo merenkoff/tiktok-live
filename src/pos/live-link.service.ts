@@ -1,0 +1,490 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/live-link.service.ts — path (в) of the broadcast desk (track ЕФ,
+// phase ЕФ5, TechDocs/POS_LIVE_DESK.md §6.4, §7, §15): every buyer of a
+// broadcast gets a personal link to their cart on the storefront, and the
+// cart becomes an ordinary site order with `source = 'live'`.
+//
+// Rules that are easy to get backwards:
+//
+// - **The token names a buyer, not a cart.** It is made the first time the
+//   desk asks for it and never changes; what the page shows is the buyer's
+//   claims of that store that hold RIGHT NOW (any broadcast) — so a link sent
+//   last week still opens, and shows whatever holds today.
+// - **The page orders exactly what it showed.** The buyer's browser sends the
+//   claim ids it drew; anything else holding now (a claim the desk added, one
+//   that lapsed, one cancelled) is a 409 `stale_cart` and the page reloads —
+//   never an order for goods the buyer did not see.
+// - **The hold moves, it is not taken again.** In one transaction the claims
+//   become `ordered` (they stop holding) and the order is written (it starts
+//   holding, for the online store's own `hold_minutes`). `pos_stock_reserved`
+//   counts both, so nothing reads the goods free in between and no shelf is
+//   locked — the claims already hold them.
+// - **Every way of being wrong is the same 404**: no store, no online store,
+//   a switched-off storefront, an unknown token, another store's token.
+// - **«Opened» is the page's own word** (`POST …/seen` from its script): a
+//   messenger fetching the link for a preview does not run it.
+
+import { randomBytes } from 'crypto';
+import { pool } from '../db.js';
+import { logger } from '../logger.js';
+import { emitClaims, LiveDeskError } from './live-desk.service.js';
+import { safeImageUrl } from './public-menu/menu.service.js';
+import { primaryDomainOf } from './store-domains.service.js';
+import { thumbUrlOf } from './uploads.service.js';
+import {
+  buyerView,
+  cleanOrder,
+  findByUuid,
+  isUniqueViolation,
+  OnlineOrderError,
+  orderNumberText,
+  STATUS_WORDS,
+  takeOrderSlots,
+  writeOrderTx,
+  type BuyerOrderView,
+  type FreeRow,
+  type OrderInput,
+  type OrderStatus,
+} from './online-store/orders.service.js';
+import { ONLINE_STORE_MODULE, type ShopStore } from './online-store/settings.service.js';
+
+type DbClient = { query: typeof pool.query };
+
+/** Where the storefront lives for stores without a domain of their own (Д14). */
+export function shopPublicBase(): string {
+  const raw = (process.env.SHOP_PUBLIC_BASE ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^\s/]+$/.test(raw) ? raw : 'https://shop.the-live.shop';
+}
+
+/** 18 random bytes, base64url: 24 characters. */
+export const LINK_TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
+/** Buyers one request may ask links for («Посилання всім»). */
+export const LINKS_MAX = 200;
+/** Claims one cart may order at once. */
+const CART_MAX_CLAIMS = 60;
+/** The buyer's recent orders from the page, shown under the cart. */
+const ORDERS_SHOWN = 5;
+const ORDERS_DAYS = 30;
+
+function newToken(): string {
+  return randomBytes(18).toString('base64url');
+}
+
+function iso(value: unknown): string | null {
+  return value == null ? null : new Date(value as string).toISOString();
+}
+
+function ownKey(obj: unknown, key: string): boolean {
+  return !!obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+// ── the desk ────────────────────────────────────────────────────────
+
+/**
+ * The address a store's buyer links start with, or null when the store
+ * does not sell online right now (no module, or the storefront switched off) —
+ * then a link would open a 404, so the desk keeps its old message.
+ */
+export async function shopLinkBase(storeId: number): Promise<string | null> {
+  const { rows } = await pool.query(
+    `SELECT s.slug, s.module_remotes, COALESCE(o.enabled, FALSE) AS enabled
+       FROM pos_stores s LEFT JOIN pos_online_store o ON o.store_id = s.id
+      WHERE s.id = $1`,
+    [storeId]
+  );
+  const row = rows[0];
+  if (!row || row.enabled !== true || !ownKey(row.module_remotes, ONLINE_STORE_MODULE)) return null;
+  const domain = await primaryDomainOf(storeId);
+  return domain ? `https://${domain}` : `${shopPublicBase()}/${String(row.slug).toLowerCase()}`;
+}
+
+export interface LiveBuyerLink {
+  buyer_id: number;
+  url: string;
+  given_at: string | null;
+  opened_at: string | null;
+}
+
+/**
+ * The buyers' links, a token made for whoever has none. `given` stamps
+ * `link_given_at` — the desk is about to copy or share them. Buyers of other
+ * stores are left out without a word (the ids came from this store's desk).
+ */
+export async function buyerLinks(
+  storeId: number,
+  rawIds: unknown,
+  options: { given?: boolean } = {}
+): Promise<LiveBuyerLink[]> {
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    throw new LiveDeskError(400, 'Оберіть покупців.', 'buyers_required');
+  }
+  if (rawIds.length > LINKS_MAX) {
+    throw new LiveDeskError(400, `Не більше ${LINKS_MAX} покупців за раз.`, 'too_many_buyers');
+  }
+  const ids = [...new Set(rawIds.map(Number))];
+  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+    throw new LiveDeskError(400, 'Некоректний покупець.', 'bad_buyer');
+  }
+  const base = await shopLinkBase(storeId);
+  if (!base) {
+    throw new LiveDeskError(
+      409,
+      'Особисті посилання працюють, коли в магазині увімкнено інтернет-магазин — підключіть модуль «Інтернет-магазин» і ввімкніть вітрину.',
+      'shop_off'
+    );
+  }
+  // A token is made once; a race between two desks is settled by the
+  // COALESCE — the second keeps the first one's token.
+  for (const id of ids) {
+    await pool.query(
+      `UPDATE pos_live_buyers SET link_token = COALESCE(link_token, $3) WHERE id = $1 AND store_id = $2`,
+      [id, storeId, newToken()]
+    );
+  }
+  const { rows } = await pool.query(
+    `UPDATE pos_live_buyers
+        SET link_given_at = CASE WHEN $3 THEN NOW() ELSE link_given_at END
+      WHERE store_id = $1 AND id = ANY($2::bigint[])
+      RETURNING id, link_token, link_given_at, link_opened_at`,
+    [storeId, ids, options.given === true]
+  );
+  const byId = new Map(rows.map((row) => [Number(row.id), row]));
+  return ids
+    .filter((id) => byId.has(id))
+    .map((id) => {
+      const row = byId.get(id)!;
+      return {
+        buyer_id: id,
+        url: `${base}/l/${String(row.link_token)}`,
+        given_at: iso(row.link_given_at),
+        opened_at: iso(row.link_opened_at),
+      };
+    });
+}
+
+/** An order a broadcast's claim became, as the desk shows it. */
+export interface LiveDeskOrder {
+  id: number;
+  number: string;
+  status: OrderStatus;
+  status_text: string;
+  /** A sale closed it: paid at the till or rung before the parcel left. */
+  sold: boolean;
+  total_cents: number;
+}
+
+/** What «Розбір» shows per buyer beside the goods (ЕФ5). */
+export interface LiveDeskBuyer {
+  id: number;
+  link: { made: boolean; given_at: string | null; opened_at: string | null };
+}
+
+export interface LiveDeskLinks {
+  /** The storefront is on, so the desk may give links. */
+  links: boolean;
+  buyers: LiveDeskBuyer[];
+  orders: LiveDeskOrder[];
+}
+
+/** The link and order state of the buyers and orders a desk's claims name. */
+export async function deskLinks(
+  storeId: number,
+  claims: ReadonlyArray<{ buyer: { id: number } | null; online_order_id: number | null }>
+): Promise<LiveDeskLinks> {
+  const buyerIds = [...new Set(claims.map((c) => c.buyer?.id).filter((id): id is number => id != null))];
+  const orderIds = [...new Set(claims.map((c) => c.online_order_id).filter((id): id is number => id != null))];
+  const [base, buyers, orders] = await Promise.all([
+    shopLinkBase(storeId),
+    buyerIds.length
+      ? pool.query(
+          `SELECT id, link_token IS NOT NULL AS made, link_given_at, link_opened_at
+             FROM pos_live_buyers WHERE store_id = $1 AND id = ANY($2::bigint[])`,
+          [storeId, buyerIds]
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    orderIds.length
+      ? pool.query(
+          `SELECT id, number, status, sale_id, total_cents
+             FROM pos_online_orders WHERE store_id = $1 AND id = ANY($2::bigint[])`,
+          [storeId, orderIds]
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+  ]);
+  return {
+    links: base != null,
+    buyers: buyers.rows.map((row) => ({
+      id: Number(row.id),
+      link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
+    })),
+    orders: orders.rows.map((row) => {
+      const status = row.status as OrderStatus;
+      return {
+        id: Number(row.id),
+        number: orderNumberText(Number(row.number)),
+        status,
+        status_text: STATUS_WORDS[status],
+        sold: row.sale_id != null,
+        total_cents: Number(row.total_cents),
+      };
+    }),
+  };
+}
+
+// ── the buyer's page ────────────────────────────────────────────────
+
+export interface LiveCartItem {
+  claim_id: number;
+  product_id: number;
+  variant_id: number;
+  name: string;
+  label: string;
+  quantity: number;
+  price_cents: number;
+  compare_at_cents: number | null;
+  image_url: string | null;
+  thumb_url: string | null;
+}
+
+/** What `/<code>/l/<token>` shows. No phone, no comment text, nothing of the shop's staff. */
+export interface LiveCartView {
+  /** The name the buyer wrote under in the broadcast. */
+  buyer: { name: string | null };
+  items: LiveCartItem[];
+  total_cents: number;
+  /** The broadcast is still on: the goods hold until it ends and then some. */
+  live: boolean;
+  /** The earliest end of the holds, once the broadcast is over. */
+  hold_until: string | null;
+  waitlist: Array<{ name: string; label: string; position: number }>;
+  orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
+}
+
+async function buyerByToken(
+  client: DbClient,
+  storeId: number,
+  rawToken: unknown,
+  lock = false
+): Promise<{ id: number; handle: string | null; nickname: string | null } | null> {
+  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
+  const { rows } = await client.query(
+    `SELECT id, handle, nickname FROM pos_live_buyers
+      WHERE store_id = $1 AND link_token = $2${lock ? ' FOR UPDATE' : ''}`,
+    [storeId, rawToken]
+  );
+  const row = rows[0];
+  return row ? { id: Number(row.id), handle: row.handle ?? null, nickname: row.nickname ?? null } : null;
+}
+
+interface HeldRow extends FreeRow {
+  claim_id: number;
+  product_id: number;
+  quantity: number;
+  expires_at: string | null;
+  image_url: string | null;
+}
+
+/** The buyer's claims that hold right now, oldest first. */
+async function heldClaims(client: DbClient, storeId: number, buyerId: number, lock = false): Promise<HeldRow[]> {
+  const { rows } = await client.query(
+    `SELECT c.id AS claim_id, c.variant_id, c.quantity, c.expires_at,
+            p.id AS product_id, p.name AS product_name, p.image_url,
+            v.label, v.price_cents, v.compare_at_cents
+       FROM pos_live_claims c
+       JOIN pos_variants v ON v.id = c.variant_id
+       JOIN pos_products p ON p.id = v.product_id
+      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held'
+        AND (c.expires_at IS NULL OR c.expires_at > NOW())
+      ORDER BY c.created_at, c.id
+      LIMIT ${CART_MAX_CLAIMS + 1}${lock ? ' FOR UPDATE OF c' : ''}`,
+    [storeId, buyerId]
+  );
+  return rows.map((row) => ({
+    claim_id: Number(row.claim_id),
+    product_id: Number(row.product_id),
+    variant_id: Number(row.variant_id),
+    quantity: Number(row.quantity),
+    expires_at: iso(row.expires_at),
+    product_name: String(row.product_name),
+    label: String(row.label ?? ''),
+    price_cents: Number(row.price_cents),
+    compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+    free: 0,
+    image_url: row.image_url ?? null,
+  }));
+}
+
+/** The buyer's cart by their token, or null (the same for every way of being wrong). */
+export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise<LiveCartView | null> {
+  const buyer = await buyerByToken(pool, store.id, rawToken);
+  if (!buyer) return null;
+  const held = await heldClaims(pool, store.id, buyer.id);
+  const waiting = await pool.query(
+    `SELECT p.name AS product_name, v.label,
+            (SELECT COUNT(*)::int FROM pos_live_claims w
+              WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
+                AND (w.expires_at IS NULL OR w.expires_at > NOW())
+                AND (w.created_at, w.id) <= (c.created_at, c.id)) AS position
+       FROM pos_live_claims c
+       JOIN pos_variants v ON v.id = c.variant_id
+       JOIN pos_products p ON p.id = v.product_id
+      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'waitlist'
+        AND (c.expires_at IS NULL OR c.expires_at > NOW())
+      ORDER BY c.created_at, c.id
+      LIMIT 30`,
+    [store.id, buyer.id]
+  );
+  const orders = await pool.query(
+    `SELECT client_uuid, number, status, total_cents, created_at
+       FROM pos_online_orders
+      WHERE store_id = $1 AND live_buyer_id = $2 AND created_at > NOW() - ($3 || ' days')::interval
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${ORDERS_SHOWN}`,
+    [store.id, buyer.id, String(ORDERS_DAYS)]
+  );
+  const items = held.slice(0, CART_MAX_CLAIMS).map((row) => {
+    const image = safeImageUrl(row.image_url);
+    return {
+      claim_id: row.claim_id,
+      product_id: row.product_id,
+      variant_id: row.variant_id,
+      name: row.product_name,
+      label: row.label,
+      quantity: row.quantity,
+      price_cents: row.price_cents,
+      compare_at_cents:
+        row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+      image_url: image,
+      thumb_url: image ? thumbUrlOf(image) : null,
+    };
+  });
+  const live = held.some((row) => row.expires_at == null);
+  const ends = held.map((row) => row.expires_at).filter((at): at is string => at != null).sort();
+  return {
+    buyer: { name: buyer.nickname ?? (buyer.handle ? `@${buyer.handle}` : null) },
+    items,
+    total_cents: items.reduce((sum, item) => sum + item.price_cents * item.quantity, 0),
+    live,
+    hold_until: live ? null : ends[0] ?? null,
+    waitlist: waiting.rows.map((row) => ({
+      name: String(row.product_name),
+      label: String(row.label ?? ''),
+      position: Number(row.position),
+    })),
+    orders: orders.rows.map((row) => ({
+      client_uuid: String(row.client_uuid),
+      number: orderNumberText(Number(row.number)),
+      status_text: STATUS_WORDS[row.status as OrderStatus],
+      total_cents: Number(row.total_cents),
+      created_at: iso(row.created_at)!,
+    })),
+  };
+}
+
+/** The page says it was opened: the desk's «відкрито». False for a token that is not this store's. */
+export async function markLiveCartSeen(store: ShopStore, rawToken: unknown): Promise<boolean> {
+  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return false;
+  const { rowCount } = await pool.query(
+    `UPDATE pos_live_buyers SET link_opened_at = NOW() WHERE store_id = $1 AND link_token = $2`,
+    [store.id, rawToken]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+function claimIdsOf(raw: unknown): number[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > CART_MAX_CLAIMS) {
+    throw new OnlineOrderError('Оновіть сторінку — кошик змінився.', 409, 'stale_cart');
+  }
+  const ids = raw.map(Number);
+  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+    throw new OnlineOrderError('Оновіть сторінку — кошик змінився.', 409, 'stale_cart');
+  }
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+/**
+ * The buyer orders their broadcast cart: the form as on the site, the lines
+ * the claims that hold — exactly those the page showed. A repeated
+ * `client_uuid` is the same order.
+ */
+export async function createLiveOrder(
+  store: ShopStore,
+  rawToken: unknown,
+  input: OrderInput & { claim_ids?: unknown }
+): Promise<{ order: BuyerOrderView; created: boolean } | null> {
+  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
+  const clean = cleanOrder(store, input, { items: false });
+
+  const existing = await findByUuid(pool, store.id, clean.clientUuid);
+  if (existing) return { order: await buyerView(pool, store, existing), created: false };
+
+  const shown = claimIdsOf(input.claim_ids);
+  takeOrderSlots(store, clean.phone);
+
+  const client = await pool.connect();
+  let ordered: number[] = [];
+  try {
+    await client.query('BEGIN');
+    const buyer = await buyerByToken(client, store.id, rawToken, true);
+    if (!buyer) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const held = await heldClaims(client, store.id, buyer.id, true);
+    if (held.length === 0) {
+      throw new OnlineOrderError(
+        'Бронь на ці речі вже закінчилась. Напишіть продавцю — він підкаже, що ще є.',
+        409,
+        'nothing_held'
+      );
+    }
+    const now = held.map((row) => row.claim_id).sort((a, b) => a - b);
+    if (now.length !== shown.length || now.some((id, i) => id !== shown[i])) {
+      throw new OnlineOrderError('Ваш кошик змінився — ми оновили сторінку, перевірте й підтвердіть ще раз.', 409, 'stale_cart');
+    }
+
+    // One line per variant, in the order the buyer took them.
+    const quantities = new Map<number, number>();
+    const prices = new Map<number, FreeRow>();
+    for (const row of held) {
+      quantities.set(row.variant_id, (quantities.get(row.variant_id) ?? 0) + row.quantity);
+      prices.set(row.variant_id, row);
+    }
+    const lines = [...quantities].map(([variant_id, quantity]) => ({ variant_id, quantity }));
+
+    const order = await writeOrderTx(client, store, clean, lines, prices, {
+      source: 'live',
+      liveBuyerId: buyer.id,
+      event: { claims: now.length },
+    });
+    await client.query(
+      `UPDATE pos_live_claims
+          SET status = 'ordered', online_order_id = $3, closed_at = NOW(), updated_at = NOW()
+        WHERE store_id = $1 AND id = ANY($2::bigint[])`,
+      [store.id, now, order.id]
+    );
+    await client.query(`UPDATE pos_live_buyers SET phone = $3, customer_id = $4 WHERE id = $1 AND store_id = $2`, [
+      buyer.id,
+      store.id,
+      clean.phone,
+      order.customerId,
+    ]);
+    await client.query('COMMIT');
+    ordered = now;
+    logger.info('Live cart ordered', { storeId: store.id, orderId: order.id, number: order.number, claims: now.length });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (isUniqueViolation(error)) {
+      const row = await findByUuid(pool, store.id, clean.clientUuid);
+      if (row) return { order: await buyerView(pool, store, row), created: false };
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+  await emitClaims(store.id, ordered);
+  const row = await findByUuid(pool, store.id, clean.clientUuid);
+  return { order: await buyerView(pool, store, row!), created: true };
+}

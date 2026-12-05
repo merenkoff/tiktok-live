@@ -11,6 +11,7 @@ import {
   groupByBuyer,
   isOpenGroup,
   itemText,
+  linkState,
   waitlistGroups,
   whenText,
 } from './reviewWords';
@@ -110,6 +111,24 @@ describe('buyerMessage', () => {
     expect(buyerMessage(g!, now)).toBe('Вітаємо, @olena!\nУ черзі: Сукня · 98 (ви 2-і) — напишемо, щойно звільниться.');
   });
 
+  it('sends the buyer to their own cart when the store has a storefront (ЕФ5)', () => {
+    const [g] = groupByBuyer([claim(1, { expires_at: '2026-12-02T19:30:00.000Z' })]);
+    const lines = buyerMessage(g!, now, { link: 'https://shop.the-live.shop/evelin/l/abc' })!.split('\n');
+    expect(lines.at(-1)).toBe('Оформіть доставку й оплату за вашим посиланням: https://shop.the-live.shop/evelin/l/abc');
+    expect(lines.join('\n')).not.toMatch(/Нової Пошти/);
+    const reminder = buyerMessage(g!, now, { link: 'https://x/l/abc', reminder: true })!;
+    expect(reminder.startsWith('Нагадуємо, @olena: з ефіру за вами досі чекають:')).toBe(true);
+  });
+
+  it('leaves out what the buyer already ordered, and says nothing once all of it is ordered', () => {
+    const [g] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 }), claim(2)]);
+    const text = buyerMessage(g!, now)!;
+    expect(text.split('\n').filter((l) => l.startsWith('•'))).toHaveLength(1);
+    expect(text).not.toMatch(/Разом/);
+    const [done] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
+    expect(buyerMessage(done!, now)).toBeNull();
+  });
+
   it('greets a buyer without a handle without a name, and has nothing to say to one with only red rows', () => {
     const [g] = groupByBuyer([claim(1, { buyer: ivy })]);
     expect(buyerMessage(g!, now)!.startsWith('Вітаємо! З ефіру за вами:')).toBe(true);
@@ -161,5 +180,42 @@ describe('words', () => {
     const now = Date.parse('2026-12-02T12:00:00.000Z');
     expect(whenText('2026-12-02T12:30:00.000Z', now)).toMatch(/^\d{2}:\d{2}$/);
     expect(whenText('2026-12-05T12:30:00.000Z', now)).toMatch(/грудня, \d{2}:\d{2}$/);
+  });
+});
+
+describe('linkState', () => {
+  const now = Date.parse('2026-12-02T18:30:00.000Z');
+  const at = (hhmm: string) => `2026-12-02T${hhmm}:00.000Z`;
+  const order = (id: number, sold: boolean) => ({
+    id,
+    number: `І-${id}`,
+    status: sold ? 'shipped' : 'new',
+    status_text: sold ? 'відправлене' : 'нове',
+    sold,
+    total_cents: 69000,
+  });
+
+  it('reads not sent, sent, opened after it was sent, ordered and paid', () => {
+    const [g] = groupByBuyer([claim(1)]);
+    expect(linkState(g!, undefined, []).tone).toBe('none');
+    const sent = { id: 100, link: { made: true, given_at: at('17:20'), opened_at: null } };
+    expect(linkState(g!, sent, [], now)).toEqual({ tone: 'sent', text: `Посилання надіслано ${whenText(at('17:20'), now)}` });
+    // Opened before it was sent again — the last sending is what counts.
+    const stale = { id: 100, link: { made: true, given_at: at('17:20'), opened_at: at('17:10') } };
+    expect(linkState(g!, stale, [], now).tone).toBe('sent');
+    const opened = { id: 100, link: { made: true, given_at: at('17:20'), opened_at: at('17:42') } };
+    expect(linkState(g!, opened, [], now).text).toBe(`Посилання відкрито ${whenText(at('17:42'), now)}`);
+
+    const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
+    expect(linkState(ordered!, opened, [order(9, false)], now)).toEqual({ tone: 'ordered', text: 'Замовлення І-9 · нове' });
+    expect(linkState(ordered!, opened, [order(9, true)], now)).toEqual({ tone: 'paid', text: 'Оплачено · І-9' });
+  });
+
+  it('says an order took part of the goods while the rest still waits', () => {
+    const [g] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 }), claim(2)]);
+    const sent = { id: 100, link: { made: true, given_at: at('17:20'), opened_at: null } };
+    expect(linkState(g!, sent, [order(9, false)], now).text).toBe(
+      `Замовлення І-9 · ще не все: Посилання надіслано ${whenText(at('17:20'), now)}`
+    );
   });
 });

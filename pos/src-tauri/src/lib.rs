@@ -43,6 +43,7 @@ pub fn run() {
             hardware::kitchen_ticket::print_kitchen_ticket,
             hardware::precheck::print_precheck,
             hardware::slip::print_slip,
+            hardware::label::print_label,
             hardware::encoding::print_encoding_test,
             update::check_for_update,
             update::install_update,

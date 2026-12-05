@@ -2,9 +2,10 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, formatUah, unitPriceLabel } from '@pos/platform';
+import { api, formatUah, listPrinters, unitPriceLabel, usePosShell } from '@pos/platform';
+import type { PrinterInfo } from '@pos/platform';
 import type { ProductVariant } from '../../../types';
 import { Printer, PrinterColor, Segmented, X } from '@pos/platform/ui';
 import { buildPriceTags, defaultCopies, variantLabel, type PriceTag } from '../../../lib/priceTag';
@@ -20,8 +21,16 @@ import {
   type LabelSpec,
   type TagMediaSettings,
 } from '../../../lib/priceTagMedia';
+import {
+  loadLabelPrinter,
+  saveLabelPrinter,
+  type LabelPrinterSettings as DirectSettings,
+} from '../../../lib/labelRaster';
+import { storeAttribution } from '../../../lib/attribution';
 import { triggerPrint } from '../../../lib/triggerPrint';
 import { PriceTagsPrintable } from '../../../components/PriceTagsPrintable';
+import { feedAndCut, planDirect, printLabelsDirect } from '../lib/labelPrint';
+import { LabelPrinterSettings } from './LabelPrinterSettings';
 import { LabelSettings } from './LabelSettings';
 
 const MEDIA_OPTIONS = [
@@ -142,6 +151,35 @@ export function PriceTagsDialog({
   const [printing, setPrinting] = useState<{ tags: PriceTag[]; sheet: boolean } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
+  // Straight to the receipt printer, without the print dialog (clothing L2b):
+  // only the desktop till has a road to a printer of its own, and only labels
+  // need it — the dialog's roll tags print fine through the window.
+  const desktop = usePosShell() === 'cashier';
+  const [direct, setDirect] = useState<DirectSettings>(loadLabelPrinter);
+  const [printers, setPrinters] = useState<PrinterInfo[] | null>(null);
+  // What a direct run is doing: how many labels have gone, or what stopped it.
+  const [run, setRun] = useState<{ sent: number; total: number } | null>(null);
+  const [directNote, setDirectNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const stopRef = useRef(false);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    listPrinters()
+      .then((list) => alive && setPrinters(list))
+      .catch(() => alive && setPrinters([]));
+    return () => {
+      alive = false;
+    };
+  }, [desktop]);
+  // Leaving the dialog stops the queue: nobody is watching the roll any more.
+  useEffect(
+    () => () => {
+      stopRef.current = true;
+    },
+    []
+  );
+
   // The printable is mounted before the dialog triggers the OS dialog, and torn
   // down on `afterprint` — the same handshake usePrintableReceipt uses.
   useEffect(() => {
@@ -213,8 +251,67 @@ export function PriceTagsDialog({
     );
   }
 
+  // Labels go straight to the printer when this desktop has one chosen for
+  // them; everything else — the roll, A4 sheets, the web — through the window.
+  const directPrinter = desktop && media.kind === 'label' ? direct.printer : null;
+  const attribution = useMemo(() => storeAttribution(), []);
+  const plan = useMemo(
+    () => (directPrinter ? planDirect(media.label, direct, { attribution }) : null),
+    [directPrinter, media.label, direct, attribution]
+  );
+
+  function updateDirect(next: DirectSettings) {
+    setDirect(next);
+    saveLabelPrinter(next);
+    setDirectNote(null);
+  }
+
+  async function printDirect(tags: PriceTag[]) {
+    if (!directPrinter || !plan?.ok || run) return;
+    const total = tags.reduce((n, t) => n + t.copies, 0);
+    if (total === 0) return;
+    stopRef.current = false;
+    setDirectNote(null);
+    setRun({ sent: 0, total });
+    let sent = 0;
+    try {
+      sent = await printLabelsDirect(directPrinter, tags, plan.plan, {
+        onProgress: (done) => {
+          sent = done;
+          setRun({ sent: done, total });
+        },
+        shouldStop: () => stopRef.current,
+      });
+      setDirectNote(
+        sent < total
+          ? { tone: 'ok', text: `Зупинено: на принтер пішло ${sent} з ${total}.` }
+          : { tone: 'ok', text: `На принтер пішло наліпок: ${sent}.` }
+      );
+    } catch (err) {
+      const reason = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+      setDirectNote({
+        tone: 'error',
+        text: `Принтер не прийняв наліпку${reason ? `: ${reason}` : ''}. Надіслано ${sent} з ${total}.`,
+      });
+    } finally {
+      setRun(null);
+    }
+  }
+
+  async function alignRoll(mm: number) {
+    if (!direct.printer || run) return;
+    setDirectNote(null);
+    try {
+      await feedAndCut({ ...direct, printer: direct.printer }, mm);
+    } catch (err) {
+      const reason = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+      setDirectNote({ tone: 'error', text: `Принтер не відповів${reason ? `: ${reason}` : ''}.` });
+    }
+  }
+
   function print() {
-    setPrinting({ tags: tagsOf(rows), sheet: false });
+    if (directPrinter) void printDirect(tagsOf(rows));
+    else setPrinting({ tags: tagsOf(rows), sheet: false });
   }
 
   function printSheets() {
@@ -225,10 +322,17 @@ export function PriceTagsDialog({
   // down, or on the wrong size of paper, is a roll of labels in the bin.
   const firstRow = rows.find((r) => r.copies > 0) ?? rows[0];
   function printTest() {
-    if (firstRow) setPrinting({ tags: tagsOf([firstRow], 1), sheet: false });
+    if (!firstRow) return;
+    if (directPrinter) void printDirect(tagsOf([firstRow], 1));
+    else setPrinting({ tags: tagsOf([firstRow], 1), sheet: false });
   }
 
-  const sample = firstRow ? tagsOf([firstRow], 1)[0]! : SAMPLE_TAG;
+  // Stable while the row is: the preview of a direct label redraws a canvas
+  // whenever its sample changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sample = useMemo(() => (firstRow ? tagsOf([firstRow], 1)[0]! : SAMPLE_TAG), [firstRow, storeName]);
+  // A direct run cannot start on a label the head cannot reach enough of.
+  const directBlocked = directPrinter != null && !plan?.ok;
   const onLabels = media.kind === 'label';
   // How the chosen label goes on A4 — the figure the button and the hint quote.
   const sheet = sheetLayout(media.label);
@@ -264,7 +368,9 @@ export function PriceTagsDialog({
                   {received
                     ? `Кількість — за приходом ${received.docNumber}: по одному цінику на кожну отриману одиницю; змініть, якщо треба інакше.`
                     : 'Кількість — за залишком на складі; змініть, якщо треба інакше.'}{' '}
-                  {onLabels
+                  {directPrinter
+                    ? 'Кожен цінник — окрема наліпка: принтер друкує їх по одній і відрізає після кожної.'
+                    : onLabels
                     ? 'Кожен цінник — окрема наліпка; «Друк на А4» розкладе їх по аркушах, щоб розрізати.'
                     : 'Кожен цінник друкується окремою сторінкою, тож принтер ріже їх так само, як чеки.'}
                 </p>
@@ -304,7 +410,7 @@ export function PriceTagsDialog({
                     {labelOpen ? 'Готово' : 'Змінити'}
                   </button>
                   <span className="text-[13px] text-sq-muted tabular-nums">
-                    · на А4: {sheet.perSheet} на аркуші
+                    {directPrinter ? `· одразу на «${directPrinter}»` : `· на А4: ${sheet.perSheet} на аркуші`}
                   </span>
                 </span>
               ) : (
@@ -335,13 +441,28 @@ export function PriceTagsDialog({
                     value={media.label}
                     onChange={(label: LabelSpec) => updateMedia({ ...media, label })}
                     sample={sample}
+                    direct={plan}
                   />
-                  <p className="text-[13px] text-sq-secondary leading-snug mt-3.5">
-                    У вікні друку оберіть принтер наліпок і папір {formatMm(media.label.widthMm)} ×{' '}
-                    {formatMm(media.label.heightMm)} мм (якщо такого немає — додайте його в налаштуваннях
-                    принтера), поля — «Немає», масштаб — 100 %. Спершу — «Пробний друк»: одна наліпка
-                    покаже, чи збігся розмір і куди дивиться текст.
-                  </p>
+                  {desktop && (
+                    <div className="mt-4 pt-4 shadow-[0_-1px_0_rgb(var(--sq-divider-rgb))]">
+                      <LabelPrinterSettings
+                        value={direct}
+                        onChange={updateDirect}
+                        printers={printers}
+                        plan={plan}
+                        busy={run != null}
+                        onFeedAndCut={(mm) => void alignRoll(mm)}
+                      />
+                    </div>
+                  )}
+                  {!directPrinter && (
+                    <p className="text-[13px] text-sq-secondary leading-snug mt-3.5">
+                      У вікні друку оберіть принтер наліпок і папір {formatMm(media.label.widthMm)} ×{' '}
+                      {formatMm(media.label.heightMm)} мм (якщо такого немає — додайте його в налаштуваннях
+                      принтера), поля — «Немає», масштаб — 100 %. Спершу — «Пробний друк»: одна наліпка
+                      покаже, чи збігся розмір і куди дивиться текст.
+                    </p>
+                  )}
                   <p className="text-[13px] text-sq-secondary leading-snug mt-2">
                     «Друк на А4» кладе наліпки впритул по аркушу, скільки влізе: {sheet.cols} × {sheet.rows} ={' '}
                     {sheet.perSheet} на аркуш, аркуш — {sheet.orientation === 'portrait' ? 'книжковий' : 'альбомний'}{' '}
@@ -349,6 +470,17 @@ export function PriceTagsDialog({
                     принтер, папір А4, поля — «Немає», масштаб — 100 %; розрізати по пунктирних лініях.
                   </p>
                 </div>
+              )}
+
+              {directNote && (
+                <p
+                  role={directNote.tone === 'error' ? 'alert' : 'status'}
+                  className={`mx-5 mt-3.5 rounded-xl px-4 py-3 text-sm ${
+                    directNote.tone === 'error' ? 'bg-red-50 text-red-700' : 'bg-sq-sidebar text-sq-text'
+                  }`}
+                >
+                  {directNote.text}
+                </p>
               )}
 
               {missing > 0 && (
@@ -427,7 +559,7 @@ export function PriceTagsDialog({
                 <button
                   type="button"
                   className="sq-btn-quiet mr-auto"
-                  disabled={!firstRow}
+                  disabled={!firstRow || run != null || directBlocked}
                   onClick={printTest}
                 >
                   Пробний друк
@@ -447,15 +579,27 @@ export function PriceTagsDialog({
                   Друк на А4{sheets > 0 && ` · ${sheets} арк.`}
                 </button>
               )}
-              <button
-                type="button"
-                className="pos-btn-primary min-h-11 px-5 rounded-sq text-[15px] gap-2"
-                disabled={total === 0}
-                onClick={print}
-              >
-                <Printer size={20} />
-                Друкувати {total}
-              </button>
+              {run ? (
+                <button
+                  type="button"
+                  className="pos-btn-primary min-h-11 px-5 rounded-sq text-[15px] gap-2"
+                  onClick={() => {
+                    stopRef.current = true;
+                  }}
+                >
+                  Зупинити · {run.sent} з {run.total}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="pos-btn-primary min-h-11 px-5 rounded-sq text-[15px] gap-2"
+                  disabled={total === 0 || directBlocked}
+                  onClick={print}
+                >
+                  <Printer size={20} />
+                  Друкувати {total}
+                </button>
+              )}
             </div>
           </div>
         </div>,

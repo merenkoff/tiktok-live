@@ -1,4 +1,4 @@
-// The guest's mark on the storefront (the API's migration 143, `src/pos/
+// The guest's mark on the storefront (the API's migration 144, `src/pos/
 // people-share/shop-guest.ts` there).
 //
 // A store whose super admin switched «Гості → база людей транспорту» on says so

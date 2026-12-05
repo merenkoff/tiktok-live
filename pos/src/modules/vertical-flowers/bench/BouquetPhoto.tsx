@@ -23,8 +23,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Trash2 } from '@pos/platform/ui';
-import { api, assetUrl } from '@pos/platform';
+import { Camera, PhotoThumb, Trash2 } from '@pos/platform/ui';
+import { api } from '@pos/platform';
 import { downscaleImage } from '@host/lib/downscaleImage';
 
 /**
@@ -123,7 +123,7 @@ export function BouquetPhoto({ value, onChange, disabled }: Props) {
       <div className="flex items-center gap-3.5">
         <div className="w-24 h-24 rounded-[14px] bg-sq-sidebar ring-1 ring-inset ring-sq-divider overflow-hidden grid place-items-center shrink-0">
           {value ? (
-            <img src={assetUrl(value) ?? undefined} alt="" className="w-full h-full object-cover" />
+            <PhotoThumb imageUrl={value} size={96} />
           ) : (
             <Camera size={20} className="text-sq-muted" />
           )}

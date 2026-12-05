@@ -144,7 +144,10 @@ describe('what a save writes', () => {
 
     await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
     expect(updateVariant.mock.calls[0]![0]).toBe(70);
-    expect(updateVariant.mock.calls[0]![1]).toMatchObject({ price_cents: 45000, sku: '', barcode: '' });
+    expect(updateVariant.mock.calls[0]![1]).toMatchObject({ price_cents: 45000 });
+    // The codes this card did not touch are not sent — the server keeps them.
+    expect(updateVariant.mock.calls[0]![1]).not.toHaveProperty('sku');
+    expect(updateVariant.mock.calls[0]![1]).not.toHaveProperty('barcode');
     expect(updateVariant.mock.calls[0]![1]).not.toHaveProperty('components');
     expect(updateProduct).not.toHaveBeenCalled();
     expect(await screen.findByText('Збережено')).toBeInTheDocument();
@@ -200,6 +203,82 @@ describe('what a save writes', () => {
     await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
     expect(updateVariant).toHaveBeenCalledWith(70, expect.objectContaining({ price_cents: 0, sku: 'KZ' }));
     expect(screen.queryByText('Вкажіть ціну')).not.toBeInTheDocument();
+  });
+});
+
+describe('the article', () => {
+  it('survives a card that was read before it was given: a new price sends no article', async () => {
+    const user = userEvent.setup();
+    const save = await openCard();
+    // Another tab gives the variant its article after this card was read.
+    catalog = [card({ variants: [variant(70, 7, 'блакитний / 86', { sku: '0000164' }), variant(71, 7, 'блакитний / 92')] as never })];
+
+    await user.clear(price('блакитний / 86'));
+    await user.type(price('блакитний / 86'), '450');
+    await user.click(save);
+
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
+    expect(updateVariant.mock.calls[0]![1]).not.toHaveProperty('sku');
+    expect(screen.queryByTestId('confirm-sheet')).toBeNull();
+    // The fixture server kept it, and the card now shows it.
+    await waitFor(() => expect(sku('блакитний / 86')).toHaveValue('0000164'));
+  });
+
+  it('is sent when typed, and only for that row', async () => {
+    const user = userEvent.setup();
+    const save = await openCard();
+    await user.type(sku('блакитний / 86'), '0000165');
+    await user.click(save);
+
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
+    expect(updateVariant.mock.calls[0]![1]).toMatchObject({ sku: '0000165' });
+    expect(updateVariant.mock.calls[0]![1]).not.toHaveProperty('barcode');
+  });
+
+  it('is erased only after the owner agrees, with the article named', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ variants: [variant(70, 7, 'блакитний / 86', { sku: '0000164' }), variant(71, 7, 'блакитний / 92')] as never })];
+    const save = await openCard();
+
+    await user.clear(sku('блакитний / 86'));
+    await user.click(save);
+    const sheet = within(await screen.findByTestId('confirm-sheet'));
+    expect(sheet.getByText(/Артикул 0000164 буде стерто/)).toBeInTheDocument();
+    expect(updateVariant).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('confirm-sheet-ok'));
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
+    expect(updateVariant.mock.calls[0]![1]).toMatchObject({ sku: '' });
+    expect(await screen.findByText('Збережено')).toBeInTheDocument();
+  });
+
+  it('stays when the owner backs out of erasing it — nothing is written, the box stays empty and unsaved', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ variants: [variant(70, 7, 'блакитний / 86', { sku: '0000164' }), variant(71, 7, 'блакитний / 92')] as never })];
+    const save = await openCard();
+
+    await user.clear(sku('блакитний / 86'));
+    await user.click(save);
+    const sheet = within(await screen.findByTestId('confirm-sheet'));
+    await user.click(sheet.getByRole('button', { name: 'Скасувати' }));
+
+    await waitFor(() => expect(screen.queryByTestId('confirm-sheet')).toBeNull());
+    expect(updateVariant).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
+  });
+
+  it('is replaced without a question — a new article is not an erased one', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ variants: [variant(70, 7, 'блакитний / 86', { sku: '0000164' }), variant(71, 7, 'блакитний / 92')] as never })];
+    const save = await openCard();
+
+    await user.clear(sku('блакитний / 86'));
+    await user.type(sku('блакитний / 86'), '0000200');
+    await user.click(save);
+
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledTimes(1));
+    expect(updateVariant.mock.calls[0]![1]).toMatchObject({ sku: '0000200' });
+    expect(screen.queryByTestId('confirm-sheet')).toBeNull();
   });
 });
 

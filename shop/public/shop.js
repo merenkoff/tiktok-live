@@ -15,6 +15,11 @@
   if (!store) return;
   var CART_KEY = 'shop:cart:' + store;
   var UUID_KEY = 'shop:order-uuid:' + store;
+  // ЕФ5: a broadcast buyer's personal cart (`/l/<token>`) — its lines are the
+  // holds the server drew, never this browser's cart, and its order key is its own.
+  var liveBox = document.querySelector('[data-live]');
+  var liveToken = liveBox ? liveBox.getAttribute('data-live-token') : null;
+  var ORDER_KEY = liveToken ? UUID_KEY + ':live:' + liveToken : UUID_KEY;
   var MAX_QTY = 10;
   var memory = {};
 
@@ -223,7 +228,7 @@
   // then this page keeps it.
   var keyMemory = null;
   function readOrderKey() {
-    try { var raw = window.sessionStorage.getItem(UUID_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return keyMemory; }
+    try { var raw = window.sessionStorage.getItem(ORDER_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return keyMemory; }
   }
   function orderKey(payload) {
     var sig = JSON.stringify(payload);
@@ -231,17 +236,25 @@
     if (stored && stored.key && stored.sig === sig) return stored.key;
     var fresh = { key: uuid(), sig: sig };
     keyMemory = fresh;
-    try { window.sessionStorage.setItem(UUID_KEY, JSON.stringify(fresh)); } catch (e) { /* this page keeps it */ }
+    try { window.sessionStorage.setItem(ORDER_KEY, JSON.stringify(fresh)); } catch (e) { /* this page keeps it */ }
     return fresh.key;
   }
   function dropOrderKey() {
     keyMemory = null;
-    try { window.sessionStorage.removeItem(UUID_KEY); } catch (e) { /* nothing */ }
+    try { window.sessionStorage.removeItem(ORDER_KEY); } catch (e) { /* nothing */ }
+  }
+
+  // ── the broadcast cart: the seller's «відкрито» ──────────────
+  // Only a page whose script runs says so — a messenger's link preview does not.
+  if (liveToken) {
+    try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
   }
 
   // ── the checkout ──────────────────────────────────────────────
   var form = document.querySelector('[data-checkout]');
   if (form) {
+    var formLive = form.getAttribute('data-live-token');
+    var claimIds = (form.getAttribute('data-claims') || '').split(',').filter(Boolean).map(Number);
     var summary = form.querySelector('[data-summary]');
     var errorBox = form.querySelector('[data-checkout-error]');
     var submit = form.querySelector('[data-submit]');
@@ -364,9 +377,11 @@
       submit.disabled = blocked;
       if (problems.length) fail(problems.join('. ') + '. Приберіть їх у кошику.');
     }
-    lines = cart();
-    drawSummary([]);
-    refreshCart().then(function (r) { lines = r.lines; drawSummary(r.problems); }).catch(function (e) { fail(e.message); });
+    if (!formLive) {
+      lines = cart();
+      drawSummary([]);
+      refreshCart().then(function (r) { lines = r.lines; drawSummary(r.problems); }).catch(function (e) { fail(e.message); });
+    }
     syncDelivery();
 
     form.addEventListener('submit', function (event) {
@@ -382,32 +397,41 @@
         if (!city) return fail('Оберіть місто зі списку.');
         if (!warehouse) return fail(m === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
       }
-      if (cart().length === 0) return fail('Кошик порожній.');
+      if (!formLive && cart().length === 0) return fail('Кошик порожній.');
       var payload = {
         client_uuid: '',
         buyer: { name: name, phone: phone },
         delivery: m === 'pickup' ? { method: m } : { method: m, city_ref: city.ref, city_name: city.name, warehouse_ref: warehouse.ref, warehouse_name: warehouse.name },
         payment: String(data.get('payment') || ''),
         comment: String(data.get('comment') || ''),
-        items: cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; }),
         website: String(data.get('website') || ''),
       };
+      // The site's cart sends its lines; a broadcast cart names the holds it showed.
+      if (formLive) payload.claim_ids = claimIds;
+      else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
       var key = orderKey(payload);
       payload.client_uuid = key;
       submit.disabled = true;
       submit.textContent = 'Надсилаємо…';
-      fetch(root + '/api/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      var url = formLive ? root + '/api/live/' + formLive + '/orders' : root + '/api/orders';
+      fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
         .then(function (res) {
           if (res.status === 200 || res.status === 201) {
             dropOrderKey();
-            saveCart([]);
+            if (!formLive) saveCart([]);
             window.location.href = root + '/order/' + key;
             return;
           }
           // A definite refusal: the next attempt is a new order.
           if (res.status >= 400 && res.status < 500) dropOrderKey();
           fail((res.body && res.body.error) || 'Не вдалося оформити замовлення. Спробуйте ще раз.');
+          // The holds changed under the page (the seller added or cancelled
+          // something, or a hold ran out): show the cart as it is now.
+          if (formLive && res.body && res.body.code === 'stale_cart') {
+            setTimeout(function () { window.location.reload(); }, 2500);
+            return;
+          }
           submit.disabled = false;
           submit.textContent = 'Підтвердити замовлення';
         })

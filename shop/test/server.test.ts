@@ -369,3 +369,85 @@ describe('a category named by a number', () => {
     expect(months).toContain('>Вік: 0</a>');
   });
 });
+
+describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
+  const TOKEN = 'Abc_def-0123456789xyzQRS';
+  const CART = {
+    buyer: { name: 'Мама <Оля>' },
+    items: [
+      {
+        claim_id: 11, product_id: 7, variant_id: 70, name: DRESS.name, label: '98', quantity: 2,
+        price_cents: 69000, compare_at_cents: 89000, image_url: '/pos-uploads/dress.jpg', thumb_url: '/pos-uploads/dress.t.webp',
+      },
+      {
+        claim_id: 12, product_id: 9, variant_id: 90, name: 'Шапка', label: '', quantity: 1,
+        price_cents: 25000, compare_at_cents: null, image_url: null, thumb_url: null,
+      },
+    ],
+    total_cents: 163000,
+    live: false,
+    hold_until: '2026-12-04T18:10:00.000Z',
+    waitlist: [{ name: 'Кофта', label: '104', position: 2 }],
+    orders: [],
+  };
+  const cartAt = (body: unknown, status = 200) => ({ [`/api/pos/public/shop/evelin/live/${TOKEN}`]: { status, body } });
+
+  it('draws what the buyer holds with the site\'s checkout, naming the holds it shows, kept out of search and caches', async () => {
+    const { server } = app(cartAt(CART));
+    const res = await server.inject({ url: `/evelin/l/${TOKEN}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const page = res.body;
+    expect(page).toContain('<meta name="robots" content="noindex">');
+    expect(page).not.toContain('rel="canonical"');
+    expect(page).toContain('Вітаємо, Мама &lt;Оля&gt;!');
+    expect(page).toContain(`data-live-token="${TOKEN}" data-claims="11,12"`);
+    expect(page).toContain('<s class="muted">1\u202f780 ₴</s> 1\u202f380 ₴');
+    expect(page).toContain('https://api.example.test/pos-uploads/dress.t.webp');
+    expect(page).toContain('<strong>1\u202f630 ₴</strong>');
+    expect(page).toContain('Речі тримаємо за вами до 04.12, 20:10.');
+    expect(page).toContain('ви 2-і в черзі');
+    expect(page).toContain('name="delivery" value="np_warehouse"');
+    expect(page).toContain('data-submit');
+  });
+
+  it('says so when nothing holds now, with the orders the buyer already placed', async () => {
+    const { server } = app(cartAt({
+      ...CART,
+      items: [],
+      total_cents: 0,
+      waitlist: [],
+      orders: [{ client_uuid: '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f', number: 'І-12', status_text: 'нове', total_cents: 163000, created_at: '2026-12-04T16:00:00.000Z' }],
+    }));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('усе вже оформлено');
+    expect(page).toContain('href="/evelin/order/0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f"');
+    expect(page).not.toContain('data-checkout');
+  });
+
+  it('answers an unknown or malformed token with a 404 inside the store, the malformed one never asked', async () => {
+    const { server, calls } = app();
+    const unknown = await server.inject({ url: `/evelin/l/${TOKEN}` });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.body).toContain('Посилання не знайдено');
+    expect((await server.inject({ url: '/evelin/l/short' })).statusCode).toBe(404);
+    expect(calls.some((c) => c.url.includes('/live/short'))).toBe(false);
+  });
+
+  it('passes the order and «opened» on to the API for the token', async () => {
+    const { server, calls } = app({
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/orders`]: { status: 409, body: { error: 'Ваш кошик змінився', code: 'stale_cart' } },
+      // The fake cannot answer 204 with a body; any 2xx is «seen».
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/seen`]: { status: 200, body: {} },
+    });
+    const body = { client_uuid: '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f', claim_ids: [11, 12], website: '' };
+    const res = await server.inject({ method: 'POST', url: `/evelin/api/live/${TOKEN}/orders`, payload: body });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('stale_cart');
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual(body);
+    const seen = await server.inject({ method: 'POST', url: `/evelin/api/live/${TOKEN}/seen` });
+    expect(seen.statusCode).toBe(204);
+    expect(calls.at(-1)!.url).toBe(`/api/pos/public/shop/evelin/live/${TOKEN}/seen`);
+    expect((await server.inject({ method: 'POST', url: '/evelin/api/live/bad/orders', payload: body })).statusCode).toBe(404);
+  });
+});
