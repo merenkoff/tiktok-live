@@ -313,6 +313,127 @@ describe.skipIf(!hasDb)('POS products & catalog routes', () => {
     });
   });
 
+  describe('one variant in the archive', () => {
+    async function card(tag: string) {
+      const made = await app.inject({
+        method: 'POST',
+        url: '/api/pos/products',
+        headers: auth(store.ownerToken),
+        payload: {
+          name: `Сукня ${tag}`,
+          variants: [
+            { attributes: { size: 'S' }, price_cents: 50000, quantity: 3, sku: `AR-${tag}-1` },
+            { attributes: { size: 'M' }, price_cents: 50000, quantity: 2, sku: `AR-${tag}-2` },
+          ],
+        },
+      });
+      expect(made.statusCode).toBe(201);
+      const product = made.json();
+      const s = product.variants.find((v: { sku: string }) => v.sku === `AR-${tag}-1`);
+      const m = product.variants.find((v: { sku: string }) => v.sku === `AR-${tag}-2`);
+      return { product, s, m };
+    }
+    const archive = (id: number) =>
+      app.inject({ method: 'POST', url: `/api/pos/variants/${id}/archive`, headers: auth(store.ownerToken) });
+    const listed = async (productId: number) =>
+      (await app.inject({ method: 'GET', url: '/api/pos/products', headers: auth(store.ownerToken) }))
+        .json()
+        .find((p: { id: number }) => p.id === productId);
+
+    it('keeps the card live and selling its other variants', async () => {
+      const { product, s, m } = await card(`a${Date.now()}`);
+      const res = await archive(s.id);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().is_active).toBe(true);
+
+      const after = await listed(product.id);
+      expect(after.is_active).toBe(true);
+      expect(after.variants.find((v: { id: number }) => v.id === s.id).is_active).toBe(false);
+      // The archived variant still says what it holds: its article and its stock.
+      expect(after.variants.find((v: { id: number }) => v.id === s.id)).toMatchObject({ sku: s.sku, quantity: 3 });
+
+      const catalog = await app.inject({ method: 'GET', url: '/api/pos/catalog', headers: auth(store.sellerToken) });
+      const ids = catalog.json().map((c: { variant_id: number }) => c.variant_id);
+      expect(ids).toContain(m.id);
+      expect(ids).not.toContain(s.id);
+    });
+
+    it('keeps the card live with every variant archived — out of the till, still the owner’s to edit', async () => {
+      const { product, s, m } = await card(`b${Date.now()}`);
+      await archive(s.id);
+      await archive(m.id);
+      const after = await listed(product.id);
+      expect(after.is_active).toBe(true);
+      expect(after.variants.every((v: { is_active: boolean }) => !v.is_active)).toBe(true);
+    });
+
+    it('brings the variant back with its article, and writes both steps to the menu journal', async () => {
+      const { product, s } = await card(`c${Date.now()}`);
+      await archive(s.id);
+      const back = await app.inject({
+        method: 'PATCH',
+        url: `/api/pos/variants/${s.id}`,
+        headers: auth(store.ownerToken),
+        payload: { is_active: true },
+      });
+      expect(back.statusCode).toBe(200);
+      const restored = back.json().variants.find((v: { id: number }) => v.id === s.id);
+      expect(restored).toMatchObject({ is_active: true, sku: s.sku, quantity: 3 });
+
+      const catalog = await app.inject({ method: 'GET', url: '/api/pos/catalog', headers: auth(store.sellerToken) });
+      expect(catalog.json().map((c: { variant_id: number }) => c.variant_id)).toContain(s.id);
+
+      const journal = await app.inject({
+        method: 'GET',
+        url: `/api/pos/menu-changes?entity=product&entity_id=${product.id}`,
+        headers: auth(store.ownerToken),
+      });
+      const flips = journal
+        .json()
+        .changes.flatMap((row: { changes: Array<{ field: string; to?: unknown }> }) => row.changes)
+        .filter((c: { field: string }) => c.field === 'variant.is_active')
+        .map((c: { to?: unknown }) => c.to);
+      expect(flips).toEqual(expect.arrayContaining([true, false]));
+    });
+
+    it('says who holds an article that an archived variant keeps', async () => {
+      const { product, s } = await card(`d${Date.now()}`);
+      await archive(s.id);
+      const again = await app.inject({
+        method: 'POST',
+        url: `/api/pos/products/${product.id}/variants`,
+        headers: auth(store.ownerToken),
+        payload: { attributes: { size: 'L' }, price_cents: 50000, sku: s.sku },
+      });
+      expect(again.statusCode).toBe(409);
+      expect(again.json().error).toContain(`Артикул «${s.sku}» вже є в магазині`);
+      expect(again.json().error).toContain('в архівному варіанті «S»');
+      expect(again.json().error).toContain(product.name);
+      expect(again.json().error).not.toContain('duplicate key');
+
+      const batch = await app.inject({
+        method: 'POST',
+        url: `/api/pos/products/${product.id}/variants/batch`,
+        headers: auth(store.ownerToken),
+        payload: { variants: [{ attributes: { size: 'L' }, price_cents: 50000, sku: s.sku }] },
+      });
+      expect(batch.statusCode).toBe(409);
+      expect(batch.json().error).toContain('в архівному варіанті');
+    });
+
+    it('says a live holder’s clash plainly, with no word about an archive', async () => {
+      const { product, s } = await card(`e${Date.now()}`);
+      const again = await app.inject({
+        method: 'POST',
+        url: `/api/pos/products/${product.id}/variants`,
+        headers: auth(store.ownerToken),
+        payload: { attributes: { size: 'L' }, price_cents: 50000, sku: s.sku },
+      });
+      expect(again.statusCode).toBe(409);
+      expect(again.json().error).toBe(`Артикул «${s.sku}» вже є в магазині`);
+    });
+  });
+
   describe('GET /catalog', () => {
     it('finds a variant by exact barcode', async () => {
       const barcode = `483${Date.now()}`.slice(0, 13);

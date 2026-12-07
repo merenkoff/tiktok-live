@@ -384,6 +384,45 @@ describe('VariantMatrix — a card that already has variants', () => {
     expect(last!.already).toBe(1);
   });
 
+  it('does not make a twin of a variant in the archive — it says to bring that one back', async () => {
+    const archived = [{ attributes: { color: 'блакитний', size: '74' } }];
+    const { user } = setup({ existing, archived });
+    await addColour(user, 'блакитний');
+    await user.click(sizeChips().getByRole('button', { name: '74' }));
+    await user.click(sizeChips().getByRole('button', { name: '80' }));
+    await price(user, '400');
+
+    const rows = screen.getAllByTestId(/^matrix-row-/);
+    const shelved = rows.find((r) => r.textContent?.includes('74'))!;
+    expect(shelved).toHaveTextContent('в архіві — поверніть на картці');
+    expect(shelved).not.toHaveTextContent('вже є');
+    expect(screen.getByTestId('matrix-summary')).toHaveTextContent('Буде створено 1 варіант · в архіві: 1');
+    expect(last!.variants.map((v) => v.attributes)).toEqual([{ color: 'блакитний', size: '80' }]);
+    expect(last!.already).toBe(0);
+  });
+
+  it('names the archive when everything chosen is in it', async () => {
+    const { user } = setup({ existing, archived: [{ attributes: { color: 'блакитний', size: '74' } }] });
+    await addColour(user, 'блакитний');
+    await user.click(sizeChips().getByRole('button', { name: '74' }));
+    await price(user, '400');
+
+    expect(last!.problem).toBe('Ці варіанти в архіві — поверніть їх на картці («Архівні варіанти»)');
+    expect(last!.variants).toEqual([]);
+  });
+
+  it('does not call live variants archived when the pick mixes the two', async () => {
+    const { user } = setup({ existing, archived: [{ attributes: { color: 'блакитний', size: '74' } }] });
+    await addColour(user, 'блакитний');
+    await user.click(sizeChips().getByRole('button', { name: '74' }));
+    await user.click(sizeChips().getByRole('button', { name: '86' }));
+    await price(user, '400');
+
+    expect(last!.problem).toBe('Ці варіанти вже є або в архіві — архівні поверніть на картці («Архівні варіанти»)');
+    expect(last!.variants).toEqual([]);
+    expect(screen.getByTestId('matrix-summary')).toHaveTextContent('вже є: 1 · в архіві: 1');
+  });
+
   it('recognises a pair typed with a slash as the one the card has saved with a hyphen', async () => {
     const { user } = setup({ existing: [{ is_active: true, attributes: { color: 'беж', size: '98-104' } }] });
     await addColour(user, 'беж');

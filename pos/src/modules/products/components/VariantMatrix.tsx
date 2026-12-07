@@ -78,6 +78,7 @@ export function VariantMatrix({
   unit,
   vocabulary,
   existing,
+  archived,
   autoBarcode,
   onChange,
   resetKey = 0,
@@ -88,6 +89,12 @@ export function VariantMatrix({
   vocabulary: ColourUse[];
   /** The card's current variants (edit mode): a cell that is already there is marked, not duplicated. */
   existing?: ReadonlyArray<{ is_active?: boolean; attributes?: Record<string, unknown> | null }>;
+  /**
+   * The card's variants in the archive: such a cell is not created again — a
+   * twin of the same colour and size would sit beside the archived one, which
+   * still holds its article and barcode. It is brought back on the card.
+   */
+  archived?: ReadonlyArray<{ attributes?: Record<string, unknown> | null }>;
   autoBarcode: boolean;
   onChange: (result: MatrixResult) => void;
   /** Change it to clear every pick — the edit form does after a batch has been saved. */
@@ -111,15 +118,22 @@ export function VariantMatrix({
   }, [resetKey]);
 
   const have = useMemo(() => existingKeys(existing ?? []), [existing]);
+  const shelved = useMemo(
+    () => existingKeys((archived ?? []).map((v) => ({ attributes: v.attributes }))),
+    [archived]
+  );
   const cells = useMemo(() => buildCells(colours, sizes), [colours, sizes]);
 
   const rows = useMemo(
     () =>
       cells.map((cell) => {
         const key = cellKey(cell);
-        return { cell, key, exists: have.has(key) && (existing?.length ?? 0) > 0, edit: edits[key] ?? {} };
+        const exists = have.has(key) && (existing?.length ?? 0) > 0;
+        const inArchive = !exists && (archived?.length ?? 0) > 0 && shelved.has(key);
+        // `exists` is what every reader below skips by; `inArchive` only words it.
+        return { cell, key, exists: exists || inArchive, inArchive, edit: edits[key] ?? {} };
       }),
-    [cells, have, existing, edits]
+    [cells, have, existing, archived, shelved, edits]
   );
 
   // The article each row to be created will carry, by its key — what the
@@ -132,7 +146,8 @@ export function VariantMatrix({
 
   const result = useMemo<MatrixResult>(() => {
     const live = rows.filter((r) => !r.exists && !r.edit.removed);
-    const already = rows.filter((r) => r.exists).length;
+    const already = rows.filter((r) => r.exists && !r.inArchive).length;
+    const inArchive = rows.filter((r) => r.inArchive).length;
     const commonCents = parseMoney(price);
     const costCents = parseMoney(cost);
     const commonQty = qty.trim() === '' ? 0 : Number(qty);
@@ -145,8 +160,17 @@ export function VariantMatrix({
       // A card that has variants is never meant to gain a blank one: «додати»
       // with nothing chosen is a slip, not a request for a variant with no colour or size.
       problem = 'Оберіть кольори й розміри';
-    } else if (live.length === 0 && (existing?.length ?? 0) > 0) {
-      problem = already > 0 ? 'Усі ці варіанти вже є' : 'Оберіть кольори й розміри';
+    } else if (live.length === 0 && ((existing?.length ?? 0) > 0 || inArchive > 0)) {
+      // Only the archived ones need bringing back — a live one beside them is
+      // simply there already, and saying «всі в архіві» sent the owner looking.
+      problem =
+        inArchive > 0 && already > 0
+          ? 'Ці варіанти вже є або в архіві — архівні поверніть на картці («Архівні варіанти»)'
+          : inArchive > 0
+            ? 'Ці варіанти в архіві — поверніть їх на картці («Архівні варіанти»)'
+            : already > 0
+              ? 'Усі ці варіанти вже є'
+              : 'Оберіть кольори й розміри';
     } else if (cost.trim() !== '' && costCents == null) {
       problem = 'Закупівельна ціна — число';
     } else if (!Number.isInteger(commonQty) || commonQty < 0) {
@@ -260,6 +284,7 @@ export function VariantMatrix({
         <p className="text-[13px] text-sq-secondary" aria-live="polite" data-testid="matrix-summary">
           {toCreate === 1 ? 'Буде створено 1 варіант' : `Буде створено варіантів: ${toCreate}`}
           {result.already > 0 && ` · вже є: ${result.already}`}
+          {rows.some((r) => r.inArchive) && ` · в архіві: ${rows.filter((r) => r.inArchive).length}`}
         </p>
         <ul className="space-y-1.5">
           {rows.map((row, i) => {
@@ -274,7 +299,11 @@ export function VariantMatrix({
                 {/* 7.5rem, not 9: with the article field the row must still fit the card's column on one line. */}
                 <span className={`flex-1 min-w-[7.5rem] text-[15px] text-sq-text ${struck ? 'line-through' : ''}`}>
                   {label}
-                  {row.exists && <span className="ml-2 text-[13px] text-sq-muted">вже є</span>}
+                  {row.exists && (
+                    <span className="ml-2 text-[13px] text-sq-muted">
+                      {row.inArchive ? 'в архіві — поверніть на картці' : 'вже є'}
+                    </span>
+                  )}
                 </span>
                 {!row.exists && (
                   <>
