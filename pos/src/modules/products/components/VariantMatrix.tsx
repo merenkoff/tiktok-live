@@ -161,12 +161,16 @@ export function VariantMatrix({
       // with nothing chosen is a slip, not a request for a variant with no colour or size.
       problem = 'Оберіть кольори й розміри';
     } else if (live.length === 0 && ((existing?.length ?? 0) > 0 || inArchive > 0)) {
+      // Only the archived ones need bringing back — a live one beside them is
+      // simply there already, and saying «всі в архіві» sent the owner looking.
       problem =
-        inArchive > 0
-          ? 'Ці варіанти в архіві — поверніть їх на картці («Архівні варіанти»)'
-          : already > 0
-            ? 'Усі ці варіанти вже є'
-            : 'Оберіть кольори й розміри';
+        inArchive > 0 && already > 0
+          ? 'Ці варіанти вже є або в архіві — архівні поверніть на картці («Архівні варіанти»)'
+          : inArchive > 0
+            ? 'Ці варіанти в архіві — поверніть їх на картці («Архівні варіанти»)'
+            : already > 0
+              ? 'Усі ці варіанти вже є'
+              : 'Оберіть кольори й розміри';
     } else if (cost.trim() !== '' && costCents == null) {
       problem = 'Закупівельна ціна — число';
     } else if (!Number.isInteger(commonQty) || commonQty < 0) {

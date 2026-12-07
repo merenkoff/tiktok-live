@@ -24,20 +24,24 @@ describe('archivedVariantsOf', () => {
 
 describe('archiveQuestion', () => {
   it('names the stock and the article the variant keeps', () => {
-    const text = archiveQuestion({ quantity: 3, unit: 'шт', sku: ' 0000164 ' }, { stock: true, weighed: false });
+    const text = archiveQuestion({ quantity: 3, unit: 'шт', sku: ' 0000164 ' }, { stock: true, codes: true, weighed: false });
     expect(text).toContain('На залишку 3 шт');
     expect(text).toContain('Артикул 0000164 лишиться зайнятим');
     expect(text).toContain('Архівні варіанти');
   });
 
   it('says a weight in kilograms', () => {
-    expect(archiveQuestion({ quantity: 1500, unit: 'г', sku: '' }, { stock: true, weighed: true })).toContain('1,500 кг');
+    expect(archiveQuestion({ quantity: 1500, unit: 'г', sku: '' }, { stock: true, codes: true, weighed: true })).toContain('1,500 кг');
   });
 
   it('says nothing of stock that is zero, of no article, or to the marketer', () => {
-    const plain = archiveQuestion({ quantity: 0, unit: 'шт', sku: '' }, { stock: true, weighed: false });
+    const plain = archiveQuestion({ quantity: 0, unit: 'шт', sku: '' }, { stock: true, codes: true, weighed: false });
     expect(plain).not.toContain('залишку');
     expect(plain).not.toContain('Артикул');
-    expect(archiveQuestion({ quantity: 5, unit: 'шт', sku: '' }, { stock: false, weighed: false })).not.toContain('залишку');
+    const hers = archiveQuestion({ quantity: 5, unit: 'шт', sku: '0000164' }, { stock: false, codes: false, weighed: false });
+    expect(hers).not.toContain('залишку');
+    // She is shown no article anywhere (МР5), so the question names none.
+    expect(hers).not.toContain('Артикул');
+    expect(hers).toContain('Архівні варіанти');
   });
 });
