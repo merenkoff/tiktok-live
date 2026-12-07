@@ -33,7 +33,6 @@ import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { runPeopleExport } from './pos/people-share/export.js';
 import { sessionManager } from './sessions/sessions.manager.js';
-import { logArticleProbe } from './pos/probe-articles.js';
 
 /**
  * Graceful shutdown
@@ -108,10 +107,6 @@ async function main(): Promise<void> {
     await registerSessionRoutes(fastify);
     await registerPosPlugin(fastify);
     logger.info('✅ All routes registered');
-
-    // TEMPORARY (removed in the next pull request): what happened to a store's
-    // articles, read-only, into the log — `src/pos/probe-articles.ts`.
-    void logArticleProbe();
 
     // 5. Setup cron jobs
     logger.info('⏰ Step 5: Setting up cron jobs...');
