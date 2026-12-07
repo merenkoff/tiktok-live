@@ -107,6 +107,7 @@ async function main(): Promise<void> {
     await registerSessionRoutes(fastify);
     await registerPosPlugin(fastify);
     logger.info('✅ All routes registered');
+
     // 5. Setup cron jobs
     logger.info('⏰ Step 5: Setting up cron jobs...');
 
