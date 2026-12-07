@@ -411,6 +411,18 @@ describe('VariantMatrix — a card that already has variants', () => {
     expect(last!.variants).toEqual([]);
   });
 
+  it('does not call live variants archived when the pick mixes the two', async () => {
+    const { user } = setup({ existing, archived: [{ attributes: { color: 'блакитний', size: '74' } }] });
+    await addColour(user, 'блакитний');
+    await user.click(sizeChips().getByRole('button', { name: '74' }));
+    await user.click(sizeChips().getByRole('button', { name: '86' }));
+    await price(user, '400');
+
+    expect(last!.problem).toBe('Ці варіанти вже є або в архіві — архівні поверніть на картці («Архівні варіанти»)');
+    expect(last!.variants).toEqual([]);
+    expect(screen.getByTestId('matrix-summary')).toHaveTextContent('вже є: 1 · в архіві: 1');
+  });
+
   it('recognises a pair typed with a slash as the one the card has saved with a hyphen', async () => {
     const { user } = setup({ existing: [{ is_active: true, attributes: { color: 'беж', size: '98-104' } }] });
     await addColour(user, 'беж');

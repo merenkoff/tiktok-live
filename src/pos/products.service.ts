@@ -753,7 +753,7 @@ export async function createProduct(storeId: number, input: CreateProductInput) 
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw await explainTaken(storeId, error);
+    throw await explainTaken(client, storeId, error);
   } finally {
     client.release();
   }
@@ -1026,7 +1026,7 @@ export async function addVariant(storeId: number, productId: number, variant: Va
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw await explainTaken(storeId, error);
+    throw await explainTaken(client, storeId, error);
   } finally {
     client.release();
   }
@@ -1060,7 +1060,7 @@ export async function addVariants(storeId: number, productId: number, variants: 
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw await explainTaken(storeId, error);
+    throw await explainTaken(client, storeId, error);
   } finally {
     client.release();
   }
@@ -1094,9 +1094,11 @@ function describeUniqueViolation(error: unknown): unknown {
  * `idx_pos_variants_store_sku` / `_barcode` do not look at `is_active`, so an
  * archived variant (or a whole archived card) keeps its article and barcode,
  * and neither the list's search nor the card shows it. Read after the
- * rollback, on the pool; a failed read leaves the plain sentence.
+ * rollback on the SAME client — it is idle and still checked out, and taking
+ * a second connection while holding the first is how a busy pool answers the
+ * plain sentence two seconds late. A failed read leaves the plain sentence.
  */
-async function explainTaken(storeId: number, error: unknown): Promise<unknown> {
+async function explainTaken(client: DbClient, storeId: number, error: unknown): Promise<unknown> {
   const out = describeUniqueViolation(error);
   const e = error as { code?: string; detail?: string; constraint?: string };
   if (e?.code !== '23505' || out === error || !(out instanceof Error)) return out;
@@ -1104,7 +1106,7 @@ async function explainTaken(storeId: number, error: unknown): Promise<unknown> {
   const value = /=\((?:[^,]*,\s*)?([^)]*)\)/.exec(e.detail ?? '')?.[1]?.trim();
   if (!column || !value) return out;
   try {
-    const holder = await pool.query(
+    const holder = await client.query(
       `SELECT v.label, v.is_active, p.name, p.is_active AS product_active
          FROM pos_variants v
          JOIN pos_products p ON p.id = v.product_id
@@ -1253,7 +1255,7 @@ export async function updateVariant(
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
-    throw await explainTaken(storeId, error);
+    throw await explainTaken(client, storeId, error);
   } finally {
     client.release();
   }

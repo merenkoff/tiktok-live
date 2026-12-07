@@ -12,8 +12,11 @@
  * screen showed before this change. Reads only — every statement is a SELECT
  * inside a READ ONLY transaction, so a mistake here cannot write.
  *
- * Every line starts with `[article-probe]` and is one JSON object, so the
- * whole report is one filter in the log viewer.
+ * Every log line carries `[article-probe]` and one JSON object, so the whole
+ * report is one filter in the log viewer. The rows of a section travel
+ * together, a few dozen to a line with a pause between lines: a line per row
+ * was a burst of several hundred, and Railway drops what a replica logs over
+ * 500 lines a second — silently taking the very rows the report is for.
  */
 
 import { pool } from '../db.js';
@@ -72,26 +75,34 @@ export async function probeArticles(storeSlug: string, article: string): Promise
     if (named.rows.length === 0) lines.push({ section: 'journal_article', article, rows: 0 });
     for (const row of named.rows) lines.push({ section: 'journal_article', article, ...row });
 
-    // 3. Every article the journal saw ERASED (a value, then nothing), with
-    //    what else that same save changed: an erase alone is a person clearing
-    //    the field; an erase beside a price is the stale card (#551).
-    const erased = await client.query(
+    // 3. Every article the journal saw LEAVE a variant: erased (a value, then
+    //    nothing) or replaced by another value — either way the old number is
+    //    a gap in its series unless somebody holds it now. With what else that
+    //    same save changed: an erase alone is a person clearing the field; an
+    //    erase beside a price is the stale card (#551).
+    const left = await client.query(
       `SELECT c.id, to_char(c.created_at AT TIME ZONE $2, 'YYYY-MM-DD HH24:MI:SS') AS at,
               c.entity_id AS product_id, c.entity_name, c.staff_name, c.staff_role,
               ch->>'variant' AS variant, ch->>'from' AS article,
+              NULLIF(ch->>'to', '') AS became,
               (SELECT array_agg(DISTINCT o->>'field') FROM jsonb_array_elements(c.changes) o
                 WHERE o->>'field' <> 'variant.sku') AS other_fields,
               EXISTS (SELECT 1 FROM pos_variants v WHERE v.store_id = c.store_id AND v.sku = ch->>'from') AS held_now
          FROM pos_menu_changes c, jsonb_array_elements(c.changes) ch
         WHERE c.store_id = $1 AND c.entity = 'product'
           AND ch->>'field' = 'variant.sku'
-          AND COALESCE(ch->>'from', '') <> '' AND COALESCE(ch->>'to', '') = ''
+          AND COALESCE(ch->>'from', '') <> ''
+          AND COALESCE(ch->>'to', '') <> ch->>'from'
         ORDER BY c.created_at
-        LIMIT 300`,
+        LIMIT 600`,
       [storeId, KYIV]
     );
-    lines.push({ section: 'erased_summary', rows: erased.rows.length });
-    for (const row of erased.rows) lines.push({ section: 'erased', ...row });
+    const erased = left.rows.filter((row) => row.became == null);
+    const replaced = left.rows.filter((row) => row.became != null);
+    lines.push({ section: 'erased_summary', rows: erased.length });
+    for (const { became: _none, ...row } of erased) lines.push({ section: 'erased', ...row });
+    lines.push({ section: 'replaced_summary', rows: replaced.length });
+    for (const row of replaced) lines.push({ section: 'replaced', ...row });
 
     // 4. Articles held by a variant in the archive while its card is live —
     //    taken, and shown nowhere before this change.
@@ -186,12 +197,52 @@ export async function probeArticles(storeSlug: string, article: string): Promise
   }
 }
 
+/** The most rows one log line carries, and about how long it may grow. */
+const ROWS_PER_LINE = 25;
+const CHARS_PER_LINE = 6000;
+/** Between two log lines — some forty lines take two seconds, nowhere near the limit. */
+const PAUSE_MS = 50;
+
+/**
+ * The report as log lines: what it holds first (so a missing part is noticed),
+ * then each section's rows together, split where a line would grow too long.
+ */
+export function probeLogLines(lines: ProbeLine[], maxRows = ROWS_PER_LINE, maxChars = CHARS_PER_LINE): string[] {
+  const counts: Record<string, number> = {};
+  for (const line of lines) counts[line.section] = (counts[line.section] ?? 0) + 1;
+  const out = [JSON.stringify({ section: 'contents', rows: lines.length, sections: counts })];
+
+  let section: string | null = null;
+  let rows: string[] = [];
+  let size = 0;
+  const parts: Record<string, number> = {};
+  const flush = () => {
+    if (section === null || rows.length === 0) return;
+    parts[section] = (parts[section] ?? 0) + 1;
+    out.push(`{"section":${JSON.stringify(section)},"part":${parts[section]},"rows":[${rows.join(',')}]}`);
+    rows = [];
+    size = 0;
+  };
+  for (const { section: name, ...row } of lines) {
+    const text = JSON.stringify(row);
+    if (name !== section || rows.length >= maxRows || (rows.length > 0 && size + text.length > maxChars)) flush();
+    section = name;
+    rows.push(text);
+    size += text.length;
+  }
+  flush();
+  return out;
+}
+
 /** Boot hook: the report into the log, never a reason the API does not start. */
 export async function logArticleProbe(storeSlug = 'evelin', article = '0000164'): Promise<void> {
   try {
-    const lines = await probeArticles(storeSlug, article);
-    for (const line of lines) logger.info(`${PROBE_TAG} ${JSON.stringify(line)}`);
-    logger.info(`${PROBE_TAG} ${JSON.stringify({ section: 'done', lines: lines.length })}`);
+    const texts = probeLogLines(await probeArticles(storeSlug, article));
+    for (const text of texts) {
+      logger.info(`${PROBE_TAG} ${text}`);
+      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+    }
+    logger.info(`${PROBE_TAG} ${JSON.stringify({ section: 'done', log_lines: texts.length })}`);
   } catch (error) {
     logger.warn(`${PROBE_TAG} failed: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -844,6 +844,7 @@ function ProductCard({ id }: { id: string | undefined }) {
                 snapshot?.variants.find((v) => v.id === confirm.id),
                 {
                   stock: !menuOnly,
+                  codes: !menuOnly,
                   weighed: (vertical.weighedUnits ?? []).includes(
                     snapshot?.variants.find((v) => v.id === confirm.id)?.unit ?? ''
                   ),

@@ -41,17 +41,19 @@ export function archivedVariantsOf(
 
 /**
  * What archiving this variant leaves behind, said before the tap: it keeps its
- * stock and its codes. `stock` is false for the marketer, who is sent none.
+ * stock and its codes. `stock` and `codes` are false for the marketer, who is
+ * sent no stock and is shown no article anywhere (МР5) — so the question does
+ * not tell her about one.
  */
 export function archiveQuestion(
   variant: { quantity: number; unit: string; sku: string } | undefined,
-  opts: { stock: boolean; weighed: boolean }
+  opts: { stock: boolean; codes: boolean; weighed: boolean }
 ): string {
   const parts = ['Зникне з каси. Історія продажів збережеться.'];
   if (variant && opts.stock && variant.quantity > 0) {
     parts.push(`На залишку ${stockText(variant.quantity, variant.unit, opts.weighed)} — вони лишаться за варіантом в архіві.`);
   }
-  if (variant && variant.sku.trim() !== '') {
+  if (variant && opts.codes && variant.sku.trim() !== '') {
     parts.push(`Артикул ${variant.sku.trim()} лишиться зайнятим.`);
   }
   parts.push('Повернути можна тут же — «Архівні варіанти».');

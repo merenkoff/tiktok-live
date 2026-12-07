@@ -11,7 +11,7 @@
 //   · the store's cork-fee product says what it is;
 //   · a save never sends the recipe.
 
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -128,6 +128,27 @@ describe('the product card for the marketer', () => {
     expect(screen.queryByText(/Штрихкод/)).not.toBeInTheDocument();
     expect(screen.queryByText('Продається на касі')).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue('2900000000420')).not.toBeInTheDocument();
+  });
+
+  it('lists an archived size without its article or barcode, and still lets her bring it back', async () => {
+    const dish = steak();
+    dish.variants = [
+      ...dish.variants,
+      { ...dish.variants[0]!, id: 421, label: 'велика', sku: 'R-2', barcode: '2900000000421', is_active: false, components: [] },
+    ];
+    getProducts.mockResolvedValue([dish, corkFee()]);
+    await openCard();
+    const row = await screen.findByTestId('archived-variant-421');
+    expect(row).toHaveTextContent('велика');
+    const block = screen.getByTestId('archived-variants');
+    expect(block).not.toHaveTextContent('R-2');
+    expect(block).not.toHaveTextContent('2900000000421');
+    expect(block).not.toHaveTextContent(/артикул/i);
+    expect(block).not.toHaveTextContent(/штрихкод/i);
+    expect(block).toHaveTextContent('Поверніть варіант, щоб знову продавати.');
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Повернути' }));
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledWith(421, { is_active: true }));
   });
 
   it('offers the recipe’s parts as words for the guest composition, appended on a tap', async () => {
