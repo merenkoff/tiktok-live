@@ -753,7 +753,7 @@ export async function createProduct(storeId: number, input: CreateProductInput) 
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw describeUniqueViolation(error);
+    throw await explainTaken(storeId, error);
   } finally {
     client.release();
   }
@@ -1026,7 +1026,7 @@ export async function addVariant(storeId: number, productId: number, variant: Va
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw error;
+    throw await explainTaken(storeId, error);
   } finally {
     client.release();
   }
@@ -1060,7 +1060,7 @@ export async function addVariants(storeId: number, productId: number, variants: 
     return getProduct(storeId, productId);
   } catch (error) {
     await client.query('ROLLBACK');
-    throw describeUniqueViolation(error);
+    throw await explainTaken(storeId, error);
   } finally {
     client.release();
   }
@@ -1086,6 +1086,41 @@ function describeUniqueViolation(error: unknown): unknown {
   if (!what) return error;
   const out = new Error(`${what}${value ? ` «${value}»` : ''} вже є в магазині`) as Error & { code?: string };
   out.code = '23505';
+  return out;
+}
+
+/**
+ * The same sentence, plus WHO holds the code when the owner cannot see them:
+ * `idx_pos_variants_store_sku` / `_barcode` do not look at `is_active`, so an
+ * archived variant (or a whole archived card) keeps its article and barcode,
+ * and neither the list's search nor the card shows it. Read after the
+ * rollback, on the pool; a failed read leaves the plain sentence.
+ */
+async function explainTaken(storeId: number, error: unknown): Promise<unknown> {
+  const out = describeUniqueViolation(error);
+  const e = error as { code?: string; detail?: string; constraint?: string };
+  if (e?.code !== '23505' || out === error || !(out instanceof Error)) return out;
+  const column = /barcode/.test(e.constraint ?? '') ? 'barcode' : /sku/.test(e.constraint ?? '') ? 'sku' : null;
+  const value = /=\((?:[^,]*,\s*)?([^)]*)\)/.exec(e.detail ?? '')?.[1]?.trim();
+  if (!column || !value) return out;
+  try {
+    const holder = await pool.query(
+      `SELECT v.label, v.is_active, p.name, p.is_active AS product_active
+         FROM pos_variants v
+         JOIN pos_products p ON p.id = v.product_id
+        WHERE v.store_id = $1 AND v.${column} = $2
+        LIMIT 1`,
+      [storeId, value]
+    );
+    const row = holder.rows[0];
+    if (!row || (row.is_active && row.product_active)) return out;
+    const label = String(row.label ?? '').trim();
+    out.message += !row.product_active
+      ? ` — у товарі «${String(row.name)}», який в архіві. Поверніть товар з архіву або дайте інший код.`
+      : ` — в архівному варіанті${label ? ` «${label}»` : ''} товару «${String(row.name)}». Поверніть варіант з архіву в картці товару або дайте інший код.`;
+  } catch {
+    /* the plain sentence stands */
+  }
   return out;
 }
 
@@ -1218,7 +1253,7 @@ export async function updateVariant(
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
-    throw describeUniqueViolation(error);
+    throw await explainTaken(storeId, error);
   } finally {
     client.release();
   }

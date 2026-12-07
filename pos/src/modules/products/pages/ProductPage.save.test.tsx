@@ -366,6 +366,80 @@ describe('the sheet of one variant', () => {
   });
 });
 
+describe('a variant in the archive', () => {
+  const shelved = () =>
+    card({
+      variants: [
+        variant(70, 7, 'блакитний / 86', { attributes: { color: 'блакитний', size: '86' } }),
+        variant(71, 7, 'блакитний / 92', {
+          attributes: { color: 'блакитний', size: '92' },
+          is_active: false,
+          sku: '0000164',
+          barcode: '2900000001640',
+          quantity: 3,
+        }),
+      ],
+    });
+
+  it('is listed on its card with what it still holds, and comes back by one tap', async () => {
+    const user = userEvent.setup();
+    catalog = [shelved()];
+    await openCard();
+    // Not a row of the live table…
+    expect(screen.queryByRole('textbox', { name: 'Артикул · блакитний / 92' })).toBeNull();
+    // …but named under it, with its article, barcode and stock.
+    const row = within(screen.getByTestId('archived-variant-71'));
+    expect(screen.getByTestId('archived-variants')).toHaveTextContent('Архівні варіанти (1)');
+    expect(screen.getByTestId('archived-variant-71')).toHaveTextContent('арт. 0000164');
+    expect(screen.getByTestId('archived-variant-71')).toHaveTextContent('2900000001640');
+    expect(screen.getByTestId('archived-variant-71')).toHaveTextContent('залишок 3 шт');
+
+    await user.click(row.getByRole('button', { name: 'Повернути' }));
+    await waitFor(() => expect(updateVariant).toHaveBeenCalledWith(71, { is_active: true }));
+    // Back in the table with the article it kept; the archive block is gone.
+    await waitFor(() => expect(sku('блакитний / 92')).toHaveValue('0000164'));
+    expect(screen.queryByTestId('archived-variants')).toBeNull();
+  });
+
+  it('draws no archive block on a card that has none', async () => {
+    await openCard();
+    expect(screen.queryByTestId('archived-variants')).toBeNull();
+  });
+
+  it('says before archiving what the variant keeps: its stock and its article', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ variants: [variant(70, 7, 'блакитний / 86'), variant(71, 7, 'блакитний / 92', { sku: '0000164', quantity: 3 })] })];
+    await openCard();
+    await user.click(screen.getByRole('button', { name: 'Ще · блакитний / 92' }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'блакитний / 92' }));
+    await user.click(sheet.getByRole('button', { name: 'Архівувати варіант' }));
+    const ask = await screen.findByTestId('confirm-sheet');
+    expect(ask).toHaveTextContent('На залишку 3 шт');
+    expect(ask).toHaveTextContent('Артикул 0000164 лишиться зайнятим');
+    expect(ask).toHaveTextContent('Архівні варіанти');
+  });
+
+  it('moves an archived variant into the block right after archiving', async () => {
+    const user = userEvent.setup();
+    archiveVariant.mockImplementation((id: number) => {
+      catalog = catalog.map((p) => ({
+        ...p,
+        variants: p.variants.map((v) => (v.id === id ? { ...v, is_active: false } : v)),
+      }));
+      return Promise.resolve(catalog[0]);
+    });
+    await openCard();
+    await user.click(screen.getByRole('button', { name: 'Ще · блакитний / 92' }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'блакитний / 92' }));
+    await user.click(sheet.getByRole('button', { name: 'Архівувати варіант' }));
+    await user.click(await screen.findByTestId('confirm-sheet-ok'));
+    await waitFor(() => expect(screen.getByTestId('archived-variant-71')).toHaveTextContent('блакитний / 92'));
+    expect(screen.getByTestId('archived-variant-71')).toHaveTextContent('без артикула');
+    // The card itself stays: its other variant is still there to edit.
+    expect(sku('блакитний / 86')).toBeInTheDocument();
+  });
+});
+
 describe('the shape\'s ordering rules', () => {
   const STEM = card({
     id: 1,

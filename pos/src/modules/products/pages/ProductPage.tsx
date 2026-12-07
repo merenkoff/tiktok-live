@@ -25,6 +25,8 @@ import type { ModifierGroup, PosTag, Product } from '@pos/platform';
 import { Package, PageHeader, QrCode, SectionHead } from '@pos/platform/ui';
 import { ConfirmSheet } from '../../../components/cashier/ConfirmSheet';
 import { AddVariantsDialog } from '../components/AddVariantsDialog';
+import { ArchivedVariants } from '../components/ArchivedVariants';
+import { archiveQuestion, archivedVariantsOf } from '../lib/archivedVariants';
 import { NewVariantFields } from '../components/NewVariantFields';
 import { ProductFields } from '../components/ProductFields';
 import { ProductModifiers } from '../components/ProductModifiers';
@@ -59,7 +61,7 @@ import {
   type VariantDraft,
 } from '../lib/productDraft';
 import { registerChoices } from '../lib/registerChoices';
-import { batchErrorMessage, saveErrorMessage } from '../lib/saveErrors';
+import { batchErrorMessage, requestErrorMessage, saveErrorMessage } from '../lib/saveErrors';
 import { useMenuOnly } from '../lib/menuOnly';
 import { recipeWords } from '../lib/guestComposition';
 import { allergenHints } from '../lib/allergenHints';
@@ -154,6 +156,11 @@ function ProductCard({ id }: { id: string | undefined }) {
 
   const flatTags = useMemo(() => flattenTags(tags), [tags]);
   const colours = useMemo(() => colourVocabulary(products), [products]);
+  // The card's variants in the archive — read off the same list as the rest.
+  const archivedVariants = useMemo(
+    () => archivedVariantsOf(products.find((p) => p.id === productId)),
+    [products, productId]
+  );
   const maxDepth = vertical.maxCompositionDepth ?? 1;
   // What may go into this card's recipes: never itself, a recipe inside only
   // where the vertical allows it — and the ingredients first.
@@ -467,9 +474,22 @@ function ProductCard({ id }: { id: string | undefined }) {
   async function archiveVariant(variantId: number) {
     try {
       mergeAdded(await api.archiveVariant(variantId));
+      setHistoryVersion((v) => v + 1);
       await reload();
     } catch {
       setError('Не вдалося архівувати варіант');
+    }
+  }
+
+  /** Out of the archive: the variant sells again, with the article and stock it kept. */
+  async function restoreVariant(variantId: number) {
+    setError(null);
+    try {
+      mergeAdded(await api.updateVariant(variantId, { is_active: true }));
+      setHistoryVersion((v) => v + 1);
+      await reload();
+    } catch (e) {
+      setError(requestErrorMessage(e, 'Не вдалося повернути варіант'));
     }
   }
 
@@ -636,6 +656,13 @@ function ProductCard({ id }: { id: string | undefined }) {
                     addLabel={useMatrix ? 'Додати варіанти' : 'Додати варіант'}
                   />
                 )}
+                {mode === 'edit' && (
+                  <ArchivedVariants
+                    variants={archivedVariants}
+                    weighedUnits={vertical.weighedUnits ?? []}
+                    onRestore={restoreVariant}
+                  />
+                )}
                 {/* The broadcast's codes (ЕФ1): a code per colour by default, saved by
                     their own button — they are the card's list, not a variant's field. */}
                 {mode === 'edit' && saleCodes && !menuOnly && (
@@ -763,6 +790,7 @@ function ProductCard({ id }: { id: string | undefined }) {
           vertical={vertical}
           colours={colours}
           existing={draft.variants}
+          archived={archivedVariants}
           shape={draft.shape}
           partOptions={partOptions}
           tagIds={draft.tagIds}
@@ -812,7 +840,15 @@ function ProductCard({ id }: { id: string | undefined }) {
           ) : (
             <ConfirmSheet
               title="Архівувати варіант?"
-              message="Зникне з каси. Історія продажів збережеться."
+              message={archiveQuestion(
+                snapshot?.variants.find((v) => v.id === confirm.id),
+                {
+                  stock: !menuOnly,
+                  weighed: (vertical.weighedUnits ?? []).includes(
+                    snapshot?.variants.find((v) => v.id === confirm.id)?.unit ?? ''
+                  ),
+                }
+              )}
               confirmLabel="Архівувати"
               tone="danger"
               onConfirm={() => runConfirm(confirm)}
