@@ -24,17 +24,28 @@
 //   unique on store + kind + ref + chat): the cron and a kick may sweep at once,
 //   and only the one whose INSERT won sends. A failed send is tried twice more,
 //   a minute apart, then left; a message whose subject is gone by then
-//   (nothing held any more) is not sent at all.
+//   (nothing held any more) is not sent at all. A token that could not be
+//   read is a failed send, never «no bot».
 // - **The text is built when it is sent**, from what holds NOW — a message
-//   never lists a thing the buyer already ordered or lost.
+//   never lists a thing the buyer already ordered or lost — and every hold
+//   is said with its own end: one time in the heading only when they share
+//   it, «поки йде ефір» for one whose broadcast is live. A reminder lists
+//   only what runs out.
 // - **A buyer who blocked the bot is unlinked** on Telegram's 403, and «/stop»
 //   unlinks too: the bot writes only to a chat that asked.
-// - **«Тримаємо» only after the link**: what held before the chat was tied is
-//   in the «Готово» message, not sent again one by one.
+// - **«Тримаємо» only after «Готово»**: what held when «Готово» read the holds
+//   is in it, not sent again one by one; while «Готово» waits for a retry, no
+//   «Тримаємо» goes before it.
+// - **«Ефір закінчився» only for the store's latest broadcast**, and only to
+//   chats tied while it ran: a restarted stream is live again, and a chat
+//   tied later had its holds in «Готово».
 // - **No reminder at night** when the store's night pause is on (П6) — the
 //   hold clock sleeps then too; the reminder waits for the morning.
-// - **The bot's token is the LIVE account's** (`user_settings`), found through
-//   the store's TikTok nick; a store with no bot sends nothing.
+// - **The bot's token is the running session's** while one polls for the
+//   store (`useSessionBot` — the session's snapshot: a token typed mid-
+//   broadcast is another bot, which Telegram refuses for these chats), else
+//   the LIVE account's (`user_settings`), found through the store's TikTok
+//   nick; a store with no bot sends nothing.
 
 import { Telegram } from 'telegraf';
 import { pool } from '../db.js';
@@ -63,8 +74,10 @@ export const REMIND_BEFORE_MINUTES = 30;
 const REMIND_AFTER_END_MINUTES = 30;
 /** The «ефір закінчився» summary is for broadcasts that ended this recently. */
 const ENDED_WITHIN_HOURS = 6;
-/** Tries per message, a minute apart. */
+/** Tries per message, a minute apart… */
 const MAX_ATTEMPTS = 3;
+/** …within this long of its first try. */
+const RETRY_WITHIN_HOURS = 2;
 /** Holds a message lists before «і ще N». */
 const LINES_MAX = 15;
 
@@ -88,13 +101,40 @@ export function setLiveBotSenderForTests(fn: BotSender | null): void {
 export function setLiveBotTokenForTests(fn: ((storeId: number) => Promise<string | null>) | null): void {
   tokenResolver = fn;
   tokenCache.clear();
+  sessionBots.clear();
 }
 
 const tokenCache = new Map<number, { at: number; token: string | null }>();
 const TOKEN_TTL_MS = 60_000;
 
-/** The bot token of the LIVE account that broadcasts as this store's TikTok nick. */
+/**
+ * The token of the bot a running LIVE session polls with, per store: the
+ * session's snapshot of `user_settings` (CLAUDE.md: one broadcast runs on one
+ * set of settings). A chat belongs to the bot it started; a token the seller
+ * typed mid-broadcast is another bot, which Telegram refuses (403) for every
+ * chat tied through this one — and a 403 unties the chat.
+ */
+const sessionBots = new Map<number, string>();
+
+/** A session's bot is polling for this store (telegram.instance.ts). */
+export function useSessionBot(storeId: number, token: string): void {
+  const clean = token.trim();
+  if (clean) sessionBots.set(storeId, clean);
+}
+
+/** That session's bot stopped; only its own token is dropped. */
+export function dropSessionBot(storeId: number, token: string): void {
+  if (sessionBots.get(storeId) === token.trim()) sessionBots.delete(storeId);
+}
+
+/**
+ * The bot token for this store: its running session's, else that of the LIVE
+ * account that broadcasts as the store's TikTok nick. Throws when the account
+ * could not be read — a message is then tried again, never taken for «no bot».
+ */
 async function botTokenOf(storeId: number): Promise<string | null> {
+  const live = sessionBots.get(storeId);
+  if (live) return live;
   if (tokenResolver) return tokenResolver(storeId);
   const hit = tokenCache.get(storeId);
   if (hit && Date.now() - hit.at < TOKEN_TTL_MS) return hit.token;
@@ -116,10 +156,12 @@ async function botTokenOf(storeId: number): Promise<string | null> {
       token = rows[0]?.telegram_bot_token ? String(rows[0].telegram_bot_token).trim() : null;
     }
   } catch (error) {
+    // Not cached and not «no bot»: the caller's message stays to be tried again.
     logger.warn('Live bot: could not read the bot token', {
       storeId,
       error: error instanceof Error ? error.message : String(error),
     });
+    throw error;
   }
   tokenCache.set(storeId, { at: Date.now(), token });
   return token;
@@ -235,10 +277,22 @@ export function holdLineText(line: HoldLine): string {
   return `• ${what}${qty} — ${formatUahGuestCompact(line.price_cents * line.quantity)}`;
 }
 
-function holdList(lines: readonly HoldLine[]): string {
-  const shown = lines.slice(0, LINES_MAX).map(holdLineText);
+/** When a hold runs out: «до 20:40»; «поки йде ефір» while its broadcast is live. */
+function endWords(line: HoldLine, timezone: string, now: Date): string {
+  return line.expires_at ? `до ${untilText(line.expires_at, timezone, now)}` : 'поки йде ефір';
+}
+
+/**
+ * The holds as lines. When they all run out at one time, that time is the
+ * heading's (`common`, «до 20:40»); otherwise every line says its own — a hold
+ * is never filed under another's end, nor one that has none under a time.
+ */
+function holdBlock(lines: readonly HoldLine[], timezone: string, now: Date): { common: string | null; list: string } {
+  const ends = lines.map((l) => endWords(l, timezone, now));
+  const same = ends.every((e) => e === ends[0]);
+  const shown = lines.slice(0, LINES_MAX).map((l, i) => (same ? holdLineText(l) : `${holdLineText(l)} (${ends[i]})`));
   if (lines.length > LINES_MAX) shown.push(`і ще ${lines.length - LINES_MAX}`);
-  return shown.join('\n');
+  return { common: same && lines[0]?.expires_at ? ends[0]! : null, list: shown.join('\n') };
 }
 
 function totalText(lines: readonly HoldLine[]): string {
@@ -269,7 +323,10 @@ export interface NoticeWords {
   url: string | null;
   /** Everything the buyer holds now. */
   holds: readonly HoldLine[];
-  /** The holds this message is about (`held`); the rest for the others. */
+  /**
+   * The holds this message is about: the new ones (`held`), the ones about to
+   * run out (`reminder`, by default every hold that has an end).
+   */
   subject?: readonly HoldLine[];
   timezone: string;
   now?: Date;
@@ -279,15 +336,15 @@ export interface NoticeWords {
 export function noticeText(words: NoticeWords): string | null {
   const now = words.now ?? new Date();
   const nick = words.handle ? `@${words.handle.replace(/^@+/, '')}` : 'ви';
-  const end = earliestEnd(words.holds);
-  const until = end ? ` до ${untilText(end, words.timezone, now)}` : '';
+  const all = holdBlock(words.holds, words.timezone, now);
+  const until = all.common ? ` ${all.common}` : '';
   switch (words.kind) {
     case 'linked': {
       const head = `Готово, ${nick}! Тепер я писатиму вам сюди про речі з ефіру.`;
       if (words.holds.length === 0) {
         return `${head}\n\nПоки що нічого не тримаємо — напишіть код речі в чаті ефіру.\n\n${cartLine(words.url)}`;
       }
-      return `${head}\n\nТримаємо для вас${until}:\n${holdList(words.holds)}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url)}`;
+      return `${head}\n\nТримаємо для вас${until}:\n${all.list}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url)}`;
     }
     case 'mismatch':
       return `Код${words.code ? ` ${words.code}` : ''} написали в чаті ефіру з іншого акаунта, тож він більше не діє. Надішліть свій нік у TikTok ще раз — дам новий код.`;
@@ -304,14 +361,23 @@ export function noticeText(words: NoticeWords): string | null {
       const tail = subjectEnd
         ? cartLine(words.url, `Оформіть до ${untilText(subjectEnd, words.timezone, now)}`)
         : cartLine(words.url);
-      return `${head}\n${holdList(subject)}\n\n${tail}`;
+      return `${head}\n${holdBlock(subject, words.timezone, now).list}\n\n${tail}`;
     }
     case 'ended':
       if (words.holds.length === 0) return null;
-      return `Ефір закінчився. Тримаємо для вас${until}:\n${holdList(words.holds)}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
-    case 'reminder':
-      if (words.holds.length === 0 || !end) return null;
-      return `Нагадуємо: бронь діє${until}, потім речі повернуться в продаж.\n${holdList(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
+      return `Ефір закінчився. Тримаємо для вас${until}:\n${all.list}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
+    case 'reminder': {
+      // Only what is about to run out: a hold with a later end, or one whose
+      // broadcast is still live, is not going back on sale at this time.
+      const soon = (words.subject ?? words.holds).filter((l) => l.expires_at !== null);
+      if (soon.length === 0) return null;
+      const block = holdBlock(soon, words.timezone, now);
+      const back = soon.length === 1 ? 'річ повернеться' : 'речі повернуться';
+      const head = block.common
+        ? `Нагадуємо: бронь діє ${block.common}, потім ${back} в продаж.`
+        : `Нагадуємо: скоро закінчується бронь, потім ${back} в продаж:`;
+      return `${head}\n${block.list}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
+    }
   }
 }
 
@@ -366,11 +432,18 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
           AND (c.expires_at IS NULL OR c.expires_at > NOW())
           AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
           AND c.held_at > NOW() - INTERVAL '1 day'
-          -- After the link, and after the «Готово» message that listed what held then.
+          -- After the link, and after the moment a SENT «Готово» read what held
+          -- (its tried_at, stamped just before that read): those were in it.
           AND c.held_at > GREATEST(b.telegram_linked_at, COALESCE(
-                (SELECT MAX(l.created_at) FROM pos_live_bot_notices l
-                  WHERE l.store_id = c.store_id AND l.kind = 'linked' AND l.chat_id = b.telegram_chat_id),
+                (SELECT MAX(COALESCE(l.tried_at, l.created_at)) FROM pos_live_bot_notices l
+                  WHERE l.store_id = c.store_id AND l.kind = 'linked' AND l.chat_id = b.telegram_chat_id
+                    AND l.sent_at IS NOT NULL),
                 b.telegram_linked_at))
+          -- A «Готово» still to be tried lists them itself when it goes.
+          AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices l
+                           WHERE l.store_id = c.store_id AND l.kind = 'linked' AND l.chat_id = b.telegram_chat_id
+                             AND l.sent_at IS NULL AND l.attempts < ${MAX_ATTEMPTS}
+                             AND l.created_at > NOW() - INTERVAL '${RETRY_WITHIN_HOURS} hours')
           AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
                            WHERE n.store_id = c.store_id AND n.kind = 'held' AND n.ref = c.id
                              AND n.chat_id = b.telegram_chat_id)
@@ -385,6 +458,15 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
         WHERE ${scope('br.store_id')} AND br.ended_at IS NOT NULL
           AND br.ended_at > NOW() - make_interval(hours => ${ENDED_WITHIN_HOURS})
           AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
+          -- Only to a chat that was tied while it ran: one tied later was told
+          -- what it holds in «Готово».
+          AND b.telegram_linked_at <= br.ended_at
+          -- Only the store's latest broadcast: once another has started (a
+          -- dropped stream restarted), «ефір закінчився» would be untrue, and
+          -- that one's own summary lists every hold.
+          AND NOT EXISTS (SELECT 1 FROM pos_live_broadcasts nb
+                           WHERE nb.store_id = br.store_id
+                             AND (nb.started_at, nb.id) > (br.started_at, br.id))
           AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
                            WHERE n.store_id = br.store_id AND n.kind = 'ended' AND n.ref = br.id
                              AND n.chat_id = b.telegram_chat_id)`,
@@ -476,29 +558,38 @@ function keyOf(c: Pick<Candidate, 'store_id' | 'kind' | 'ref' | 'chat_id'>): str
   return `${c.store_id}:${c.kind}:${c.ref}:${c.chat_id}`;
 }
 
-/** Group the won notices into messages: one per notice, several `held` of a chat as one. */
-function deliveriesOf(candidates: readonly Candidate[], won: Map<string, number>): Delivery[] {
+/** Messages from notices: one per notice, several `held` of a chat as one. */
+function groupDeliveries(single: readonly Delivery[]): Delivery[] {
   const out: Delivery[] = [];
   const held = new Map<string, Delivery>();
+  for (const s of single) {
+    if (s.kind !== 'held') {
+      out.push(s);
+      continue;
+    }
+    const key = `${s.store_id}:${s.chat_id}:${s.buyer_id}`;
+    const d = held.get(key);
+    if (d) {
+      d.refs.push(...s.refs);
+      d.noticeIds.push(...s.noticeIds);
+      continue;
+    }
+    const fresh: Delivery = { ...s, refs: [...s.refs], noticeIds: [...s.noticeIds] };
+    held.set(key, fresh);
+    out.push(fresh);
+  }
+  return out;
+}
+
+/** The won notices as messages. */
+function deliveriesOf(candidates: readonly Candidate[], won: Map<string, number>): Delivery[] {
+  const single: Delivery[] = [];
   for (const c of candidates) {
     const id = won.get(keyOf(c));
     if (id === undefined) continue;
-    if (c.kind === 'held') {
-      const key = `${c.store_id}:${c.chat_id}`;
-      const d = held.get(key);
-      if (d) {
-        d.refs.push(c.ref);
-        d.noticeIds.push(id);
-        continue;
-      }
-      const fresh: Delivery = { ...c, refs: [c.ref], noticeIds: [id] };
-      held.set(key, fresh);
-      out.push(fresh);
-      continue;
-    }
-    out.push({ ...c, refs: [c.ref], noticeIds: [id] });
+    single.push({ store_id: c.store_id, buyer_id: c.buyer_id, chat_id: c.chat_id, kind: c.kind, refs: [c.ref], noticeIds: [id] });
   }
-  return out;
+  return groupDeliveries(single);
 }
 
 /** Telegram said this chat is gone for us: it blocked the bot, or never was. */
@@ -549,15 +640,31 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
     handle = rows[0]?.handle ?? null;
   }
   const settings = await readLiveSettings(pool, d.store_id);
+  if (d.kind === 'linked') {
+    // «Готово» lists what holds as of this read; a claim held after it gets a
+    // «Тримаємо» of its own (the `held` query compares with this stamp).
+    await pool.query(`UPDATE pos_live_bot_notices SET tried_at = clock_timestamp() WHERE id = ANY($1::bigint[])`, [
+      d.noticeIds,
+    ]);
+  }
   const holds = d.buyer_id !== null ? await holdsOf(d.store_id, d.buyer_id) : [];
   const refs = new Set(d.refs);
+  // The reminder's subject: what runs out within its window (a minute's slack
+  // for the database's clock against ours).
+  const soonBy = now.getTime() + (REMIND_BEFORE_MINUTES + 1) * 60_000;
+  const subject =
+    d.kind === 'held'
+      ? holds.filter((h) => refs.has(h.claim_id))
+      : d.kind === 'reminder'
+        ? holds.filter((h) => h.expires_at !== null && h.expires_at.getTime() <= soonBy)
+        : undefined;
   const text = noticeText({
     kind: d.kind,
     handle,
     code,
     url: buyer ? await cartUrl(d.store_id, buyer.link_token) : null,
     holds,
-    subject: d.kind === 'held' ? holds.filter((h) => refs.has(h.claim_id)) : undefined,
+    subject,
     timezone: settings.timezone,
     now,
   });
@@ -589,7 +696,7 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
   }
 }
 
-/** Notices that failed and may be tried again: one message per notice. */
+/** Notices that failed and may be tried again — a burst of `held` again as one message. */
 async function retries(storeId: number | null): Promise<Delivery[]> {
   const { rows } = await pool.query(
     `UPDATE pos_live_bot_notices
@@ -599,20 +706,23 @@ async function retries(storeId: number | null): Promise<Delivery[]> {
          WHERE ($1::bigint IS NULL OR store_id = $1::bigint)
            AND sent_at IS NULL AND attempts < ${MAX_ATTEMPTS}
            AND tried_at < NOW() - INTERVAL '1 minute'
-           AND created_at > NOW() - INTERVAL '2 hours'
+           AND created_at > NOW() - INTERVAL '${RETRY_WITHIN_HOURS} hours'
          ORDER BY id LIMIT 200
          FOR UPDATE SKIP LOCKED)
       RETURNING id, store_id, buyer_id, chat_id, kind, ref`,
     [storeId]
   );
-  return rows.map((r) => ({
-    store_id: Number(r.store_id),
-    buyer_id: r.buyer_id == null ? null : Number(r.buyer_id),
-    chat_id: String(r.chat_id),
-    kind: r.kind as BotNoticeKind,
-    refs: [Number(r.ref)],
-    noticeIds: [Number(r.id)],
-  }));
+  const single = rows
+    .map((r) => ({
+      store_id: Number(r.store_id),
+      buyer_id: r.buyer_id == null ? null : Number(r.buyer_id),
+      chat_id: String(r.chat_id),
+      kind: r.kind as BotNoticeKind,
+      refs: [Number(r.ref)],
+      noticeIds: [Number(r.id)],
+    }))
+    .sort((a, b) => a.noticeIds[0]! - b.noticeIds[0]!);
+  return groupDeliveries(single);
 }
 
 export interface BotSweepResult {

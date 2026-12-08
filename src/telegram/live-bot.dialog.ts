@@ -24,6 +24,11 @@ export interface DialogInput {
   storeId: number | null;
   chatId: number;
   text: string;
+  /**
+   * Every store this bot writes for (the LIVE account's): «/stop» unties the
+   * chat in all of them — the sweep writes whether or not a desk is on now.
+   */
+  stores?: () => Promise<number[]>;
 }
 
 /** Chats that said «/nick» and whose next text is a nick (per bot, in memory). */
@@ -57,16 +62,23 @@ function codeText(handle: string, code: string, minutes: number): string {
 export async function replyTo(input: DialogInput, awaiting: AwaitingNick): Promise<string | null> {
   const text = input.text.trim();
   if (!text) return null;
-  if (input.storeId === null) return NO_DESK;
-  const storeId = input.storeId;
   const cmd = command(text);
+  // Before the desk check: a session without a desk still has a sweep that
+  // writes to this chat from earlier broadcasts.
   if (cmd === 'stop') {
     awaiting.delete(input.chatId);
-    const was = await unlinkChat(storeId, input.chatId);
+    const stores = new Set(input.stores ? await input.stores() : []);
+    if (input.storeId !== null) stores.add(input.storeId);
+    let was = false;
+    for (const storeId of stores) {
+      if (await unlinkChat(storeId, input.chatId)) was = true;
+    }
     return was
       ? 'Готово, більше не писатиму сюди. Повернутися — /start.'
       : 'Я й так нічого вам не надсилаю. Щоб отримувати кошик сюди — /start.';
   }
+  if (input.storeId === null) return NO_DESK;
+  const storeId = input.storeId;
   if (cmd === 'nick') {
     awaiting.add(input.chatId);
     return 'Надішліть свій нік у TikTok — так, як його видно в чаті ефіру.';

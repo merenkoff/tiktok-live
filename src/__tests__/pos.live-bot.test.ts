@@ -18,20 +18,24 @@
 //   - a chat that blocked the bot is untied, a failed send is tried again, a
 //     store with no bot sends nothing, «/stop» ends it all.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool } from '../db.js';
 import { cancelClaim, endBroadcast, invalidateLiveCodes, openBroadcast, recordComment } from '../pos/live-desk.service.js';
 import {
+  dropSessionBot,
   holdLineText,
   noticeText,
   setLiveBotSenderForTests,
   setLiveBotTokenForTests,
   sweepLiveBot,
   untilText,
+  useSessionBot,
   type HoldLine,
 } from '../pos/live-bot.service.js';
 import { resetLiveVerifyLimitsForTests, verifyFromComment } from '../pos/live-verify.service.js';
 import { replyTo } from '../telegram/live-bot.dialog.js';
+import { TelegramInstance } from '../telegram/telegram.instance.js';
+import type { UserSettings } from '../core/types.js';
 import { applyPosMigrations, createTestStore, dropTestStore, hasDb, seedProduct, type TestStore } from './helpers/pos-fixtures.js';
 
 const line = (over: Partial<HoldLine> = {}): HoldLine => ({
@@ -77,12 +81,75 @@ describe('the bot\'s words (ЕФ7)', () => {
     // The storefront is off: no link, the seller helps.
     expect(noticeText({ ...base, url: null, kind: 'linked', holds: [] })).toContain('Оформити замовлення допоможе продавчиня.');
   });
+
+  it('says each hold with its own end, and reminds only of what runs out', () => {
+    const url = 'https://shop.example/evelin/l/abc';
+    const base = { handle: 'mama_ivy', url, timezone: 'Europe/Kyiv', now };
+    const soon = line({ claim_id: 1, expires_at: new Date('2026-12-08T18:40:00Z') });
+    const live = line({ claim_id: 2, name: 'Пальто', label: '110 · сіре', price_cents: 150000, expires_at: null });
+    // Two ends: none in the heading, each line its own.
+    const linked = noticeText({ ...base, kind: 'linked', holds: [soon, live] })!;
+    expect(linked).toContain('Тримаємо для вас:\n');
+    expect(linked).toContain('• Сукня · 98 · біла — 690 ₴ (до 20:40)');
+    expect(linked).toContain('• Пальто · 110 · сіре — 1 500 ₴ (поки йде ефір)');
+    const ended = noticeText({ ...base, kind: 'ended', holds: [soon, live] })!;
+    expect(ended).toMatch(/^Ефір закінчився\. Тримаємо для вас:\n/);
+    // The coat goes nowhere at 20:40: the reminder leaves it out.
+    const reminder = noticeText({ ...base, kind: 'reminder', holds: [soon, live] })!;
+    expect(reminder).toMatch(/^Нагадуємо: бронь діє до 20:40, потім річ повернеться в продаж\.\n• Сукня/);
+    expect(reminder).not.toContain('Пальто');
+    expect(noticeText({ ...base, kind: 'reminder', holds: [live] })).toBeNull();
+    // An explicit subject is what the reminder lists.
+    const later = line({ claim_id: 3, name: 'Шапка', label: '', expires_at: new Date('2026-12-08T20:00:00Z') });
+    const only = noticeText({ ...base, kind: 'reminder', holds: [soon, later], subject: [soon] })!;
+    expect(only).toContain('Сукня');
+    expect(only).not.toContain('Шапка');
+  });
+});
+
+describe('the bot\'s polling (ЕФ7)', () => {
+  it('stops a bot whose «Стоп» came while it was still connecting', async () => {
+    const instance = new TelegramInstance(990001, { telegram_bot_token: '1:test' } as UserSettings);
+    let polls = 0;
+    let open = 0;
+    // Telegram, as the bot sees it: getMe at once, deleteWebhook slowly, a long
+    // poll that ends only when aborted.
+    const telegram = (instance as unknown as { bot: { telegram: { callApi: unknown } } }).bot.telegram;
+    telegram.callApi = async (method: string, _payload: unknown, opts?: { signal?: AbortSignal }) => {
+      if (method === 'getMe') return { id: 1, is_bot: true, first_name: 'Shop', username: 'shop_bot' };
+      if (method === 'deleteWebhook') {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return true;
+      }
+      if (method === 'getUpdates' && opts?.signal) {
+        polls += 1;
+        open += 1;
+        return new Promise((_resolve, reject) => {
+          opts.signal!.addEventListener('abort', () => {
+            open -= 1;
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        });
+      }
+      return [];
+    };
+    await instance.start();
+    // «Стоп» before deleteWebhook has answered: telegraf has nothing to stop yet.
+    await instance.stop();
+    const settled = await Promise.race([
+      instance.whenStopped().then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
+    expect(settled).toBe(true);
+    expect(polls).toBeLessThanOrEqual(1);
+    expect(open).toBe(0);
+  });
 });
 
 describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
   let store: TestStore;
   let other: TestStore;
-  const sent: Array<{ chatId: string; text: string }> = [];
+  const sent: Array<{ chatId: string; text: string; token: string }> = [];
   let failWith: unknown = null;
   let tokenOn = true;
 
@@ -124,9 +191,9 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
       [store.storeId, dress.productId, coat.productId]
     );
     invalidateLiveCodes(store.storeId);
-    setLiveBotSenderForTests(async (_token, chatId, text) => {
+    setLiveBotSenderForTests(async (token, chatId, text) => {
       if (failWith) throw failWith;
-      sent.push({ chatId, text });
+      sent.push({ chatId, text, token });
     });
     setLiveBotTokenForTests(async () => (tokenOn ? '123:token' : null));
   }, 120000);
@@ -319,5 +386,133 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(await say('/stop')).toMatch(/^Я й так нічого/);
     // Another store's sweep finds nothing of this one.
     expect(await sweepLiveBot({ storeId: other.storeId })).toMatchObject({ sent: 0, failed: 0 });
+  });
+
+  it('«/stop» unties the chat in the bot\'s stores even when no desk is on', async () => {
+    await openBroadcast(store.storeId, null);
+    await tie();
+    // A session that opened no desk (no codes, a nick two stores share).
+    const answer = await replyTo({ storeId: null, chatId: CHAT, text: '/stop', stores: async () => [store.storeId] }, awaiting);
+    expect(answer).toMatch(/^Готово, більше не писатиму/);
+    const tied = await pool.query(`SELECT count(*)::int AS n FROM pos_live_buyers WHERE telegram_chat_id = $1`, [CHAT]);
+    expect(tied.rows[0].n).toBe(0);
+    // Anything else, without a desk, is still the «no desk» greeting.
+    expect(await replyTo({ storeId: null, chatId: CHAT, text: 'mama_ivy' }, awaiting)).toContain('із замовленням допоможе продавчиня');
+  });
+
+  it('says «ефір закінчився» only for the latest broadcast, to chats tied while it ran', async () => {
+    const first = await openBroadcast(store.storeId, null);
+    await recordComment({ storeId: store.storeId, broadcastId: first.id, buyer: OLHA, comment: 'K7' });
+    await recordComment({ storeId: store.storeId, broadcastId: first.id, buyer: MAMA, comment: 'A12' });
+    await tie(OLHA, CHAT2);
+    await sweepLiveBot();
+    sent.length = 0;
+    // The stream drops and is restarted before any sweep ran.
+    await endBroadcast(store.storeId, 'stream_end');
+    await openBroadcast(store.storeId, null);
+    // MAMA, who holds a dress from the first, ties her chat now.
+    await tie();
+    await sweepLiveBot();
+    expect(sent.map((m) => [m.chatId, m.text.split('\n')[0]])).toEqual([[String(CHAT), 'Готово, @mama_ivy! Тепер я писатиму вам сюди про речі з ефіру.']]);
+    expect(sent[0]!.text).toMatch(/• Сукня · біла \/ 98 — 690 ₴/);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('reminds only of the holds that run out, not of those of a live broadcast', async () => {
+    const first = await openBroadcast(store.storeId, null);
+    await recordComment({ storeId: store.storeId, broadcastId: first.id, buyer: MAMA, comment: 'A12' });
+    await tie();
+    await sweepLiveBot();
+    await endBroadcast(store.storeId, 'stream_end');
+    await sweepLiveBot(); // «Ефір закінчився»
+    const second = await openBroadcast(store.storeId, null);
+    await recordComment({ storeId: store.storeId, broadcastId: second.id, buyer: MAMA, comment: 'K7' });
+    await sweepLiveBot(); // «Тримаємо: Пальто»
+    sent.length = 0;
+    await pool.query(`UPDATE pos_live_broadcasts SET ended_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [first.id]);
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '20 minutes' WHERE broadcast_id = $1`, [first.id]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Нагадуємо: бронь діє до \d\d:\d\d, потім річ повернеться в продаж\.\n• Сукня/);
+    expect(sent[0]!.text).not.toContain('Пальто');
+  });
+
+  it('sends with the running session\'s bot, not a token typed since', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    useSessionBot(store.storeId, '999:session');
+    try {
+      await tie();
+      await sweepLiveBot();
+      expect(sent.map((m) => m.token)).toEqual(['999:session']);
+    } finally {
+      dropSessionBot(store.storeId, '999:session');
+    }
+    // The session over, the account's bot writes.
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await sweepLiveBot();
+    expect(sent.map((m) => m.token)).toEqual(['999:session', '123:token']);
+  });
+
+  it('keeps a message to try again when the bot\'s token could not be read', async () => {
+    await openBroadcast(store.storeId, null);
+    await tie();
+    // The account's token, read from the database — which fails this once.
+    setLiveBotTokenForTests(null);
+    const realQuery = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+    const spy = vi.spyOn(pool, 'query').mockImplementation(((...args: unknown[]) => {
+      if (typeof args[0] === 'string' && args[0].includes("to_regclass('users')")) {
+        return Promise.reject(new Error('Connection terminated unexpectedly'));
+      }
+      return realQuery(...args);
+    }) as typeof pool.query);
+    try {
+      expect(await sweepLiveBot()).toMatchObject({ sent: 0, skipped: 0, failed: 1 });
+    } finally {
+      spy.mockRestore();
+      setLiveBotTokenForTests(async () => (tokenOn ? '123:token' : null));
+    }
+    const { rows } = await pool.query(
+      `SELECT attempts, sent_at, last_error FROM pos_live_bot_notices WHERE store_id = $1 AND kind = 'linked'`,
+      [store.storeId]
+    );
+    expect(rows).toEqual([{ attempts: 1, sent_at: null, last_error: null }]);
+    await pool.query(`UPDATE pos_live_bot_notices SET tried_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1`, [store.storeId]);
+    expect(await sweepLiveBot()).toMatchObject({ sent: 1 });
+    expect(sent[0]!.text).toContain('Готово');
+  });
+
+  it('never sends «тримаємо» before a «Готово» that waits for a retry, nor the same hold twice', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await tie();
+    failWith = Object.assign(new Error('Network'), { code: 'ECONNRESET' });
+    expect(await sweepLiveBot()).toMatchObject({ failed: 1 });
+    failWith = null;
+    // A dress held while «Готово» waits.
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    await pool.query(`UPDATE pos_live_bot_notices SET tried_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1`, [store.storeId]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Готово[\s\S]*• Сукня · біла \/ 98/);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('retries a burst of holds as one message', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await tie();
+    await sweepLiveBot();
+    sent.length = 0;
+    failWith = Object.assign(new Error('Network'), { code: 'ECONNRESET' });
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'K7' });
+    expect(await sweepLiveBot()).toMatchObject({ failed: 1 });
+    failWith = null;
+    await pool.query(`UPDATE pos_live_bot_notices SET tried_at = NOW() - INTERVAL '2 minutes' WHERE store_id = $1`, [store.storeId]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Тримаємо для вас:\n• Сукня[^\n]*\n• Пальто/);
   });
 });
