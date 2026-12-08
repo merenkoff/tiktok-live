@@ -245,21 +245,38 @@
   }
 
   // ── the broadcast cart: the seller's «відкрито» ──────────────
-  // Only a page whose script runs says so — a messenger's link preview does not.
+  // Only a page whose script runs says so — a messenger's link preview does not —
+  // and only a page a person opened: this script's own reloads (new holds, a
+  // changed cart) are no new «відкрито», or a tab left open would mark every
+  // reminder the seller sends as read.
   // The token is remembered too, so «Мої резерви з ефіру» on this device opens the cart at once.
   var LIVE_CART_KEY = 'shop:live-cart:' + store;
+  var AUTO_RELOAD_KEY = 'shop:live-autoreload';
+  // The checkout form holds something of the buyer's — typed, restored after
+  // a reload, or being sent: the page must not reload itself under it.
+  var liveFormTouched = false;
+  function reloadLive() {
+    try { window.sessionStorage.setItem(AUTO_RELOAD_KEY, liveToken || ''); } catch (e) { /* counted as an open */ }
+    window.location.reload();
+  }
   if (liveToken) {
     write(LIVE_CART_KEY, liveToken);
-    try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
+    var reloadedByScript = false;
+    try {
+      reloadedByScript = window.sessionStorage.getItem(AUTO_RELOAD_KEY) === liveToken;
+      window.sessionStorage.removeItem(AUTO_RELOAD_KEY);
+    } catch (e) { /* nothing */ }
+    if (!reloadedByScript) {
+      try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
+    }
     // While the broadcast is on, new holds appear by themselves (ЕФ6: a buyer
     // who wrote the code first lands here before claiming) — but never under
-    // a buyer who has started typing, and only while the page is in view.
+    // a form with anything of the buyer's in it, and only while the page is in view.
     if (liveBox.hasAttribute('data-live-on')) {
-      var typed = false;
-      liveBox.addEventListener('input', function () { typed = true; });
-      liveBox.addEventListener('change', function () { typed = true; });
+      liveBox.addEventListener('input', function () { liveFormTouched = true; });
+      liveBox.addEventListener('change', function () { liveFormTouched = true; });
       setInterval(function () {
-        if (!typed && document.visibilityState === 'visible') window.location.reload();
+        if (!liveFormTouched && document.visibilityState === 'visible') reloadLive();
       }, 30000);
     }
   }
@@ -310,12 +327,20 @@
       expiredBox.hidden = true;
       waitBox.hidden = false;
     };
-    var expire = function () {
+    // A code written from another nick is spent too (it is public now) —
+    // the page says why, so the buyer starts again with the right nick.
+    var expire = function (mismatchHandle) {
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       pendingWrite(null);
       waitBox.hidden = true;
-      mismatchBox.hidden = true;
-      expiredBox.hidden = false;
+      if (mismatchHandle) {
+        mismatchBox.textContent = 'Код написали не з ніка @' + mismatchHandle + ', тому він більше не діє. Почніть знову й впишіть нік, з якого пишете в чаті ефіру.';
+        mismatchBox.hidden = false;
+        expiredBox.hidden = true;
+      } else {
+        mismatchBox.hidden = true;
+        expiredBox.hidden = false;
+      }
     };
     var poll = function () {
       var p = pendingRead();
@@ -330,11 +355,7 @@
             write(LIVE_CART_KEY, b.token);
             return openCart(b.token);
           }
-          if (res.status < 300 && b.state === 'expired') return expire();
-          if (b.mismatch) {
-            mismatchBox.textContent = 'Код написано з іншого ніка. Напишіть його з @' + p.handle + ' — або почніть знову, якщо нік інший.';
-            mismatchBox.hidden = false;
-          }
+          if (res.status < 300 && b.state === 'expired') return expire(b.mismatch === true ? p.handle || '…' : null);
           pollTimer = setTimeout(poll, 3000);
         })
         .catch(function () { pollTimer = setTimeout(poll, 5000); });
@@ -555,6 +576,7 @@
         kept = raw ? JSON.parse(raw) : null;
       } catch (e) { return; }
       if (!kept || typeof kept !== 'object') return;
+      liveFormTouched = true;
       ['name', 'phone', 'comment'].forEach(function (field) {
         var input = form.elements.namedItem(field);
         if (input && typeof kept[field] === 'string') input.value = kept[field];
@@ -578,6 +600,7 @@
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
+      liveFormTouched = true;
       fail('');
       var data = new FormData(form);
       var name = String(data.get('name') || '').trim();
@@ -622,7 +645,7 @@
           // something, or a hold ran out): show the cart as it is now.
           if (formLive && res.body && res.body.code === 'stale_cart') {
             keepLiveForm();
-            setTimeout(function () { window.location.reload(); }, 2500);
+            setTimeout(reloadLive, 2500);
             return;
           }
           submit.disabled = false;

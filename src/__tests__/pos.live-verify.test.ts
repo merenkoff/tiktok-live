@@ -8,13 +8,15 @@
 // What these tests hold:
 //   - the page exists only where the store broadcasts, and a code is given only
 //     while a broadcast is on, for a proper nick and phone;
-//   - a chat comment that is the code ties the page to its writer only when the
-//     writer's nick is the one typed; from another nick it marks the attempt and
-//     takes nothing;
+//   - a chat comment that is the code — four digits written together — ties the
+//     page to its writer only when the writer's nick is the one typed; from
+//     another nick it spends the attempt and takes nothing, unless it is one of
+//     the store's own sale codes, which stays a claim; a blocked buyer gets no cart;
 //   - the verified page gets the buyer's cart token — the same one ЕФ5's link
 //     carries — and the cart shows that buyer's holds;
 //   - asking again ends the earlier attempt, a lapsed one reads «expired», the
-//     limits count, and another store's secret is a 404.
+//     limits count only attempts that were made (a phone over its limit does not
+//     eat the store's), and another store's secret is a 404.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -26,6 +28,7 @@ import {
   pruneLiveVerifications,
   resetLiveVerifyLimitsForTests,
   VERIFY_PER_PHONE,
+  VERIFY_PER_STORE,
   verifyCodeOf,
   verifyFromComment,
 } from '../pos/live-verify.service.js';
@@ -48,7 +51,12 @@ describe('the words of «Мої резерви» (ЕФ6)', () => {
     expect(verifyCodeOf('A12 98')).toBeNull();
     expect(verifyCodeOf('48210')).toBeNull();
     expect(verifyCodeOf('беру 4821')).toBeNull();
-    expect(verifyCodeOf('1 2 3 4')).toBe('1234');
+    expect(verifyCodeOf('4\uFE0F\u20E38\uFE0F\u20E32\uFE0F\u20E31\uFE0F\u20E3')).toBe('4821');
+    // Digit groups are never joined: a numeric code and a size is a claim.
+    expect(verifyCodeOf('1 2 3 4')).toBeNull();
+    expect(verifyCodeOf('12 98')).toBeNull();
+    expect(verifyCodeOf('7-104')).toBeNull();
+    expect(verifyCodeOf('кодекс 4821')).toBeNull();
     expect(verifyCodeOf(42)).toBeNull();
   });
 
@@ -151,13 +159,17 @@ describe.skipIf(!hasDb)('«Мої резерви з ефіру» (ЕФ6)', () =>
     // The buyer took a dress before opening the page.
     const claim = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
     expect(claim?.status).toBe('held');
-    const { secret, code } = (await start({ handle: '@Mama_Ivy', phone: '067 555 44 33' })).json();
+    const first = (await start({ handle: '@Mama_Ivy', phone: '067 555 44 33' })).json();
 
-    // Somebody else writes the code: marked, nothing taken.
+    // Somebody else writes the code: it is public now, so it is spent — nothing taken.
     expect(
-      await verifyFromComment({ storeId: store.storeId, buyer: { tiktok_user_id: '7002', handle: 'stranger', nickname: 'Х' }, comment: code })
+      await verifyFromComment({ storeId: store.storeId, buyer: { tiktok_user_id: '7002', handle: 'stranger', nickname: 'Х' }, comment: first.code })
     ).toBe(true);
-    expect((await read(secret)).json()).toMatchObject({ state: 'pending', mismatch: true, token: null });
+    expect((await read(first.secret)).json()).toMatchObject({ state: 'expired', mismatch: true, token: null });
+    // Not even the right nick may use it after that.
+    expect(await verifyFromComment({ storeId: store.storeId, buyer: MAMA, comment: first.code })).toBe(false);
+
+    const { secret, code } = (await start({ handle: '@Mama_Ivy', phone: '067 555 44 33' })).json();
 
     // Another store's chat does not know this code.
     expect(await verifyFromComment({ storeId: other.storeId, buyer: MAMA, comment: code })).toBe(false);
@@ -186,6 +198,41 @@ describe.skipIf(!hasDb)('«Мої резерви з ефіру» (ЕФ6)', () =>
 
     // The code is spent: written again, it is chat.
     expect(await verifyFromComment({ storeId: store.storeId, buyer: MAMA, comment: code })).toBe(false);
+  });
+
+  it('leaves a store\'s own numeric sale code a claim, and the attempt as it was', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { secret, code } = (await start({ handle: 'mama_ivy', phone: '0675554433' })).json();
+    // The store happens to sell something under the same four digits.
+    const scarf = await seedProduct(store.storeId, { name: 'Шарф', attributes: { color: 'синій', size: 'one' }, quantity: 2 });
+    await pool.query(`INSERT INTO pos_sale_codes (store_id, product_id, code, filter) VALUES ($1, $2, $3, '{}'::jsonb)`, [
+      store.storeId,
+      scarf.productId,
+      code,
+    ]);
+    invalidateLiveCodes(store.storeId);
+    try {
+      const stranger = { tiktok_user_id: '7003', handle: 'olia', nickname: 'Оля' };
+      expect(await verifyFromComment({ storeId: store.storeId, buyer: stranger, comment: code })).toBe(false);
+      expect((await read(secret)).json()).toMatchObject({ state: 'pending', mismatch: false });
+      const claim = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: stranger, comment: code });
+      expect(claim?.status).toBe('held');
+    } finally {
+      await pool.query(`DELETE FROM pos_live_claims WHERE store_id = $1`, [store.storeId]);
+      await pool.query(`DELETE FROM pos_sale_codes WHERE store_id = $1 AND product_id = $2`, [store.storeId, scarf.productId]);
+      invalidateLiveCodes(store.storeId);
+    }
+  });
+
+  it('gives no cart to a buyer the seller blocked', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await pool.query(`UPDATE pos_live_buyers SET blocked_at = NOW() WHERE id = $1`, [claim!.buyer!.id]);
+    const { secret, code } = (await start({ handle: 'mama_ivy', phone: '0675554433' })).json();
+    expect(await verifyFromComment({ storeId: store.storeId, buyer: MAMA, comment: code })).toBe(true);
+    expect((await read(secret)).json()).toMatchObject({ state: 'expired', mismatch: false, token: null });
+    const buyer = (await pool.query(`SELECT link_token, verified_at, phone FROM pos_live_buyers WHERE id = $1`, [claim!.buyer!.id])).rows[0];
+    expect(buyer).toMatchObject({ link_token: null, verified_at: null, phone: null });
   });
 
   it('keeps the link a buyer already had from the seller (ЕФ5)', async () => {
@@ -224,5 +271,36 @@ describe.skipIf(!hasDb)('«Мої резерви з ефіру» (ЕФ6)', () =>
     expect(over.statusCode).toBe(429);
     expect((await read(last, other.slug)).statusCode).toBe(404);
     expect((await read('not-a-secret')).statusCode).toBe(404);
+  });
+
+  it('never lets one phone over its limit close the store to everyone', async () => {
+    await openBroadcast(store.storeId, null);
+    for (let i = 0; i < VERIFY_PER_PHONE; i++) {
+      expect((await start({ handle: `spam_${i}`, phone: '0670000001' })).statusCode).toBe(201);
+    }
+    for (let i = 0; i < VERIFY_PER_STORE; i++) {
+      expect((await start({ handle: `spam_x${i}`, phone: '0670000001' })).statusCode).toBe(429);
+    }
+    expect((await start({ handle: 'mama_ivy', phone: '0675554433' })).statusCode).toBe(201);
+  });
+
+  it('gives the slots back when no code could be given', async () => {
+    await openBroadcast(store.storeId, null);
+    for (let i = 0; i < VERIFY_PER_PHONE - 1; i++) {
+      expect((await start({ handle: `mama_${i}`, phone: '0675554433' })).statusCode).toBe(201);
+    }
+    // A thousand codes are waiting already: no code now, and this attempt is not counted.
+    await pool.query(
+      `INSERT INTO pos_live_verifications (store_id, code, secret, handle, phone, expires_at)
+       SELECT $1, c::text, 'fill_' || lpad(c::text, 19, '0'), 'filler', '380670000000', NOW() + INTERVAL '10 minutes'
+         FROM generate_series(1000, 9999) AS c
+        WHERE NOT EXISTS (SELECT 1 FROM pos_live_verifications v WHERE v.store_id = $1 AND v.state = 'pending' AND v.code = c::text)
+        LIMIT 1000`,
+      [store.storeId]
+    );
+    const full = await start({ handle: 'mama_last', phone: '0675554433' });
+    expect(full.statusCode).toBe(429);
+    await pool.query(`DELETE FROM pos_live_verifications WHERE store_id = $1 AND handle = 'filler'`, [store.storeId]);
+    expect((await start({ handle: 'mama_last', phone: '0675554433' })).statusCode).toBe(201);
   });
 });

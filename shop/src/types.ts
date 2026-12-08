@@ -85,12 +85,12 @@ export interface BuyerOrder {
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
 }
 
-/** A broadcast buyer's personal cart (ЕФ5): `GET /public/shop/:code/live/:token`. */
 /** `GET …/live-verify` (ЕФ6): the store keeps reservations by code; is a broadcast on now. */
 export interface LiveVerifyInfo {
   live: boolean;
 }
 
+/** A broadcast buyer's personal cart (ЕФ5): `GET /public/shop/:code/live/:token`. */
 export interface LiveCart {
   buyer: { name: string | null };
   items: Array<{
