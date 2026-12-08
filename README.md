@@ -4,7 +4,7 @@
 
 ## TikTok LIVE, automated
 
-Point it at a seller's stream and it becomes the operating system for the sale. It reads product-code comments as they're typed — in English, Ukrainian, or Russian — holds the item for the buyer with a short reservation, hands the conversation off to a Telegram bot to collect delivery details, and generates a Nova Poshta shipping label the moment the seller confirms payment. The system is multi-tenant: every seller runs their own independent live session, so one deployment serves many stores at once, and a live admin dashboard shows each stream as it happens.
+Point it at a seller's stream and it becomes the operating system for the sale. It reads product-code comments as they're typed — in English, Ukrainian, or Russian — holds the item for the buyer with a short reservation, sends the buyer their cart through the shop's Telegram bot, where delivery and payment are filled in on the store's site, and generates a Nova Poshta shipping label the moment the seller confirms payment. The system is multi-tenant: every seller runs their own independent live session, so one deployment serves many stores at once, and a live admin dashboard shows each stream as it happens.
 
 ## Point of Sale, online or offline
 
