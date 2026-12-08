@@ -29,6 +29,7 @@ export function AddVariantsDialog({
   vertical,
   colours,
   existing,
+  archived,
   shape,
   partOptions,
   tagIds,
@@ -40,6 +41,8 @@ export function AddVariantsDialog({
   colours: ColourUse[];
   /** The card's current variants: a cell that is already there is listed as «вже є», never created twice. */
   existing: ReadonlyArray<VariantDraft>;
+  /** The card's variants in the archive: the matrix does not make a twin of one. */
+  archived?: ReadonlyArray<{ attributes?: Record<string, unknown> | null }>;
   shape: ProductShape;
   partOptions: ComponentOption[];
   /** The card's tags, so «Наступний» can lead with this category's series. */
@@ -120,6 +123,7 @@ export function AddVariantsDialog({
             unit={vertical.defaultUnit}
             vocabulary={colours}
             existing={existing}
+            archived={archived}
             autoBarcode={vertical.autoBarcode === true}
             onChange={setMatrix}
             tagIds={tagIds}

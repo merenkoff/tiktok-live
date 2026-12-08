@@ -185,7 +185,8 @@ export function ordersOf(g: BuyerGroup, orders: readonly LiveDeskOrder[] | undef
 
 /**
  * «Оплачено · І-12», «Замовлення І-12 · нове», «Посилання відкрито 18:42»,
- * «Посилання надіслано 18:20», «Посилання ще не надіслано». An order says more
+ * «Посилання надіслано 18:20», «Посилання ще не надіслано», or — the buyer
+ * found it alone (ЕФ6) — «Кошик знайдено кодом у чаті 18:40». An order says more
  * than a link; a link opened after it was last sent says more than «sent».
  */
 export function linkState(
@@ -195,7 +196,9 @@ export function linkState(
   now: number = Date.now()
 ): LinkState {
   const own = ordersOf(g, orders);
-  const unpaid = own.filter((o) => !o.sold);
+  // «Оплачено» is the buyer's money in, not a receipt rung: cash on delivery
+  // is rung before the parcel leaves and paid only when it is collected.
+  const unpaid = own.filter((o) => o.paid !== true);
   const pending = holdingClaims(g).length > 0;
   if (own.length > 0 && !pending) {
     if (unpaid.length === 0) return { tone: 'paid', text: `Оплачено · ${own.map((o) => o.number).join(', ')}` };
@@ -204,6 +207,10 @@ export function linkState(
   const link = buyer?.link;
   const opened = link?.opened_at && (!link.given_at || link.opened_at >= link.given_at) ? link.opened_at : null;
   const head = own.length > 0 ? `${own.map((o) => `Замовлення ${o.number}`).join(', ')} · ще не все: ` : '';
+  // ЕФ6: the buyer found the cart through «Мої резерви» — a code in the chat —
+  // with nothing sent (or after the last sending): that is theirs, not a link's.
+  const found = buyer?.verified_at && (!link?.given_at || buyer.verified_at >= link.given_at) ? buyer.verified_at : null;
+  if (found) return { tone: 'opened', text: `${head}Кошик знайдено кодом у чаті ${whenText(found, now)}` };
   if (opened) return { tone: 'opened', text: `${head}Посилання відкрито ${whenText(opened, now)}` };
   if (link?.given_at) return { tone: 'sent', text: `${head}Посилання надіслано ${whenText(link.given_at, now)}` };
   return { tone: 'none', text: `${head}Посилання ще не надіслано` };

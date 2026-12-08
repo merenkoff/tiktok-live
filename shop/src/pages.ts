@@ -8,7 +8,7 @@
 // is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
-import type { BuyerOrder, LiveCart, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
+import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
@@ -491,11 +491,18 @@ function queuePlace(position: number): string {
  */
 export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html {
   const hello = cart.buyer.name ? html`<p class="muted">Вітаємо, ${cart.buyer.name}!</p>` : '';
+  // A cart may mix a broadcast still on with an earlier one whose holds run out first.
   const holds = cart.live
-    ? 'Речі тримаємо за вами, поки йде ефір, і ще кілька годин після нього.'
+    ? cart.hold_until
+      ? `Частину речей тримаємо за вами до ${kyivWhen(cart.hold_until)}, решту — поки йде ефір, і ще кілька годин після нього.`
+      : 'Речі тримаємо за вами, поки йде ефір, і ще кілька годин після нього.'
     : cart.hold_until
       ? `Речі тримаємо за вами до ${kyivWhen(cart.hold_until)}.`
       : '';
+  const other = cart.other ?? [];
+  const more = cart.more
+    ? html`<p class="muted" data-live-more>Тут перші ${String(cart.items.length)} речей. Решту ви побачите на цій сторінці одразу після цього замовлення.</p>`
+    : '';
   const lines = html`<section class="box" data-live-summary>
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
@@ -508,7 +515,13 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   })}</ul>
   <p class="total"><span>Разом</span><strong>${uah(cart.total_cents)}</strong></p>
   ${holds ? html`<p class="muted">${holds}</p>` : ''}
+  ${more}
 </section>`;
+  const settled = other.length
+    ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
+        (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
+      )}</ul><p class="muted">Ці речі за вами, але замовити їх на сайті не можна — продавець напише вам, як їх отримати.</p></section>`
+    : '';
   const waitlist = cart.waitlist.length
     ? html`<section class="box"><h2>У черзі</h2><ul class="lines">${cart.waitlist.map(
         (w) => html`<li><span>${w.name}${w.label ? html` <span class="muted">· ${w.label}</span>` : ''}</span><span class="muted">${queuePlace(w.position)}</span></li>`
@@ -524,10 +537,15 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
 ${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
-${waitlist || orders ? html`<div class="live-after">${waitlist}${orders}</div>` : ''}`
+${settled || waitlist || orders ? html`<div class="live-after">${settled}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
-<p class="empty" data-live-empty>Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.</p>
+<p class="empty" data-live-empty>${
+          other.length
+            ? 'Замовити тут зараз нічого: речі нижче продавець оформить сам.'
+            : `Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.`
+        }</p>
+${settled}
 ${orders}
 ${waitlist}
 <p><a href="${ctx.root}/">До каталогу</a></p>`;
@@ -535,7 +553,58 @@ ${waitlist}
     title: `Ваш кошик з ефіру — ${ctx.shop.name}`,
     path: `/l/${token}`,
     noindex: true,
-    body: html`<div data-live data-live-token="${token}">${body}</div>`,
+    body: html`<div data-live data-live-token="${token}"${cart.live ? raw(' data-live-on') : ''}>${body}</div>`,
+  });
+}
+
+/**
+ * `/<code>/live` (ЕФ6, path (а)): the buyer finds their broadcast holds by
+ * themselves. They give the nick they comment under and a phone, get a
+ * four-digit code, write it in the broadcast's chat — the server matches the
+ * comment to that nick — and the script opens their cart (`/l/<token>`).
+ * The link sits in the shop's TikTok profile, so the page is the same for
+ * everyone: never indexed or cached, and everything personal is drawn by the
+ * script with `textContent`.
+ */
+export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo): Html {
+  const form = info.live
+    ? html`<form class="checkout box" data-reserve-form novalidate>
+  <label>Ваш нік у TikTok
+    <input name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@nick" maxlength="60" required>
+  </label>
+  <label>Телефон
+    <input name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="067 123 45 67" maxlength="20" required>
+  </label>
+  <div class="hp" aria-hidden="true"><label>Сайт <input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <p class="muted">Нік — той, з якого ви пишете в чаті ефіру. Телефон — щоб продавець міг з вами зв’язатися щодо замовлення.</p>
+  <p class="warn" data-reserve-error role="alert" hidden></p>
+  <button type="submit" class="btn big" data-reserve-submit>Отримати код</button>
+</form>`
+    : html`<p class="box" data-reserve-off>Зараз ефіру немає. Код можна отримати, поки йде ефір, — тоді оновіть цю сторінку. Якщо продавець уже надіслав вам посилання на кошик, відкрийте його.</p>`;
+  return layout(ctx, {
+    title: `Мої резерви з ефіру — ${ctx.shop.name}`,
+    description: `Знайдіть речі, які ви взяли в ефірі ${ctx.shop.name}, і оформіть замовлення.`,
+    path: '/live',
+    noindex: true,
+    body: html`<div class="reserve" data-live-reserve>
+<h1>Мої резерви з ефіру</h1>
+<p>Пишете в чаті ефіру код речі — і ми тримаємо її за вами. Тут ви знайдете свої речі й оформите замовлення.</p>
+<section class="box" data-reserve-known hidden>
+  <p>На цьому пристрої вже відкривали ваш кошик з ефіру.</p>
+  <p><a class="btn" data-reserve-cart href="${ctx.root}/live">Мій кошик</a> <button type="button" class="remove" data-reserve-forget>Це не я</button></p>
+</section>
+${form}
+<section class="box" data-reserve-code hidden aria-live="polite">
+  <p>Напишіть у чаті ефіру цей код:</p>
+  <p class="reserve-code" data-reserve-number></p>
+  <p class="muted" data-reserve-until></p>
+  <p data-reserve-wait>Чекаємо на ваш коментар… Щойно він з’явиться, тут відкриється ваш кошик.</p>
+  <p class="warn" data-reserve-mismatch hidden></p>
+  <p class="warn" data-reserve-expired hidden>Код більше не діє. Почніть знову — отримаєте новий.</p>
+  <button type="button" class="remove" data-reserve-restart>Почати знову</button>
+</section>
+<noscript><p class="warn">Для цього потрібен JavaScript.</p></noscript>
+</div>`,
   });
 }
 

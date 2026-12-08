@@ -91,6 +91,11 @@ export interface BuyerOrder {
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
 }
 
+/** `GET …/live-verify` (ЕФ6): the store keeps reservations by code; is a broadcast on now. */
+export interface LiveVerifyInfo {
+  live: boolean;
+}
+
 /** A broadcast buyer's personal cart (ЕФ5): `GET /public/shop/:code/live/:token`. */
 export interface LiveCart {
   buyer: { name: string | null };
@@ -107,8 +112,14 @@ export interface LiveCart {
     thumb_url: string | null;
   }>;
   total_cents: number;
+  /** Some goods are held by a broadcast still on. */
   live: boolean;
+  /** The earliest end among the holds shown that have one — while `live` too. */
   hold_until: string | null;
+  /** More holds than one order takes; absent from an older API. */
+  more?: boolean;
+  /** Holds the page cannot order — the seller settles them; absent from an older API. */
+  other?: Array<{ name: string; label: string }>;
   waitlist: Array<{ name: string; label: string; position: number }>;
   orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
 }

@@ -245,9 +245,177 @@
   }
 
   // ── the broadcast cart: the seller's «відкрито» ──────────────
-  // Only a page whose script runs says so — a messenger's link preview does not.
+  // Only a page whose script runs says so — a messenger's link preview does not —
+  // and only a page a person opened: this script's own reloads (new holds, a
+  // changed cart) are no new «відкрито», or a tab left open would mark every
+  // reminder the seller sends as read.
+  // The token is remembered too, so «Мої резерви з ефіру» on this device opens the cart at once.
+  var LIVE_CART_KEY = 'shop:live-cart:' + store;
+  var AUTO_RELOAD_KEY = 'shop:live-autoreload';
+  // The checkout form holds something of the buyer's — typed, restored after
+  // a reload, or being sent: the page must not reload itself under it.
+  var liveFormTouched = false;
+  function reloadLive() {
+    try { window.sessionStorage.setItem(AUTO_RELOAD_KEY, liveToken || ''); } catch (e) { /* counted as an open */ }
+    window.location.reload();
+  }
   if (liveToken) {
-    try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
+    write(LIVE_CART_KEY, liveToken);
+    var reloadedByScript = false;
+    try {
+      reloadedByScript = window.sessionStorage.getItem(AUTO_RELOAD_KEY) === liveToken;
+      window.sessionStorage.removeItem(AUTO_RELOAD_KEY);
+    } catch (e) { /* nothing */ }
+    if (!reloadedByScript) {
+      try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
+    }
+    // While the broadcast is on, new holds appear by themselves (ЕФ6: a buyer
+    // who wrote the code first lands here before claiming) — but never under
+    // a form with anything of the buyer's in it, and only while the page is in view.
+    if (liveBox.hasAttribute('data-live-on')) {
+      liveBox.addEventListener('input', function () { liveFormTouched = true; });
+      liveBox.addEventListener('change', function () { liveFormTouched = true; });
+      setInterval(function () {
+        if (!liveFormTouched && document.visibilityState === 'visible') reloadLive();
+      }, 30000);
+    }
+  }
+
+  // ── «Мої резерви з ефіру» (ЕФ6): a code written in the broadcast chat ──
+  // The page's secret is kept for this tab only; the code means nothing
+  // without it, and the cart's token comes only once the chat said it.
+  var reserve = document.querySelector('[data-live-reserve]');
+  if (reserve) {
+    var PENDING_KEY = 'shop:live-verify:' + store;
+    var TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
+    var known = reserve.querySelector('[data-reserve-known]');
+    var rForm = reserve.querySelector('[data-reserve-form]');
+    var codeBox = reserve.querySelector('[data-reserve-code]');
+    var rError = reserve.querySelector('[data-reserve-error]');
+    var rSubmit = reserve.querySelector('[data-reserve-submit]');
+    var mismatchBox = reserve.querySelector('[data-reserve-mismatch]');
+    var expiredBox = reserve.querySelector('[data-reserve-expired]');
+    var waitBox = reserve.querySelector('[data-reserve-wait]');
+    var pollTimer = null;
+
+    var pendingRead = function () {
+      try { var raw = window.sessionStorage.getItem(PENDING_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return memory[PENDING_KEY] || null; }
+    };
+    var pendingWrite = function (value) {
+      memory[PENDING_KEY] = value;
+      try {
+        if (value) window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(value));
+        else window.sessionStorage.removeItem(PENDING_KEY);
+      } catch (e) { /* this page keeps it */ }
+    };
+    var openCart = function (token) { window.location.replace(root + '/l/' + token); };
+    var kyivTime = function (at) {
+      try { return new Date(at).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+    };
+
+    var showForm = function () {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      codeBox.hidden = true;
+      if (rForm) rForm.hidden = false;
+    };
+    var showCode = function (p) {
+      if (rForm) rForm.hidden = true;
+      codeBox.hidden = false;
+      reserve.querySelector('[data-reserve-number]').textContent = p.code;
+      var until = kyivTime(p.expires_at);
+      reserve.querySelector('[data-reserve-until]').textContent = until ? 'Код діє до ' + until + '. Напишіть його з ніка @' + p.handle + '.' : '';
+      expiredBox.hidden = true;
+      waitBox.hidden = false;
+    };
+    // A code written from another nick is spent too (it is public now) —
+    // the page says why, so the buyer starts again with the right nick.
+    var expire = function (mismatchHandle) {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      pendingWrite(null);
+      waitBox.hidden = true;
+      if (mismatchHandle) {
+        mismatchBox.textContent = 'Код написали не з ніка @' + mismatchHandle + ', тому він більше не діє. Почніть знову й впишіть нік, з якого пишете в чаті ефіру.';
+        mismatchBox.hidden = false;
+        expiredBox.hidden = true;
+      } else {
+        mismatchBox.hidden = true;
+        expiredBox.hidden = false;
+      }
+    };
+    var poll = function () {
+      var p = pendingRead();
+      if (!p) return;
+      fetch(root + '/api/live-verify/' + encodeURIComponent(p.secret), { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+        .then(function (res) {
+          if (res.status === 404) return expire();
+          var b = res.body || {};
+          if (res.status < 300 && b.state === 'verified' && typeof b.token === 'string' && TOKEN_RE.test(b.token)) {
+            pendingWrite(null);
+            write(LIVE_CART_KEY, b.token);
+            return openCart(b.token);
+          }
+          if (res.status < 300 && b.state === 'expired') return expire(b.mismatch === true ? p.handle || '…' : null);
+          pollTimer = setTimeout(poll, 3000);
+        })
+        .catch(function () { pollTimer = setTimeout(poll, 5000); });
+    };
+
+    var remembered = read(LIVE_CART_KEY, null);
+    if (typeof remembered === 'string' && TOKEN_RE.test(remembered) && known) {
+      known.querySelector('[data-reserve-cart]').setAttribute('href', root + '/l/' + remembered);
+      known.hidden = false;
+      known.querySelector('[data-reserve-forget]').addEventListener('click', function () {
+        write(LIVE_CART_KEY, null);
+        try { window.localStorage.removeItem(LIVE_CART_KEY); } catch (e) { /* nothing */ }
+        known.hidden = true;
+      });
+    }
+
+    var started = pendingRead();
+    if (started && started.secret) { showCode(started); poll(); }
+
+    reserve.querySelector('[data-reserve-restart]').addEventListener('click', function () {
+      pendingWrite(null);
+      mismatchBox.hidden = true;
+      showForm();
+    });
+
+    if (rForm) {
+      rForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        rError.hidden = true;
+        var handle = rForm.elements.handle.value.trim();
+        var phone = rForm.elements.phone.value.trim();
+        if (!handle || !phone) { rError.textContent = 'Вкажіть нік і телефон.'; rError.hidden = false; return; }
+        rSubmit.disabled = true;
+        fetch(root + '/api/live-verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ handle: handle, phone: phone, website: rForm.elements.website.value }),
+        })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+          .then(function (res) {
+            rSubmit.disabled = false;
+            var b = res.body || {};
+            if (res.status === 201 && typeof b.secret === 'string' && /^\d{4}$/.test(String(b.code))) {
+              var p = { secret: b.secret, code: String(b.code), expires_at: b.expires_at, handle: handle.replace(/^@+/, '') };
+              pendingWrite(p);
+              mismatchBox.hidden = true;
+              showCode(p);
+              pollTimer = setTimeout(poll, 3000);
+              return;
+            }
+            rError.textContent = typeof b.error === 'string' && b.error ? b.error : 'Не вдалося отримати код. Спробуйте ще раз.';
+            rError.hidden = false;
+          })
+          .catch(function () {
+            rSubmit.disabled = false;
+            rError.textContent = 'Немає зв’язку. Спробуйте ще раз.';
+            rError.hidden = false;
+          });
+      });
+    }
   }
 
   // ── the checkout ──────────────────────────────────────────────
@@ -384,8 +552,55 @@
     }
     syncDelivery();
 
+    // A broadcast cart reloads when its holds changed under it (stale_cart).
+    // What the buyer typed survives the reload — in this tab only, read once.
+    var FORM_KEY = formLive ? ORDER_KEY + ':form' : null;
+    function keepLiveForm() {
+      var data = new FormData(form);
+      var kept = {
+        name: String(data.get('name') || ''),
+        phone: String(data.get('phone') || ''),
+        comment: String(data.get('comment') || ''),
+        delivery: method(),
+        payment: String(data.get('payment') || ''),
+        city: city ? { ref: city.ref, name: city.name } : null,
+        warehouse: warehouse ? { ref: warehouse.ref, name: warehouse.name } : null,
+      };
+      try { window.sessionStorage.setItem(FORM_KEY, JSON.stringify(kept)); } catch (e) { /* typed again by hand */ }
+    }
+    function restoreLiveForm() {
+      var kept = null;
+      try {
+        var raw = window.sessionStorage.getItem(FORM_KEY);
+        window.sessionStorage.removeItem(FORM_KEY);
+        kept = raw ? JSON.parse(raw) : null;
+      } catch (e) { return; }
+      if (!kept || typeof kept !== 'object') return;
+      liveFormTouched = true;
+      ['name', 'phone', 'comment'].forEach(function (field) {
+        var input = form.elements.namedItem(field);
+        if (input && typeof kept[field] === 'string') input.value = kept[field];
+      });
+      form.querySelectorAll('input[name="delivery"]').forEach(function (r) { if (r.value === kept.delivery) r.checked = true; });
+      syncDelivery();
+      if (method() !== 'pickup' && kept.city && typeof kept.city.ref === 'string' && typeof kept.city.name === 'string') {
+        city = { ref: kept.city.ref, name: kept.city.name };
+        cityInput.value = city.name;
+        whInput.disabled = false;
+        if (kept.warehouse && typeof kept.warehouse.ref === 'string' && typeof kept.warehouse.name === 'string') {
+          warehouse = { ref: kept.warehouse.ref, name: kept.warehouse.name };
+          whInput.value = warehouse.name;
+        }
+      }
+      form.querySelectorAll('input[name="payment"]').forEach(function (r) {
+        if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
+      });
+    }
+    if (FORM_KEY) restoreLiveForm();
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
+      liveFormTouched = true;
       fail('');
       var data = new FormData(form);
       var name = String(data.get('name') || '').trim();
@@ -429,7 +644,8 @@
           // The holds changed under the page (the seller added or cancelled
           // something, or a hold ran out): show the cart as it is now.
           if (formLive && res.body && res.body.code === 'stale_cart') {
-            setTimeout(function () { window.location.reload(); }, 2500);
+            keepLiveForm();
+            setTimeout(reloadLive, 2500);
             return;
           }
           submit.disabled = false;

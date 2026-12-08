@@ -126,6 +126,11 @@ async function mockLive(page: Page, { configured = true } = {}) {
           : null,
         settings: { hold_minutes: 120, night_pause: true, waitlist_limit: 10 },
         claims: [],
+        // ЕФ6: the storefront is on — «Мої резерви з ефіру» for the TikTok profile.
+        links: true,
+        reserve_url: 'https://shop.the-live.shop/evelin/live',
+        buyers: [],
+        orders: [],
       },
     })
   );
@@ -374,6 +379,11 @@ test('after a broadcast: the review by buyers, and the list for the next one wit
 
   await page.getByRole('tab', { name: 'Підготовка' }).click();
   await expect(page).toHaveURL(/view=prep/);
+  // ЕФ6: the one address for the shop's TikTok profile, copied in one tap.
+  await expect(page.getByTestId('prep-reserve-url')).toHaveText('https://shop.the-live.shop/evelin/live');
+  await page.getByTestId('prep-reserve-copy').click();
+  await expect(page.getByTestId('prep-reserve-copy')).toHaveText('Скопійовано');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://shop.the-live.shop/evelin/live');
   const search = page.getByTestId('prep-search');
   await search.getByTestId('product-search-input').fill('A12');
   await search.getByRole('button', { name: 'Додати' }).click();

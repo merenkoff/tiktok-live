@@ -133,6 +133,11 @@ export interface LiveDesk {
    * storefront is on, so a buyer may get a personal link to their cart.
    */
   links?: boolean;
+  /**
+   * «Мої резерви з ефіру» (ЕФ6) — the address for the shop's TikTok profile;
+   * null while the storefront is off, absent from an older server.
+   */
+  reserve_url?: string | null;
   /** The link state of the buyers the claims name. */
   buyers?: LiveDeskBuyer[];
   /** The site orders the claims became (`status: 'ordered'`). */
@@ -143,6 +148,8 @@ export interface LiveDesk {
 export interface LiveDeskBuyer {
   id: number;
   link: { made: boolean; given_at: string | null; opened_at: string | null };
+  /** The buyer found their cart by a code in the chat (ЕФ6); absent from an older server. */
+  verified_at?: string | null;
 }
 
 /** A site order a broadcast cart became, by its state (ЕФ5). */
@@ -154,6 +161,12 @@ export interface LiveDeskOrder {
   status_text: string;
   /** A sale closed it — paid at the till or rung before the parcel left. */
   sold: boolean;
+  /**
+   * The buyer has paid: a sale, and for cash on delivery the parcel collected
+   * too (it is rung before it leaves). Absent from an older server — then the
+   * review says «Замовлення …», never «Оплачено».
+   */
+  paid?: boolean;
   total_cents: number;
 }
 

@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: see LICENSE for the contact.
 
--- 144: a guest of the online store's storefront joins the people base, the way
+-- 145: a guest of the online store's storefront joins the people base, the way
 -- a guest of the QR menu does (136, 137; src/pos/people-share/shop-guest.ts).
 --
 --   pos_shop_opens             — one row per page a guest opened on the

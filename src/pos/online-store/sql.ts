@@ -6,9 +6,15 @@
 // order intake must agree on. No imports, so the sale (which imports the
 // orders service) never pulls the storefront's own imports in.
 
-/** The products a storefront may show, as SQL over `p` (product) and `v` (variant). */
-export const SHOP_VISIBLE_SQL = `
-  p.is_active AND v.is_active AND p.sellable AND NOT p.online_hidden
+/**
+ * What an online order may hold, as SQL over `p` (product) and `v` (variant):
+ * goods the shop's order card can sell at the till as they are — live, simple,
+ * by the piece, priced, no excise stamp, no question the till must ask. A
+ * broadcast buyer's personal cart (ЕФ5) orders by this rule: what the seller
+ * held for them in the broadcast, hidden from the site's catalogue or not.
+ */
+export const SHOP_ORDERABLE_SQL = `
+  p.is_active AND v.is_active AND p.sellable
   AND p.kind = 'simple' AND NOT p.one_off AND NOT p.fiscal_excise
   AND v.unit = 'шт' AND v.price_per = 1 AND v.price_cents > 0
   AND NOT EXISTS (
@@ -16,6 +22,9 @@ export const SHOP_VISIBLE_SQL = `
     JOIN pos_modifier_groups g ON g.id = pg.group_id
     WHERE pg.product_id = p.id AND g.is_active AND g.min_select > 0
   )`;
+
+/** The products a storefront may show: what it may order, unless the owner hid it from the site. */
+export const SHOP_VISIBLE_SQL = `${SHOP_ORDERABLE_SQL} AND NOT p.online_hidden`;
 
 /** Free to sell right now: the shelf less every reserve, never below zero. */
 export const FREE_QTY_SQL = `GREATEST(COALESCE(s.quantity, 0) - COALESCE(res.reserved, 0), 0)`;
