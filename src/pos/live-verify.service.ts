@@ -147,13 +147,16 @@ export interface LiveVerifyInfo {
 /** Null when the store does not broadcast (no `tiktok-live`): the page is a 404 then. */
 export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo | null> {
   const { rows } = await pool.query(
-    `SELECT s.module_remotes,
+    `SELECT s.module_remotes, COALESCE(ls.path_reserves, TRUE) AS path_reserves,
             EXISTS (SELECT 1 FROM pos_live_broadcasts b WHERE b.store_id = s.id AND b.ended_at IS NULL) AS live
-       FROM pos_stores s WHERE s.id = $1`,
+       FROM pos_stores s
+       LEFT JOIN pos_live_settings ls ON ls.store_id = s.id
+      WHERE s.id = $1`,
     [store.id]
   );
   const row = rows[0];
-  if (!row || !ownKey(row.module_remotes, LIVE_MODULE)) return null;
+  // ЕФ8: the owner switched this way off — the page is not there.
+  if (!row || !ownKey(row.module_remotes, LIVE_MODULE) || row.path_reserves === false) return null;
   return { live: row.live === true };
 }
 

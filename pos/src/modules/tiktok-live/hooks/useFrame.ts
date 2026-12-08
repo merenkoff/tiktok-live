@@ -105,3 +105,17 @@ export function useFrame(storeId: number | null, enabled: boolean) {
 
   return { pick, frame, error, show, reload };
 }
+
+/**
+ * ЕФ8: tell the server what is in the frame while a «беру» without a code may
+ * go to it (the setting on, a broadcast live). Best effort — a failed write
+ * only means such a comment stays chat; the next change or broadcast tries again.
+ */
+export function useFrameSync(pick: FramePick | null, active: boolean, broadcastId: number | null): void {
+  const productId = pick?.productId ?? null;
+  const code = pick?.code ?? null;
+  useEffect(() => {
+    if (!active) return;
+    deskApi.setFrame(productId, code).catch(() => undefined);
+  }, [active, productId, code, broadcastId]);
+}

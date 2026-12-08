@@ -515,4 +515,32 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toMatch(/^Тримаємо для вас:\n• Сукня[^\n]*\n• Пальто/);
   });
+
+  it('says nothing for a store that switched the bot off, and holds of «лише після оплати» are not «тримаємо» (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await tie();
+    await sweepLiveBot({ storeId: store.storeId });
+    sent.length = 0;
+
+    // A soft claim holds nothing: no «тримаємо».
+    await pool.query(`UPDATE pos_live_buyers SET first_paid = TRUE WHERE store_id = $1`, [store.storeId]);
+    expect(await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' })).toMatchObject({
+      status: 'held',
+      soft: true,
+    });
+    await sweepLiveBot({ storeId: store.storeId });
+    expect(sent).toEqual([]);
+
+    // The way switched off: no code, no messages.
+    await pool.query(`UPDATE pos_live_settings SET path_bot = FALSE WHERE store_id = $1`, [store.storeId]);
+    try {
+      await pool.query(`UPDATE pos_live_buyers SET first_paid = FALSE WHERE store_id = $1`, [store.storeId]);
+      await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'K7' });
+      await sweepLiveBot({ storeId: store.storeId });
+      expect(sent).toEqual([]);
+      expect(await say('olha_k', CHAT2)).toContain('не надсилає кошики через бота');
+    } finally {
+      await pool.query(`UPDATE pos_live_settings SET path_bot = TRUE WHERE store_id = $1`, [store.storeId]);
+    }
+  });
 });

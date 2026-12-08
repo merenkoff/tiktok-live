@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  buyerMarkWords,
   buyerName,
   cellLabel,
   claimStatusText,
@@ -75,6 +76,19 @@ describe('deskWords', () => {
     );
     expect(claimStatusText(claim(1, { status: 'cancelled', reason: 'waitlist_full' }))).toBe('черга повна');
     expect(claimTone(claim(1, { status: 'expired' }))).toBe('closed');
+    // ЕФ8: «лише після оплати» — seen, holds nothing.
+    expect(claimStatusText(claim(1, { soft: true }))).toBe('без броні — хто перший оформить');
+  });
+
+  it('says a buyer\'s marks (ЕФ8)', () => {
+    const b = { id: 1, tiktok_user_id: '1', handle: 'a', nickname: null };
+    expect(buyerMarkWords(null)).toEqual([]);
+    expect(buyerMarkWords(b)).toEqual([]);
+    expect(buyerMarkWords({ ...b, first_paid: true })).toEqual(['лише після оплати']);
+    expect(buyerMarkWords({ ...b, first_paid: true, first_paid_auto: true, blocked: true })).toEqual([
+      'заблоковано',
+      'лише після оплати (бронь згоряла)',
+    ]);
   });
 
   it('names the buyer and the goods', () => {

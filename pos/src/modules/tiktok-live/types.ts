@@ -97,9 +97,47 @@ export interface LiveClaim {
   closed_at: string | null;
   online_order_id: number | null;
   waitlist_position: number | null;
-  buyer: { id: number; tiktok_user_id: string; handle: string | null; nickname: string | null } | null;
+  /**
+   * ЕФ8: the buyer is «лише після оплати» — the claim holds nothing and the
+   * goods go to whoever orders first. Absent from an older server.
+   */
+  soft?: boolean;
+  buyer: LiveClaimBuyer | null;
   product: { id: number; name: string } | null;
   variant: { id: number; label: string; price_cents: number } | null;
+}
+
+export interface LiveClaimBuyer {
+  id: number;
+  tiktok_user_id: string;
+  handle: string | null;
+  nickname: string | null;
+  /** ЕФ8 — absent from an older server. */
+  first_paid?: boolean;
+  /** The rule put the mark (holds kept lapsing), not the desk. */
+  first_paid_auto?: boolean;
+  blocked?: boolean;
+}
+
+/** `POST /live/buyers/:id/marks` (ЕФ8). */
+export interface LiveBuyerMarks {
+  id: number;
+  first_paid: boolean;
+  first_paid_auto: boolean;
+  blocked: boolean;
+}
+
+/** The broadcast's settings (ЕФ8, `GET|PUT /live/broadcast-settings`, the owner's). */
+export interface LiveBroadcastSettings {
+  hold_minutes: number;
+  night_pause: boolean;
+  waitlist_limit: number;
+  /** Ф16: the seller's link, «Мої резерви», the bot. */
+  paths: { link: boolean; reserves: boolean; bot: boolean };
+  /** П3: a «беру» without a code takes the goods in the frame. */
+  frame_claims: boolean;
+  /** After this many lapsed holds a buyer is «лише після оплати» (0 = never). */
+  hoarder_lapses: number;
 }
 
 export interface LiveBroadcast {
@@ -126,7 +164,10 @@ export interface LiveDesk {
   /** Absent from a server built before ЕФ3. */
   store_id?: number;
   broadcast: LiveBroadcast | null;
-  settings: { hold_minutes: number; night_pause: boolean; waitlist_limit: number };
+  /** ЕФ8's fields are absent from an older server. */
+  settings: { hold_minutes: number; night_pause: boolean; waitlist_limit: number } & Partial<
+    Pick<LiveBroadcastSettings, 'paths' | 'frame_claims' | 'hoarder_lapses'>
+  >;
   claims: LiveClaim[];
   /**
    * ЕФ5 (path (в)); all three absent from an older server. `links` — the
