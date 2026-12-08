@@ -30,6 +30,7 @@ import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
 import { expireLiveClaims } from './pos/live-desk.service.js';
 import { pruneLiveVerifications } from './pos/live-verify.service.js';
+import { pruneLiveBotNotices, startLiveBotKicks, sweepLiveBot } from './pos/live-bot.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { runPeopleExport } from './pos/people-share/export.js';
@@ -170,8 +171,23 @@ async function main(): Promise<void> {
         if (done.ended + done.expired + done.promoted > 0) logger.info('🧹 Live desk', done);
         // ЕФ6: «Мої резерви» codes past their quarter of an hour, and a week later gone.
         await pruneLiveVerifications();
+        // ЕФ7: the bot's sent messages, a month later gone.
+        await pruneLiveBotNotices();
       } catch (error) {
         logger.error('Live desk expiry cron error', { error });
+      }
+    });
+
+    // ЕФ7: the broadcast's Telegram bot writes to the buyers tied to it — the
+    // cart, «тримаємо», «річ звільнилась», the end of the broadcast, the
+    // reminder. A claim or a code read from the chat kicks one store sooner.
+    startLiveBotKicks();
+    cron.schedule('* * * * *', async () => {
+      try {
+        const done = await sweepLiveBot();
+        if (done.sent + done.failed > 0) logger.info('🤖 Live bot', done);
+      } catch (error) {
+        logger.error('Live bot cron error', { error });
       }
     });
 

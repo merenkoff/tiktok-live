@@ -247,7 +247,7 @@ export const SOURCES: Source[] = [
     }),
   },
   {
-    // A page of the storefront with the guest's mark (migration 145). No phone
+    // A page of the storefront with the guest's mark (migration 146). No phone
     // and no cut-off by `people_share_at`: a row exists only if it was written
     // while the store shared, and it says nothing about who the guest is.
     name: 'shop_opens',

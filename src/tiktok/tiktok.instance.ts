@@ -10,6 +10,7 @@ import { createReservation } from '../reservations.js';
 import { logger } from '../logger.js';
 import { endBroadcast, recordComment } from '../pos/live-desk.service.js';
 import { verifyCodeOf, verifyFromComment } from '../pos/live-verify.service.js';
+import { kickLiveBot } from '../pos/live-bot.service.js';
 import { sessionManager } from '../sessions/sessions.manager.js';
 import type { UserSettings } from '../core/types.js';
 import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
@@ -274,7 +275,11 @@ export class TikTokInstance extends EventEmitter {
     // was a code, it is not a claim.
     if (verifyCodeOf(comment)) {
       try {
-        if (await verifyFromComment({ storeId: this.desk.storeId, buyer, comment })) return;
+        if (await verifyFromComment({ storeId: this.desk.storeId, buyer, comment })) {
+          // ЕФ7: a chat tied by this code (or told it was another nick) hears soon.
+          kickLiveBot(this.desk.storeId);
+          return;
+        }
       } catch (error) {
         logger.error('Live desk: could not check a «Мої резерви» code', { error, userId: this.userId });
       }

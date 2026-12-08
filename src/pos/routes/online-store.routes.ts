@@ -139,7 +139,7 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     }
   });
 
-  // The guest's mark on the storefront (migration 145, shop-guest.ts): the
+  // The guest's mark on the storefront (migration 146, shop-guest.ts): the
   // storefront has no secret and no settings, so it asks and this API signs and
   // keeps. A store that does not share its guests answers 204 to all three —
   // nothing to do — and a store that is not there, the one 404 of every

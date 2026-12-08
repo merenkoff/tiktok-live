@@ -473,7 +473,7 @@ async function promoteWaitlist(client: DbClient, storeId: number, variantIds: re
       await client.query(
         `UPDATE pos_live_claims
             SET status = 'held', reason = NULL, quantity = LEAST($2::int, requested),
-                expires_at = $3, held_at = NOW(), updated_at = NOW()
+                expires_at = $3, held_at = NOW(), promoted_at = NOW(), updated_at = NOW()
           WHERE id = $1`,
         [claim.id, free, expires]
       );

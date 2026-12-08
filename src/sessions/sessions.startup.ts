@@ -90,26 +90,25 @@ export async function startUserSession(userId: number): Promise<void> {
       throw error;
     }
 
-    // 3. Initialize and start Telegram bot
-    try {
-      logger.info(`🤖 Initializing Telegram bot for user ${userId}...`);
-
-      const telegramInstance = new TelegramInstance(userId, activeSession.settings);
-
-      // Set in manager
-      sessionManager.setTelegramManager(userId, telegramInstance);
-
-      // Start bot
-      await telegramInstance.start();
-
-      logger.info(`✅ Telegram bot started for user ${userId}`);
-    } catch (error) {
-      logger.error(`Failed to start Telegram bot for user ${userId}`, { error });
-      await sessionManager.addLog(
-        userId,
-        'error',
-        `Failed to start Telegram bot: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
+    // 3. Initialize and start Telegram bot — the buyers' channel (ЕФ7); a
+    // seller without one broadcasts without it.
+    if (!activeSession.settings.telegram_bot_token?.trim()) {
+      logger.info(`No Telegram bot for user ${userId}`);
+    } else {
+      try {
+        logger.info(`🤖 Initializing Telegram bot for user ${userId}...`);
+        const telegramInstance = new TelegramInstance(userId, activeSession.settings);
+        sessionManager.setTelegramManager(userId, telegramInstance);
+        await telegramInstance.start();
+        logger.info(`✅ Telegram bot started for user ${userId}`);
+      } catch (error) {
+        logger.error(`Failed to start Telegram bot for user ${userId}`, { error });
+        await sessionManager.addLog(
+          userId,
+          'error',
+          `Failed to start Telegram bot: ${error instanceof Error ? error.message : 'Unknown error'}`
+        );
+      }
     }
 
     // 4. Log session start
