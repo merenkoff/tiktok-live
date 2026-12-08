@@ -15,23 +15,32 @@
 // - **The code proves the chat, the nick only narrows it.** A code is four
 //   digits, so a comment «4821» from someone else must not take a stranger's
 //   cart: the comment counts only when its writer's handle or display name is
-//   the nick typed. A code from another nick marks the attempt (`mismatch_at`,
-//   the page says «з іншого ніка») and leaves it pending.
+//   the nick typed. A code from another nick ENDS the attempt (`mismatch_at`
+//   and `expired`; the page says «з іншого ніка — почніть знову»): written in
+//   public from the wrong account, it is known to the whole chat, and a display
+//   name can be renamed to the typed nick in a minute.
+// - **Exactly four digits written together** — «4821», «код 4821», «#4821!» —
+//   never digit groups joined: «12 98» is a claim (code 12, size 98).
 // - **Only while a broadcast is on.** The chat is read only during one; an
 //   attempt asked for with no broadcast open is refused in words, and the
 //   seller's own link (ЕФ5) is the way then.
 // - **The page asks by its secret, never by the code**: the code is written
 //   in a public chat, the secret never leaves the browser that asked.
 // - **A verification comment is not a claim**: it is consumed here and never
-//   reaches the claim reader, even when it also names nothing.
+//   reaches the claim reader — except one from another nick that names one of
+//   the store's sale codes (a numeric code «1234»): that is a claim, and the
+//   attempt is left as it was.
+// - **A blocked buyer gets no cart**: their code ends the attempt (`expired`).
 // - **The limits count only an attempt that was made** (a live broadcast, a
 //   proper nick and phone): per store and per phone, in process memory — the
-//   API runs one replica (TechDocs/POS_SINGLE_INSTANCE.md).
+//   API runs one replica (TechDocs/POS_SINGLE_INSTANCE.md). Both windows are
+//   checked before either is recorded, so a phone over its own limit does not
+//   eat the store's; an attempt that then fails gives its slots back.
 
 import { randomBytes, randomInt } from 'crypto';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
-import { upsertBuyer, type LiveBuyerInput } from './live-desk.service.js';
+import { namesSaleCode, upsertBuyer, type LiveBuyerInput } from './live-desk.service.js';
 import { LINK_TOKEN_RE } from './live-link.service.js';
 import { isUniqueViolation, normalizeBuyerPhone, OnlineOrderError } from './online-store/orders.service.js';
 import type { ShopStore } from './online-store/settings.service.js';
@@ -61,19 +70,36 @@ export function resetLiveVerifyLimitsForTests(): void {
   recent.clear();
 }
 
-function takeSlot(key: string, limit: number, windowMs: number, message: string, now = Date.now()): void {
-  const fresh = (recent.get(key) ?? []).filter((at) => now - at < windowMs);
-  if (fresh.length >= limit) {
-    recent.set(key, fresh);
-    throw new OnlineOrderError(message, 429, 'too_many');
-  }
-  fresh.push(now);
-  recent.set(key, fresh);
+interface LimitWindow {
+  key: string;
+  limit: number;
+  windowMs: number;
+  message: string;
+}
+
+/**
+ * One slot in each window, or a 429 with the first full window's words and
+ * nothing recorded. The returned function gives the slots back — for an
+ * attempt that was refused after all (no free code, the database).
+ */
+function takeSlots(windows: readonly LimitWindow[], now = Date.now()): () => void {
+  const fresh = windows.map((w) => (recent.get(w.key) ?? []).filter((at) => now - at < w.windowMs));
+  windows.forEach((w, i) => recent.set(w.key, fresh[i]!));
+  const full = windows.findIndex((w, i) => fresh[i]!.length >= w.limit);
+  if (full >= 0) throw new OnlineOrderError(windows[full]!.message, 429, 'too_many');
+  for (const times of fresh) times.push(now);
   if (recent.size > 20_000) {
     for (const [k, times] of recent) {
       if (times.every((at) => now - at >= PHONE_WINDOW_MS)) recent.delete(k);
     }
   }
+  return () => {
+    for (const w of windows) {
+      const times = recent.get(w.key);
+      const at = times ? times.lastIndexOf(now) : -1;
+      if (times && at >= 0) times.splice(at, 1);
+    }
+  };
 }
 
 // ── words ───────────────────────────────────────────────────────────
@@ -87,16 +113,20 @@ export function foldHandle(raw: unknown): string | null {
 
 /**
  * The code a chat comment carries, when the comment is nothing but the code:
- * «4821», «код 4821», «#4821!». Null for anything else — a claim «A12 98», a
- * price, a sentence with a number in it.
+ * «4821», «код 4821», «#4821!», «4️⃣8️⃣2️⃣1️⃣». Null for anything else — a claim
+ * «A12 98» or «12 98» (digit groups are never joined), a price, a sentence
+ * with a number in it.
  */
 export function verifyCodeOf(comment: unknown): string | null {
   if (typeof comment !== 'string') return null;
-  const t = comment
+  const words = comment
     .toLowerCase()
-    .replace(/код|kod|code/g, '')
-    .replace(/[^\p{L}\p{N}]/gu, '');
-  return /^\d{4}$/.test(t) ? t : null;
+    .replace(/[\uFE0F\u20E3]/g, '') // a keycap emoji «4️⃣» is its digit
+    .replace(/код|kod|code/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ');
+  return words.length === 1 && /^\d{4}$/.test(words[0]!) ? words[0]! : null;
 }
 
 function iso(value: unknown): string | null {
@@ -153,9 +183,25 @@ export async function startLiveVerification(store: ShopStore, body: Record<strin
       'not_live'
     );
   }
-  takeSlot(`s:${store.id}`, VERIFY_PER_STORE, STORE_WINDOW_MS, 'Зараз забагато запитів — спробуйте за кілька хвилин.');
-  takeSlot(`p:${store.id}:${phone}`, VERIFY_PER_PHONE, PHONE_WINDOW_MS, 'З цього номера вже кілька спроб за годину — спробуйте пізніше або попросіть посилання в продавчині.');
+  const giveBack = takeSlots([
+    { key: `s:${store.id}`, limit: VERIFY_PER_STORE, windowMs: STORE_WINDOW_MS, message: 'Зараз забагато запитів — спробуйте за кілька хвилин.' },
+    {
+      key: `p:${store.id}:${phone}`,
+      limit: VERIFY_PER_PHONE,
+      windowMs: PHONE_WINDOW_MS,
+      message: 'З цього номера вже кілька спроб за годину — спробуйте пізніше або попросіть посилання в продавчині.',
+    },
+  ]);
+  try {
+    return await insertAttempt(store.id, handle, phone);
+  } catch (error) {
+    giveBack();
+    throw error;
+  }
+}
 
+/** The attempt's row, under a code no pending attempt of the store holds. */
+async function insertAttempt(storeId: number, handle: string, phone: string): Promise<LiveVerifyStart> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const client = await pool.connect();
     try {
@@ -164,11 +210,11 @@ export async function startLiveVerification(store: ShopStore, body: Record<strin
         `UPDATE pos_live_verifications SET state = 'expired'
           WHERE store_id = $1 AND state = 'pending'
             AND (expires_at <= NOW() OR (handle = $2 AND phone = $3))`,
-        [store.id, handle, phone]
+        [storeId, handle, phone]
       );
       const { rows } = await client.query(
         `SELECT code FROM pos_live_verifications WHERE store_id = $1 AND state = 'pending'`,
-        [store.id]
+        [storeId]
       );
       if (rows.length >= PENDING_MAX) {
         throw new OnlineOrderError('Зараз забагато запитів — спробуйте за кілька хвилин.', 429, 'too_many');
@@ -176,13 +222,17 @@ export async function startLiveVerification(store: ShopStore, body: Record<strin
       const taken = new Set(rows.map((r) => String(r.code)));
       let code = String(randomInt(1000, 10_000));
       for (let i = 0; taken.has(code) && i < 50; i++) code = String(randomInt(1000, 10_000));
-      if (taken.has(code)) continue;
+      if (taken.has(code)) {
+        // Never hand the connection back inside a transaction.
+        await client.query('ROLLBACK');
+        continue;
+      }
       const secret = randomBytes(18).toString('base64url');
       const inserted = await client.query(
         `INSERT INTO pos_live_verifications (store_id, code, secret, handle, phone, expires_at)
          VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(mins => $6))
          RETURNING expires_at`,
-        [store.id, code, secret, handle, phone, VERIFY_TTL_MINUTES]
+        [storeId, code, secret, handle, phone, VERIFY_TTL_MINUTES]
       );
       await client.query('COMMIT');
       return { secret, code, expires_at: iso(inserted.rows[0].expires_at)! };
@@ -202,7 +252,7 @@ export interface LiveVerifyState {
   state: 'pending' | 'verified' | 'expired';
   code: string;
   expires_at: string;
-  /** The code was written, but from another nick than the one typed. */
+  /** The code was written from another nick than the one typed — which ended the attempt. */
   mismatch: boolean;
   /** The buyer's cart token, once verified. */
   token: string | null;
@@ -242,12 +292,23 @@ export interface VerifyCommentInput {
 
 /**
  * A chat comment that is a pending code of this store. True when the comment
- * was one (verified, or written from another nick) — it is then not a claim;
- * false for anything else, which goes on to the claim reader.
+ * was one (verified, written from another nick, or from a blocked buyer) — it
+ * is then not a claim; false for anything else, which goes on to the claim
+ * reader, as does a code from another nick that is also one of the store's
+ * sale codes.
  */
 export async function verifyFromComment(input: VerifyCommentInput): Promise<boolean> {
   const code = verifyCodeOf(input.comment);
   if (!code) return false;
+  // A plain read first: most numbers in a chat are nobody's code, and they
+  // come before the per-user pause — a transaction each would cost a pooled
+  // connection per «1500».
+  const pending = await pool.query(
+    `SELECT 1 FROM pos_live_verifications
+      WHERE store_id = $1 AND code = $2 AND state = 'pending' AND expires_at > NOW() LIMIT 1`,
+    [input.storeId, code]
+  );
+  if ((pending.rowCount ?? 0) === 0) return false;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -264,7 +325,17 @@ export async function verifyFromComment(input: VerifyCommentInput): Promise<bool
     }
     const names = [foldHandle(input.buyer.handle), foldHandle(input.buyer.nickname)].filter(Boolean);
     if (!names.includes(String(row.handle))) {
-      await client.query(`UPDATE pos_live_verifications SET mismatch_at = NOW() WHERE id = $1`, [row.id]);
+      // «1234» may be a store's own sale code: from anyone else it is a claim,
+      // and nobody's attempt is touched by it.
+      if (await namesSaleCode(input.storeId, input.comment)) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      // Now public and from the wrong account: the code is spent.
+      await client.query(
+        `UPDATE pos_live_verifications SET mismatch_at = NOW(), state = 'expired' WHERE id = $1`,
+        [row.id]
+      );
       await client.query('COMMIT');
       logger.info('Live verification code from another nick', { storeId: input.storeId, verificationId: Number(row.id) });
       return true;
@@ -273,6 +344,13 @@ export async function verifyFromComment(input: VerifyCommentInput): Promise<bool
     if (!buyer) {
       await client.query('ROLLBACK');
       return false;
+    }
+    if (buyer.blocked) {
+      // The seller blocked this buyer: no cart by themselves either.
+      await client.query(`UPDATE pos_live_verifications SET state = 'expired' WHERE id = $1`, [row.id]);
+      await client.query('COMMIT');
+      logger.info('Live verification code from a blocked buyer', { storeId: input.storeId, buyerId: buyer.id });
+      return true;
     }
     await client.query(
       `UPDATE pos_live_buyers
