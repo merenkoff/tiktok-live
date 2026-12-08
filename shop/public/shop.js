@@ -384,6 +384,51 @@
     }
     syncDelivery();
 
+    // A broadcast cart reloads when its holds changed under it (stale_cart).
+    // What the buyer typed survives the reload — in this tab only, read once.
+    var FORM_KEY = formLive ? ORDER_KEY + ':form' : null;
+    function keepLiveForm() {
+      var data = new FormData(form);
+      var kept = {
+        name: String(data.get('name') || ''),
+        phone: String(data.get('phone') || ''),
+        comment: String(data.get('comment') || ''),
+        delivery: method(),
+        payment: String(data.get('payment') || ''),
+        city: city ? { ref: city.ref, name: city.name } : null,
+        warehouse: warehouse ? { ref: warehouse.ref, name: warehouse.name } : null,
+      };
+      try { window.sessionStorage.setItem(FORM_KEY, JSON.stringify(kept)); } catch (e) { /* typed again by hand */ }
+    }
+    function restoreLiveForm() {
+      var kept = null;
+      try {
+        var raw = window.sessionStorage.getItem(FORM_KEY);
+        window.sessionStorage.removeItem(FORM_KEY);
+        kept = raw ? JSON.parse(raw) : null;
+      } catch (e) { return; }
+      if (!kept || typeof kept !== 'object') return;
+      ['name', 'phone', 'comment'].forEach(function (field) {
+        var input = form.elements.namedItem(field);
+        if (input && typeof kept[field] === 'string') input.value = kept[field];
+      });
+      form.querySelectorAll('input[name="delivery"]').forEach(function (r) { if (r.value === kept.delivery) r.checked = true; });
+      syncDelivery();
+      if (method() !== 'pickup' && kept.city && typeof kept.city.ref === 'string' && typeof kept.city.name === 'string') {
+        city = { ref: kept.city.ref, name: kept.city.name };
+        cityInput.value = city.name;
+        whInput.disabled = false;
+        if (kept.warehouse && typeof kept.warehouse.ref === 'string' && typeof kept.warehouse.name === 'string') {
+          warehouse = { ref: kept.warehouse.ref, name: kept.warehouse.name };
+          whInput.value = warehouse.name;
+        }
+      }
+      form.querySelectorAll('input[name="payment"]').forEach(function (r) {
+        if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
+      });
+    }
+    if (FORM_KEY) restoreLiveForm();
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       fail('');
@@ -429,6 +474,7 @@
           // The holds changed under the page (the seller added or cancelled
           // something, or a hold ran out): show the cart as it is now.
           if (formLive && res.body && res.body.code === 'stale_cart') {
+            keepLiveForm();
             setTimeout(function () { window.location.reload(); }, 2500);
             return;
           }

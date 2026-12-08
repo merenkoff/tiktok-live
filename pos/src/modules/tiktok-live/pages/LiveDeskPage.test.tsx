@@ -5,7 +5,7 @@
 // Screen-level smoke tests: the three bootstrap states the operator can land
 // in, and that the feed + controls are wired to the hooks underneath.
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@host/test/utils';
@@ -548,7 +548,9 @@ describe('LiveDeskPage', () => {
           { id: 101, link: { made: false, given_at: null, opened_at: null } },
           { id: 107, link: { made: true, given_at: '2026-12-02T18:20:00.000Z', opened_at: '2026-12-02T18:30:00.000Z' } },
         ],
-        orders: [{ id: 9, number: 'І-9', status: 'shipped', status_text: 'відправлене', sold: true, total_cents: 69000 }],
+        orders: [
+          { id: 9, number: 'І-9', status: 'shipped', status_text: 'відправлене', sold: true, paid: true, total_cents: 69000 },
+        ],
       });
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -577,6 +579,36 @@ describe('LiveDeskPage', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toHaveTextContent('@buyer_1');
       expect(within(rows[0]!).getByTestId('review-copy')).toHaveTextContent('Скопіювати нагадування');
+      vi.unstubAllGlobals();
+    });
+
+    it('stamps «надіслано» only once the text left: not on a refused clipboard, yes on a copy by hand (ЕФ5)', async () => {
+      deskBroadcasts.mockResolvedValue([summary(2)]);
+      deskReadBroadcast.mockResolvedValue({
+        ...reviewDesk([held]),
+        links: true,
+        buyers: [{ id: 101, link: { made: false, given_at: null, opened_at: null } }],
+        orders: [],
+      });
+      const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      renderWithProviders(<LiveDeskPage />, { route: '/live?view=review' });
+
+      const buyers = await screen.findByTestId('review-buyers');
+      await waitFor(() => expect(deskLinks).toHaveBeenCalledWith([101], false));
+      const [first] = within(buyers).getAllByTestId('review-buyer');
+      await userEvent.click(within(first!).getByTestId('review-copy'));
+      const box = await within(first!).findByTestId('review-message');
+      expect((box as HTMLTextAreaElement).value).toContain('/evelin/l/tok101');
+      expect(deskLinks).not.toHaveBeenCalledWith([101], true);
+      expect(within(first!).getByTestId('review-link-state')).toHaveTextContent('Посилання ще не надіслано');
+
+      // The host copies the shown text by hand: that is the sending, stamped once.
+      fireEvent.copy(box);
+      fireEvent.copy(box);
+      await waitFor(() => expect(deskLinks).toHaveBeenLastCalledWith([101], true));
+      expect(deskLinks.mock.calls.filter(([, given]) => given === true)).toHaveLength(1);
+      await waitFor(() => expect(within(first!).getByTestId('review-link-state')).toHaveTextContent('Посилання надіслано'));
       vi.unstubAllGlobals();
     });
 

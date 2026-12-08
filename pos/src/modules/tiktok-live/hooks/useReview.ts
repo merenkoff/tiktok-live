@@ -15,7 +15,9 @@
 // server has made it (`POST /live/buyers/links`), so it is kept here by buyer;
 // whether it was sent or opened, and the orders the claims became, come with
 // every read — which runs again every half a minute while the review is open,
-// because a buyer opens the link and orders long after the host sent it.
+// because a buyer opens the link and orders long after the host sent it. A
+// «надіслано» the server has just stamped drops every read still in flight
+// (`seqRef`), or a read begun a moment before would put «не надіслано» back.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { deskApi, deskError, deskStatus } from '../lib/deskApi';
@@ -35,6 +37,10 @@ export function useReview(active: boolean) {
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [links, setLinks] = useState<ReadonlyMap<number, LiveBuyerLink>>(new Map());
   const seqRef = useRef(0);
+  /** The newest read: it alone ends «loading», even when an answer or a frame dropped it. */
+  const lastReadRef = useRef(0);
+  /** An older server with no list of broadcasts: the review shows the desk's own (`read(null)`). */
+  const legacyRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -46,6 +52,7 @@ export function useReview(active: boolean) {
 
   const read = useCallback(async (id: number | null) => {
     const seq = ++seqRef.current;
+    lastReadRef.current = seq;
     setLoading(true);
     try {
       const next = id === null ? await deskApi.read() : await deskApi.readBroadcast(id);
@@ -56,7 +63,7 @@ export function useReview(active: boolean) {
       if (!mountedRef.current || seq !== seqRef.current) return;
       setError(deskError(e, 'Не вдалося прочитати ефір.'));
     } finally {
-      if (mountedRef.current && seq === seqRef.current) setLoading(false);
+      if (mountedRef.current && seq === lastReadRef.current) setLoading(false);
     }
   }, []);
 
@@ -75,6 +82,7 @@ export function useReview(active: boolean) {
         if (cancelled) return;
         // An older server: no list — review what the desk shows (the current or the last broadcast).
         if (deskStatus(e) === 404) {
+          legacyRef.current = true;
           setBroadcasts([]);
           void read(null);
         } else setError(deskError(e, 'Не вдалося прочитати список ефірів.'));
@@ -88,12 +96,15 @@ export function useReview(active: boolean) {
     if (active && chosen !== null) void read(chosen);
   }, [active, chosen, read]);
 
-  // A buyer opens the link and orders on their own time: read again now and then.
+  // A buyer opens the link and orders on their own time: read again now and then
+  // — the broadcast chosen, or on an older server the desk's own; with no
+  // broadcast at all there is nothing to follow.
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void read(chosen);
+      if (chosen !== null) void read(chosen);
+      else if (legacyRef.current) void read(null);
     }, REVIEW_REFRESH_MS);
     return () => clearInterval(timer);
   }, [active, chosen, read]);
@@ -130,6 +141,8 @@ export function useReview(active: boolean) {
       try {
         const answer = await deskApi.links(buyerIds, given);
         if (mountedRef.current) {
+          // A read begun before this stamp would bring «не надіслано» back.
+          if (given) seqRef.current += 1;
           setLinks((m) => {
             const next = new Map(m);
             for (const l of answer) next.set(l.buyer_id, l);

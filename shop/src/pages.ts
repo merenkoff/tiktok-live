@@ -491,11 +491,18 @@ function queuePlace(position: number): string {
  */
 export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html {
   const hello = cart.buyer.name ? html`<p class="muted">Вітаємо, ${cart.buyer.name}!</p>` : '';
+  // A cart may mix a broadcast still on with an earlier one whose holds run out first.
   const holds = cart.live
-    ? 'Речі тримаємо за вами, поки йде ефір, і ще кілька годин після нього.'
+    ? cart.hold_until
+      ? `Частину речей тримаємо за вами до ${kyivWhen(cart.hold_until)}, решту — поки йде ефір, і ще кілька годин після нього.`
+      : 'Речі тримаємо за вами, поки йде ефір, і ще кілька годин після нього.'
     : cart.hold_until
       ? `Речі тримаємо за вами до ${kyivWhen(cart.hold_until)}.`
       : '';
+  const other = cart.other ?? [];
+  const more = cart.more
+    ? html`<p class="muted" data-live-more>Тут перші ${String(cart.items.length)} речей. Решту ви побачите на цій сторінці одразу після цього замовлення.</p>`
+    : '';
   const lines = html`<section class="box" data-live-summary>
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
@@ -508,7 +515,13 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   })}</ul>
   <p class="total"><span>Разом</span><strong>${uah(cart.total_cents)}</strong></p>
   ${holds ? html`<p class="muted">${holds}</p>` : ''}
+  ${more}
 </section>`;
+  const settled = other.length
+    ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
+        (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
+      )}</ul><p class="muted">Ці речі за вами, але замовити їх на сайті не можна — продавець напише вам, як їх отримати.</p></section>`
+    : '';
   const waitlist = cart.waitlist.length
     ? html`<section class="box"><h2>У черзі</h2><ul class="lines">${cart.waitlist.map(
         (w) => html`<li><span>${w.name}${w.label ? html` <span class="muted">· ${w.label}</span>` : ''}</span><span class="muted">${queuePlace(w.position)}</span></li>`
@@ -524,10 +537,15 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
 ${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
-${waitlist || orders ? html`<div class="live-after">${waitlist}${orders}</div>` : ''}`
+${settled || waitlist || orders ? html`<div class="live-after">${settled}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
-<p class="empty" data-live-empty>Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.</p>
+<p class="empty" data-live-empty>${
+          other.length
+            ? 'Замовити тут зараз нічого: речі нижче продавець оформить сам.'
+            : `Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.`
+        }</p>
+${settled}
 ${orders}
 ${waitlist}
 <p><a href="${ctx.root}/">До каталогу</a></p>`;

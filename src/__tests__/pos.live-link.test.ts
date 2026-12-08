@@ -103,7 +103,7 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     const res = await links([first!.buyer!.id]);
     expect(res.statusCode).toBe(200);
     const url = res.json().links[0].url as string;
-    return { buyerId: first!.buyer!.id, claims: [first!.id, second!.id], token: url.split('/l/')[1] };
+    return { buyerId: first!.buyer!.id, claims: [first!.id, second!.id], token: url.split('/l/')[1], who: b };
   }
 
   beforeAll(async () => {
@@ -269,6 +269,129 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     const orderId = rows[0].online_order_id;
     const card = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${orderId}`, headers: auth(store.sellerToken) });
     expect(card.json()).toMatchObject({ source: 'live', live_buyer: { id: buyerId, handle: expect.stringMatching(/^mama_/) } });
+  });
+
+  it('answers two submits of one key at once with one order, never «nothing holds»', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims } = await buyerWithCart(broadcast.id);
+    const body = form({ claim_ids: claims });
+    // The storefront timed out on the first and the buyer tapped again: the
+    // second waits on the buyer's lock while the first writes the order.
+    const [a, b] = await Promise.all([place(token, body), place(token, body)]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 201]);
+    expect(a.json().number).toBe(b.json().number);
+    expect((await pool.query(`SELECT COUNT(*)::int AS n FROM pos_online_orders WHERE store_id = $1`, [store.storeId])).rows[0].n).toBe(1);
+  });
+
+  it('takes the oldest claims a cart holds and shows the rest after the order', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, buyerId } = await buyerWithCart(broadcast.id);
+    // 59 more dresses held, newer than the first two: 61 in all.
+    await pool.query(
+      `INSERT INTO pos_live_claims (store_id, broadcast_id, buyer_id, product_id, variant_id, quantity, requested,
+                                    status, comment, code, created_at, held_at)
+       SELECT $1, $2, $3, v.product_id, v.id, 1, 1, 'held', 'A12', 'A12', NOW() + make_interval(secs => g), NOW()
+         FROM pos_variants v, generate_series(1, 59) g WHERE v.id = $4`,
+      [store.storeId, broadcast.id, buyerId, dress]
+    );
+    const big = (await cart(token)).json();
+    expect(big.items).toHaveLength(60);
+    expect(big.more).toBe(true);
+    expect(big.items.slice(0, 2).map((i: { claim_id: number }) => i.claim_id)).toEqual(claims);
+
+    const placed = await place(token, form({ claim_ids: big.items.map((i: { claim_id: number }) => i.claim_id) }));
+    expect(placed.statusCode).toBe(201);
+    const rest = (await cart(token)).json();
+    expect(rest.items).toHaveLength(1);
+    expect(rest.more).toBe(false);
+    expect(rest.items[0].claim_id).not.toBe(claims[0]);
+  });
+
+  it('leaves to the seller a hold the till cannot sell as it is, and orders the rest', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, who } = await buyerWithCart(broadcast.id);
+    const scarf = await seedProduct(store.storeId, { name: 'Шарф', attributes: { color: 'синя', size: 'one' }, quantity: 2 });
+    await pool.query(`INSERT INTO pos_sale_codes (store_id, product_id, code, filter) VALUES ($1, $2, 'S5', '{}'::jsonb)`, [
+      store.storeId,
+      scarf.productId,
+    ]);
+    invalidateLiveCodes(store.storeId);
+    const held = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: who, comment: 'S5' });
+    expect(held).toMatchObject({ status: 'held' });
+    // Archived after the broadcast: the site may not order it.
+    await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = $1`, [scarf.productId]);
+
+    const page = (await cart(token)).json();
+    expect(page.items.map((i: { claim_id: number }) => i.claim_id)).toEqual(claims);
+    expect(page.other).toEqual([{ name: 'Шарф', label: expect.any(String) }]);
+    expect((await place(token, form({ claim_ids: [...claims, held!.id] }))).json().code).toBe('stale_cart');
+    const placed = await place(token, form({ claim_ids: claims }));
+    expect(placed.statusCode).toBe(201);
+    const scarfClaim = (await pool.query(`SELECT status FROM pos_live_claims WHERE id = $1`, [held!.id])).rows[0];
+    expect(scarfClaim.status).toBe('held');
+  });
+
+  it('counts only real attempts against the order windows', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims } = await buyerWithCart(broadcast.id);
+    // The host keeps adding holds while the buyer submits: a changed cart, again
+    // and again, and a few guessed tokens — none of it is an order.
+    for (let i = 0; i < 4; i += 1) {
+      expect((await place(token, form({ claim_ids: [claims[0]] }))).json().code).toBe('stale_cart');
+    }
+    for (let i = 0; i < 3; i += 1) {
+      expect((await place(`C${String(i).repeat(23)}`, form({ claim_ids: claims }))).statusCode).toBe(404);
+    }
+    const placed = await place(token, form({ claim_ids: claims }));
+    expect(placed.statusCode).toBe(201);
+  });
+
+  it('says «paid» for cash on delivery only once the parcel is collected', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims } = await buyerWithCart(broadcast.id);
+    const placed = (await place(token, form({ claim_ids: claims }))).json();
+    const orderId = (await pool.query(`SELECT online_order_id FROM pos_live_claims WHERE id = $1`, [claims[0]])).rows[0]
+      .online_order_id as string;
+    const deskOrder = async () =>
+      (await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) })).json().orders[0];
+
+    expect(await deskOrder()).toMatchObject({ sold: false, paid: false });
+    // Rung before the parcel leaves, as cash on delivery asks: sold, not paid.
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: {
+        online_order_id: Number(orderId),
+        client_uuid: randomUUID(),
+        payments: [{ method: 'cash', amount_cents: placed.total_cents }],
+      },
+    });
+    expect(sold.statusCode).toBe(201);
+    expect(await deskOrder()).toMatchObject({ sold: true, paid: false });
+    const done = await app.inject({
+      method: 'PATCH',
+      url: `/api/pos/online-orders/${orderId}`,
+      headers: auth(store.sellerToken),
+      payload: { status: 'done' },
+    });
+    expect(done.statusCode).toBe(200);
+    expect(await deskOrder()).toMatchObject({ sold: true, paid: true });
+  });
+
+  it('names the earliest end of a cart that mixes an ended broadcast with one on air', async () => {
+    const first = await openBroadcast(store.storeId, null);
+    const b = buyer();
+    expect(await recordComment({ storeId: store.storeId, broadcastId: first.id, buyer: b, comment: 'K7' })).toMatchObject({
+      status: 'held',
+    });
+    await endBroadcast(store.storeId, 'stop');
+    const second = await openBroadcast(store.storeId, null);
+    const claim = await recordComment({ storeId: store.storeId, broadcastId: second.id, buyer: b, comment: 'A12' });
+    const token = (await links([claim!.buyer!.id])).json().links[0].url.split('/l/')[1] as string;
+    const page = (await cart(token)).json();
+    expect(page.live).toBe(true);
+    expect(page.hold_until).not.toBeNull();
   });
 
   it('refuses another store’s token and a bad form in words, writing nothing', async () => {

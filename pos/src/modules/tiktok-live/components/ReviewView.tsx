@@ -325,6 +325,10 @@ function canShare(): boolean {
  * The link is the one the review made in advance; if it is not there yet, the
  * tap asks for it first (and a browser may then refuse the clipboard — the
  * text is shown to copy by hand).
+ *
+ * «Надіслано» is stamped only once the text really left (§15): a copy or a
+ * share that went through, or the host copying the shown text by hand — never
+ * a link merely made, a share sheet closed, or a clipboard that refused.
  */
 function useSend(group: BuyerGroup, review: Review) {
   const desk = review.desk;
@@ -339,51 +343,62 @@ function useSend(group: BuyerGroup, review: Review) {
   const reminder = linksOn && holding && !!buyer?.link.given_at;
   const message = buyerMessage(group, Date.now(), { link: linksOn ? url : null, reminder });
   const [done, setDone] = useState<'copied' | 'shared' | null>(null);
-  const [manual, setManual] = useState<string | null>(null);
+  /** The text shown to copy by hand, and the link in it — not stamped yet. */
+  const [manual, setManual] = useState<{ text: string; link: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  /** «Надіслано» for the link that left in the text. */
+  function stamp(link: string | null) {
+    if (!linksOn || !holding || !link) return;
+    void review.giveLinks([group.buyerId!], true).then((a) => {
+      if ('error' in a) setError(a.error);
+    });
+  }
 
   async function deliver(how: 'copy' | 'share') {
     setError(null);
     setManual(null);
     let link = linksOn ? url : null;
     if (linksOn && holding && !link) {
-      const answer = await review.giveLinks([group.buyerId!], true);
+      // Not made yet (the review's own request has not answered): make it now,
+      // without the stamp — the text has not left.
+      const answer = await review.giveLinks([group.buyerId!], false);
       if ('error' in answer) setError(answer.error);
       else link = answer.links[0]?.url ?? null;
     }
     const text = buyerMessage(group, Date.now(), { link, reminder });
     if (!text) return;
-    const stamp = () => {
-      // «Надіслано» once the text left; the link was made already.
-      if (linksOn && holding && url) {
-        void review.giveLinks([group.buyerId!], true).then((a) => {
-          if ('error' in a) setError(a.error);
-        });
-      }
-    };
     if (how === 'share') {
       try {
         await navigator.share({ text });
         setDone('shared');
-        stamp();
+        stamp(link);
       } catch (e) {
-        if ((e as { name?: string })?.name !== 'AbortError') setManual(text);
+        // Closed by the host: nothing left. Refused by the browser: by hand.
+        if ((e as { name?: string })?.name !== 'AbortError') setManual({ text, link });
       }
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
       setDone('copied');
-      stamp();
+      stamp(link);
       setTimeout(() => setDone((d) => (d === 'copied' ? null : d)), 2000);
     } catch {
-      // A webview without clipboard access: the text, selected, to copy by hand.
-      setManual(text);
-      stamp();
+      // A webview without clipboard access: the text, selected, to copy by
+      // hand — stamped when the host copies it (`copiedByHand`).
+      setManual({ text, link });
     }
   }
 
-  return { message, state, reminder, done, manual, error, deliver };
+  /** The host copied the shown text by hand: that is the sending, once. */
+  function copiedByHand() {
+    if (!manual?.link) return;
+    stamp(manual.link);
+    setManual({ ...manual, link: null });
+  }
+
+  return { message, state, reminder, done, manual: manual?.text ?? null, error, deliver, copiedByHand };
 }
 
 function SendButtons({ send, large }: { send: ReturnType<typeof useSend>; large: boolean }) {
@@ -412,11 +427,12 @@ function SendButtons({ send, large }: { send: ReturnType<typeof useSend>; large:
   );
 }
 
-function ManualText({ text }: { text: string }) {
+function ManualText({ text, onCopy }: { text: string; onCopy?: () => void }) {
   return (
     <textarea
       readOnly
       value={text}
+      onCopy={onCopy}
       rows={Math.min(10, text.split('\n').length + 1)}
       onFocus={(e) => e.currentTarget.select()}
       autoFocus
@@ -446,7 +462,7 @@ function LinkRow({ group, review, large }: { group: BuyerGroup; review: Review; 
         </span>
       </div>
       {send.error && <p className="mt-1 text-sm text-sq-danger">{send.error}</p>}
-      {send.manual && <ManualText text={send.manual} />}
+      {send.manual && <ManualText text={send.manual} onCopy={send.copiedByHand} />}
     </div>
   );
 }
@@ -545,7 +561,7 @@ function BuyerCard({
           ))}
       </div>
       {(error || send.error) && <p className="mt-2 text-sm text-sq-danger">{error ?? send.error}</p>}
-      {send.manual && <ManualText text={send.manual} />}
+      {send.manual && <ManualText text={send.manual} onCopy={send.copiedByHand} />}
     </article>
   );
 }
