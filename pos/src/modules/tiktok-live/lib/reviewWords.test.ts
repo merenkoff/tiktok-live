@@ -212,6 +212,17 @@ describe('linkState', () => {
     expect(linkState(ordered!, opened, [order(9, true)], now)).toEqual({ tone: 'paid', text: 'Оплачено · І-9' });
   });
 
+  it('says the buyer found the cart by a code in the chat (ЕФ6), unless it was sent again since', () => {
+    const [g] = groupByBuyer([claim(1)]);
+    const found = { id: 100, link: { made: true, given_at: null, opened_at: at('17:41') }, verified_at: at('17:40') };
+    expect(linkState(g!, found, [], now)).toEqual({ tone: 'opened', text: `Кошик знайдено кодом у чаті ${whenText(at('17:40'), now)}` });
+    const sentAfter = { id: 100, link: { made: true, given_at: at('17:50'), opened_at: null }, verified_at: at('17:40') };
+    expect(linkState(g!, sentAfter, [], now).tone).toBe('sent');
+    // An order says more than how the cart was found.
+    const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
+    expect(linkState(ordered!, found, [order(9, false)], now).tone).toBe('ordered');
+  });
+
   it('never says «Оплачено» for a receipt rung before the money is in (cash on delivery, an older server)', () => {
     const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
     // Cash on delivery: rung before the parcel left, the parcel not collected yet.

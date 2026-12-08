@@ -29,6 +29,7 @@ import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/modu
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
 import { expireLiveClaims } from './pos/live-desk.service.js';
+import { pruneLiveVerifications } from './pos/live-verify.service.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { runPeopleExport } from './pos/people-share/export.js';
@@ -167,6 +168,8 @@ async function main(): Promise<void> {
       try {
         const done = await expireLiveClaims();
         if (done.ended + done.expired + done.promoted > 0) logger.info('🧹 Live desk', done);
+        // ЕФ6: «Мої резерви» codes past their quarter of an hour, and a week later gone.
+        await pruneLiveVerifications();
       } catch (error) {
         logger.error('Live desk expiry cron error', { error });
       }

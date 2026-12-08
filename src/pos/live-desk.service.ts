@@ -377,7 +377,7 @@ function clean(value: unknown, max: number): string | null {
   return t === '' ? null : t.slice(0, max);
 }
 
-async function upsertBuyer(
+export async function upsertBuyer(
   client: DbClient,
   storeId: number,
   input: LiveBuyerInput

@@ -403,6 +403,7 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(page).toContain('Вітаємо, Мама &lt;Оля&gt;!');
     expect(page).toContain(`data-live-token="${TOKEN}" data-claims="11,12"`);
     expect(page).toContain('<s class="muted">1\u202f780 ₴</s> 1\u202f380 ₴');
+    expect(page).not.toContain('data-live-on');
     expect(page).toContain('https://api.example.test/pos-uploads/dress.t.webp');
     expect(page).toContain('<strong>1\u202f630 ₴</strong>');
     expect(page).toContain('Речі тримаємо за вами до 04.12, 20:10.');
@@ -436,6 +437,8 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
     expect(page).toContain('Частину речей тримаємо за вами до 04.12, 20:10, решту — поки йде ефір');
     expect(page).toContain('data-live-more');
+    // A broadcast still on: the page picks up new holds by itself (ЕФ6).
+    expect(page).toContain('data-live-on');
     expect(page).toContain('Тут перші 2 речей');
     expect(page).toContain('Оформить продавець');
     expect(page).toContain('Сукня &lt;архів&gt;');
@@ -475,5 +478,66 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(seen.statusCode).toBe(204);
     expect(calls.at(-1)!.url).toBe(`/api/pos/public/shop/evelin/live/${TOKEN}/seen`);
     expect((await server.inject({ method: 'POST', url: '/evelin/api/live/bad/orders', payload: body })).statusCode).toBe(404);
+  });
+});
+
+// ЕФ6, path (а): «Мої резерви з ефіру» — the buyer's own code for the chat.
+describe('broadcast reservations by code', () => {
+  const SECRET = 'S'.repeat(24);
+  const info = (live: boolean) => ({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live } } });
+
+  it('draws the form while a broadcast is on, never indexed or cached', async () => {
+    const { server } = app(info(true));
+    const res = await server.inject({ url: '/evelin/live' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const page = res.body;
+    expect(page).toContain('<h1>Мої резерви з ефіру</h1>');
+    expect(page).toContain('<meta name="robots" content="noindex">');
+    expect(page).not.toContain('rel="canonical"');
+    expect(page).toContain('data-reserve-form');
+    expect(page).toContain('name="handle"');
+    expect(page).toContain('name="website"');
+    expect(page).not.toContain('data-reserve-off');
+  });
+
+  it('says there is no broadcast now instead of the form, and is a 404 for a store without the module', async () => {
+    const off = await app(info(false)).server.inject({ url: '/evelin/live' });
+    expect(off.statusCode).toBe(200);
+    expect(off.body).toContain('data-reserve-off');
+    expect(off.body).not.toContain('data-reserve-form');
+    const none = await app().server.inject({ url: '/evelin/live' });
+    expect(none.statusCode).toBe(404);
+    expect(none.body).toContain('Сторінку не знайдено');
+  });
+
+  it('passes the form and the poll on to the API, and checks the secret before asking', async () => {
+    const { server, calls } = app({
+      ...info(true),
+      '/api/pos/public/shop/evelin/live-verify': { status: 201, body: { secret: SECRET, code: '4821', expires_at: '2026-12-08T18:15:00.000Z' } },
+      [`/api/pos/public/shop/evelin/live-verify/${SECRET}`]: { status: 200, body: { state: 'pending', code: '4821', mismatch: false, token: null } },
+    });
+    const body = { handle: '@mama_oli', phone: '0671234567', website: '' };
+    const start = await server.inject({ method: 'POST', url: '/evelin/api/live-verify', payload: body });
+    expect(start.statusCode).toBe(201);
+    expect(start.json()).toMatchObject({ secret: SECRET, code: '4821' });
+    expect(calls.at(-1)).toMatchObject({ url: '/api/pos/public/shop/evelin/live-verify', method: 'POST' });
+    expect(JSON.parse(calls.at(-1)!.body!)).toEqual(body);
+    const read = await server.inject({ url: `/evelin/api/live-verify/${SECRET}` });
+    expect(read.statusCode).toBe(200);
+    expect(read.headers['cache-control']).toBe('no-store');
+    expect(read.json()).toMatchObject({ state: 'pending' });
+    const before = calls.length;
+    expect((await server.inject({ url: '/evelin/api/live-verify/short' })).statusCode).toBe(404);
+    expect(calls.length).toBe(before);
+  });
+
+  it('passes the API\'s refusal on in its own words', async () => {
+    const { server } = app({
+      '/api/pos/public/shop/evelin/live-verify': { status: 409, body: { error: 'Зараз ефіру немає', code: 'not_live' } },
+    });
+    const res = await server.inject({ method: 'POST', url: '/evelin/api/live-verify', payload: { handle: 'a', phone: '1' } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'not_live' });
   });
 });

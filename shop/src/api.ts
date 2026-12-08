@@ -8,7 +8,7 @@
 // at the till may take that long to appear. Catalogue pages and products are
 // not cached: «є / немає» must be what the shelf says now.
 
-import type { BuyerOrder, LiveCart, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
+import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
 
 export type Fetch = typeof fetch;
 
@@ -36,6 +36,8 @@ export function isStoreCode(code: string): boolean {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A broadcast buyer's link token (ЕФ5): 24 base64url characters, as the API makes them. */
 export const LIVE_TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
+/** A buyer's own verification (ЕФ6): the page's secret, the same shape as a link token. */
+export const LIVE_SECRET_RE = LIVE_TOKEN_RE;
 
 export class ApiError extends Error {
   constructor(
@@ -176,6 +178,15 @@ export class StorefrontApi {
   liveCart(code: string, token: string): Promise<LiveCart | null> {
     if (!LIVE_TOKEN_RE.test(token)) return Promise.resolve(null);
     return this.json<LiveCart>(code, `/live/${token}`);
+  }
+
+  /**
+   * Whether a store keeps broadcast reservations by the buyer's own code
+   * (ЕФ6, path (а)) and whether a broadcast is on now, or null (no store, no
+   * module — the API's one 404).
+   */
+  liveVerifyInfo(code: string): Promise<LiveVerifyInfo | null> {
+    return this.json<LiveVerifyInfo>(code, '/live-verify');
   }
 
   order(code: string, uuid: string): Promise<BuyerOrder | null> {

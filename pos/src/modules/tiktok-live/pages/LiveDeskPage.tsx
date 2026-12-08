@@ -396,6 +396,7 @@ function DeskScreen({
             <PrepView
               prep={prep}
               pick={frameState.pick}
+              reserveUrl={desk.desk?.reserve_url ?? null}
               onShow={(pick) => {
                 frameState.show(pick);
                 onView('desk');

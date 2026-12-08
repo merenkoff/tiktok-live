@@ -1,0 +1,307 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/live-verify.service.ts — path (а) of the broadcast desk (track ЕФ,
+// phase ЕФ6, TechDocs/POS_LIVE_DESK.md §6.4, §7, §16): «Мої резерви з ефіру».
+// The buyer opens `/<code>/live` from the link in the shop's TikTok profile,
+// types their nick and phone, and is given a four-digit code to write in the
+// broadcast's chat. The comment comes from TikTok with the writer's permanent
+// user id, so the server knows which buyer it is and hands the page that
+// buyer's cart link (ЕФ5's token) — the page then shows their holds.
+//
+// Rules that are easy to get backwards:
+//
+// - **The code proves the chat, the nick only narrows it.** A code is four
+//   digits, so a comment «4821» from someone else must not take a stranger's
+//   cart: the comment counts only when its writer's handle or display name is
+//   the nick typed. A code from another nick marks the attempt (`mismatch_at`,
+//   the page says «з іншого ніка») and leaves it pending.
+// - **Only while a broadcast is on.** The chat is read only during one; an
+//   attempt asked for with no broadcast open is refused in words, and the
+//   seller's own link (ЕФ5) is the way then.
+// - **The page asks by its secret, never by the code**: the code is written
+//   in a public chat, the secret never leaves the browser that asked.
+// - **A verification comment is not a claim**: it is consumed here and never
+//   reaches the claim reader, even when it also names nothing.
+// - **The limits count only an attempt that was made** (a live broadcast, a
+//   proper nick and phone): per store and per phone, in process memory — the
+//   API runs one replica (TechDocs/POS_SINGLE_INSTANCE.md).
+
+import { randomBytes, randomInt } from 'crypto';
+import { pool } from '../db.js';
+import { logger } from '../logger.js';
+import { upsertBuyer, type LiveBuyerInput } from './live-desk.service.js';
+import { LINK_TOKEN_RE } from './live-link.service.js';
+import { isUniqueViolation, normalizeBuyerPhone, OnlineOrderError } from './online-store/orders.service.js';
+import type { ShopStore } from './online-store/settings.service.js';
+
+const LIVE_MODULE = 'tiktok-live';
+/** How long a code may be written in the chat. */
+export const VERIFY_TTL_MINUTES = 15;
+/** Attempts a store takes in `STORE_WINDOW_MS`, and one phone in `PHONE_WINDOW_MS`. */
+export const VERIFY_PER_STORE = 120;
+const STORE_WINDOW_MS = 10 * 60_000;
+export const VERIFY_PER_PHONE = 6;
+const PHONE_WINDOW_MS = 60 * 60_000;
+/** Pending attempts a store holds at once — the four digits are 9000 codes. */
+const PENDING_MAX = 1000;
+const HANDLE_MAX = 60;
+const SECRET_RE = /^[A-Za-z0-9_-]{24}$/;
+/** Old attempts are history for a week, then go. */
+const KEEP_DAYS = 7;
+
+type DbClient = { query: typeof pool.query };
+
+// ── limits ──────────────────────────────────────────────────────────
+
+const recent = new Map<string, number[]>();
+
+export function resetLiveVerifyLimitsForTests(): void {
+  recent.clear();
+}
+
+function takeSlot(key: string, limit: number, windowMs: number, message: string, now = Date.now()): void {
+  const fresh = (recent.get(key) ?? []).filter((at) => now - at < windowMs);
+  if (fresh.length >= limit) {
+    recent.set(key, fresh);
+    throw new OnlineOrderError(message, 429, 'too_many');
+  }
+  fresh.push(now);
+  recent.set(key, fresh);
+  if (recent.size > 20_000) {
+    for (const [k, times] of recent) {
+      if (times.every((at) => now - at >= PHONE_WINDOW_MS)) recent.delete(k);
+    }
+  }
+}
+
+// ── words ───────────────────────────────────────────────────────────
+
+/** A nick as compared: lower case, no leading @, no spaces. Null when nothing is left. */
+export function foldHandle(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = raw.normalize('NFC').toLowerCase().replace(/\s+/g, '').replace(/^@+/, '');
+  return t === '' ? null : t;
+}
+
+/**
+ * The code a chat comment carries, when the comment is nothing but the code:
+ * «4821», «код 4821», «#4821!». Null for anything else — a claim «A12 98», a
+ * price, a sentence with a number in it.
+ */
+export function verifyCodeOf(comment: unknown): string | null {
+  if (typeof comment !== 'string') return null;
+  const t = comment
+    .toLowerCase()
+    .replace(/код|kod|code/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+  return /^\d{4}$/.test(t) ? t : null;
+}
+
+function iso(value: unknown): string | null {
+  return value == null ? null : new Date(value as string).toISOString();
+}
+
+function ownKey(obj: unknown, key: string): boolean {
+  return !!obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+// ── the page ────────────────────────────────────────────────────────
+
+/** What `/<code>/live` needs before anyone types: is there a broadcast to write in. */
+export interface LiveVerifyInfo {
+  live: boolean;
+}
+
+/** Null when the store does not broadcast (no `tiktok-live`): the page is a 404 then. */
+export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo | null> {
+  const { rows } = await pool.query(
+    `SELECT s.module_remotes,
+            EXISTS (SELECT 1 FROM pos_live_broadcasts b WHERE b.store_id = s.id AND b.ended_at IS NULL) AS live
+       FROM pos_stores s WHERE s.id = $1`,
+    [store.id]
+  );
+  const row = rows[0];
+  if (!row || !ownKey(row.module_remotes, LIVE_MODULE)) return null;
+  return { live: row.live === true };
+}
+
+export interface LiveVerifyStart {
+  secret: string;
+  code: string;
+  expires_at: string;
+}
+
+/**
+ * A new attempt: a code for the chat and the secret the page asks by. The same
+ * nick and phone asking again ends their earlier attempt — one code each.
+ */
+export async function startLiveVerification(store: ShopStore, body: Record<string, unknown>): Promise<LiveVerifyStart | null> {
+  const info = await liveVerifyInfo(store);
+  if (!info) return null;
+  const handle = foldHandle(body.handle);
+  if (!handle || handle.length < 2 || handle.length > HANDLE_MAX) {
+    throw new OnlineOrderError('Вкажіть свій нік у TikTok — так, як його видно в чаті ефіру.', 400, 'bad_handle');
+  }
+  const phone = normalizeBuyerPhone(body.phone);
+  if (!phone) throw new OnlineOrderError('Вкажіть номер телефону.', 400, 'bad_phone');
+  if (!info.live) {
+    throw new OnlineOrderError(
+      'Ефір зараз не йде. Код пишуть у чаті ефіру — поверніться, коли ефір почнеться, або попросіть продавчиню надіслати вам посилання.',
+      409,
+      'not_live'
+    );
+  }
+  takeSlot(`s:${store.id}`, VERIFY_PER_STORE, STORE_WINDOW_MS, 'Зараз забагато запитів — спробуйте за кілька хвилин.');
+  takeSlot(`p:${store.id}:${phone}`, VERIFY_PER_PHONE, PHONE_WINDOW_MS, 'З цього номера вже кілька спроб за годину — спробуйте пізніше або попросіть посилання в продавчині.');
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE pos_live_verifications SET state = 'expired'
+          WHERE store_id = $1 AND state = 'pending'
+            AND (expires_at <= NOW() OR (handle = $2 AND phone = $3))`,
+        [store.id, handle, phone]
+      );
+      const { rows } = await client.query(
+        `SELECT code FROM pos_live_verifications WHERE store_id = $1 AND state = 'pending'`,
+        [store.id]
+      );
+      if (rows.length >= PENDING_MAX) {
+        throw new OnlineOrderError('Зараз забагато запитів — спробуйте за кілька хвилин.', 429, 'too_many');
+      }
+      const taken = new Set(rows.map((r) => String(r.code)));
+      let code = String(randomInt(1000, 10_000));
+      for (let i = 0; taken.has(code) && i < 50; i++) code = String(randomInt(1000, 10_000));
+      if (taken.has(code)) continue;
+      const secret = randomBytes(18).toString('base64url');
+      const inserted = await client.query(
+        `INSERT INTO pos_live_verifications (store_id, code, secret, handle, phone, expires_at)
+         VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(mins => $6))
+         RETURNING expires_at`,
+        [store.id, code, secret, handle, phone, VERIFY_TTL_MINUTES]
+      );
+      await client.query('COMMIT');
+      return { secret, code, expires_at: iso(inserted.rows[0].expires_at)! };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (isUniqueViolation(error)) continue;
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  throw new OnlineOrderError('Не вдалося дати код — спробуйте ще раз.', 503, 'no_code');
+}
+
+/** Where an attempt stands, as the page polls it. */
+export interface LiveVerifyState {
+  state: 'pending' | 'verified' | 'expired';
+  code: string;
+  expires_at: string;
+  /** The code was written, but from another nick than the one typed. */
+  mismatch: boolean;
+  /** The buyer's cart token, once verified. */
+  token: string | null;
+}
+
+/** Null for a secret that is not this store's. */
+export async function readLiveVerification(store: ShopStore, rawSecret: unknown): Promise<LiveVerifyState | null> {
+  if (typeof rawSecret !== 'string' || !SECRET_RE.test(rawSecret)) return null;
+  const { rows } = await pool.query(
+    `SELECT v.state, v.code, v.expires_at, v.mismatch_at, v.expires_at <= NOW() AS lapsed, b.link_token
+       FROM pos_live_verifications v LEFT JOIN pos_live_buyers b ON b.id = v.buyer_id
+      WHERE v.store_id = $1 AND v.secret = $2`,
+    [store.id, rawSecret]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const token = typeof row.link_token === 'string' && LINK_TOKEN_RE.test(row.link_token) ? row.link_token : null;
+  let state = row.state as LiveVerifyState['state'];
+  if (state === 'pending' && row.lapsed === true) state = 'expired';
+  if (state === 'verified' && !token) state = 'expired';
+  return {
+    state,
+    code: String(row.code),
+    expires_at: iso(row.expires_at)!,
+    mismatch: row.mismatch_at != null,
+    token: state === 'verified' ? token : null,
+  };
+}
+
+// ── the chat ────────────────────────────────────────────────────────
+
+export interface VerifyCommentInput {
+  storeId: number;
+  buyer: LiveBuyerInput;
+  comment: string;
+}
+
+/**
+ * A chat comment that is a pending code of this store. True when the comment
+ * was one (verified, or written from another nick) — it is then not a claim;
+ * false for anything else, which goes on to the claim reader.
+ */
+export async function verifyFromComment(input: VerifyCommentInput): Promise<boolean> {
+  const code = verifyCodeOf(input.comment);
+  if (!code) return false;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `SELECT id, handle, phone FROM pos_live_verifications
+        WHERE store_id = $1 AND code = $2 AND state = 'pending' AND expires_at > NOW()
+        FOR UPDATE`,
+      [input.storeId, code]
+    );
+    const row = rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const names = [foldHandle(input.buyer.handle), foldHandle(input.buyer.nickname)].filter(Boolean);
+    if (!names.includes(String(row.handle))) {
+      await client.query(`UPDATE pos_live_verifications SET mismatch_at = NOW() WHERE id = $1`, [row.id]);
+      await client.query('COMMIT');
+      logger.info('Live verification code from another nick', { storeId: input.storeId, verificationId: Number(row.id) });
+      return true;
+    }
+    const buyer = await upsertBuyer(client, input.storeId, input.buyer);
+    if (!buyer) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await client.query(
+      `UPDATE pos_live_buyers
+          SET phone = $3, verified_at = NOW(), link_token = COALESCE(link_token, $4)
+        WHERE id = $1 AND store_id = $2`,
+      [buyer.id, input.storeId, row.phone, randomBytes(18).toString('base64url')]
+    );
+    await client.query(
+      `UPDATE pos_live_verifications SET state = 'verified', verified_at = NOW(), buyer_id = $2 WHERE id = $1`,
+      [row.id, buyer.id]
+    );
+    await client.query('COMMIT');
+    logger.info('Live buyer verified by a chat code', { storeId: input.storeId, buyerId: buyer.id });
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** The desk's cron: attempts past their time end, and a week later go. */
+export async function pruneLiveVerifications(client: DbClient = pool): Promise<void> {
+  await client.query(
+    `UPDATE pos_live_verifications SET state = 'expired' WHERE state = 'pending' AND expires_at <= NOW()`
+  );
+  await client.query(
+    `DELETE FROM pos_live_verifications WHERE created_at < NOW() - make_interval(days => $1)`,
+    [KEEP_DAYS]
+  );
+}

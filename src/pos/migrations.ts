@@ -298,6 +298,9 @@ export const POS_MIGRATIONS = [
   // A broadcast buyer's personal link to their cart on the storefront and the
   // order placed from it (track ЕФ, phase ЕФ5, TechDocs/POS_LIVE_DESK.md §15).
   '143_pos_live_buyer_links.sql',
+  // ЕФ6: «Мої резерви з ефіру» — a four-digit code written in the chat ties a
+  // browser to a broadcast buyer (TechDocs/POS_LIVE_DESK.md §16).
+  '144_pos_live_verifications.sql',
 ] as const;
 
 export function readMigration(file: string): string {

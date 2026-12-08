@@ -246,8 +246,155 @@
 
   // ── the broadcast cart: the seller's «відкрито» ──────────────
   // Only a page whose script runs says so — a messenger's link preview does not.
+  // The token is remembered too, so «Мої резерви з ефіру» on this device opens the cart at once.
+  var LIVE_CART_KEY = 'shop:live-cart:' + store;
   if (liveToken) {
+    write(LIVE_CART_KEY, liveToken);
     try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
+    // While the broadcast is on, new holds appear by themselves (ЕФ6: a buyer
+    // who wrote the code first lands here before claiming) — but never under
+    // a buyer who has started typing, and only while the page is in view.
+    if (liveBox.hasAttribute('data-live-on')) {
+      var typed = false;
+      liveBox.addEventListener('input', function () { typed = true; });
+      liveBox.addEventListener('change', function () { typed = true; });
+      setInterval(function () {
+        if (!typed && document.visibilityState === 'visible') window.location.reload();
+      }, 30000);
+    }
+  }
+
+  // ── «Мої резерви з ефіру» (ЕФ6): a code written in the broadcast chat ──
+  // The page's secret is kept for this tab only; the code means nothing
+  // without it, and the cart's token comes only once the chat said it.
+  var reserve = document.querySelector('[data-live-reserve]');
+  if (reserve) {
+    var PENDING_KEY = 'shop:live-verify:' + store;
+    var TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
+    var known = reserve.querySelector('[data-reserve-known]');
+    var rForm = reserve.querySelector('[data-reserve-form]');
+    var codeBox = reserve.querySelector('[data-reserve-code]');
+    var rError = reserve.querySelector('[data-reserve-error]');
+    var rSubmit = reserve.querySelector('[data-reserve-submit]');
+    var mismatchBox = reserve.querySelector('[data-reserve-mismatch]');
+    var expiredBox = reserve.querySelector('[data-reserve-expired]');
+    var waitBox = reserve.querySelector('[data-reserve-wait]');
+    var pollTimer = null;
+
+    var pendingRead = function () {
+      try { var raw = window.sessionStorage.getItem(PENDING_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return memory[PENDING_KEY] || null; }
+    };
+    var pendingWrite = function (value) {
+      memory[PENDING_KEY] = value;
+      try {
+        if (value) window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(value));
+        else window.sessionStorage.removeItem(PENDING_KEY);
+      } catch (e) { /* this page keeps it */ }
+    };
+    var openCart = function (token) { window.location.replace(root + '/l/' + token); };
+    var kyivTime = function (at) {
+      try { return new Date(at).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+    };
+
+    var showForm = function () {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      codeBox.hidden = true;
+      if (rForm) rForm.hidden = false;
+    };
+    var showCode = function (p) {
+      if (rForm) rForm.hidden = true;
+      codeBox.hidden = false;
+      reserve.querySelector('[data-reserve-number]').textContent = p.code;
+      var until = kyivTime(p.expires_at);
+      reserve.querySelector('[data-reserve-until]').textContent = until ? 'Код діє до ' + until + '. Напишіть його з ніка @' + p.handle + '.' : '';
+      expiredBox.hidden = true;
+      waitBox.hidden = false;
+    };
+    var expire = function () {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      pendingWrite(null);
+      waitBox.hidden = true;
+      mismatchBox.hidden = true;
+      expiredBox.hidden = false;
+    };
+    var poll = function () {
+      var p = pendingRead();
+      if (!p) return;
+      fetch(root + '/api/live-verify/' + encodeURIComponent(p.secret), { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+        .then(function (res) {
+          if (res.status === 404) return expire();
+          var b = res.body || {};
+          if (res.status < 300 && b.state === 'verified' && typeof b.token === 'string' && TOKEN_RE.test(b.token)) {
+            pendingWrite(null);
+            write(LIVE_CART_KEY, b.token);
+            return openCart(b.token);
+          }
+          if (res.status < 300 && b.state === 'expired') return expire();
+          if (b.mismatch) {
+            mismatchBox.textContent = 'Код написано з іншого ніка. Напишіть його з @' + p.handle + ' — або почніть знову, якщо нік інший.';
+            mismatchBox.hidden = false;
+          }
+          pollTimer = setTimeout(poll, 3000);
+        })
+        .catch(function () { pollTimer = setTimeout(poll, 5000); });
+    };
+
+    var remembered = read(LIVE_CART_KEY, null);
+    if (typeof remembered === 'string' && TOKEN_RE.test(remembered) && known) {
+      known.querySelector('[data-reserve-cart]').setAttribute('href', root + '/l/' + remembered);
+      known.hidden = false;
+      known.querySelector('[data-reserve-forget]').addEventListener('click', function () {
+        write(LIVE_CART_KEY, null);
+        try { window.localStorage.removeItem(LIVE_CART_KEY); } catch (e) { /* nothing */ }
+        known.hidden = true;
+      });
+    }
+
+    var started = pendingRead();
+    if (started && started.secret) { showCode(started); poll(); }
+
+    reserve.querySelector('[data-reserve-restart]').addEventListener('click', function () {
+      pendingWrite(null);
+      mismatchBox.hidden = true;
+      showForm();
+    });
+
+    if (rForm) {
+      rForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        rError.hidden = true;
+        var handle = rForm.elements.handle.value.trim();
+        var phone = rForm.elements.phone.value.trim();
+        if (!handle || !phone) { rError.textContent = 'Вкажіть нік і телефон.'; rError.hidden = false; return; }
+        rSubmit.disabled = true;
+        fetch(root + '/api/live-verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ handle: handle, phone: phone, website: rForm.elements.website.value }),
+        })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+          .then(function (res) {
+            rSubmit.disabled = false;
+            var b = res.body || {};
+            if (res.status === 201 && typeof b.secret === 'string' && /^\d{4}$/.test(String(b.code))) {
+              var p = { secret: b.secret, code: String(b.code), expires_at: b.expires_at, handle: handle.replace(/^@+/, '') };
+              pendingWrite(p);
+              mismatchBox.hidden = true;
+              showCode(p);
+              pollTimer = setTimeout(poll, 3000);
+              return;
+            }
+            rError.textContent = typeof b.error === 'string' && b.error ? b.error : 'Не вдалося отримати код. Спробуйте ще раз.';
+            rError.hidden = false;
+          })
+          .catch(function () {
+            rSubmit.disabled = false;
+            rError.textContent = 'Немає зв’язку. Спробуйте ще раз.';
+            rError.hidden = false;
+          });
+      });
+    }
   }
 
   // ── the checkout ──────────────────────────────────────────────

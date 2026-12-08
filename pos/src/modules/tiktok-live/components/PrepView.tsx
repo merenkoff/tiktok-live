@@ -11,6 +11,7 @@
 import { useState } from 'react';
 import { ProductSearch } from './ProductSearch';
 import { PrintSheet } from './PrintSheet';
+import { ReserveLink } from './ReserveLink';
 import type { usePrepList, PrepRead } from '../hooks/usePrepList';
 import type { FramePick } from '../hooks/useFrame';
 import { printSheet } from '../lib/hostPlatform';
@@ -31,7 +32,18 @@ const STOCK_WORDS: Record<PrepStock, { text: string; tone: string } | null> = {
   no_sizes: { text: 'У товару немає розмірів у продажу', tone: 'text-sq-danger' },
 };
 
-export function PrepView({ prep, pick, onShow }: { prep: Prep; pick: FramePick | null; onShow: (pick: FramePick) => void }) {
+export function PrepView({
+  prep,
+  pick,
+  onShow,
+  reserveUrl = null,
+}: {
+  prep: Prep;
+  pick: FramePick | null;
+  onShow: (pick: FramePick) => void;
+  /** «Мої резерви з ефіру» (ЕФ6) — null while the storefront is off or on an older server. */
+  reserveUrl?: string | null;
+}) {
   const [clearing, setClearing] = useState(false);
   const stocks = prep.list.map((i) => {
     const f = frameOf(prep.reads.get(prepKey(i)));
@@ -43,6 +55,7 @@ export function PrepView({ prep, pick, onShow }: { prep: Prep; pick: FramePick |
 
   return (
     <div className="space-y-4" data-testid="live-prep">
+      {reserveUrl && <ReserveLink url={reserveUrl} />}
       <section className="rounded-card bg-white p-4 shadow-card md:p-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="sq-section-label">Підготовка до ефіру</h2>

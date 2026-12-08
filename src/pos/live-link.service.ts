@@ -200,11 +200,18 @@ export interface LiveDeskOrder {
 export interface LiveDeskBuyer {
   id: number;
   link: { made: boolean; given_at: string | null; opened_at: string | null };
+  /** The buyer found their cart themselves — a code in the chat from «Мої резерви» (ЕФ6). */
+  verified_at: string | null;
 }
 
 export interface LiveDeskLinks {
   /** The storefront is on, so the desk may give links. */
   links: boolean;
+  /**
+   * «Мої резерви з ефіру» (ЕФ6) — the address for the shop's TikTok profile,
+   * where buyers find their own holds; null while the storefront is off.
+   */
+  reserve_url: string | null;
   buyers: LiveDeskBuyer[];
   orders: LiveDeskOrder[];
 }
@@ -220,7 +227,7 @@ export async function deskLinks(
     shopLinkBase(storeId),
     buyerIds.length
       ? pool.query(
-          `SELECT id, link_token IS NOT NULL AS made, link_given_at, link_opened_at
+          `SELECT id, link_token IS NOT NULL AS made, link_given_at, link_opened_at, verified_at
              FROM pos_live_buyers WHERE store_id = $1 AND id = ANY($2::bigint[])`,
           [storeId, buyerIds]
         )
@@ -235,9 +242,11 @@ export async function deskLinks(
   ]);
   return {
     links: base != null,
+    reserve_url: base ? `${base}/live` : null,
     buyers: buyers.rows.map((row) => ({
       id: Number(row.id),
       link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
+      verified_at: iso(row.verified_at),
     })),
     orders: orders.rows.map((row) => {
       const status = row.status as OrderStatus;
