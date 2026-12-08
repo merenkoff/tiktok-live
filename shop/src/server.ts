@@ -27,7 +27,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { ApiError, CODE_RE, isStoreCode, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
+import { ApiError, CODE_RE, isStoreCode, LIVE_SECRET_RE, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
 import { hostOf, isSharedHost, type ShopConfig } from './config.js';
 import type { Html } from './html.js';
 import {
@@ -38,6 +38,7 @@ import {
   homePage,
   infoPage,
   liveCartPage,
+  liveReservePage,
   missingPage,
   orderPage,
   productPage,
@@ -396,6 +397,20 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       }
     });
 
+    // ЕФ6, path (а): «Мої резерви з ефіру», the link in the shop's TikTok
+    // profile. A store without the broadcast module has no such page.
+    app.get(`${prefix}/live`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      try {
+        const info = await api.liveVerifyInfo(ctx.shop.code);
+        if (!info) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
+        return send(reply, liveReservePage(ctx, info), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
     app.get(`${prefix}/order/:uuid`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
@@ -456,6 +471,28 @@ export function buildServer(options: BuildOptions): FastifyInstance {
           body: JSON.stringify(request.body ?? {}),
         })
       );
+    });
+
+    /** ЕФ6: a code for the broadcast chat, against the nick and phone the buyer typed. */
+    app.post(`${prefix}/api/live-verify`, { bodyLimit: 2048 }, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      return relay(reply, () =>
+        api.raw(code, '/live-verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request.body ?? {}),
+        })
+      );
+    });
+
+    /** ЕФ6: has the code been written in the chat yet — and the cart's token once it has. */
+    app.get(`${prefix}/api/live-verify/:secret`, async (request, reply) => {
+      const code = await codeFor(request, reply);
+      if (!code) return;
+      const secret = (request.params as { secret: string }).secret;
+      if (!LIVE_SECRET_RE.test(secret)) return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Код не знайдено' });
+      return relay(reply, () => api.raw(code, `/live-verify/${secret}`));
     });
 
     /** The page was opened by a person (its script ran): the seller's «відкрито». */

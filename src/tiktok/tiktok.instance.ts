@@ -9,6 +9,7 @@ import { parseOrder, validateOrder } from '../parser.js';
 import { createReservation } from '../reservations.js';
 import { logger } from '../logger.js';
 import { endBroadcast, recordComment } from '../pos/live-desk.service.js';
+import { verifyCodeOf, verifyFromComment } from '../pos/live-verify.service.js';
 import { sessionManager } from '../sessions/sessions.manager.js';
 import type { UserSettings } from '../core/types.js';
 import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
@@ -260,6 +261,24 @@ export class TikTokInstance extends EventEmitter {
    */
   private async claimFromComment(data: any, uniqueId: string, comment: string): Promise<void> {
     if (!this.desk) return;
+    const buyer = {
+      tiktok_user_id: data.user?.userId != null || data.user?.id != null
+        ? String(data.user?.userId ?? data.user?.id)
+        : null,
+      handle: data.user?.displayId ?? data.user?.uniqueId ?? null,
+      nickname: data.user?.nickname ?? null,
+    };
+    // «Мої резерви» (ЕФ6): a comment that is only a four-digit code may tie a
+    // browser to this buyer. Read before the per-user pause — a buyer who has
+    // just written a claim must still be able to write the code — and, when it
+    // was a code, it is not a claim.
+    if (verifyCodeOf(comment)) {
+      try {
+        if (await verifyFromComment({ storeId: this.desk.storeId, buyer, comment })) return;
+      } catch (error) {
+        logger.error('Live desk: could not check a «Мої резерви» code', { error, userId: this.userId });
+      }
+    }
     const userKey = String(data.user?.userId ?? data.user?.id ?? uniqueId);
     const now = Date.now();
     if (now - (this.userComments.get(userKey) || 0) < this.commentRateLimit) return;
@@ -268,13 +287,7 @@ export class TikTokInstance extends EventEmitter {
       await recordComment({
         storeId: this.desk.storeId,
         broadcastId: this.desk.broadcastId,
-        buyer: {
-          tiktok_user_id: data.user?.userId != null || data.user?.id != null
-            ? String(data.user?.userId ?? data.user?.id)
-            : null,
-          handle: data.user?.displayId ?? data.user?.uniqueId ?? null,
-          nickname: data.user?.nickname ?? null,
-        },
+        buyer,
         comment,
       });
     } catch (error) {

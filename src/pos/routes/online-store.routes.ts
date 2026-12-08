@@ -45,6 +45,7 @@ import {
   updateOnlineOrder,
 } from '../online-store/orders.service.js';
 import { createLiveOrder, markLiveCartSeen, readLiveCart } from '../live-link.service.js';
+import { liveVerifyInfo, readLiveVerification, startLiveVerification } from '../live-verify.service.js';
 import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
@@ -169,6 +170,43 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       return sendOrderError(reply, error);
     }
+  });
+
+  // ЕФ6, path (а): «Мої резерви з ефіру». A store that does not broadcast has
+  // no such page — the same 404; the attempt is read by its secret only.
+  const NO_PAGE = { error: 'Сторінку не знайдено' };
+
+  fastify.get('/public/shop/:key/live-verify', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const info = await liveVerifyInfo(store);
+    if (!info) return reply.code(404).send(NO_PAGE);
+    return info;
+  });
+
+  fastify.post('/public/shop/:key/live-verify', { bodyLimit: 2048 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof body.website === 'string' && body.website.trim() !== '') {
+      logger.warn('Live verification honeypot filled', { storeId: store.id });
+      return reply.code(404).send(NO_PAGE);
+    }
+    try {
+      const started = await startLiveVerification(store, body);
+      if (!started) return reply.code(404).send(NO_PAGE);
+      return reply.code(201).send(started);
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  fastify.get('/public/shop/:key/live-verify/:secret', async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const state = await readLiveVerification(store, (request.params as { secret?: string }).secret);
+    if (!state) return reply.code(404).send(NO_PAGE);
+    return state;
   });
 
   fastify.get('/public/shop/:key/orders/:uuid', async (request, reply) => {

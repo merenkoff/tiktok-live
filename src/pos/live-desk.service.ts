@@ -217,6 +217,15 @@ export function invalidateLiveCodes(storeId: number): void {
   codesCache.delete(storeId);
 }
 
+/**
+ * Whether a comment names one of the store's sale codes — a claim. «Мої
+ * резерви» (ЕФ6) asks before it takes a four-digit comment from another nick
+ * as a code: a store's numeric code «1234» is a claim, not a stranger's code.
+ */
+export async function namesSaleCode(storeId: number, comment: string): Promise<boolean> {
+  return parseClaimComment(comment, await storeCodes(storeId)).code !== null;
+}
+
 // ── broadcasts ──────────────────────────────────────────────────────
 
 export interface LiveBroadcastView {
@@ -377,7 +386,7 @@ function clean(value: unknown, max: number): string | null {
   return t === '' ? null : t.slice(0, max);
 }
 
-async function upsertBuyer(
+export async function upsertBuyer(
   client: DbClient,
   storeId: number,
   input: LiveBuyerInput
