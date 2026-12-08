@@ -425,6 +425,32 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(page).not.toContain('data-checkout');
   });
 
+  it('says which holds end first while the broadcast is on, that more follow, and what the seller settles', async () => {
+    const { server } = app(cartAt({
+      ...CART,
+      live: true,
+      hold_until: '2026-12-04T18:10:00.000Z',
+      more: true,
+      other: [{ name: 'Сукня <архів>', label: '110' }],
+    }));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('Частину речей тримаємо за вами до 04.12, 20:10, решту — поки йде ефір');
+    expect(page).toContain('data-live-more');
+    expect(page).toContain('Тут перші 2 речей');
+    expect(page).toContain('Оформить продавець');
+    expect(page).toContain('Сукня &lt;архів&gt;');
+    // Only the orderable holds are named for the order.
+    expect(page).toContain(`data-live-token="${TOKEN}" data-claims="11,12"`);
+  });
+
+  it('tells a buyer whose holds the site cannot order that the seller settles them', async () => {
+    const { server } = app(cartAt({ ...CART, items: [], total_cents: 0, waitlist: [], other: [{ name: 'Кофта', label: '' }] }));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('Замовити тут зараз нічого: речі нижче продавець оформить сам.');
+    expect(page).toContain('Оформить продавець');
+    expect(page).not.toContain('data-checkout');
+  });
+
   it('answers an unknown or malformed token with a 404 inside the store, the malformed one never asked', async () => {
     const { server, calls } = app();
     const unknown = await server.inject({ url: `/evelin/l/${TOKEN}` });

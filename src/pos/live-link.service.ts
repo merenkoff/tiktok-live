@@ -24,6 +24,18 @@
 //   locked — the claims already hold them.
 // - **Every way of being wrong is the same 404**: no store, no online store,
 //   a switched-off storefront, an unknown token, another store's token.
+// - **The cart is what the till can sell as it is** (`SHOP_ORDERABLE_SQL`):
+//   a hold on an archived, excise, weighed, unpriced or must-ask product is
+//   not ordered from the page — the page names it apart, the seller settles it.
+//   Hidden from the site's catalogue is no reason: the seller sold it on air.
+// - **At most `CART_MAX_CLAIMS` at once, the oldest**: the page shows them
+//   and says more follow; the order takes exactly those, the rest keep holding
+//   and the page shows them next.
+// - **A repeated key is the same order, even mid-flight**: a retry that waited
+//   on the buyer's lock while the first attempt committed finds that order
+//   again under the lock, rather than «nothing holds».
+// - **The rate limits count real attempts only**: an unknown token, a changed
+//   cart or nothing held takes no slot of the store's or the phone's window.
 // - **«Opened» is the page's own word** (`POST …/seen` from its script): a
 //   messenger fetching the link for a preview does not run it.
 
@@ -33,6 +45,7 @@ import { logger } from '../logger.js';
 import { emitClaims, LiveDeskError } from './live-desk.service.js';
 import { safeImageUrl } from './public-menu/menu.service.js';
 import { primaryDomainOf } from './store-domains.service.js';
+import { SHOP_ORDERABLE_SQL } from './online-store/sql.js';
 import { thumbUrlOf } from './uploads.service.js';
 import {
   buyerView,
@@ -173,6 +186,13 @@ export interface LiveDeskOrder {
   status_text: string;
   /** A sale closed it: paid at the till or rung before the parcel left. */
   sold: boolean;
+  /**
+   * The buyer has paid. Not the same as `sold`: cash on delivery is rung
+   * before the parcel leaves and paid only when the buyer collects it, so such
+   * an order is paid once it is `done`; every other way of paying is rung once
+   * the money is in (a transfer confirmed, the shop's counter).
+   */
+  paid: boolean;
   total_cents: number;
 }
 
@@ -207,7 +227,7 @@ export async function deskLinks(
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     orderIds.length
       ? pool.query(
-          `SELECT id, number, status, sale_id, total_cents
+          `SELECT id, number, status, sale_id, payment, total_cents
              FROM pos_online_orders WHERE store_id = $1 AND id = ANY($2::bigint[])`,
           [storeId, orderIds]
         )
@@ -221,12 +241,14 @@ export async function deskLinks(
     })),
     orders: orders.rows.map((row) => {
       const status = row.status as OrderStatus;
+      const sold = row.sale_id != null;
       return {
         id: Number(row.id),
         number: orderNumberText(Number(row.number)),
         status,
         status_text: STATUS_WORDS[status],
-        sold: row.sale_id != null,
+        sold,
+        paid: sold && (row.payment !== 'cod_np' || status === 'done'),
         total_cents: Number(row.total_cents),
       };
     }),
@@ -254,10 +276,17 @@ export interface LiveCartView {
   buyer: { name: string | null };
   items: LiveCartItem[];
   total_cents: number;
-  /** The broadcast is still on: the goods hold until it ends and then some. */
+  /** Some of the goods are held by a broadcast still on: they hold until it ends and then some. */
   live: boolean;
-  /** The earliest end of the holds, once the broadcast is over. */
+  /**
+   * The earliest end among the holds shown that have one — while `live` too,
+   * when goods of an earlier, ended broadcast sit in the same cart.
+   */
   hold_until: string | null;
+  /** More holds than one order takes: they show here after this order. */
+  more: boolean;
+  /** Holds the page cannot order (`SHOP_ORDERABLE_SQL`): the seller settles them. */
+  other: Array<{ name: string; label: string }>;
   waitlist: Array<{ name: string; label: string; position: number }>;
   orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
 }
@@ -286,7 +315,10 @@ interface HeldRow extends FreeRow {
   image_url: string | null;
 }
 
-/** The buyer's claims that hold right now, oldest first. */
+/**
+ * The buyer's claims that hold right now and can be ordered, oldest first:
+ * up to one more than a cart takes, so the caller knows whether more follow.
+ */
 async function heldClaims(client: DbClient, storeId: number, buyerId: number, lock = false): Promise<HeldRow[]> {
   const { rows } = await client.query(
     `SELECT c.id AS claim_id, c.variant_id, c.quantity, c.expires_at,
@@ -297,6 +329,7 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
        JOIN pos_products p ON p.id = v.product_id
       WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held'
         AND (c.expires_at IS NULL OR c.expires_at > NOW())
+        AND ${SHOP_ORDERABLE_SQL}
       ORDER BY c.created_at, c.id
       LIMIT ${CART_MAX_CLAIMS + 1}${lock ? ' FOR UPDATE OF c' : ''}`,
     [storeId, buyerId]
@@ -316,11 +349,30 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
   }));
 }
 
+/** The buyer's holds the page cannot order — named, never priced or ordered. */
+async function otherHolds(storeId: number, buyerId: number): Promise<Array<{ name: string; label: string }>> {
+  const { rows } = await pool.query(
+    `SELECT p.name AS product_name, v.label
+       FROM pos_live_claims c
+       JOIN pos_variants v ON v.id = c.variant_id
+       JOIN pos_products p ON p.id = v.product_id
+      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held'
+        AND (c.expires_at IS NULL OR c.expires_at > NOW())
+        AND NOT (${SHOP_ORDERABLE_SQL})
+      ORDER BY c.created_at, c.id
+      LIMIT 30`,
+    [storeId, buyerId]
+  );
+  return rows.map((row) => ({ name: String(row.product_name), label: String(row.label ?? '') }));
+}
+
 /** The buyer's cart by their token, or null (the same for every way of being wrong). */
 export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise<LiveCartView | null> {
   const buyer = await buyerByToken(pool, store.id, rawToken);
   if (!buyer) return null;
   const held = await heldClaims(pool, store.id, buyer.id);
+  const shown = held.slice(0, CART_MAX_CLAIMS);
+  const other = await otherHolds(store.id, buyer.id);
   const waiting = await pool.query(
     `SELECT p.name AS product_name, v.label,
             (SELECT COUNT(*)::int FROM pos_live_claims w
@@ -344,7 +396,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
       LIMIT ${ORDERS_SHOWN}`,
     [store.id, buyer.id, String(ORDERS_DAYS)]
   );
-  const items = held.slice(0, CART_MAX_CLAIMS).map((row) => {
+  const items = shown.map((row) => {
     const image = safeImageUrl(row.image_url);
     return {
       claim_id: row.claim_id,
@@ -360,14 +412,16 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
       thumb_url: image ? thumbUrlOf(image) : null,
     };
   });
-  const live = held.some((row) => row.expires_at == null);
-  const ends = held.map((row) => row.expires_at).filter((at): at is string => at != null).sort();
+  const live = shown.some((row) => row.expires_at == null);
+  const ends = shown.map((row) => row.expires_at).filter((at): at is string => at != null).sort();
   return {
     buyer: { name: buyer.nickname ?? (buyer.handle ? `@${buyer.handle}` : null) },
     items,
     total_cents: items.reduce((sum, item) => sum + item.price_cents * item.quantity, 0),
     live,
-    hold_until: live ? null : ends[0] ?? null,
+    hold_until: ends[0] ?? null,
+    more: held.length > CART_MAX_CLAIMS,
+    other,
     waitlist: waiting.rows.map((row) => ({
       name: String(row.product_name),
       label: String(row.label ?? ''),
@@ -421,7 +475,6 @@ export async function createLiveOrder(
   if (existing) return { order: await buyerView(pool, store, existing), created: false };
 
   const shown = claimIdsOf(input.claim_ids);
-  takeOrderSlots(store, clean.phone);
 
   const client = await pool.connect();
   let ordered: number[] = [];
@@ -432,7 +485,16 @@ export async function createLiveOrder(
       await client.query('ROLLBACK');
       return null;
     }
-    const held = await heldClaims(client, store.id, buyer.id, true);
+    // A retry of this very order (the storefront timed out, the buyer tapped
+    // again) waited here on the buyer's lock while the first attempt wrote it:
+    // that order, not «nothing holds».
+    const mine = await findByUuid(client, store.id, clean.clientUuid);
+    if (mine) {
+      await client.query('ROLLBACK');
+      return { order: await buyerView(pool, store, mine), created: false };
+    }
+    // The oldest a cart takes — exactly what the page showed; the rest keep holding.
+    const held = (await heldClaims(client, store.id, buyer.id, true)).slice(0, CART_MAX_CLAIMS);
     if (held.length === 0) {
       throw new OnlineOrderError(
         'Бронь на ці речі вже закінчилась. Напишіть продавцю — він підкаже, що ще є.',
@@ -444,6 +506,9 @@ export async function createLiveOrder(
     if (now.length !== shown.length || now.some((id, i) => id !== shown[i])) {
       throw new OnlineOrderError('Ваш кошик змінився — ми оновили сторінку, перевірте й підтвердіть ще раз.', 409, 'stale_cart');
     }
+    // Only now is it an attempt to order: an unknown token, a changed cart or
+    // nothing held must not use up the store's or the buyer's window.
+    takeOrderSlots(store, clean.phone);
 
     // One line per variant, in the order the buyer took them.
     const quantities = new Map<number, number>();

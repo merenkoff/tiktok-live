@@ -195,7 +195,9 @@ export function linkState(
   now: number = Date.now()
 ): LinkState {
   const own = ordersOf(g, orders);
-  const unpaid = own.filter((o) => !o.sold);
+  // «Оплачено» is the buyer's money in, not a receipt rung: cash on delivery
+  // is rung before the parcel leaves and paid only when it is collected.
+  const unpaid = own.filter((o) => o.paid !== true);
   const pending = holdingClaims(g).length > 0;
   if (own.length > 0 && !pending) {
     if (unpaid.length === 0) return { tone: 'paid', text: `Оплачено · ${own.map((o) => o.number).join(', ')}` };

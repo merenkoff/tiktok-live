@@ -154,6 +154,12 @@ export interface LiveDeskOrder {
   status_text: string;
   /** A sale closed it — paid at the till or rung before the parcel left. */
   sold: boolean;
+  /**
+   * The buyer has paid: a sale, and for cash on delivery the parcel collected
+   * too (it is rung before it leaves). Absent from an older server — then the
+   * review says «Замовлення …», never «Оплачено».
+   */
+  paid?: boolean;
   total_cents: number;
 }
 

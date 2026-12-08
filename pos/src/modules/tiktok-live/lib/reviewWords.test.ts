@@ -186,12 +186,13 @@ describe('words', () => {
 describe('linkState', () => {
   const now = Date.parse('2026-12-02T18:30:00.000Z');
   const at = (hhmm: string) => `2026-12-02T${hhmm}:00.000Z`;
-  const order = (id: number, sold: boolean) => ({
+  const order = (id: number, sold: boolean, paid = sold) => ({
     id,
     number: `І-${id}`,
     status: sold ? 'shipped' : 'new',
     status_text: sold ? 'відправлене' : 'нове',
     sold,
+    paid,
     total_cents: 69000,
   });
 
@@ -209,6 +210,18 @@ describe('linkState', () => {
     const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
     expect(linkState(ordered!, opened, [order(9, false)], now)).toEqual({ tone: 'ordered', text: 'Замовлення І-9 · нове' });
     expect(linkState(ordered!, opened, [order(9, true)], now)).toEqual({ tone: 'paid', text: 'Оплачено · І-9' });
+  });
+
+  it('never says «Оплачено» for a receipt rung before the money is in (cash on delivery, an older server)', () => {
+    const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 9 })]);
+    // Cash on delivery: rung before the parcel left, the parcel not collected yet.
+    expect(linkState(ordered!, undefined, [order(9, true, false)])).toEqual({
+      tone: 'ordered',
+      text: 'Замовлення І-9 · відправлене',
+    });
+    // An older server says `sold` and nothing about payment.
+    const { paid: _paid, ...older } = order(9, true);
+    expect(linkState(ordered!, undefined, [older]).tone).toBe('ordered');
   });
 
   it('says an order took part of the goods while the rest still waits', () => {
