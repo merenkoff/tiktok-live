@@ -301,6 +301,9 @@ export const POS_MIGRATIONS = [
   // ЕФ6: «Мої резерви з ефіру» — a four-digit code written in the chat ties a
   // browser to a broadcast buyer (TechDocs/POS_LIVE_DESK.md §16).
   '144_pos_live_verifications.sql',
+  // ЕФ7: the broadcast's Telegram bot — a chat tied to a buyer by the same
+  // code, and the messages it sends (TechDocs/POS_LIVE_DESK.md §17).
+  '145_pos_live_telegram.sql',
 ] as const;
 
 export function readMigration(file: string): string {

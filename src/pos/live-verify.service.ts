@@ -50,12 +50,12 @@ const LIVE_MODULE = 'tiktok-live';
 export const VERIFY_TTL_MINUTES = 15;
 /** Attempts a store takes in `STORE_WINDOW_MS`, and one phone in `PHONE_WINDOW_MS`. */
 export const VERIFY_PER_STORE = 120;
-const STORE_WINDOW_MS = 10 * 60_000;
+export const STORE_WINDOW_MS = 10 * 60_000;
 export const VERIFY_PER_PHONE = 6;
 const PHONE_WINDOW_MS = 60 * 60_000;
 /** Pending attempts a store holds at once — the four digits are 9000 codes. */
 const PENDING_MAX = 1000;
-const HANDLE_MAX = 60;
+export const HANDLE_MAX = 60;
 const SECRET_RE = /^[A-Za-z0-9_-]{24}$/;
 /** Old attempts are history for a week, then go. */
 const KEEP_DAYS = 7;
@@ -70,7 +70,7 @@ export function resetLiveVerifyLimitsForTests(): void {
   recent.clear();
 }
 
-interface LimitWindow {
+export interface LimitWindow {
   key: string;
   limit: number;
   windowMs: number;
@@ -82,7 +82,7 @@ interface LimitWindow {
  * nothing recorded. The returned function gives the slots back — for an
  * attempt that was refused after all (no free code, the database).
  */
-function takeSlots(windows: readonly LimitWindow[], now = Date.now()): () => void {
+export function takeSlots(windows: readonly LimitWindow[], now = Date.now()): () => void {
   const fresh = windows.map((w) => (recent.get(w.key) ?? []).filter((at) => now - at < w.windowMs));
   windows.forEach((w, i) => recent.set(w.key, fresh[i]!));
   const full = windows.findIndex((w, i) => fresh[i]!.length >= w.limit);
@@ -193,15 +193,24 @@ export async function startLiveVerification(store: ShopStore, body: Record<strin
     },
   ]);
   try {
-    return await insertAttempt(store.id, handle, phone);
+    return await insertAttempt(store.id, handle, { phone });
   } catch (error) {
     giveBack();
     throw error;
   }
 }
 
-/** The attempt's row, under a code no pending attempt of the store holds. */
-async function insertAttempt(storeId: number, handle: string, phone: string): Promise<LiveVerifyStart> {
+/** Who asked for a code: the page (a phone) or the bot (a Telegram chat, ЕФ7). */
+export type AttemptContact = { phone: string; chatId?: undefined } | { chatId: number; phone?: undefined };
+
+/**
+ * The attempt's row, under a code no pending attempt of the store holds. The
+ * same asker's earlier pending attempt ends: one nick and phone, or one chat,
+ * holds one code.
+ */
+export async function insertAttempt(storeId: number, handle: string, contact: AttemptContact): Promise<LiveVerifyStart> {
+  const phone = contact.phone ?? null;
+  const chatId = contact.chatId ?? null;
   for (let attempt = 0; attempt < 5; attempt++) {
     const client = await pool.connect();
     try {
@@ -209,8 +218,10 @@ async function insertAttempt(storeId: number, handle: string, phone: string): Pr
       await client.query(
         `UPDATE pos_live_verifications SET state = 'expired'
           WHERE store_id = $1 AND state = 'pending'
-            AND (expires_at <= NOW() OR (handle = $2 AND phone = $3))`,
-        [storeId, handle, phone]
+            AND (expires_at <= NOW()
+                 OR ($4::bigint IS NULL AND handle = $2 AND phone = $3)
+                 OR telegram_chat_id = $4::bigint)`,
+        [storeId, handle, phone, chatId]
       );
       const { rows } = await client.query(
         `SELECT code FROM pos_live_verifications WHERE store_id = $1 AND state = 'pending'`,
@@ -229,10 +240,10 @@ async function insertAttempt(storeId: number, handle: string, phone: string): Pr
       }
       const secret = randomBytes(18).toString('base64url');
       const inserted = await client.query(
-        `INSERT INTO pos_live_verifications (store_id, code, secret, handle, phone, expires_at)
-         VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(mins => $6))
+        `INSERT INTO pos_live_verifications (store_id, code, secret, handle, phone, telegram_chat_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $7, NOW() + make_interval(mins => $6))
          RETURNING expires_at`,
-        [storeId, code, secret, handle, phone, VERIFY_TTL_MINUTES]
+        [storeId, code, secret, handle, phone, VERIFY_TTL_MINUTES, chatId]
       );
       await client.query('COMMIT');
       return { secret, code, expires_at: iso(inserted.rows[0].expires_at)! };
@@ -313,7 +324,7 @@ export async function verifyFromComment(input: VerifyCommentInput): Promise<bool
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      `SELECT id, handle, phone FROM pos_live_verifications
+      `SELECT id, handle, phone, telegram_chat_id FROM pos_live_verifications
         WHERE store_id = $1 AND code = $2 AND state = 'pending' AND expires_at > NOW()
         FOR UPDATE`,
       [input.storeId, code]
@@ -352,11 +363,24 @@ export async function verifyFromComment(input: VerifyCommentInput): Promise<bool
       logger.info('Live verification code from a blocked buyer', { storeId: input.storeId, buyerId: buyer.id });
       return true;
     }
+    const chatId = row.telegram_chat_id == null ? null : String(row.telegram_chat_id);
+    if (chatId !== null) {
+      // One buyer per chat in a store: the chat that now proves another nick
+      // stops hearing about the one it proved before.
+      await client.query(
+        `UPDATE pos_live_buyers SET telegram_chat_id = NULL, telegram_linked_at = NULL
+          WHERE store_id = $1 AND telegram_chat_id = $2::bigint AND id <> $3`,
+        [input.storeId, chatId, buyer.id]
+      );
+    }
+    // A bot attempt carries no phone: the buyer's phone stays what it was.
     await client.query(
       `UPDATE pos_live_buyers
-          SET phone = $3, verified_at = NOW(), link_token = COALESCE(link_token, $4)
+          SET phone = COALESCE($3, phone), verified_at = NOW(), link_token = COALESCE(link_token, $4),
+              telegram_chat_id = COALESCE($5::bigint, telegram_chat_id),
+              telegram_linked_at = CASE WHEN $5::bigint IS NULL THEN telegram_linked_at ELSE NOW() END
         WHERE id = $1 AND store_id = $2`,
-      [buyer.id, input.storeId, row.phone, randomBytes(18).toString('base64url')]
+      [buyer.id, input.storeId, row.phone, randomBytes(18).toString('base64url'), chatId]
     );
     await client.query(
       `UPDATE pos_live_verifications SET state = 'verified', verified_at = NOW(), buyer_id = $2 WHERE id = $1`,
