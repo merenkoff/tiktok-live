@@ -56,7 +56,6 @@ import {
   type CashalotDocument,
 } from './client.js';
 
-/* eslint-disable no-console */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(__dirname, '..', '..', '..', '..', '__tests__', 'fixtures', 'cashalot');

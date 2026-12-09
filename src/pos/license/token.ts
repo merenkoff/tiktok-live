@@ -78,7 +78,7 @@ export function verifyLicenseToken(
   const pub = keys[claim.kid];
   if (!pub) return { ok: false, reason: 'unknown_key' };
 
-  let valid = false;
+  let valid: boolean;
   try {
     valid = crypto.verify(
       null,

@@ -24,7 +24,7 @@
 
   "public": [
     ".env.example",
-    ".eslintrc.json",
+    "eslint.config.js",
     ".gitignore",
     "Dockerfile",
     "LICENSE",

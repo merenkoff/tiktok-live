@@ -1212,9 +1212,9 @@ export async function copyMenu(
 
   const client = await pool.connect();
   let result: CopyResult;
-  let before: ProductView[] = [];
-  let after: ProductView[] = [];
-  let groupRows: Array<{ id: number; before: ModifierGroup | null }> = [];
+  let before: ProductView[];
+  let after: ProductView[];
+  let groupRows: Array<{ id: number; before: ModifierGroup | null }>;
   try {
     await client.query('BEGIN');
     await lockRecipes(client, auth.storeId);

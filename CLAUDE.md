@@ -22,7 +22,7 @@ npm run dev              # tsx watch src/index.ts — API on :3000
 npm run build             # tsc -> dist/
 npm start                 # node dist/index.js
 npm run typecheck         # tsc --noEmit
-npm run lint               # eslint src --ext .ts
+npm run lint               # eslint src (flat eslint.config.js, eslint 10)
 npm test                   # vitest (root test suite, src/__tests__)
 npx vitest run src/__tests__/parser.test.ts   # single test file
 npx vitest run -t "name of test"              # single test by name
@@ -40,7 +40,7 @@ CI: `.github/workflows/backend-tests.yml` runs `typecheck`, `lint` and `vitest r
 cd admin
 npm run dev                # Vite dev server
 npm run build               # tsc && vite build
-npm run lint                 # eslint src --ext .ts,.tsx (legacy .eslintrc.cjs, eslint 8 + @typescript-eslint v8 — same stack as root and pos/)
+npm run lint                 # eslint src (flat eslint.config.js, eslint 10 + typescript-eslint v8 — same stack as root and pos/)
 npm test                     # vitest run
 npm run test:watch
 npm run test:coverage        # coverage gate: src/services & src/hooks ≥80% lines/fn/stmt, ≥70% branches
@@ -57,7 +57,7 @@ npm run dev                  # web (admin+cashier), :3002, proxies local API :30
 npm run dev:cashier           # cashier-only entry, :3003 (same entry Tauri opens)
 npm run build                 # tsc --noEmit && vite build -> dist/
 npm run build:cashier          # -> dist-cashier/
-npm run lint                   # eslint src --ext .ts,.tsx (legacy .eslintrc.cjs, eslint 8 + @typescript-eslint v8)
+npm run lint                   # eslint src (flat eslint.config.js, eslint 10 + typescript-eslint v8)
 npm run tauri:dev              # opens Tauri window (runs dev:cashier itself)
 npm run tauri:build            # native installer -> pos/src-tauri/target/release/bundle/
 npm test                       # vitest run
@@ -96,7 +96,7 @@ npm run build                # tsc --noEmit && vite build && vite build --ssr &&
 npm run preview              # serves the prerendered dist/ on :4173 with the same pretty URLs
 ```
 CI: `.github/workflows/site-build.yml` runs the build (whose prerender asserts fail on a page without `<h1>`/JSON-LD) on PRs/pushes touching `site/**`.
-All three apps lint with the same stack — legacy `.eslintrc.*`, eslint 8 + `@typescript-eslint` v8 (root: `.eslintrc.json`; `admin/` and `pos/`: `.eslintrc.cjs` with the React-hooks/refresh plugins). See `pos/TESTING.md` for the test stack, P0 list and mocking notes.
+All three apps lint with the same stack — flat `eslint.config.js`, eslint 10 + `typescript-eslint` v8 (root, `admin/` and `pos/`; the two SPAs add the React-hooks/refresh plugins). react-hooks 7 also ships the React Compiler rules (`set-state-in-effect`, `refs`, `purity`…); they are not on yet — only `rules-of-hooks` (error) and `exhaustive-deps` (warn), as before — and turning them on is its own change (pos/ has ~180 hits). The backend turns off eslint 10's `preserve-caught-error`: `tsconfig`'s lib is ES2020, which has no `ErrorOptions`. See `pos/TESTING.md` for the test stack, P0 list and mocking notes.
 
 ## Architecture
 

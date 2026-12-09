@@ -8,8 +8,8 @@
 #
 #  * Majors are ignored everywhere — for VERSION updates. The three SPAs
 #    (admin/, pos/, site/) sit on one deliberately aligned stack — React 18,
-#    Vite 8, eslint 8 with the legacy .eslintrc.* setup, @typescript-eslint 8,
-#    and Tailwind 3 in pos/ and site/ — so React 19, Tailwind 4 or eslint 9 is
+#    Vite 8, eslint 10 with flat eslint.config.js, typescript-eslint 8,
+#    and Tailwind 3 in pos/ and site/ — so React 19, Tailwind 4 or eslint 11 is
 #    a coordinated migration across three package.json files, not something
 #    to merge from a bot PR. Do those by hand, all apps at once.
 #
@@ -99,12 +99,12 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
-      # A 0.x package breaks on a "minor": dependabot counts 0.4 -> 0.5 as
-      # minor, so the rule above does not catch it. 0.5 needs eslint 9 (peer
-      # ^9 || ^10) and broke `npm ci` in admin/ and pos/ (PR #166). Drop this
-      # together with the eslint 9 migration.
+      # A 0.x package breaks on a "minor": dependabot counts 0.5 -> 0.6 as
+      # minor, so the rule above does not catch it (0.5 broke `npm ci` under
+      # eslint 8, PR #166). admin/ and pos/ are on 0.5 since the eslint 10
+      # migration; the next 0.x line is a by-hand bump like a major.
       - dependency-name: eslint-plugin-react-refresh
-        versions: ['>=0.5.0']
+        versions: ['>=0.6.0']
       # Tailwind 4 is the by-hand migration from the header, but a security
       # update ignores `update-types`, and the only non-vulnerable release of
       # postcss-selector-parser (GHSA-rj75-hqrm-r3gf, build-time only) sits

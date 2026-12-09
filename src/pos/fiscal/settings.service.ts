@@ -308,7 +308,7 @@ export function toFiscalSettingsView(
   // A row whose envelope no longer decrypts (rotated key, restored backup)
   // reports no credentials rather than failing the whole settings screen — the
   // owner needs that screen precisely to re-enter them.
-  let secretsSet: string[] = [];
+  let secretsSet: string[];
   try {
     secretsSet = Object.keys(decryptFor({ ...settings, store_id: storeId })).sort();
   } catch {
@@ -342,7 +342,7 @@ export function toFiscalSettingsView(
 }
 
 function registerSummary(settings: PosFiscalSettings): FiscalRegisterSummary {
-  let configured = false;
+  let configured: boolean;
   try {
     configured = Object.keys(decryptFor(settings)).length > 0;
   } catch {

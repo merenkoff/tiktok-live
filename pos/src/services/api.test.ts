@@ -22,7 +22,6 @@ describe('error classification', () => {
 
   it('recognises a 401 and does not call it a network failure', () => {
     const error = new AxiosError('Unauthorized');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     error.response = { status: 401 } as any;
 
     expect(isUnauthorized(error)).toBe(true);

@@ -138,7 +138,7 @@ export async function command<T>(
     signal: opts.signal,
   });
   const text = await res.text();
-  let json: unknown = null;
+  let json: unknown;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {

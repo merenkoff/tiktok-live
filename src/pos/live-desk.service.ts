@@ -895,7 +895,7 @@ export async function setLiveFrame(storeId: number, body: unknown): Promise<Live
     if (!rows[0]) throw new LiveDeskError(404, 'Такого товару немає.', 'product_not_found');
     productId = id;
     if (typeof input.code === 'string' && input.code.trim() !== '') {
-      let folded: string | null = null;
+      let folded: string | null;
       try {
         folded = normalizeSaleCode(input.code);
       } catch {

@@ -46,7 +46,7 @@ export async function probeRemoteUrl(
   if (!isAllowedRemoteUrl(url)) {
     return { state: 'error', message: 'Джерело: https://…, шлях від кореня /… або http://localhost.' };
   }
-  let target = url;
+  let target: string;
   try {
     target = await resolve(url);
   } catch {

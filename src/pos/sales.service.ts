@@ -112,7 +112,7 @@ export function allocateCartDiscount(
     return { lineDiscounts, cartDiscountCents: 0 };
   }
 
-  let cartDiscountCents = 0;
+  let cartDiscountCents: number;
   if (cartDiscount.type === 'percent') {
     const pct = cartDiscount.value;
     if (pct < 0 || pct > 100) throw new Error('Invalid percent discount');

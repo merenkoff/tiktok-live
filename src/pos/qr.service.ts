@@ -252,7 +252,7 @@ export async function reconcileQrPayments(): Promise<ReconcileResult> {
   }
 
   const dateFrom = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  let items: unknown[] = [];
+  let items: unknown[];
   try {
     const res = await fetch(
       `${OPENDATABOT_TRANSACTIONS_URL}?status=paid&limit=100&dateFrom=${dateFrom}`,

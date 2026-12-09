@@ -1554,7 +1554,7 @@ export async function getCatalog(
       // that IS the number, never as a fragment of an EAN.
       // A «код продажу» (ІМ1) is matched whole, folded as it is stored, so
       // «а12» finds «A12» and «A1» never finds «A12».
-      let saleCode = '';
+      let saleCode: string;
       try {
         saleCode = normalizeSaleCode(token.text) ?? '';
       } catch {

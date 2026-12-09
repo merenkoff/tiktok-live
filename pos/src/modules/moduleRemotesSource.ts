@@ -106,7 +106,7 @@ function fromEnv(spec: string, knownIds: ReadonlySet<string>): Map<string, Resol
 }
 
 function readJson(key: string): unknown {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     // A support visit's tab keeps its login — and its store's module map — to itself.
     raw = sessionKeyStore().getItem(key);

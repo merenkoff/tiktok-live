@@ -827,7 +827,7 @@ async function registerStatus(
   };
   if (!base.enabled) return base;
 
-  let ctx: FiscalContext | null = null;
+  let ctx: FiscalContext | null;
   try {
     ctx = await resolveContext(storeId, registerNo);
   } catch (error) {
