@@ -9,7 +9,9 @@
 // picks (the stored name must not inherit whatever the client sent), the 5 MB
 // cap, and that every accepted upload lands under POS_UPLOADS_DIR with a
 // non-guessable name. Since F10 (TechDocs/POS_QR_MENU_FEEDBACK.md §11.2) also
-// the thumbnail made beside every raster photo, and the boot-time backfill.
+// the thumbnail made beside every raster photo, and the boot-time backfill;
+// since ПШ1-В the metadata (GPS, phone, hour) taken out of every stored photo —
+// the format rules themselves are pos.image-metadata.test.ts.
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
@@ -28,6 +30,7 @@ import {
   resetKnownThumbs,
   saveImageBuffer,
   saveProductImage,
+  stripUploadsMetadata,
   thumbNameOf,
   thumbUrlOf,
 } from '../pos/uploads.service.js';
@@ -244,5 +247,87 @@ describe('the cards’ thumbnails (F10)', () => {
     expect(again.had).toBeGreaterThanOrEqual(first.had + first.made);
     // Re-read from disk, so a thumbnail made by an earlier boot is known without being remade.
     expect(thumbUrlOf(`${POS_UPLOADS_PREFIX}/${name}`)).toBe(`${POS_UPLOADS_PREFIX}/${thumbNameOf(name)}`);
+  });
+});
+
+describe('no GPS position, phone or hour on a stored photo (ПШ1-В)', () => {
+  const PHONE = 'TestPhone 15 Pro';
+
+  /** A JPEG taken sideways (orientation 6) whose Exif names the phone and has a GPS block. */
+  async function phoneJpeg(): Promise<Buffer> {
+    const jpeg = await sharp({ create: { width: 40, height: 30, channels: 3, background: { r: 200, g: 60, b: 90 } } })
+      .jpeg()
+      .toBuffer();
+    const tiff = Buffer.alloc(8 + 2 + 3 * 12 + 4 + 18 + 2 + 12 + 4);
+    tiff.write('MM', 0, 'latin1');
+    tiff.writeUInt16BE(42, 2);
+    tiff.writeUInt32BE(8, 4);
+    tiff.writeUInt16BE(3, 8);
+    const data = 8 + 2 + 3 * 12 + 4; // after IFD0
+    const gpsAt = data + 18;
+    [
+      [0x010f, 2, PHONE.length + 1, data], // Make → its text below
+      [0x0112, 3, 1, 6 << 16], // Orientation 6, left-justified
+      [0x8825, 4, 1, gpsAt], // GPSInfo
+    ].forEach(([tag, type, count, value], k) => {
+      const o = 10 + k * 12;
+      tiff.writeUInt16BE(tag, o);
+      tiff.writeUInt16BE(type, o + 2);
+      tiff.writeUInt32BE(count, o + 4);
+      tiff.writeUInt32BE(value, o + 8);
+    });
+    tiff.write(`${PHONE}\0`, data, 'latin1');
+    tiff.writeUInt16BE(1, gpsAt); // one GPS tag: GPSLatitudeRef «N»
+    tiff.writeUInt16BE(0x0001, gpsAt + 2);
+    tiff.writeUInt16BE(2, gpsAt + 4);
+    tiff.writeUInt32BE(2, gpsAt + 6);
+    tiff.write('N\0', gpsAt + 10, 'latin1');
+    const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+    const app1 = Buffer.from([0xff, 0xe1, 0, 0]);
+    app1.writeUInt16BE(body.length + 2, 2);
+    return Buffer.concat([jpeg.subarray(0, 2), app1, body, jpeg.subarray(2)]);
+  }
+
+  const hasPhone = (b: Buffer) => b.includes(Buffer.from(PHONE, 'latin1'));
+
+  it('takes it out of a photo the server fetched itself, keeps it turned, and makes its thumbnail', async () => {
+    const source = await phoneJpeg();
+    expect(hasPhone(source)).toBe(true);
+    const saved = await saveImageBuffer(source);
+    written.push(saved.filename);
+    const stored = await readFile(path.join(POS_UPLOADS_DIR, saved.filename));
+    expect(hasPhone(stored)).toBe(false);
+    expect((await sharp(stored).metadata()).orientation).toBe(6);
+    expect(thumbUrlOf(saved.url)).toBe(`${POS_UPLOADS_PREFIX}/${thumbNameOf(saved.filename)}`);
+  });
+
+  it('takes it out of a browser upload before answering', async () => {
+    const saved = await save({ mimetype: 'image/jpeg', filename: 'IMG_0001.JPG', body: await phoneJpeg() });
+    const stored = await readFile(path.join(POS_UPLOADS_DIR, saved.filename));
+    expect(hasPhone(stored)).toBe(false);
+    expect((await sharp(stored).metadata()).orientation).toBe(6);
+    // No temporary file left behind.
+    expect((await readdir(POS_UPLOADS_DIR)).filter((f) => f.includes(saved.filename) && f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('cleans the photos already on the volume at boot, once, and sweeps a pass’s leftovers', async () => {
+    await ensureUploadsDir();
+    const name = `strip-${Date.now()}.jpg`;
+    const leftover = `.${name}.strip.tmp`;
+    written.push(name);
+    await writeFile(path.join(POS_UPLOADS_DIR, name), await phoneJpeg());
+    await writeFile(path.join(POS_UPLOADS_DIR, leftover), Buffer.from('half-written'));
+
+    const first = await stripUploadsMetadata();
+    expect(first.stripped).toBeGreaterThanOrEqual(1);
+    const stored = await readFile(path.join(POS_UPLOADS_DIR, name));
+    expect(hasPhone(stored)).toBe(false);
+    expect((await sharp(stored).metadata()).orientation).toBe(6);
+    await expect(stat(path.join(POS_UPLOADS_DIR, leftover))).rejects.toThrow();
+
+    const before = await stat(path.join(POS_UPLOADS_DIR, name));
+    await stripUploadsMetadata();
+    const after = await stat(path.join(POS_UPLOADS_DIR, name));
+    expect(after.mtimeMs).toBe(before.mtimeMs); // nothing left to take out: not rewritten
   });
 });

@@ -11,17 +11,28 @@ import type { FastifyInstance } from 'fastify';
 import { registerPosRoutes } from './pos.controller.js';
 import { registerPosVersioning } from './pos.versioning.js';
 import { registerPublicMenuPages } from './public-menu/pages.routes.js';
-import { backfillThumbs, ensureUploadsDir, POS_UPLOADS_DIR, POS_UPLOADS_PREFIX } from './uploads.service.js';
+import {
+  backfillThumbs,
+  ensureUploadsDir,
+  POS_UPLOADS_DIR,
+  POS_UPLOADS_PREFIX,
+  stripUploadsMetadata,
+} from './uploads.service.js';
 import { logger } from '../logger.js';
 import { copyLiveNovaPoshtaKeys } from './delivery/settings.service.js';
 
 export async function registerPosPlugin(fastify: FastifyInstance): Promise<void> {
   await ensureUploadsDir();
-  // The cards' thumbnails for photos uploaded before F10, in the background:
-  // the API comes up at once, the guest menu picks them up within its 15 s
-  // cache. Not under vitest, which builds this plugin for every test file.
+  // In the background, one photo at a time: first the metadata out of every
+  // photo already on the volume (GPS, phone, hour — ПШ1-В), then the cards'
+  // thumbnails for photos uploaded before F10. The API comes up at once, the
+  // guest menu picks the thumbnails up within its 15 s cache. Not under
+  // vitest, which builds this plugin for every test file.
   if (!process.env.VITEST) {
-    void backfillThumbs()
+    void stripUploadsMetadata()
+      .then((r) => logger.info('Upload metadata stripped', r))
+      .catch((error) => logger.error('Upload metadata pass failed', { error }))
+      .then(() => backfillThumbs())
       .then((r) => logger.info('Upload thumbnails ready', r))
       .catch((error) => logger.error('Upload thumbnails backfill failed', { error }));
     // A broadcast's Nova Poshta key onto its store, once (track ДС, ДС1).
