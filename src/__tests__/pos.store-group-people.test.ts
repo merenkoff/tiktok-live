@@ -74,7 +74,6 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
     const res = await pinLogin(store, pin);
     return res.statusCode === 200 ? Number(res.json().staff.id) : null;
   };
-  const people = async (): Promise<PersonView[]> => (await ok(owner, 'GET', '/store-group/people')).people;
   const personOf = (list: PersonView[], staffId: number) => list.find((p) => p.rows.some((r) => r.staff_id === staffId))!;
   const staffRow = async (id: number) =>
     (await pool.query(`SELECT * FROM pos_staff WHERE id = $1`, [id])).rows[0] as Record<string, unknown>;
