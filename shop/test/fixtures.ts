@@ -54,6 +54,9 @@ export const SOLD_OUT: ShopProduct = {
   id: 8,
   name: 'Футболка',
   description: null,
+  // Its own photo: the API builds `image` from `image_url`, so the two always name one file.
+  image_url: '/pos-uploads/tee.jpg',
+  thumb_url: '/pos-uploads/tee.t.webp',
   // A photo wider than tall: shown whole in an upright frame (ПШ-Д33).
   image: {
     url: '/pos-uploads/tee.jpg',

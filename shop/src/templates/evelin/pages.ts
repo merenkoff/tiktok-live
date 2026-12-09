@@ -47,20 +47,29 @@ export function ageTile(name: string): string {
   return n === 0 ? 'до року' : `${n} ${plural(n, 'рік', 'роки', 'років')}`;
 }
 
-/**
- * How wide a card shows its photo (ПШ1-В): two columns on a phone, three from
- * 700 px, four of ≈ 257 px from 1000 px.
+/*
+ * How wide a photo is shown (ПШ1-В), from the stylesheets: the page is
+ * `.wrap` — 1120 px at most with 16 px each side, so `100vw − 32px` up to
+ * 1088 px.
+ *
+ * A card (`.ev-grid`): two columns with a 12 px gap on a phone, three from
+ * 700 px, four with a 20 px gap from 1000 px — 257 px at most.
  */
-const CARD_SIZES = '(min-width: 1000px) 260px, (min-width: 700px) 31vw, 46vw';
-/** How wide the product page shows its photo: ≈ 533 px beside the purchase from 900 px, else the screen. */
-const PRODUCT_SIZES = '(min-width: 900px) 540px, 100vw';
+const CARD_SIZES =
+  '(min-width: 1120px) 257px, (min-width: 1000px) calc((100vw - 92px) / 4), (min-width: 700px) calc((100vw - 56px) / 3), calc((100vw - 44px) / 2)';
+/**
+ * The product page (`.ev-product`): from 900 px the photo is 1.05 of 2.05 parts
+ * of the page less the 48 px gap — 533 px at most, ≈ 420 px at 900 px.
+ */
+const PRODUCT_SIZES = '(min-width: 1120px) 533px, (min-width: 900px) calc((100vw - 80px) * 0.512), calc(100vw - 32px)';
 
 /** ` class="ev-wide"` for a photo wider than tall: shown whole in the 4:5 frame, not cut (ПШ-Д33). */
 const wideClass = (wide: boolean) => (wide ? raw(' class="ev-wide"') : '');
 
 function card(ctx: PageCtx, product: ShopProduct): Html {
   const thumb = imageUrl(ctx, product.thumb_url ?? product.image_url);
-  const copies = pictureOf(ctx, product.image, 360);
+  // Copies only: with none, the thumbnail — never the 3–5 MB original (§16.3).
+  const copies = pictureOf(ctx, product.image, 360, { copiesOnly: true });
   const photo = copies
     ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${CARD_SIZES}" alt="${product.name}" loading="lazy" width="264" height="330"${wideClass(copies.wide)}>`
     : thumb
