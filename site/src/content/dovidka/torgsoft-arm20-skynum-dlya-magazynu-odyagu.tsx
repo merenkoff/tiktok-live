@@ -71,7 +71,7 @@ const OURS = {
 } as const;
 const LOYALTY = ROADMAP.find((item) => item.id === 'loyalty');
 const MARKETPLACES = ROADMAP.find((item) => item.id === 'marketplaces');
-const SHARED_CATALOG = ROADMAP.find((item) => item.id === 'shared-catalog');
+const LIVE_SHARED = isAvailable('liveSaleCodes');
 const NOT_YET = 'У розробці';
 
 export const torgsoftArm20SkynumDlyaMagazynuOdyagu: Article = {
@@ -83,7 +83,7 @@ export const torgsoftArm20SkynumDlyaMagazynuOdyagu: Article = {
     description:
       'Чотири програми для магазину одягу поруч: Торгсофт, ARM20, Skynum і The Live Shop POS. Де працює, як платите, ПРРО, облік за розмірами й кольорами, матриця й ростовка, дитячі розміри, цінники й етикетки, уцінка зі старою ціною, повернення, обмін, CRM, без інтернету, інтернет-магазин, мережа — і справжня ціна за рік на одну касу з фіскальним чеком, лише за сторінками виробників, з датою прочитання.',
     publishedAt: '2026-10-26',
-    updatedAt: '2026-11-03',
+    updatedAt: '2026-12-09',
     ogImage: '/og/pos.png',
     readingMinutes: 12,
     faq: [
@@ -320,7 +320,7 @@ function Body() {
               <td>Конструктор інтернет-магазину без програмістів, інтегрований з обліком</td>
               <td>
                 Немає{MARKETPLACES ? `; Prom і Rozetka — у планах (${MARKETPLACES.progress} %)` : ''}
-                {SHARED_CATALOG ? `; спільний каталог з TikTok LIVE — у планах (${SHARED_CATALOG.progress} %)` : ''}
+                {LIVE_SHARED ? '; TikTok LIVE — з тим самим каталогом і залишком: ефір продає товари каси за кодами продажу' : ''}
               </td>
             </tr>
             <tr>

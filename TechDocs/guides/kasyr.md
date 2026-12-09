@@ -1,6 +1,6 @@
 # Касир: продаж за стійкою
 
-Посібники: [Власник](vlasnyk-pochatok.md) · **Касир** · [Ресторан і кафе](restoran-ta-kafe.md) · [Квітковий магазин](kvitkovyi-magazyn.md)
+Посібники: [Власник](vlasnyk-pochatok.md) · **Касир** · [Ресторан і кафе](restoran-ta-kafe.md) · [Квітковий магазин](kvitkovyi-magazyn.md) · [Ефір у TikTok](efir-tiktok.md)
 
 ---
 

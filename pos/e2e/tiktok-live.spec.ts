@@ -468,3 +468,94 @@ test('with the module CDN down nothing of the module is left behind', async ({ p
   await page.goto('/register');
   await expect(page.getByRole('link', { name: 'Ефір' })).toHaveCount(0);
 });
+
+/**
+ * The desk as the site shows it (`site/src/assets/screenshots/live-*.png`):
+ * runs only with `E2E_SHOTS=<dir>`, a few comments and the claims they made,
+ * the dress in the frame — on a laptop and on a phone.
+ */
+test('screenshots of the desk for the site', async ({ page }) => {
+  test.skip(!process.env.E2E_SHOTS, 'only for the site’s screenshots');
+  const now = Date.now();
+  const at = (s: number) => new Date(now - s * 1000).toISOString();
+  const dress = { id: 5, name: 'Сукня «Ромашка»' };
+  const claimBase = {
+    broadcast_id: 3,
+    reason: null,
+    note: null,
+    source: 'comment',
+    quantity: 1,
+    requested: 1,
+    expires_at: null,
+    closed_at: null,
+    online_order_id: null,
+    waitlist_position: null,
+    product: dress,
+  };
+  const people = [
+    { id: 1, tiktok_user_id: '7001', handle: 'olena_k', nickname: 'Олена', comment: 'A12 98', claim: { status: 'held', code: 'A12', size_text: '98', variant: { id: 51, label: 'біла · 98', price_cents: 69000 } } },
+    { id: 2, tiktok_user_id: '7002', handle: 'mama_ivy', nickname: 'Іва', comment: 'A12 104 беру', claim: { status: 'held', code: 'A12', size_text: '104', variant: { id: 52, label: 'біла · 104', price_cents: 69000 } } },
+    { id: 4, tiktok_user_id: '7004', handle: 'natali.m', nickname: 'Наталі', comment: 'яка тканина?', claim: null },
+    { id: 3, tiktok_user_id: '7003', handle: 'vika_ua', nickname: 'Віка', comment: 'A12 98', claim: { status: 'waitlist', code: 'A12', size_text: '98', waitlist_position: 1, variant: { id: 51, label: 'біла · 98', price_cents: 69000 } } },
+    { id: 5, tiktok_user_id: '7005', handle: 'oksana_l', nickname: 'Оксана', comment: 'а12', claim: { status: 'needs_size', code: 'A12', size_text: null, variant: null } },
+  ];
+  await page.routeWebSocket('**/api/sessions/logs/stream**', (ws) => {
+    setTimeout(() => {
+      people.forEach((p, i) => {
+        ws.send(
+          JSON.stringify({
+            type: 'log',
+            log: {
+              id: i + 1,
+              session_id: 11,
+              user_id: 7,
+              log_type: 'tiktok_comment',
+              message: `🎬 Comment from ${p.handle}: ${p.comment}`,
+              data: { comment: p.comment, tiktok_user_id: p.tiktok_user_id, handle: p.handle, nickname: p.nickname },
+              created_at: at(60 - i * 9),
+            },
+          })
+        );
+        if (!p.claim) return;
+        ws.send(
+          JSON.stringify({
+            type: 'liveClaim',
+            storeId: 1,
+            claim: {
+              ...claimBase,
+              ...p.claim,
+              id: 60 + i,
+              comment: p.comment,
+              created_at: at(60 - i * 9),
+              held_at: p.claim.status === 'held' ? at(60 - i * 9) : null,
+              buyer: { id: p.id, tiktok_user_id: p.tiktok_user_id, handle: p.handle, nickname: p.nickname },
+            },
+          })
+        );
+      });
+    }, 200);
+  });
+  await signIn(page);
+  await mockReview(page);
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  await page.goto('/live');
+  await page.getByTestId('session-start').click();
+  await expect(page.getByTestId('session-status')).toContainText('Активна');
+  await page.getByTestId('frame-search').fill('A12');
+  await page.getByRole('button', { name: 'У кадр' }).click();
+  const result = page.getByTestId('frame-results').getByRole('button', { name: /Ромашка/ });
+  if (await result.isVisible().catch(() => false)) await result.click();
+  await expect(page.getByTestId('frame-name')).toContainText('Ромашка');
+  await expect(page.getByTestId('claim-row')).toHaveCount(4);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => document.querySelectorAll("*").forEach((el) => { if (el.scrollTop) el.scrollTop = 0; }));
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${process.env.E2E_SHOTS}/live-desk-laptop.png` });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('live-desk')).toHaveAttribute('data-layout', 'phone');
+  await page.evaluate(() => document.querySelectorAll("*").forEach((el) => { if (el.scrollTop) el.scrollTop = 0; }));
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${process.env.E2E_SHOTS}/live-desk-phone.png` });
+});

@@ -3,16 +3,18 @@ interface Bubble {
   text: string;
 }
 
-// Steps mirror the real flow in src/telegram.ts (name → phone → city →
-// branch → order created), localized to match the rest of the site.
+// The shop's bot as it talks today (track ЕФ, phase ЕФ7 — src/telegram/live-bot.dialog.ts
+// and the notices of src/pos/live-bot.service.ts): the buyer sends their TikTok nick,
+// writes the four digits in the broadcast's chat, and the bot sends what is held and
+// the cart. Delivery and payment are typed in the cart, never asked here.
 const BUBBLES: Bubble[] = [
-  { from: 'bot', text: 'Бронь на товар A12, розмір 104 створена ✅ Введіть ваше ім’я:' },
-  { from: 'user', text: 'Оля' },
-  { from: 'bot', text: '📞 Введіть номер телефону:' },
-  { from: 'user', text: '+380 67 123 45 67' },
-  { from: 'bot', text: '🏙️ Оберіть місто доставки та відділення Нової Пошти' },
-  { from: 'user', text: 'Київ, відділення №42' },
-  { from: 'bot', text: 'Замовлення №1042 створено. Очікуємо підтвердження оплати — ТТН надішлемо сюди ж 💬' },
+  { from: 'user', text: '@olena_k' },
+  { from: 'bot', text: 'Напишіть у чаті ефіру з акаунта @olena_k лише цей код:\n\n4821\n\nКод діє 15 хвилин.' },
+  {
+    from: 'bot',
+    text: 'Готово, @olena_k! Тепер я писатиму вам сюди про речі з ефіру.\n\nТримаємо для вас до 20:40:\nСукня «Ромашка» · біла · 98 — 690 ₴\n\nВаш кошик: shop.the-live.shop/…',
+  },
+  { from: 'bot', text: 'Річ звільнилась — тепер тримаємо її для вас:\nСукня «Ромашка» · біла · 104 — 690 ₴' },
 ];
 
 export function TelegramChatMockup() {
@@ -21,7 +23,7 @@ export function TelegramChatMockup() {
       <div className="flex items-center gap-3 px-4 py-3 bg-[#229ED9] text-white">
         <div className="w-8 h-8 rounded-full bg-white/20 grid place-items-center text-sm font-bold">L</div>
         <div>
-          <p className="text-sm font-semibold leading-tight">LiveShop Bot</p>
+          <p className="text-sm font-semibold leading-tight">Бот магазину</p>
           <p className="text-[11px] text-white/80 leading-tight">онлайн</p>
         </div>
       </div>
@@ -29,7 +31,7 @@ export function TelegramChatMockup() {
         {BUBBLES.map((b, i) => (
           <div key={i} className={`flex ${b.from === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
-              className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-sm leading-snug ${
+              className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-snug ${
                 b.from === 'user' ? 'bg-[#229ED9] text-white rounded-br-sm' : 'bg-white text-ink rounded-bl-sm'
               }`}
             >

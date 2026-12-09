@@ -34,7 +34,7 @@ export const PRODUCT = {
     url: `${SITE_URL}/live`,
     operatingSystem: 'Web',
     description:
-      'Бот читає коментарі TikTok LIVE, тримає товар бронею, оформлює замовлення в Telegram і створює ТТН Нової Пошти.',
+      'Каса читає коментарі TikTok LIVE з кодом товару й розміром («A12 98»), тримає товар бронею на тому самому складі, що й у залі, ставить у чергу на розмір, показує все на пульті ефіру, а покупець отримує кошик — за посиланням, через «Мої резерви» чи бота в Telegram — і оформлює замовлення сам; ТТН Нової Пошти — з картки замовлення.',
   },
 } as const;
 
@@ -1203,7 +1203,29 @@ export const FEATURES = {
   },
   groceryScaleLabels: { status: 'coming', label: 'Ваги з друком етикеток: каса читає вагу й ціну зі штрихкоду наліпки' },
   groceryPhone: { status: 'coming', label: 'Каса на телефоні для торгівлі на ринку: продаж, борги покупців і залишки з одного екрана' },
-  tiktokLive: { status: 'available', label: 'TikTok LIVE: коментар → бронь → Telegram → ТТН Нової Пошти' },
+  tiktokLive: {
+    status: 'available',
+    label: 'TikTok LIVE: коментар → бронь → кошик покупця (посилання, «Мої резерви» або бот у Telegram) → замовлення і ТТН Нової Пошти',
+  },
+  liveSaleCodes: {
+    status: 'available',
+    label:
+      'Коди продажу для ефіру на картці товару: «A12 98» у коментарі — бронь на тому самому складі, що й у залі; розміри зростом, віком і літерами S/M/L, кирилицею й латиницею',
+  },
+  liveWaitlist: {
+    status: 'available',
+    label: 'Бронь на час ефіру й після нього з нічною паузою і черга на розмір: річ, від якої відмовились, сама переходить наступному',
+  },
+  liveDesk: {
+    status: 'available',
+    label:
+      'Пульт ефіру на ноутбуці й телефоні: «Зараз у кадрі» з вільними розмірами, заявки з однією дією, весь чат, заявка вручну, «лише після оплати» й блокування покупця, розбір ефіру',
+  },
+  liveBuyerCart: {
+    status: 'available',
+    label:
+      'Кошик покупця з ефіру на сторінці магазину: доставка Новою Поштою й оплата — покупець вписує сам; посилання від продавця, «Мої резерви» через код у чаті ефіру або бот Telegram, що надсилає кошик і нагадування',
+  },
   liveAiComments: { status: 'coming', label: 'AI-відповіді в коментарях ефіру' },
   liveStockOverlay: { status: 'coming', label: 'Оверлей залишків для ефіру' },
   liveAnalytics: { status: 'coming', label: 'Аналітика ефірів' },
@@ -1271,7 +1293,16 @@ export const POS_FEATURE_IDS: FeatureId[] = [
   'groceryPhone',
 ];
 
-export const LIVE_FEATURE_IDS: FeatureId[] = ['tiktokLive', 'liveAiComments', 'liveStockOverlay', 'liveAnalytics'];
+export const LIVE_FEATURE_IDS: FeatureId[] = [
+  'tiktokLive',
+  'liveSaleCodes',
+  'liveWaitlist',
+  'liveDesk',
+  'liveBuyerCart',
+  'liveAiComments',
+  'liveStockOverlay',
+  'liveAnalytics',
+];
 
 export function isAvailable(id: FeatureId): boolean {
   return FEATURES[id].status === 'available';
@@ -1364,6 +1395,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'qrPayment',
       'cashRounding',
       'tiktokLive',
+      'liveSaleCodes',
     ],
     illustrations: ['/demo-clothing/tee-basic.svg', '/demo-clothing/sneakers.svg', '/demo-clothing/dress-midi.svg'],
     tint: 'bg-tint-clothing',
@@ -1501,13 +1533,6 @@ export const ROADMAP: readonly RoadmapItem[] = [
     title: 'Вчасно.Каса та Є-Чек як провайдери',
     body: 'Якщо у вас уже є ключ іншого ПРРО — каса підключиться до нього так само, як зараз до Checkbox і Cashalot.',
     progress: 15,
-  },
-  {
-    id: 'shared-catalog',
-    vertical: 'clothing',
-    title: 'Спільний каталог з TikTok LIVE',
-    body: 'Один товар, один залишок — на касі й в ефірі. Продали в залі — бот у коментарях уже знає, що 46-го немає.',
-    progress: 40,
   },
   {
     id: 'marketplaces',

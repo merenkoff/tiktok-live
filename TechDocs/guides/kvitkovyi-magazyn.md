@@ -1,6 +1,6 @@
 # Квітковий магазин: власник і флорист
 
-Посібники: [Власник](vlasnyk-pochatok.md) · [Касир](kasyr.md) · [Ресторан і кафе](restoran-ta-kafe.md) · **Квітковий магазин**
+Посібники: [Власник](vlasnyk-pochatok.md) · [Касир](kasyr.md) · [Ресторан і кафе](restoran-ta-kafe.md) · **Квітковий магазин** · [Ефір у TikTok](efir-tiktok.md)
 
 ---
 

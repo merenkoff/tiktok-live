@@ -93,7 +93,7 @@ export const ROUTES: SiteRoute[] = [
     out: 'live.html',
     Component: LivePage,
     jsonLd: [org, liveSoftwareJsonLd(), buildFaqJsonLd(LIVE_FAQ)],
-    updatedAt: '2026-09-23',
+    updatedAt: '2026-12-09',
     sitemap: true,
   },
   {
