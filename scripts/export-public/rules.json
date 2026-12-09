@@ -131,6 +131,7 @@
     "pos/e2e/florist-bench.spec.ts",
 
     "design/remote-kitchen/",
+    "design/evelin/",
     "src/__tests__/pos.fiscal.cashalot.letters.test.ts",
 
     "TechDocs/.obsidian/",
