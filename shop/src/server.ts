@@ -23,11 +23,11 @@
 // the cart's fresh prices) on to the POS API, so the browser needs no CORS and
 // never learns where the API lives.
 
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { ApiError, CODE_RE, isStoreCode, LIVE_SECRET_RE, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
+import { buildManifest } from './assets.js';
 import { hostOf, isSharedHost, type ShopConfig } from './config.js';
 import type { Html } from './html.js';
 import {
@@ -47,14 +47,29 @@ import {
   type PageCtx,
 } from './pages.js';
 import { robotsTxt, sitemapXml } from './seo.js';
+import { REGISTRY, lookOf, templateFor } from './templates/index.js';
+import type { PageSet, StoreTemplate, TemplateRegistry } from './templates/types.js';
 import { themeCss, themeFor } from './theme.js';
 import type { Shop, ShopProduct } from './types.js';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const ASSETS: Record<string, string> = {
-  'shop.css': 'text/css; charset=utf-8',
-  'shop.js': 'text/javascript; charset=utf-8',
+/** The base pages; a store's template replaces some of them (`templates/`). */
+const BASE_PAGES: PageSet = {
+  homePage,
+  categoryPage,
+  searchPage,
+  productPage,
+  cartPage,
+  checkoutPage,
+  liveCartPage,
+  liveReservePage,
+  orderPage,
+  infoPage,
+  missingPage,
 };
+/** The cookie that keeps a previewed look (`?look=<id>`) for a day; `?look=off` drops it. */
+const LOOK_COOKIE = 'shop_look';
+const LOOK_COOKIE_RE = new RegExp(`(?:^|;\\s*)${LOOK_COOKIE}=([a-z0-9-]{1,24})(?:;|$)`);
 /** How long a store's sitemap is kept: each one walks up to 40 catalogue pages. */
 const SITEMAP_TTL_MS = 60 * 60_000;
 /** Products the cart may ask about at once — an order takes at most 30 lines. */
@@ -66,14 +81,17 @@ const STORE_PREFIXES = ['/:code', `${OWN}/:host`] as const;
 /** Paths that are the same on every host and never rewritten. */
 const HOST_WIDE = /^\/(?:healthz|assets\/)/;
 
-function csp(apiBase: string): string {
+/** The page's policy; a store's template may add its own sources (its fonts are `'self'` already). */
+export function csp(apiBase: string, template?: StoreTemplate): string {
+  const extra = (list: string[] | undefined) => (list?.length ? ` ${list.join(' ')}` : '');
+  const add = template?.csp;
   return [
     "default-src 'self'",
-    `img-src 'self' data: ${apiBase} https:`,
-    "style-src 'self' https://fonts.googleapis.com",
-    'font-src https://fonts.gstatic.com',
-    "script-src 'self'",
-    "connect-src 'self'",
+    `img-src 'self' data: ${apiBase} https:${extra(add?.img)}`,
+    `style-src 'self' https://fonts.googleapis.com${extra(add?.style)}`,
+    `font-src 'self' https://fonts.gstatic.com${extra(add?.font)}`,
+    `script-src 'self'${extra(add?.script)}`,
+    `connect-src 'self'${extra(add?.connect)}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -91,6 +109,10 @@ export interface BuildOptions {
   logger?: boolean;
   /** Test seam: the clock the sitemap cache reads. */
   now?: () => number;
+  /** Test seam: which store draws with which template (default: `templates/index.ts`). */
+  templates?: TemplateRegistry;
+  /** Test seam: the folder the static files are read from. */
+  publicDir?: string;
 }
 
 /** Which store a request is for, as the route says it: a code on the shared host, or a host of its own. */
@@ -127,21 +149,35 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return `${OWN}/${host}${url.startsWith('/') ? url : `/${url}`}`;
     },
   });
-  const assetCache = new Map<string, Buffer>();
+  const assets = buildManifest(options.publicDir ?? PUBLIC_DIR);
+  const registry = options.templates ?? REGISTRY;
   const sitemaps = new Map<string, { at: number; xml: string }>();
   const now = options.now ?? Date.now;
+  /** The template a page was drawn with, for its CSP. */
+  const drawnWith = new WeakMap<FastifyReply, StoreTemplate>();
+  /** Pages drawn as a previewed look: never cached anywhere. */
+  const previewing = new WeakSet<FastifyReply>();
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (String(reply.getHeader('content-type') ?? '').startsWith('text/html')) {
-      reply.header('Content-Security-Policy', csp(config.apiBase));
+      reply.header('Content-Security-Policy', csp(config.apiBase, drawnWith.get(reply)));
     }
     return payload;
   });
 
   function send(reply: FastifyReply, page: Html, status = 200, cache = 'public, max-age=15') {
-    return reply.code(status).header('Cache-Control', cache).type('text/html; charset=utf-8').send(page.value);
+    return reply
+      .code(status)
+      .header('Cache-Control', previewing.has(reply) ? 'private, no-store' : cache)
+      .type('text/html; charset=utf-8')
+      .send(page.value);
+  }
+
+  /** The pages a store draws: its template's, the base for the rest. */
+  function pagesOf(ctx: PageCtx): PageSet {
+    return { ...BASE_PAGES, ...ctx.template.pages };
   }
 
   function askedOf(request: FastifyRequest): Asked {
@@ -164,8 +200,12 @@ export function buildServer(options: BuildOptions): FastifyInstance {
    * `follow` is set, for a page — 302 to the store's primary domain when the
    * page was asked anywhere else.
    */
-  async function where(request: FastifyRequest, reply: FastifyReply, follow = true): Promise<Where | null> {
-    const asked = askedOf(request);
+  async function where(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    follow = true,
+    asked: Asked = askedOf(request)
+  ): Promise<Where | null> {
     try {
       if (asked.host !== undefined) {
         const domain = await api.domain(asked.host);
@@ -205,8 +245,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     }
   }
 
-  /** The page context of a resolved store. */
-  function ctxOf(at: Where): PageCtx {
+  /** The page context of a resolved store, drawn with `template`. */
+  function ctxOf(at: Where, template: StoreTemplate, look: string | null): PageCtx {
     return {
       shop: at.shop,
       root: at.root,
@@ -214,13 +254,41 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       canonicalBase: at.canonicalBase,
       apiBase: config.apiBase,
       headingFont: themeFor(at.shop.code).headingFont,
+      template,
+      look,
+      asset: (path) => assets.url(path),
     };
   }
 
-  /** A page: resolve the store (following its primary domain), then draw. */
-  async function storeOf(request: FastifyRequest, reply: FastifyReply): Promise<PageCtx | null> {
-    const at = await where(request, reply);
-    return at ? ctxOf(at) : null;
+  /**
+   * The look a request previews (track ПШ): `?look=<id>` of this store sets a
+   * day's cookie, `?look=off` drops it, else the cookie — honoured only for a
+   * look this store has. Buyers who never opened such a link see the store.
+   */
+  function lookFor(request: FastifyRequest, reply: FastifyReply, code: string): string | null {
+    const asked = (request.query as { look?: unknown }).look;
+    const secure = config.publicBase.startsWith('https:') ? '; Secure' : '';
+    if (asked === 'off') {
+      reply.header('Set-Cookie', `${LOOK_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly${secure}`);
+      return null;
+    }
+    if (typeof asked === 'string' && lookOf(registry, code, asked)) {
+      reply.header('Set-Cookie', `${LOOK_COOKIE}=${asked}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly${secure}`);
+      return asked;
+    }
+    const kept = LOOK_COOKIE_RE.exec(String(request.headers.cookie ?? ''))?.[1];
+    return kept && lookOf(registry, code, kept) ? kept : null;
+  }
+
+  /** A page: resolve the store (following its primary domain) and what it draws with, then draw. */
+  async function storeOf(request: FastifyRequest, reply: FastifyReply, asked?: Asked): Promise<PageCtx | null> {
+    const at = await where(request, reply, true, asked);
+    if (!at) return null;
+    const look = lookFor(request, reply, at.shop.code);
+    const template = templateFor(registry, at.shop.code, look);
+    drawnWith.set(reply, template);
+    if (look) previewing.add(reply);
+    return ctxOf(at, template, look);
   }
 
   /**
@@ -275,16 +343,15 @@ export function buildServer(options: BuildOptions): FastifyInstance {
 
   app.get('/', async (_request, reply) => reply.redirect('https://the-live.shop/pos', 302));
 
-  app.get('/assets/:file', async (request, reply) => {
-    const file = (request.params as { file: string }).file;
-    const type = ASSETS[file];
-    if (!type) return reply.code(404).send('Not found');
-    let body = assetCache.get(file);
-    if (!body) {
-      body = await readFile(join(PUBLIC_DIR, file));
-      assetCache.set(file, body);
-    }
-    return reply.header('Cache-Control', 'public, max-age=3600').type(type).send(body);
+  // Only what the manifest lists (`assets.ts`): fingerprinted names for a year,
+  // the base files' plain names for an hour.
+  app.get('/assets/*', async (request, reply) => {
+    const found = assets.lookup((request.params as { '*': string })['*']);
+    if (!found) return reply.code(404).type('text/plain').send('Not found');
+    return reply
+      .header('Cache-Control', found.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600')
+      .type(found.asset.type)
+      .send(found.asset.body);
   });
 
   app.get('/assets/theme/:file', async (request, reply) => {
@@ -310,10 +377,10 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
         const found = await api.catalog(ctx.shop.code, { page });
-        if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-        return send(reply, homePage(ctx, found));
+        if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return send(reply, pagesOf(ctx).homePage(ctx, found));
       } catch (error) {
-        if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
         return failed(reply, error);
       }
     });
@@ -323,14 +390,14 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       const id = positiveInt((request.params as { id: string }).id);
       const category = ctx.shop.categories.find((c) => c.id === id);
-      if (!category) return send(reply, missingPage(ctx, 'Категорію не знайдено'), 404);
+      if (!category) return send(reply, pagesOf(ctx).missingPage(ctx, 'Категорію не знайдено'), 404);
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
         const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
-        if (!found) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
-        return send(reply, categoryPage(ctx, category, found));
+        if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+        return send(reply, pagesOf(ctx).categoryPage(ctx, category, found));
       } catch (error) {
-        if (error instanceof ApiError && error.status === 400) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404);
+        if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
         return failed(reply, error);
       }
     });
@@ -342,9 +409,9 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
       try {
         const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
-        return send(reply, searchPage(ctx, q, found), 200, 'no-store');
+        return send(reply, pagesOf(ctx).searchPage(ctx, q, found), 200, 'no-store');
       } catch (error) {
-        if (error instanceof ApiError && error.status === 400) return send(reply, searchPage(ctx, q, null), 200, 'no-store');
+        if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).searchPage(ctx, q, null), 200, 'no-store');
         return failed(reply, error);
       }
     });
@@ -353,11 +420,11 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
       const id = positiveInt((request.params as { id: string }).id);
-      if (!id) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
+      if (!id) return send(reply, pagesOf(ctx).missingPage(ctx, 'Товар не знайдено'), 404);
       try {
         const product = await api.product(ctx.shop.code, id);
-        if (!product) return send(reply, missingPage(ctx, 'Товар не знайдено'), 404);
-        return send(reply, productPage(ctx, product));
+        if (!product) return send(reply, pagesOf(ctx).missingPage(ctx, 'Товар не знайдено'), 404);
+        return send(reply, pagesOf(ctx).productPage(ctx, product));
       } catch (error) {
         return failed(reply, error);
       }
@@ -366,19 +433,19 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     app.get(`${prefix}/info`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
-      return send(reply, infoPage(ctx), 200, 'public, max-age=60');
+      return send(reply, pagesOf(ctx).infoPage(ctx), 200, 'public, max-age=60');
     });
 
     app.get(`${prefix}/cart`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
-      return send(reply, cartPage(ctx), 200, 'no-store');
+      return send(reply, pagesOf(ctx).cartPage(ctx), 200, 'no-store');
     });
 
     app.get(`${prefix}/checkout`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
-      return send(reply, checkoutPage(ctx), 200, 'no-store');
+      return send(reply, pagesOf(ctx).checkoutPage(ctx), 200, 'no-store');
     });
 
     // ЕФ5, path (в): a broadcast buyer's personal cart, from the link the
@@ -390,8 +457,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const token = (request.params as { token: string }).token;
       try {
         const cart = await api.liveCart(ctx.shop.code, token);
-        if (!cart) return send(reply, missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
-        return send(reply, liveCartPage(ctx, token, cart), 200, 'no-store');
+        if (!cart) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        return send(reply, pagesOf(ctx).liveCartPage(ctx, token, cart), 200, 'no-store');
       } catch (error) {
         return failed(reply, error);
       }
@@ -404,8 +471,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       try {
         const info = await api.liveVerifyInfo(ctx.shop.code);
-        if (!info) return send(reply, missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
-        return send(reply, liveReservePage(ctx, info), 200, 'no-store');
+        if (!info) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
+        return send(reply, pagesOf(ctx).liveReservePage(ctx, info), 200, 'no-store');
       } catch (error) {
         return failed(reply, error);
       }
@@ -416,8 +483,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       try {
         const order = await api.order(ctx.shop.code, (request.params as { uuid: string }).uuid);
-        if (!order) return send(reply, missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
-        return send(reply, orderPage(ctx, order), 200, 'no-store');
+        if (!order) return send(reply, pagesOf(ctx).missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
+        return send(reply, pagesOf(ctx).orderPage(ctx, order), 200, 'no-store');
       } catch (error) {
         return failed(reply, error);
       }
@@ -548,6 +615,30 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       }
     });
   }
+
+  // An address no route knows (track ПШ, ПШ1-А). Inside a store it is the
+  // store's own «not found» page — never Fastify's JSON, which on an own domain
+  // used to show the internal `/_h/<host>` prefix; a browser call under
+  // `…/api/` and anything not a page read get a JSON 404; anywhere else, the
+  // bare page that names nobody.
+  app.setNotFoundHandler(async (request, reply) => {
+    const segments = request.url.split('?')[0]!.split('/').filter(Boolean);
+    let asked: Asked | null = null;
+    let under = segments;
+    if (segments[0] === OWN.slice(1) && segments[1]) {
+      asked = { host: segments[1] };
+      under = segments.slice(2);
+    } else if (segments[0] && isStoreCode(segments[0])) {
+      asked = { code: segments[0] };
+      under = segments.slice(1);
+    }
+    const read = request.method === 'GET' || request.method === 'HEAD';
+    if (!read || under[0] === 'api') return reply.code(404).header('Cache-Control', 'no-store').send({ error: 'Not found' });
+    if (!asked) return send(reply, bareNotFound(), 404, 'no-store');
+    const ctx = await storeOf(request, reply, asked);
+    if (!ctx) return;
+    return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
+  });
 
   /** Pass an answer on as it came; a missing API is a 503 in words. */
   async function relay(reply: FastifyReply, work: () => Promise<{ status: number; body: unknown }>) {

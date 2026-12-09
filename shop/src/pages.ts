@@ -8,6 +8,7 @@
 // is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
+import type { StoreTemplate } from './templates/types.js';
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
@@ -26,6 +27,12 @@ export interface PageCtx {
   apiBase: string;
   /** Google Fonts family of the store's theme, or null. */
   headingFont: string | null;
+  /** What the store draws with (track ПШ): its own template, a previewed look, or the base. */
+  template: StoreTemplate;
+  /** The look being previewed (`?look=`), or null: the page then says so and stays out of search. */
+  look: string | null;
+  /** The fingerprinted address of a file under `public/` (`../assets.ts`). */
+  asset: (path: string) => string;
 }
 
 interface LayoutOpts {
@@ -69,24 +76,30 @@ export function layout(ctx: PageCtx, opts: LayoutOpts): Html {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${opts.title}</title>
 <meta name="description" content="${description}">
-${opts.noindex ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}
+${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}
 <meta property="og:site_name" content="${shop.name}">
 <meta property="og:title" content="${opts.title}">
 <meta property="og:description" content="${description}">
 <meta property="og:type" content="${opts.ogType ?? 'website'}">
 <meta property="og:url" content="${url}">
 ${opts.image ?? logo ? html`<meta property="og:image" content="${opts.image ?? logo}">` : ''}
-${logo ? html`<link rel="icon" href="${logo}">` : ''}
+${logo ? html`<link rel="icon" href="${logo}">` : ''}${ctx.template.fonts.map(
+  (font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`
+)}
 ${ctx.headingFont
   ? html`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${ctx.headingFont.replace(/ /g, '+')}:wght@500;700&display=swap">`
   : ''}
-<link rel="stylesheet" href="/assets/shop.css">
-<link rel="stylesheet" href="/assets/theme/${shop.code}.css">
+<link rel="stylesheet" href="${ctx.asset('shop.css')}">
+<link rel="stylesheet" href="/assets/theme/${shop.code}.css">${ctx.template.styles.map(
+  (style) => html`<link rel="stylesheet" href="${ctx.asset(style)}">`
+)}
 ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${jsonForScript(ld)}</script>`)}
-<script src="/assets/shop.js" defer></script>
+<script src="${ctx.asset('shop.js')}" defer></script>${ctx.template.scripts.map(
+  (script) => html`<script src="${ctx.asset(script)}" defer></script>`
+)}
 </head>
 <body data-store="${shop.code}" data-root="${root}">
-<header class="top">
+${lookBar(ctx)}<header class="top">
   <div class="wrap top-row">
     <a class="brand" href="${root}/">${logo ? html`<img src="${logo}" alt="" width="40" height="40">` : ''}<span>${shop.name}</span></a>
     <form class="search" action="${root}/search" method="get" role="search">
@@ -106,6 +119,16 @@ ${opts.body}
 ${footer(ctx)}
 </body>
 </html>`;
+}
+
+/**
+ * The strip over a previewed look (track ПШ, `?look=`): whoever opened the
+ * link sees which variant this is and the way back; buyers never get here.
+ */
+function lookBar(ctx: PageCtx): Html | string {
+  if (!ctx.look) return '';
+  return html`<div class="look-bar" role="status">Варіант дизайну «${ctx.look}» — бачите лише ви. <a href="?look=off">Повернутися до сайту</a></div>
+`;
 }
 
 /**

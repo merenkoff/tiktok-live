@@ -3,7 +3,8 @@
 // shows up here as a diff to read — not as a surprise on a buyer's phone.
 //
 // `npx vitest run test/snapshots.test.ts -u` rewrites them; a rewrite belongs in
-// its own commit with the reason in its message.
+// its own commit with the reason in its message. The base files' fingerprints
+// (`assets.ts`) are read back to their plain names before comparing.
 
 import { describe, expect, it } from 'vitest';
 import { buildServer } from '../src/server.js';
@@ -82,7 +83,10 @@ describe('the base template, page by page', () => {
     it(`draws ${name} as it did`, async () => {
       const res = await server().inject({ url });
       expect(res.statusCode, url).toBe(status);
-      await expect(res.body).toMatchFileSnapshot(`__snapshots__/${name}.html`);
+      // A fingerprint changes with every edit of the stylesheet; read back to the
+      // plain name, the page must be the very one taken before ПШ1-А.
+      const body = res.body.replace(/\/assets\/(shop)\.[0-9a-f]{8}\.(css|js)/g, '/assets/$1.$2');
+      await expect(body).toMatchFileSnapshot(`__snapshots__/${name}.html`);
     });
   }
 });
