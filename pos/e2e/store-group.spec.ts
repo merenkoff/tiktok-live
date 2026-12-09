@@ -251,3 +251,55 @@ test('«Меню з іншого закладу»: the cards of the other store,
   expect(sent.map((s) => s.path)).toEqual(['preview', 'apply']);
   expect(sent[1].body).toEqual({ product_ids: [11], prices: false, links: {} });
 });
+
+test('«Працівники всіх закладів»: a store’s employee added to the kitchen, and two made one person', async ({ page }) => {
+  await signIn(page);
+  const sent: Array<{ method: string; path: string; body: unknown }> = [];
+  const row = (staff_id: number, store_id: number) => ({ staff_id, store_id, role: 'seller', is_active: true, closed_sections: 0 });
+  const view = (people: unknown[]) => ({
+    group: { id: 3, name: 'Пульчинелла' },
+    stores: STORES.map((s) => ({ id: s.id, name: s.name, vertical: s.vertical, marketer: true })),
+    people,
+  });
+  const before = [
+    { person_id: null, display_name: 'Оля', is_active: true, has_pin: true, rows: [row(11, 1)] },
+    { person_id: null, display_name: 'Петро', is_active: true, has_pin: true, rows: [row(12, 1)] },
+    { person_id: null, display_name: 'Петро', is_active: true, has_pin: true, rows: [row(22, 2)] },
+  ];
+  const olya = { person_id: 41, display_name: 'Оля', is_active: true, has_pin: true, rows: [row(11, 1), row(31, 2)] };
+  const petro = { person_id: 42, display_name: 'Петро', is_active: true, has_pin: true, rows: [row(12, 1), row(22, 2)] };
+  const both = STORES.map((s) => ({ id: s.id, name: s.name }));
+  await page.route('**/api/pos/store-group/people', (route) => route.fulfill({ json: view(before) }));
+  await page.route('**/api/pos/store-group/people/add-to-store', async (route) => {
+    sent.push({ method: 'POST', path: 'add-to-store', body: route.request().postDataJSON() });
+    await route.fulfill({ json: { ...view([olya, before[1], before[2]]), pin_stores: both, pin_changed: false } });
+  });
+  await page.route('**/api/pos/store-group/people/merge', async (route) => {
+    sent.push({ method: 'POST', path: 'merge', body: route.request().postDataJSON() });
+    await route.fulfill({ json: { ...view([olya, petro]), pin_stores: both } });
+  });
+
+  // The menu row is the group's words, beside «Співробітники».
+  await page.getByRole('link', { name: 'Працівники всіх закладів' }).click();
+  await page.waitForURL(/\/admin\/stores\/people$/);
+  await expect(page.getByRole('heading', { name: 'Працівники всіх закладів' })).toBeVisible();
+
+  await page.getByTestId('person-s11').getByRole('button', { name: 'Додати в магазин' }).click();
+  await page.getByTestId('add-form-s11').getByLabel('PIN').fill('1234');
+  await page.getByTestId('add-form-s11').getByRole('button', { name: 'Додати' }).click();
+  await expect(page.getByTestId('people-notice')).toHaveText('Оля тепер працює в «Кухня» — з тим самим PIN.');
+  await expect(page.getByTestId('person-p41')).toContainText('спільний PIN');
+
+  await page.getByTestId('person-pick-s12').check();
+  await page.getByTestId('person-pick-s22').check();
+  await page.getByRole('button', { name: 'Це та сама людина' }).click();
+  await page.getByLabel('PIN для всіх магазинів').fill('4321');
+  await page.getByRole('button', { name: 'Обʼєднати' }).click();
+  await expect(page.getByTestId('people-notice')).toContainText('Петро — тепер одна людина з одним PIN');
+  await expect(page.getByTestId('person-p42')).toContainText('«Кухня»');
+
+  expect(sent).toEqual([
+    { method: 'POST', path: 'add-to-store', body: { staff_id: 11, store_id: 2, pin: '1234' } },
+    { method: 'POST', path: 'merge', body: { staff_ids: [12, 22], pin: '4321', display_name: 'Петро' } },
+  ]);
+});
