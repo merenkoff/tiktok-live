@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader } from '@pos/platform/ui';
+import { ContactsSection } from '../components/ContactsSection';
 import { getSettings, saveSettings } from '../lib/ordersApi';
 import { storefrontUrl } from '../lib/paths';
 import { serverMessage } from '../lib/hostPlatform';
@@ -223,6 +224,8 @@ export function SettingsPage() {
           </button>
         </form>
       )}
+      {/* Its own form and save: the store's profile, not the shop's settings. */}
+      <ContactsSection />
     </div>
   );
 }

@@ -41,6 +41,9 @@ interface StoreProfile {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
+  /** Addresses the server built (`https://t.me/…`, `https://invite.viber.com/…`); absent from a server older than 147. */
+  telegram?: string | null;
+  viber?: string | null;
   google_url: string | null;
   /** Phase F2: the own-alcohol terms the menu shows under the name, or null for none. */
   corkage: Corkage | null;
@@ -194,6 +197,8 @@ export function StoreProfileCard() {
   const [instagram, setInstagram] = useState('');
   const [facebook, setFacebook] = useState('');
   const [tiktok, setTiktok] = useState('');
+  const [telegram, setTelegram] = useState('');
+  const [viber, setViber] = useState('');
   const [googleUrl, setGoogleUrl] = useState('');
   const [corkageOn, setCorkageOn] = useState(false);
   const [corkageFee, setCorkageFee] = useState('');
@@ -214,6 +219,8 @@ export function StoreProfileCard() {
     setInstagram(view.instagram ?? '');
     setFacebook(view.facebook ?? '');
     setTiktok(view.tiktok ?? '');
+    setTelegram(view.telegram ?? '');
+    setViber(view.viber ?? '');
     setGoogleUrl(view.google_url ?? '');
     // Switched off, the terms are still there (105): ticking the box again
     // brings back what the place had, not an empty form.
@@ -319,6 +326,8 @@ export function StoreProfileCard() {
         instagram: instagram.trim() || null,
         facebook: facebook.trim() || null,
         tiktok: tiktok.trim() || null,
+        telegram: telegram.trim() || null,
+        viber: viber.trim() || null,
         google_url: googleUrl.trim() || null,
         corkage,
       };
@@ -523,6 +532,26 @@ export function StoreProfileCard() {
                 maxLength={120}
                 placeholder="нік без @, або вставте адресу профілю"
                 onChange={(e) => setTiktok(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-semibold text-sq-secondary">Telegram</span>
+              <input
+                className="sq-input"
+                value={telegram}
+                maxLength={200}
+                placeholder="@назва каналу або https://t.me/+…"
+                onChange={(e) => setTelegram(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-semibold text-sq-secondary">Viber</span>
+              <input
+                className="sq-input"
+                value={viber}
+                maxLength={400}
+                placeholder="https://invite.viber.com/?g2=…"
+                onChange={(e) => setViber(e.target.value)}
               />
             </label>
             <label className="flex flex-col gap-1.5 sm:col-span-2">

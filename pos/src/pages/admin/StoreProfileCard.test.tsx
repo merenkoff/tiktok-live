@@ -41,7 +41,16 @@ vi.mock('@pos/platform', async () => {
 
 const { StoreProfileCard } = await import('./StoreProfileCard');
 
-const NO_LINKS = { email: null, instagram: null, facebook: null, tiktok: null, google_url: null, corkage: null };
+const NO_LINKS = {
+  email: null,
+  instagram: null,
+  facebook: null,
+  tiktok: null,
+  telegram: null,
+  viber: null,
+  google_url: null,
+  corkage: null,
+};
 const EMPTY: Profile = { available: true, logo_url: null, address: null, phone: null, hours: null, ...NO_LINKS };
 const FILLED: Profile = {
   available: true,
@@ -155,6 +164,8 @@ describe('StoreProfileCard', () => {
     expect(screen.getByLabelText('Посилання на картку закладу в Google')).toHaveValue('https://g.page/x');
     posRequest.mockResolvedValueOnce({ ...FILLED, email: 'privit@zaklad.ua', instagram: 'shablya.cafe' });
     await userEvent.type(screen.getByLabelText('TikTok'), 'https://www.tiktok.com/@shablya');
+    await userEvent.type(screen.getByLabelText('Telegram'), '@shablya_cafe');
+    await userEvent.type(screen.getByLabelText('Viber'), 'https://vb.me/shablya');
     await userEvent.clear(screen.getByLabelText('Посилання на картку закладу в Google'));
     await userEvent.click(save());
 
@@ -167,6 +178,8 @@ describe('StoreProfileCard', () => {
       instagram: 'shablya.cafe',
       facebook: null,
       tiktok: 'https://www.tiktok.com/@shablya',
+      telegram: '@shablya_cafe',
+      viber: 'https://vb.me/shablya',
       google_url: null,
       corkage: null,
     });
