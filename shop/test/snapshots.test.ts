@@ -99,7 +99,7 @@ const LOOK_PAGES: Array<[string, string]> = [
 ];
 
 describe('the «Evelin Kids» looks, page by page', () => {
-  for (const look of ['atelier']) {
+  for (const look of ['atelier', 'kazka', 'studio', 'more']) {
     for (const [name, path] of LOOK_PAGES) {
       it(`draws ${look} ${name}`, async () => {
         const res = await server().inject({ url: `${path}?look=${look}` });

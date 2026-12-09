@@ -90,7 +90,7 @@ function liveBlock(ctx: PageCtx): Html | string {
 
 function tiles(ctx: PageCtx, title: string, list: ShopCategory[], label: (c: ShopCategory) => string, unit?: string): Html | string {
   if (!list.length) return '';
-  return html`<section class="ev-section">
+  return html`<section class="ev-section ev-by">
   <h2>${title}</h2>
   <ul class="ev-tiles">${list.map(
     (c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span>${unit && /^\d/.test(c.name) ? html`<small>${unit}</small>` : ''}</a></li>`

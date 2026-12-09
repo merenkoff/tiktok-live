@@ -129,3 +129,6 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-foot-col a,.ev-foot-col span{color:var(--ev-text);text-decoration:none}
 .ev-credit{margin-top:24px;font-size:13px;color:var(--ev-sub)}
 .ev-credit a{color:var(--ev-sub)}
+
+/* ── the messengers' bar: hidden unless a look shows it ── */
+.ev-dock{display:none}
