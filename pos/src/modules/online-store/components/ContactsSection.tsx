@@ -4,14 +4,16 @@
 
 // «Контакти й логотип» — the store's public profile as the storefront shows
 // it (track ПШ, ПШ1-Б PR2, decision ПШ-Д24): the logo, the phone, mail and
-// address, and the channels in the footer. Its own form and its own save:
-// it writes `PATCH /store/profile`, not the shop's settings, and sends only
-// the fields it changed (`contactsPatch`).
+// address, and the channels in the footer. It writes `PATCH /store/profile`,
+// not the shop's settings, and sends only the fields it changed
+// (`contactsPatch`) — but it has no button of its own: the page's one
+// «Зберегти» saves it with the settings (`lib/useContacts.ts`), so pressing
+// one of two buttons can never leave half the page unsaved.
 
-import { useEffect, useRef, useState } from 'react';
-import { contactsPatch, draftOf, footerChannels, logoProblem, type ContactField, type ContactsDraft, type StoreProfileView } from '../lib/contacts';
-import { serverMessage, statusOf, uploadUrl } from '../lib/hostPlatform';
-import { getProfile, saveProfile, uploadLogo } from '../lib/profileApi';
+import { useRef } from 'react';
+import { footerChannels, type ContactField } from '../lib/contacts';
+import { uploadUrl } from '../lib/hostPlatform';
+import type { Contacts } from '../lib/useContacts';
 
 interface FieldSpec {
   key: ContactField;
@@ -23,7 +25,8 @@ interface FieldSpec {
 }
 
 const ABOUT: FieldSpec[] = [
-  { key: 'phone', label: 'Телефон', placeholder: '+380 67 123 45 67', type: 'tel', max: 40 },
+  // 32 — the server's own limit for a phone (`PHONE_MAX`, src/pos/public-menu/profile.ts).
+  { key: 'phone', label: 'Телефон', placeholder: '+380 67 123 45 67', type: 'tel', max: 32 },
   { key: 'email', label: 'Пошта', placeholder: 'shop@example.com', type: 'email', max: 120 },
   { key: 'address', label: 'Адреса (для самовивозу)', placeholder: 'м. Малин, вул. Соборна, 1', max: 200 },
 ];
@@ -48,83 +51,14 @@ const CHANNELS: FieldSpec[] = [
   { key: 'facebook', label: 'Facebook', placeholder: 'назва сторінки', max: 120 },
 ];
 
-type State = 'loading' | 'ready' | 'unavailable' | 'error';
-
-export function ContactsSection() {
-  const [state, setState] = useState<State>('loading');
-  const [saved, setSaved] = useState<StoreProfileView | null>(null);
-  const [draft, setDraft] = useState<ContactsDraft | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+export function ContactsSection({ contacts }: { contacts: Contacts }) {
   const fileInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    getProfile()
-      .then((view) => {
-        if (!view.available) {
-          setState('unavailable');
-          return;
-        }
-        setSaved(view);
-        setDraft(draftOf(view));
-        setState('ready');
-      })
-      .catch((e) => {
-        // A server older than the profile for online stores answers 404 / 409.
-        const status = statusOf(e);
-        setState(status === 404 || status === 409 ? 'unavailable' : 'error');
-      });
-  }, []);
-
-  function setField(key: ContactField, value: string) {
-    setDraft((current) => (current ? { ...current, fields: { ...current.fields, [key]: value } } : current));
-    setNotice(null);
-  }
-
-  async function onFile(file: File | undefined) {
-    if (!file || !draft) return;
-    const problem = logoProblem(file);
-    setError(problem);
-    setNotice(null);
-    if (problem) return;
-    setUploading(true);
-    try {
-      const { url } = await uploadLogo(file);
-      // Only stored so far: it becomes the logo when the form is saved.
-      setDraft((current) => (current ? { ...current, logo_url: url } : current));
-    } catch (e) {
-      setError(serverMessage(e, 'Не вдалося завантажити логотип.'));
-    } finally {
-      setUploading(false);
-      if (fileInput.current) fileInput.current.value = '';
-    }
-  }
-
-  const patch = saved && draft ? contactsPatch(saved, draft) : null;
-
-  async function save() {
-    if (!patch) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const view = await saveProfile(patch);
-      setSaved(view);
-      setDraft(draftOf(view));
-      setNotice('Збережено. На сайті — протягом хвилини.');
-    } catch (e) {
-      setError(serverMessage(e, 'Не вдалося зберегти контакти.'));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { state, draft, uploading } = contacts;
 
   if (state === 'loading') return null;
 
   return (
-    <section className="sq-card p-4 mt-4" aria-labelledby="contacts-title">
+    <section className="sq-card p-4" aria-labelledby="contacts-title">
       <h2 id="contacts-title" className="font-semibold text-sq-heading">
         Контакти й логотип
       </h2>
@@ -143,15 +77,7 @@ export function ContactsSection() {
       )}
 
       {state === 'ready' && draft && (
-        <form
-          className="mt-4 space-y-4"
-          // The server checks every field and says what is wrong in words.
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
+        <div className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-[14px] bg-sq-sidebar ring-1 ring-inset ring-sq-divider">
               {draft.logo_url ? (
@@ -167,13 +93,19 @@ export function ContactsSection() {
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/gif"
                 className="hidden"
-                onChange={(e) => void onFile(e.target.files?.[0])}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  // Emptied at once — a refused file too — so picking the same
+                  // name again (the picture compressed in place) is a change.
+                  e.target.value = '';
+                  contacts.pickLogo(file);
+                }}
               />
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   className="sq-btn-quiet"
-                  disabled={busy || uploading}
+                  disabled={uploading}
                   onClick={() => fileInput.current?.click()}
                 >
                   {uploading ? 'Завантаження…' : draft.logo_url ? 'Змінити логотип' : 'Додати логотип'}
@@ -182,8 +114,8 @@ export function ContactsSection() {
                   <button
                     type="button"
                     className="sq-btn-quiet text-sq-danger"
-                    disabled={busy || uploading}
-                    onClick={() => setDraft({ ...draft, logo_url: null })}
+                    disabled={uploading}
+                    onClick={contacts.removeLogo}
                   >
                     Прибрати
                   </button>
@@ -192,17 +124,22 @@ export function ContactsSection() {
               <span className="text-[12px] text-sq-muted">JPEG, PNG, WebP або GIF · до 5 МБ · краще квадратний</span>
             </div>
           </div>
+          {contacts.logoError && (
+            <p role="alert" className="rounded-xl bg-[rgba(220,53,69,.08)] px-3 py-2 text-[14px] text-sq-danger">
+              {contacts.logoError}
+            </p>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             {ABOUT.map((spec) => (
-              <Field key={spec.key} spec={spec} value={draft.fields[spec.key]} onChange={setField} />
+              <Field key={spec.key} spec={spec} value={draft.fields[spec.key]} onChange={contacts.setField} />
             ))}
           </div>
 
           <h3 className="pt-1 font-semibold text-sq-heading">Де нас знайти</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             {CHANNELS.map((spec) => (
-              <Field key={spec.key} spec={spec} value={draft.fields[spec.key]} onChange={setField} />
+              <Field key={spec.key} spec={spec} value={draft.fields[spec.key]} onChange={contacts.setField} />
             ))}
           </div>
 
@@ -211,25 +148,7 @@ export function ContactsSection() {
               ? `У підвалі сайту: ${footerChannels(draft).join(' · ')}`
               : 'У підвалі сайту поки немає жодного посилання.'}
           </p>
-
-          {error && (
-            <p role="alert" className="rounded-xl bg-[rgba(220,53,69,.08)] px-3 py-2 text-[14px] text-sq-danger">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="rounded-xl bg-sq-selected px-3 py-2 text-[14px]">
-              {notice}
-            </p>
-          )}
-          <button
-            type="submit"
-            className="pos-btn-primary min-h-[48px] rounded-xl px-6"
-            disabled={busy || uploading || !patch}
-          >
-            {busy ? 'Зберігаємо…' : 'Зберегти контакти'}
-          </button>
-        </form>
+        </div>
       )}
     </section>
   );
