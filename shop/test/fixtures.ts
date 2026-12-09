@@ -29,6 +29,17 @@ export const DRESS: ShopProduct = {
   description: 'Бавовна.\n\nПрати при 30°.',
   image_url: '/pos-uploads/dress.jpg',
   thumb_url: '/pos-uploads/dress.t.webp',
+  // An upright phone photo with its copies (ПШ1-В).
+  image: {
+    url: '/pos-uploads/dress.jpg',
+    width: 3024,
+    height: 4032,
+    sizes: [
+      { url: '/pos-uploads/dress.s480.webp', width: 360 },
+      { url: '/pos-uploads/dress.s960.webp', width: 720 },
+      { url: '/pos-uploads/dress.s1600.webp', width: 1200 },
+    ],
+  },
   tag_ids: [2],
   price_from_cents: 69000,
   available: true,
@@ -43,6 +54,20 @@ export const SOLD_OUT: ShopProduct = {
   id: 8,
   name: 'Футболка',
   description: null,
+  // Its own photo: the API builds `image` from `image_url`, so the two always name one file.
+  image_url: '/pos-uploads/tee.jpg',
+  thumb_url: '/pos-uploads/tee.t.webp',
+  // A photo wider than tall: shown whole in an upright frame (ПШ-Д33).
+  image: {
+    url: '/pos-uploads/tee.jpg',
+    width: 1600,
+    height: 1200,
+    sizes: [
+      { url: '/pos-uploads/tee.s480.webp', width: 480 },
+      { url: '/pos-uploads/tee.s960.webp', width: 960 },
+      { url: '/pos-uploads/tee.jpg', width: 1600 },
+    ],
+  },
   tag_ids: [],
   available: false,
   variants: [{ ...DRESS.variants[1], id: 80, compare_at_cents: null }],

@@ -54,12 +54,26 @@ export interface ShopVariant {
   available: boolean;
 }
 
+/**
+ * A photo with the smaller copies the server made of it (ПШ1-В): its width
+ * and height as shown, and the copies narrowest first, the photo itself among
+ * them only when it is small enough to serve.
+ */
+export interface ShopImage {
+  url: string;
+  width: number;
+  height: number;
+  sizes: Array<{ url: string; width: number }>;
+}
+
 export interface ShopProduct {
   id: number;
   name: string;
   description: string | null;
   image_url: string | null;
   thumb_url: string | null;
+  /** Absent from an API older than ПШ1-В; null for a photo the server does not hold. */
+  image?: ShopImage | null;
   tag_ids: number[];
   price_from_cents: number;
   available: boolean;

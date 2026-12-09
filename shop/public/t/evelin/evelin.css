@@ -100,6 +100,8 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-product{display:grid;gap:22px;grid-template-columns:minmax(0,1fr);margin-top:10px}
 @media(min-width:900px){.ev-product{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px}}
 .ev-gallery img,.ev-noimg{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:var(--ev-r);background:var(--ev-surface)}
+/* A photo wider than tall is shown whole in the 4:5 frame, on the card's own colour (ПШ-Д33). */
+.ev-pic img.ev-wide,.ev-gallery img.ev-wide{object-fit:contain}
 .ev-buy h1{font-size:clamp(28px,4.4vw,42px);line-height:1.1;margin:0 0 10px}
 .ev-price-big{font-size:22px;margin:0 0 18px}
 .ev-pick legend{font-size:14px;letter-spacing:.04em;color:var(--ev-sub);font-weight:600}
