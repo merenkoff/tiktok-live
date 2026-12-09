@@ -18,7 +18,7 @@
 //   shopGuestLink  — the browser came back with the transport site's id in
 //                    `_w`: check the token, keep the pair;
 //   shopGuestOpen  — the guest opened a browsing page: one row for the people
-//                    base (`pos_shop_opens`, migration 146).
+//                    base (`pos_shop_opens`, migration 147).
 //
 // Nothing happens for a store whose `people_share` the super admin has not
 // switched on; nothing for a messenger's preview or a crawler (the menu's own

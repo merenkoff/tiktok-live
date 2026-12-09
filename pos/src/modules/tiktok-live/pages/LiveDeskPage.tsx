@@ -25,11 +25,12 @@ import { useLiveAuth } from '../hooks/useLiveAuth';
 import { useLiveLogs } from '../hooks/useLiveLogs';
 import { useLiveSession } from '../hooks/useLiveSession';
 import { useLiveDesk } from '../hooks/useLiveDesk';
-import { useFrame } from '../hooks/useFrame';
+import { useFrame, useFrameSync } from '../hooks/useFrame';
 import { useDeskChime } from '../hooks/useDeskChime';
 import { useClaimChoices } from '../hooks/useClaimChoices';
 import { useIsWide } from '../hooks/useIsWide';
 import { deskTotals, elapsed, money } from '../lib/deskWords';
+import { deskApi, deskError } from '../lib/deskApi';
 import { LiveLogs } from '../components/LiveLogs';
 import { SessionControl } from '../components/SessionControl';
 import { SupportCode } from '../components/SupportCode';
@@ -280,6 +281,20 @@ function DeskScreen({
   const onCancel = async (id: number) => after(await desk.cancel(id));
   const onAdd = async (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
     after(await desk.add(buyer, variantId, comment));
+  // ЕФ8: a buyer's marks move holds — the desk and the frame are read again.
+  const onMark = async (buyerId: number, marks: { first_paid?: boolean; blocked?: boolean }) => {
+    try {
+      await deskApi.marks(buyerId, marks);
+      desk.refresh();
+      frameState.reload();
+      return null;
+    } catch (e) {
+      return deskError(e);
+    }
+  };
+  // ЕФ8, П3 as an option: the server learns what is in the frame, so a «беру»
+  // without a code can go to it.
+  useFrameSync(frameState.pick, onAir && desk.desk?.settings.frame_claims === true, broadcast?.id ?? null);
   const holdText = holdWords(desk.desk?.settings.hold_minutes ?? 0);
 
   const statusPill = (
@@ -441,6 +456,7 @@ function DeskScreen({
         busy={desk.busy}
         onChoose={onChoose}
         onCancel={onCancel}
+        onMark={onMark}
         onAdd={onAdd}
         logs={logs}
         emptyText={emptyText}
@@ -484,6 +500,7 @@ function DeskScreen({
             busy={desk.busy}
             onChoose={onChoose}
             onCancel={onCancel}
+            onMark={onMark}
             emptyText={emptyText}
           />
         </div>

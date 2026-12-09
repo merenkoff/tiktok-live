@@ -16,7 +16,7 @@
 // not tied; a tied chat answers with its cart and asks «/nick» first, so a
 // «дякую» does not start a code under the nick «дякую».
 
-import { chatBuyer, startBotVerification, unlinkChat } from '../pos/live-bot.service.js';
+import { BOT_OFF, chatBuyer, liveBotEnabled, startBotVerification, unlinkChat } from '../pos/live-bot.service.js';
 import { OnlineOrderError } from '../pos/online-store/orders.service.js';
 
 export interface DialogInput {
@@ -79,6 +79,7 @@ export async function replyTo(input: DialogInput, awaiting: AwaitingNick): Promi
   }
   if (input.storeId === null) return NO_DESK;
   const storeId = input.storeId;
+  if (!(await liveBotEnabled(storeId))) return BOT_OFF;
   if (cmd === 'nick') {
     awaiting.add(input.chatId);
     return 'Надішліть свій нік у TikTok — так, як його видно в чаті ефіру.';

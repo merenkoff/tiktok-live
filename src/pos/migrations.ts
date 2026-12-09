@@ -304,9 +304,13 @@ export const POS_MIGRATIONS = [
   // ЕФ7: the broadcast's Telegram bot — a chat tied to a buyer by the same
   // code, and the messages it sends (TechDocs/POS_LIVE_DESK.md §17).
   '145_pos_live_telegram.sql',
+  // ЕФ8: the broadcast's settings — the ways to the cart, «беру» for the
+  // frame, «лише після оплати» (TechDocs/POS_LIVE_DESK.md §18). Re-creates
+  // `pos_stock_reserved` after 139 does.
+  '146_pos_live_settings.sql',
   // A guest of the online store's storefront joins the people base: the pages
   // they open and the mark on the order they place (the pair 137 made).
-  '146_pos_shop_guest.sql',
+  '147_pos_shop_guest.sql',
 ] as const;
 
 export function readMigration(file: string): string {

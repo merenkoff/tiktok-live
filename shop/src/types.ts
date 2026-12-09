@@ -120,6 +120,10 @@ export interface LiveCart {
   more?: boolean;
   /** Holds the page cannot order — the seller settles them; absent from an older API. */
   other?: Array<{ name: string; label: string }>;
+  /** ЕФ8: the buyer is «лише після оплати» and someone else took these first; absent from an older API. */
+  taken?: Array<{ name: string; label: string }>;
+  /** ЕФ8: nothing in the cart is held for this buyer — the first to order takes it. */
+  first_paid?: boolean;
   waitlist: Array<{ name: string; label: string; position: number }>;
   orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
 }

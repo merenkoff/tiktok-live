@@ -45,6 +45,8 @@ export function buyerName(claim: Pick<LiveClaim, 'buyer'>): string {
 export function claimStatusText(claim: LiveClaim): string {
   switch (claim.status) {
     case 'held':
+      // ЕФ8: «лише після оплати» — seen, but nothing is held for this buyer.
+      if (claim.soft) return 'без броні — хто перший оформить';
       return claim.quantity < claim.requested ? `взято ${claim.quantity} з ${claim.requested}` : 'взято';
     case 'ordered':
       return 'замовлено';
@@ -244,4 +246,13 @@ export function commentText(message: string, data?: Record<string, unknown>): st
   if (data && typeof data.comment === 'string') return data.comment;
   const m = /^🎬 Comment from [^:]*:\s?(.*)$/s.exec(message);
   return m ? m[1]! : message;
+}
+
+/** ЕФ8: the buyer's marks in words, for a pill beside the name; empty when there are none. */
+export function buyerMarkWords(buyer: LiveClaim['buyer']): string[] {
+  if (!buyer) return [];
+  const words: string[] = [];
+  if (buyer.blocked) words.push('заблоковано');
+  if (buyer.first_paid) words.push(buyer.first_paid_auto ? 'лише після оплати (бронь згоряла)' : 'лише після оплати');
+  return words;
 }

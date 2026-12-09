@@ -56,7 +56,7 @@ function tokenInput(): HTMLInputElement {
 
 async function renderReady() {
   renderWithProviders(<LiveSettingsPage />);
-  await screen.findByDisplayValue('-1001234567890');
+  await screen.findByText('@evelin_kids');
 }
 
 beforeEach(() => {
@@ -106,10 +106,7 @@ describe('LiveSettingsPage', () => {
     const patch = updateLiveSettings.mock.calls.at(-1)![0];
     expect(patch).not.toHaveProperty('telegram_bot_token');
     expect(patch).not.toHaveProperty('novaposhta_api_key');
-    expect(patch).toMatchObject({
-      telegram_channel_id: '-1001234567890',
-      reservation_timeout_minutes: 5,
-    });
+    expect(patch).toMatchObject({ reservation_timeout_minutes: 5 });
   });
 
   it('sends nothing of Nova Poshta and points at «Доставка», where the store keeps it', async () => {
@@ -163,17 +160,14 @@ describe('LiveSettingsPage', () => {
     expect(updateLiveSettings.mock.calls.at(-1)![0]).not.toHaveProperty('telegram_bot_token');
   });
 
-  it('clears the channel id when the field is blanked', async () => {
+  it('neither shows nor sends the channel id, which nothing reads since the bot became the buyers\' (ЕФ7–ЕФ8)', async () => {
     const user = userEvent.setup();
     await renderReady();
 
-    await user.clear(screen.getByDisplayValue('-1001234567890'));
+    expect(screen.queryByDisplayValue('-1001234567890')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Зберегти' }));
-
     await waitFor(() => expect(updateLiveSettings).toHaveBeenCalled());
-    expect(updateLiveSettings.mock.calls.at(-1)![0]).toMatchObject({
-      telegram_channel_id: null,
-    });
+    expect(updateLiveSettings.mock.calls.at(-1)![0]).not.toHaveProperty('telegram_channel_id');
   });
 
   it('surfaces a validation message from the backend', async () => {
@@ -244,7 +238,7 @@ describe('LiveSettingsPage', () => {
 
     expect(await screen.findByText(/Не вдалося завантажити налаштування/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Спробувати ще раз/i }));
-    expect(await screen.findByDisplayValue('-1001234567890')).toBeInTheDocument();
+    expect(await screen.findByText('@evelin_kids')).toBeInTheDocument();
   });
 
   it('does not offer the payment timer, which nothing reads', async () => {

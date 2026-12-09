@@ -270,3 +270,51 @@ export function resolveClaim(parse: ClaimParse, set: readonly ClaimVariant[] | n
   if (matched.length > 1) return { status: 'needs_size', options: matched.map(option), size_text: parse.sizeText };
   return { status: 'no_such_size', size_text: parse.sizeText, options: pool.map(option) };
 }
+
+// ── «беру» for the goods in the frame (ЕФ8, П3 — an option, off by default) ──
+
+/** Words that take whatever is shown: «беру», «моє», «+». */
+const TAKE_WORDS = new Set([
+  'беру',
+  'берем',
+  'беремо',
+  'забираю',
+  'заберу',
+  'візьму',
+  'возьму',
+  'моє',
+  'моё',
+  'мені',
+  'мне',
+  'хочу',
+  'бронь',
+  'бронюю',
+  'бронирую',
+]);
+/** Words that may stand beside them without making it chat. */
+const FILLER_WORDS = new Set(['я', 'це', 'цю', 'цей', 'ось', 'будь', 'ласка', 'пж', 'плз', 'дякую', 'так', 'да', 'теж', 'тоже', 'і', 'й', 'на', 'розмір', 'размер']);
+/** A comment longer than this is chat, whatever it says. */
+const TAKE_MAX_WORDS = 6;
+
+function sizeLike(token: string): boolean {
+  return /\d/.test(token) || letterSize(token) !== null || QTY_TOKEN.test(token) || QTY_UNIT.test(token) || /^(?:міс|мес|роки|років|рік|года|лет|см)\.?$/i.test(token);
+}
+
+/**
+ * Whether a comment without a code takes the goods in the frame: short, no
+ * question, a «беру»/«моє»/«хочу» or a «+» in it, and nothing else but a size,
+ * a quantity or a word like «я», «будь ласка». Chat («хочу побачити ближче»,
+ * «а 98 є?») has other words or asks.
+ */
+export function takesFrame(comment: string): boolean {
+  const raw = String(comment ?? '').normalize('NFC').trim().slice(0, MAX_COMMENT);
+  if (raw === '' || raw.includes('?')) return false;
+  const tokens = words(raw.toLowerCase().replace(/^(\++)/, '$1 '));
+  if (tokens.length === 0 || tokens.length > TAKE_MAX_WORDS) return false;
+  let takes = false;
+  for (const t of tokens) {
+    if (TAKE_WORDS.has(t) || /^\++!*$/.test(t)) takes = true;
+    else if (!FILLER_WORDS.has(t) && !sizeLike(t)) return false;
+  }
+  return takes;
+}

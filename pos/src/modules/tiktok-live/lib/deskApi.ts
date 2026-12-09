@@ -9,8 +9,10 @@
 
 import { deskRequest } from './hostPlatform';
 import type {
+  LiveBroadcastSettings,
   LiveBroadcastSummary,
   LiveBuyerLink,
+  LiveBuyerMarks,
   LiveBuyerRef,
   LiveClaim,
   LiveDesk,
@@ -59,6 +61,19 @@ export const deskApi = {
     deskRequest<{ links: LiveBuyerLink[] }>('post', '/live/buyers/links', { buyer_ids: buyerIds, given }).then(
       (r) => r.links
     ),
+  /** ЕФ8: «лише після оплати», «заблокувати». */
+  marks: (buyerId: number, marks: { first_paid?: boolean; blocked?: boolean }) =>
+    deskRequest<LiveBuyerMarks>('post', `/live/buyers/${buyerId}/marks`, marks),
+  /** ЕФ8: what is in the frame, for a «беру» without a code (only while the setting is on). */
+  setFrame: (productId: number | null, code: string | null) =>
+    deskRequest<{ live: boolean; product_id: number | null; code: string | null }>('put', '/live/frame', {
+      product_id: productId,
+      code,
+    }),
+  /** ЕФ8: the broadcast's settings (the owner's). */
+  settings: () => deskRequest<LiveBroadcastSettings>('get', '/live/broadcast-settings'),
+  saveSettings: (patch: Partial<LiveBroadcastSettings> | { paths: Partial<LiveBroadcastSettings['paths']> }) =>
+    deskRequest<LiveBroadcastSettings>('put', '/live/broadcast-settings', patch),
   cancel: (claimId: number) => deskRequest<LiveClaim>('post', `/live/claims/${claimId}/cancel`),
   add: (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
     deskRequest<LiveClaim>('post', '/live/claims', {
