@@ -117,6 +117,18 @@ updates:
       # time, over this repository's own CSS and content globs).
       - dependency-name: tailwindcss
         versions: ['>=4']
+      # The desktop till builds only while @tauri-apps/api is on the same minor
+      # as the `tauri` crate: tauri-action stops the build on a mismatch, on
+      # every platform. The two live in different blocks of this file, so the
+      # bot moves them apart — #554 took api and cli to 2.13 while the crate
+      # stayed at 2.12, and the pos-v2.11.0 release failed (fixed by going back
+      # to 2.12). Their minors are a hand bump, together with the crate's
+      # (`cargo update -p tauri` in the cargo block below, same rule there).
+      # Patches still ride along: they never change the minor.
+      - dependency-name: '@tauri-apps/api'
+        update-types: [version-update:semver-minor]
+      - dependency-name: '@tauri-apps/cli'
+        update-types: [version-update:semver-minor]
 
   # ── Tauri desktop shell (Rust) ───────────────────────────────────────────
   # tauri-check.yml compiles the crate on any change under pos/src-tauri/, so
@@ -137,3 +149,10 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
+      # The other half of the rule in the frontend block: a minor of the
+      # `tauri` crate alone breaks the desktop build just the same. Bump it by
+      # hand together with @tauri-apps/api and @tauri-apps/cli in pos/.
+      - dependency-name: tauri
+        update-types: [version-update:semver-minor]
+      - dependency-name: tauri-build
+        update-types: [version-update:semver-minor]
