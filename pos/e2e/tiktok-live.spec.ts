@@ -15,14 +15,16 @@ test.skip(() => !hasPrivateModule('tiktok-live'), 'tiktok-live: private module (
  * and the two backends it talks to mocked here —
  *
  *   POS:  POST /api/pos/live/session-token (the one POS→LIVE bridge),
- *         GET/PUT /api/pos/live/settings, POST …/test-telegram;
+ *         GET/PUT /api/pos/live/settings, POST …/test-telegram,
+ *         GET/PUT /api/pos/live/broadcast-settings (ЕФ8);
  *   LIVE: /api/sessions/{current,start,stop,logs} with the bridged token as a
  *         Bearer, and the log stream over a WebSocket (`?token=` in the URL).
  *
  * What it holds: the desk mints a LIVE token through the bridge and every LIVE
  * call carries it; a broadcast starts and stops; a comment pushed down the
  * socket lands in «Стрічка ефіру» and in the counters; the owner's settings go
- * out as one PUT and the bot token is never echoed back; a store with no TikTok
+ * out as one PUT and the bot token is never echoed back, while «Ефір з кодами»
+ * saves on its own, whole; a store with no TikTok
  * account says so in words; and with the CDN down nothing of the module is left.
  */
 
@@ -82,6 +84,14 @@ async function mockLive(page: Page, { configured = true } = {}) {
       novaposhta_merchant_name: null as string | null,
       reservation_timeout_minutes: 30,
     },
+    broadcast: {
+      hold_minutes: 120,
+      night_pause: true,
+      waitlist_limit: 10,
+      paths: { link: true, reserves: true, bot: true },
+      frame_claims: false,
+      hoarder_lapses: 0,
+    },
   };
   const session = () => ({
     id: 11,
@@ -114,6 +124,14 @@ async function mockLive(page: Page, { configured = true } = {}) {
   await page.route('**/api/pos/live/settings/test-telegram', (route) => {
     sent.push({ method: 'POST', path: '/live/settings/test-telegram' });
     return route.fulfill({ json: { ok: true, username: 'demo_shop_bot' } });
+  });
+  await page.route('**/api/pos/live/broadcast-settings', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      sent.push({ method: 'PUT', path: '/live/broadcast-settings', body });
+      state.broadcast = { ...state.broadcast, ...body } as typeof state.broadcast;
+    }
+    await route.fulfill({ json: state.broadcast });
   });
 
   // The broadcast desk (ЕФ3): one broadcast, no claims until the socket brings one.
@@ -414,17 +432,28 @@ test('the owner’s settings go out as one PUT, and the bot token is never echoe
   await expect(page.getByText('@demo_shop')).toBeVisible();
 
   await page.getByLabel(/Токен бота/).fill('123456:ABC-DEF');
-  await page.getByLabel(/ID каналу/).fill('-1001234567890');
-  await page.getByRole('button', { name: 'Зберегти' }).click();
+  await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
 
   await expect
     .poll(() => sent.find((s) => s.path === '/live/settings' && s.method === 'PUT')?.body)
-    .toMatchObject({ telegram_bot_token: '123456:ABC-DEF', telegram_channel_id: '-1001234567890' });
+    .toMatchObject({ telegram_bot_token: '123456:ABC-DEF' });
+  expect(sent.find((s) => s.path === '/live/settings')?.body).not.toHaveProperty('telegram_channel_id');
   await expect(page.getByText('Збережено. Введіть новий, щоб замінити — порожнє поле лишає поточний.')).toBeVisible();
   await expect(page.getByLabel(/Токен бота/)).toHaveValue('');
 
   await page.getByRole('button', { name: 'Перевірити зʼєднання' }).click();
   await expect(page.getByText('Бот працює — @demo_shop_bot')).toBeVisible();
+
+  // «Ефір з кодами»: its own button, the whole settings, nothing of Telegram.
+  const section = page.getByTestId('broadcast-settings');
+  await section.getByTestId('hold-minutes').selectOption('240');
+  await section.getByTestId('frame-claims').click();
+  await section.getByRole('button', { name: 'Зберегти налаштування ефіру' }).click();
+  await expect
+    .poll(() => sent.find((s) => s.path === '/live/broadcast-settings')?.body)
+    .toMatchObject({ hold_minutes: 240, frame_claims: true, paths: { link: true, reserves: true, bot: true } });
+  expect(sent.filter((s) => s.path === '/live/settings')).toHaveLength(1);
+  await expect(section.getByText(/^Збережено/)).toBeVisible();
 });
 
 test('a store with no TikTok account is told so, in words', async ({ page }) => {

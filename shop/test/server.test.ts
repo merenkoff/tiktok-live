@@ -454,6 +454,17 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(page).not.toContain('data-checkout');
   });
 
+  it('tells a «лише після оплати» buyer nothing is held, and names what someone else took (ЕФ8)', async () => {
+    const { server } = app(cartAt({ ...CART, first_paid: true, taken: [{ name: 'Шапка <зимова>', label: '52' }] }));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('data-live-first-paid');
+    expect(page).toContain('Ці речі за вами не тримаємо');
+    expect(page).not.toContain('Речі тримаємо за вами');
+    expect(page).toContain('Уже забрали');
+    expect(page).toContain('Шапка &lt;зимова&gt;');
+    expect(page).toContain('data-checkout');
+  });
+
   it('answers an unknown or malformed token with a 404 inside the store, the malformed one never asked', async () => {
     const { server, calls } = app();
     const unknown = await server.inject({ url: `/evelin/l/${TOKEN}` });

@@ -500,6 +500,11 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
       ? `Речі тримаємо за вами до ${kyivWhen(cart.hold_until)}.`
       : '';
   const other = cart.other ?? [];
+  const taken = cart.taken ?? [];
+  // ЕФ8: «лише після оплати» — the page says so instead of «тримаємо».
+  const holdsText = cart.first_paid
+    ? 'Ці речі за вами не тримаємо: вони дістануться тому, хто першим оформить замовлення.'
+    : holds;
   const more = cart.more
     ? html`<p class="muted" data-live-more>Тут перші ${String(cart.items.length)} речей. Решту ви побачите на цій сторінці одразу після цього замовлення.</p>`
     : '';
@@ -514,13 +519,18 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
     }${uah(item.price_cents * item.quantity)}</span></li>`;
   })}</ul>
   <p class="total"><span>Разом</span><strong>${uah(cart.total_cents)}</strong></p>
-  ${holds ? html`<p class="muted">${holds}</p>` : ''}
+  ${holdsText ? html`<p class="muted"${cart.first_paid ? raw(' data-live-first-paid') : ''}>${holdsText}</p>` : ''}
   ${more}
 </section>`;
   const settled = other.length
     ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
         (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
       )}</ul><p class="muted">Ці речі за вами, але замовити їх на сайті не можна — продавець напише вам, як їх отримати.</p></section>`
+    : '';
+  const gone = taken.length
+    ? html`<section class="box" data-live-taken><h2>Уже забрали</h2><ul class="lines">${taken.map(
+        (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
+      )}</ul><p class="muted">Ці речі встиг оформити інший покупець. Якщо вони з’являться знову, продавець напише.</p></section>`
     : '';
   const waitlist = cart.waitlist.length
     ? html`<section class="box"><h2>У черзі</h2><ul class="lines">${cart.waitlist.map(
@@ -537,7 +547,7 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
 ${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
-${settled || waitlist || orders ? html`<div class="live-after">${settled}${waitlist}${orders}</div>` : ''}`
+${settled || gone || waitlist || orders ? html`<div class="live-after">${settled}${gone}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
 <p class="empty" data-live-empty>${
@@ -546,6 +556,7 @@ ${hello}
             : `Зараз за вами нічого не заброньовано${cart.orders.length ? ' — усе вже оформлено' : ''}. Якщо щось не так, напишіть продавцю.`
         }</p>
 ${settled}
+${gone}
 ${orders}
 ${waitlist}
 <p><a href="${ctx.root}/">До каталогу</a></p>`;

@@ -181,7 +181,10 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     await pool.query(`DELETE FROM pos_live_claims WHERE store_id = $1`, [store.storeId]);
     await pool.query(`DELETE FROM pos_live_broadcasts WHERE store_id = $1`, [store.storeId]);
     await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
-    await pool.query(`UPDATE pos_live_buyers SET blocked_at = NULL WHERE store_id = $1`, [store.storeId]);
+    await pool.query(
+      `UPDATE pos_live_buyers SET blocked_at = NULL, first_paid = FALSE, first_paid_auto = FALSE WHERE store_id = $1`,
+      [store.storeId]
+    );
     await setStock(v98, 1);
     await setStock(v104, 2);
     await setStock(oneVariant, 1);
@@ -325,7 +328,14 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     const res = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) });
     expect(res.statusCode).toBe(200);
     expect(res.json().claims.length).toBeGreaterThan(0);
-    expect(res.json().settings).toEqual({ hold_minutes: 120, night_pause: true, waitlist_limit: 10 });
+    expect(res.json().settings).toEqual({
+      hold_minutes: 120,
+      night_pause: true,
+      waitlist_limit: 10,
+      paths: { link: true, reserves: true, bot: true },
+      frame_claims: false,
+      hoarder_lapses: 0,
+    });
 
     const none = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(bare.sellerToken) });
     expect(none.statusCode).toBe(404);
@@ -425,5 +435,147 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     expect(b.id).not.toBe(a.id);
     const old = await readDesk(store.storeId, a.id);
     expect(old.broadcast).toMatchObject({ live: false, end_reason: 'timeout' });
+  });
+
+  // ── ЕФ8: the broadcast's settings ─────────────────────────────────────
+
+  it('saves the broadcast settings for the owner only, a bad field refusing the whole save (ЕФ8)', async () => {
+    const get = (token: string) =>
+      app.inject({ method: 'GET', url: '/api/pos/live/broadcast-settings', headers: auth(token) });
+    const put = (payload: unknown, token = store.ownerToken) =>
+      app.inject({ method: 'PUT', url: '/api/pos/live/broadcast-settings', headers: auth(token), payload });
+
+    expect((await get(store.ownerToken)).json()).toEqual({
+      hold_minutes: 120,
+      night_pause: true,
+      waitlist_limit: 10,
+      paths: { link: true, reserves: true, bot: true },
+      frame_claims: false,
+      hoarder_lapses: 0,
+    });
+    expect((await get(store.sellerToken)).statusCode).toBe(403);
+    expect((await put({ hold_minutes: 240 }, store.sellerToken)).statusCode).toBe(403);
+    expect((await get(bare.ownerToken)).statusCode).toBe(404);
+
+    const saved = await put({ hold_minutes: 240, paths: { bot: false }, frame_claims: true, hoarder_lapses: 2 });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toMatchObject({
+      hold_minutes: 240,
+      night_pause: true,
+      paths: { link: true, reserves: true, bot: false },
+      frame_claims: true,
+      hoarder_lapses: 2,
+    });
+
+    const bad = await put({ hold_minutes: 5, waitlist_limit: 3 });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().code).toBe('bad_hold_minutes');
+    expect((await put({ paths: { link: 'так' } })).statusCode).toBe(400);
+    expect((await put({ hoarder_lapses: 11 })).statusCode).toBe(400);
+    // Nothing of the refused saves was written.
+    expect((await get(store.ownerToken)).json()).toMatchObject({ hold_minutes: 240, waitlist_limit: 10 });
+  });
+
+  it('gives a «беру» to the goods in the frame only when the setting is on (ЕФ8, П3)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const frame = (payload: unknown) =>
+      app.inject({ method: 'PUT', url: '/api/pos/live/frame', headers: auth(store.sellerToken), payload });
+
+    const set = await frame({ product_id: productId, code: 'а12' });
+    expect(set.json()).toEqual({ live: true, product_id: productId, code: 'A12' });
+
+    // Off (the default): «беру 104» is chat.
+    expect(await comment('беру 104', buyer(), broadcast.id)).toBeNull();
+
+    await pool.query(`INSERT INTO pos_live_settings (store_id, frame_claims) VALUES ($1, TRUE)`, [store.storeId]);
+    const taken = await comment('беру 104', buyer(), broadcast.id);
+    expect(taken).toMatchObject({ status: 'held', source: 'frame', code: 'A12', variant: { id: v104 } });
+    const plus = await comment('+', buyer(), broadcast.id);
+    expect(plus).toMatchObject({ status: 'needs_size', source: 'frame', reason: 'no_size' });
+    // Chat stays chat even with the frame on.
+    expect(await comment('хочу побачити ближче', buyer(), broadcast.id)).toBeNull();
+    expect(await comment('а 98 є?', buyer(), broadcast.id)).toBeNull();
+
+    // The frame cleared — nothing to take.
+    expect((await frame({ product_id: null })).json()).toEqual({ live: true, product_id: null, code: null });
+    expect(await comment('беру', buyer(), broadcast.id)).toBeNull();
+
+    // A code of another product is dropped: the whole product is the frame.
+    expect((await frame({ product_id: oneProduct, code: 'A12' })).json()).toMatchObject({ code: null });
+    expect(await comment('моє', buyer(), broadcast.id)).toMatchObject({ status: 'held', variant: { id: oneVariant } });
+
+    await endBroadcast(store.storeId, 'stop');
+    expect((await frame({ product_id: productId })).json()).toEqual({ live: false, product_id: null, code: null });
+  });
+
+  it('marks a buyer «лише після оплати»: claims hold nothing and the goods go to someone else (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const hoarder = buyer();
+    const first = await comment('K7', hoarder, broadcast.id);
+    expect(first).toMatchObject({ status: 'held', soft: false });
+    const queued = await comment('K7', buyer(), broadcast.id);
+    expect(queued).toMatchObject({ status: 'waitlist' });
+
+    const mark = (payload: unknown, id = first!.buyer!.id) =>
+      app.inject({ method: 'POST', url: `/api/pos/live/buyers/${id}/marks`, headers: auth(store.sellerToken), payload });
+    const marked = await mark({ first_paid: true });
+    expect(marked.json()).toEqual({ id: first!.buyer!.id, first_paid: true, first_paid_auto: false, blocked: false });
+
+    // The hat went to the queue; the hoarder's claim stays, soft.
+    const desk = await readDesk(store.storeId, broadcast.id);
+    const byId = new Map(desk.claims.map((c) => [c.id, c]));
+    expect(byId.get(first!.id)).toMatchObject({ status: 'held', soft: true, buyer: { first_paid: true } });
+    expect(byId.get(queued!.id)).toMatchObject({ status: 'held', soft: false });
+    expect(await freeOf(oneVariant)).toBe(0);
+
+    // A new comment of theirs holds nothing: another buyer still gets the 104.
+    const soft = await comment('A12 104 x2', hoarder, broadcast.id);
+    expect(soft).toMatchObject({ status: 'held', soft: true, quantity: 2 });
+    expect(await freeOf(v104)).toBe(2);
+    expect(await comment('A12 104', buyer(), broadcast.id)).toMatchObject({ status: 'held', soft: false });
+
+    // Off again: the 104s are free enough for one of two — a hold only where it fits.
+    expect((await mark({ first_paid: false })).json()).toMatchObject({ first_paid: false });
+    const after = new Map((await readDesk(store.storeId, broadcast.id)).claims.map((c) => [c.id, c]));
+    expect(after.get(soft!.id)).toMatchObject({ soft: true }); // 2 asked, 1 free
+    expect(after.get(first!.id)).toMatchObject({ soft: true }); // someone else holds the hat now
+
+    expect((await mark({})).statusCode).toBe(400);
+    expect((await mark({ first_paid: true }, 999999999)).statusCode).toBe(404);
+  });
+
+  it('blocks a buyer from the desk: their open claims close and the queue moves (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const b = buyer();
+    const held = await comment('K7', b, broadcast.id);
+    const queued = await comment('K7', buyer(), broadcast.id);
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${held!.buyer!.id}/marks`,
+      headers: auth(store.sellerToken),
+      payload: { blocked: true },
+    });
+    expect(res.json()).toMatchObject({ blocked: true });
+    const desk = new Map((await readDesk(store.storeId, broadcast.id)).claims.map((c) => [c.id, c]));
+    expect(desk.get(held!.id)).toMatchObject({ status: 'cancelled', reason: 'blocked' });
+    expect(desk.get(queued!.id)).toMatchObject({ status: 'held' });
+    expect(await comment('A12 104', b, broadcast.id)).toMatchObject({ status: 'cancelled', reason: 'blocked' });
+  });
+
+  it('marks a buyer whose holds keep lapsing «лише після оплати» by the rule (ЕФ8)', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, hoarder_lapses) VALUES ($1, 2)`, [store.storeId]);
+    const b = buyer();
+    for (let round = 0; round < 2; round += 1) {
+      const broadcast = await openBroadcast(store.storeId, null);
+      const claim = await comment('K7', b, broadcast.id);
+      expect(claim).toMatchObject({ status: 'held' });
+      await endBroadcast(store.storeId, 'stop');
+      await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [claim!.id]);
+      await expireLiveClaims();
+      const { rows } = await pool.query(`SELECT first_paid, first_paid_auto FROM pos_live_buyers WHERE id = $1`, [
+        claim!.buyer!.id,
+      ]);
+      expect(rows[0]).toEqual(round === 0 ? { first_paid: false, first_paid_auto: false } : { first_paid: true, first_paid_auto: true });
+    }
   });
 });

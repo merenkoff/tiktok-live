@@ -31,6 +31,7 @@ import { Link } from 'react-router-dom';
 import { useLiveSettings } from '../hooks/useLiveSettings';
 import { useLiveSession } from '../hooks/useLiveSession';
 import { SupportCode } from '../components/SupportCode';
+import { BroadcastSettings } from '../components/BroadcastSettings';
 import type { LiveSettingsPatch } from '../types';
 import { AlertTriangle, Download, PageHeader, SectionHead, Video, type Glyph } from '@pos/platform/ui';
 
@@ -62,12 +63,10 @@ export function LiveSettingsPage() {
   // explicit act. The server never sends them back.
   const [botToken, setBotToken] = useState('');
   const [clearBotToken, setClearBotToken] = useState(false);
-  const [channelId, setChannelId] = useState('');
   const [reservationMinutes, setReservationMinutes] = useState(5);
 
   useEffect(() => {
     if (!settings) return;
-    setChannelId(settings.telegram_channel_id ?? '');
     setReservationMinutes(settings.reservation_timeout_minutes || 5);
     setBotToken('');
     setClearBotToken(false);
@@ -115,7 +114,6 @@ export function LiveSettingsPage() {
 
   function buildPatch(): LiveSettingsPatch {
     const patch: LiveSettingsPatch = {
-      telegram_channel_id: channelId.trim() || null,
       reservation_timeout_minutes: reservationMinutes,
     };
     if (clearBotToken) patch.telegram_bot_token = null;
@@ -133,7 +131,7 @@ export function LiveSettingsPage() {
       <PageHeader
         glyph={Video}
         title="Прямий ефір"
-        subtitle="Інтеграції та таймер бронювання для трансляцій."
+        subtitle="Бронь, шляхи покупця до кошика, бот Telegram — для трансляцій магазину."
         actions={
           <Link to="/live" className="sq-btn-quiet">
             Відкрити екран ефіру
@@ -182,11 +180,17 @@ export function LiveSettingsPage() {
         </div>
       </section>
 
+      {/* ── The broadcast with codes (ЕФ8): the store's own, saved on its own ── */}
+      <BroadcastSettings />
+
       {/* ── Telegram ── */}
       <section>
         <SectionHead title="Telegram" />
         <div className="pt-2 space-y-4">
-          <p className="text-[13px] text-sq-muted">Бот, який приймає замовлення з коментарів ефіру.</p>
+          <p className="text-[13px] text-sq-muted">
+            Бот магазину для покупців: дає код для чату ефіру, а потім сам надсилає посилання на кошик, нагадування
+            й «річ звільнилась». Відповідає, поки йде ефір. Вимкнути його як шлях до кошика можна вище.
+          </p>
 
           <SecretField
             label="Токен бота"
@@ -207,22 +211,6 @@ export function LiveSettingsPage() {
             }}
             onCancelClear={() => setClearBotToken(false)}
           />
-
-          <Field label="ID каналу" hint="Через @userinfobot. Порожнє поле — прибрати.">
-            <input
-              name="telegram_channel_id"
-              type="text"
-              inputMode="numeric"
-              className="sq-input tabular-nums"
-              placeholder="-1001234567890"
-              value={channelId}
-              onChange={(e) => {
-                setChannelId(e.target.value);
-                clearSaved();
-              }}
-            />
-          </Field>
-
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -260,10 +248,11 @@ export function LiveSettingsPage() {
 
       {/* ── Reservation timer ── */}
       <section>
-        <SectionHead title="Бронювання" />
+        <SectionHead title="Ефір без кодів продажу" />
         <div className="pt-2 space-y-4">
           <p className="text-[13px] text-sq-muted">
-            Скільки часу товар утримується за глядачем після коментаря.
+            Лише для магазину, де в товарів ще немає кодів продажу: скільки часу коментар тримає товар за глядачем.
+            З кодами діє «Бронь після ефіру» вище.
           </p>
           <Field label="Таймер броні">
             <select

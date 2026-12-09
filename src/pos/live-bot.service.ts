@@ -175,6 +175,16 @@ export interface BotCodeStart {
   expires_minutes: number;
 }
 
+/** What the bot says when the store switched this way off (ЕФ8). */
+export const BOT_OFF =
+  'Цей магазин зараз не надсилає кошики через бота. Посилання на ваш кошик дасть продавчиня або сторінка магазину.';
+
+/** Whether the store offers the bot as a way to the cart (ЕФ8, Ф16; on unless switched off). */
+export async function liveBotEnabled(storeId: number): Promise<boolean> {
+  const { rows } = await pool.query(`SELECT path_bot FROM pos_live_settings WHERE store_id = $1`, [storeId]);
+  return rows[0]?.path_bot !== false;
+}
+
 /**
  * A chat asks for a code under a TikTok nick. Refused in words: no broadcast
  * of this store is on, a nick that is not one, too many codes.
@@ -183,6 +193,9 @@ export async function startBotVerification(storeId: number, chatId: number, rawH
   const handle = foldHandle(rawHandle);
   if (!handle || handle.length < 2 || handle.length > HANDLE_MAX || handle.startsWith('/')) {
     throw new OnlineOrderError('Надішліть свій нік у TikTok — так, як його видно в чаті ефіру, наприклад @olena.', 400, 'bad_handle');
+  }
+  if (!(await liveBotEnabled(storeId))) {
+    throw new OnlineOrderError(BOT_OFF, 409, 'path_off');
   }
   const { rows } = await pool.query(
     `SELECT s.module_remotes ? 'tiktok-live' AS module,
@@ -428,7 +441,7 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
       `SELECT c.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, c.id AS ref
          FROM pos_live_claims c
          JOIN pos_live_buyers b ON b.id = c.buyer_id
-        WHERE ${scope('c.store_id')} AND c.status = 'held'
+        WHERE ${scope('c.store_id')} AND c.status = 'held' AND NOT c.soft
           AND (c.expires_at IS NULL OR c.expires_at > NOW())
           AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
           AND c.held_at > NOW() - INTERVAL '1 day'
@@ -453,7 +466,7 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     pool.query(
       `SELECT DISTINCT br.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, br.id AS ref
          FROM pos_live_broadcasts br
-         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held' AND c.expires_at > NOW()
+         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held' AND NOT c.soft AND c.expires_at > NOW()
          JOIN pos_live_buyers b ON b.id = c.buyer_id
         WHERE ${scope('br.store_id')} AND br.ended_at IS NOT NULL
           AND br.ended_at > NOW() - make_interval(hours => ${ENDED_WITHIN_HOURS})
@@ -475,7 +488,7 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     pool.query(
       `SELECT DISTINCT br.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, br.id AS ref
          FROM pos_live_broadcasts br
-         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held'
+         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held' AND NOT c.soft
               AND c.expires_at > NOW()
               AND c.expires_at <= NOW() + make_interval(mins => ${REMIND_BEFORE_MINUTES})
          JOIN pos_live_buyers b ON b.id = c.buyer_id
@@ -514,7 +527,7 @@ async function holdsOf(storeId: number, buyerId: number): Promise<HoldLine[]> {
        FROM pos_live_claims c
        JOIN pos_variants v ON v.id = c.variant_id
        JOIN pos_products p ON p.id = v.product_id
-      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held'
+      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held' AND NOT c.soft
         AND (c.expires_at IS NULL OR c.expires_at > NOW())
       ORDER BY c.created_at, c.id
       LIMIT 100`,
@@ -739,7 +752,16 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const now = options.now ?? new Date();
   const storeId = options.storeId ?? null;
   const result: BotSweepResult = { sent: 0, skipped: 0, failed: 0 };
-  let candidates = await findCandidates(storeId);
+  // ЕФ8: a store that switched the bot off gets nothing written by it.
+  const off = new Map<number, boolean>();
+  const isOff = async (id: number) => {
+    if (!off.has(id)) off.set(id, !(await liveBotEnabled(id)));
+    return off.get(id) === true;
+  };
+  let candidates: Candidate[] = [];
+  for (const c of await findCandidates(storeId)) {
+    if (!(await isOff(c.store_id))) candidates.push(c);
+  }
   // A reminder waits for the morning where the night does not count.
   const asleep = new Map<number, boolean>();
   const kept: Candidate[] = [];
@@ -754,7 +776,11 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const greeted = new Set(kept.filter((c) => c.kind === 'linked').map((c) => `${c.store_id}:${c.chat_id}`));
   candidates = kept.filter((c) => c.kind !== 'held' || !greeted.has(`${c.store_id}:${c.chat_id}`));
   const won = await claimNotices(candidates);
-  const deliveries = [...deliveriesOf(candidates, won), ...(await retries(storeId))];
+  const pending: Delivery[] = [];
+  for (const d of await retries(storeId)) {
+    if (!(await isOff(d.store_id))) pending.push(d);
+  }
+  const deliveries = [...deliveriesOf(candidates, won), ...pending];
   for (const d of deliveries) {
     try {
       result[await deliver(d, now)] += 1;
