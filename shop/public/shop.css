@@ -96,3 +96,6 @@ h2{font-size:18px;margin:0 0 10px}
 .search{order:3;flex-basis:100%}
 h1{font-size:24px}
 }
+/* A previewed look (track ПШ, `?look=`): only whoever opened the link sees it. */
+.look-bar{position:sticky;top:0;z-index:50;background:#1c2026;color:#fff;font-size:14px;line-height:1.4;padding:8px 16px;text-align:center}
+.look-bar a{color:#fff;text-decoration:underline;margin-left:6px}
