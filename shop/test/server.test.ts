@@ -35,6 +35,39 @@ describe('storefront pages', () => {
     expect(page).toContain('немає в наявності');
   });
 
+  it('links the store\'s TikTok, Instagram, Telegram and Viber in the footer, and nothing the API did not build (ПШ1-Б)', async () => {
+    const { server } = app({
+      '/api/pos/public/shop/evelin': {
+        status: 200,
+        body: {
+          ...SHOP,
+          tiktok: 'evelin.kids',
+          telegram: 'https://t.me/+AbCdEfGhIjKl',
+          viber: 'https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz',
+        },
+      },
+    });
+    const page = (await server.inject({ url: '/evelin/' })).body;
+    const foot = page.slice(page.indexOf('<footer'));
+    expect(foot).toContain('<a href="https://www.tiktok.com/@evelin.kids" rel="noopener">TikTok</a>');
+    expect(foot).toContain('<a href="https://instagram.com/evelin.kids" rel="noopener">Instagram</a>');
+    expect(foot).toContain('<a href="https://t.me/+AbCdEfGhIjKl" rel="noopener">Telegram</a>');
+    expect(foot).toContain('<a href="https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz" rel="noopener">Viber</a>');
+    expect(foot.indexOf('TikTok')).toBeLessThan(foot.indexOf('Telegram'));
+
+    // An address the API would never build — another host, another scheme — is no link at all.
+    const { server: odd } = app({
+      '/api/pos/public/shop/evelin': {
+        status: 200,
+        body: { ...SHOP, telegram: 'javascript:alert(1)', viber: 'https://evil.example/?g2=x' },
+      },
+    });
+    const oddFoot = (await odd.inject({ url: '/evelin/' })).body.split('<footer')[1]!;
+    expect(oddFoot).not.toContain('Telegram');
+    expect(oddFoot).not.toContain('Viber');
+    expect(oddFoot).not.toContain('javascript:');
+  });
+
   it('redirects the bare store address and answers an unknown store with a 404 that names nobody', async () => {
     const { server, calls } = app();
     expect((await server.inject({ url: '/evelin' })).headers.location).toBe('/evelin/');

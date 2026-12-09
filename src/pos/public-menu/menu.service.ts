@@ -53,6 +53,9 @@ import {
   normalizeGoogleUrl,
   readCorkage,
   readHours,
+  readTelegram,
+  readViber,
+  ProfileError,
   type Corkage,
   type HoursRow,
   type ProfilePatch,
@@ -165,6 +168,9 @@ export interface PublicMenuStore {
   facebook: string | null;
   tiktok: string | null;
   google_url: string | null;
+  /** Track ПШ: the place's Telegram and Viber, as addresses `profile.ts` built (`https://t.me/…`, `https://invite.viber.com/…`, `https://vb.me/…`). */
+  telegram: string | null;
+  viber: string | null;
   /** Phase F2: the place's own-alcohol terms, or null when it shows none. */
   corkage: Corkage | null;
   /** Phase F3: the owner takes feedback from guests — the page draws the sheet and the buttons. */
@@ -199,6 +205,8 @@ interface MenuStore {
   facebook: string | null;
   tiktok: string | null;
   googleUrl: string | null;
+  telegram: string | null;
+  viber: string | null;
   corkage: Corkage | null;
   /** The owner takes feedback from guests (phase F3), from any QR. */
   feedbackEnabled: boolean;
@@ -532,6 +540,9 @@ async function buildPublicMenu(store: MenuStore): Promise<PublicMenu> {
     // same check, so a row written by hand can never put a `javascript:` link
     // on the page.
     google_url: readGoogleUrl(store.googleUrl),
+    // Built by `profile.ts` on the way in and checked again on the way out.
+    telegram: readTelegram(store.telegram),
+    viber: readViber(store.viber),
     corkage: store.corkage,
     feedback_enabled: store.feedbackEnabled,
   };
@@ -634,7 +645,7 @@ export async function findMenuStore(token: string): Promise<MenuStore | null> {
             public_menu_call, public_menu_auto_kitchen, public_menu_auto_limit_cents, public_menu_feedback,
             public_menu_phone, public_logo_url, public_address, public_phone, public_hours,
             public_email, public_instagram, public_facebook, public_tiktok, public_google_url, public_corkage,
-            public_corkage_on, ${CORKAGE_PRICE_SQL} AS corkage_price_cents, attribution
+            public_corkage_on, public_telegram, public_viber, ${CORKAGE_PRICE_SQL} AS corkage_price_cents, attribution
      FROM pos_stores s
      WHERE public_menu_token = $1
         OR (public_menu_slug_enabled AND slug = lower($1))
@@ -657,6 +668,8 @@ export async function findMenuStore(token: string): Promise<MenuStore | null> {
     facebook: textOrNull(row.public_facebook),
     tiktok: textOrNull(row.public_tiktok),
     googleUrl: textOrNull(row.public_google_url),
+    telegram: textOrNull(row.public_telegram),
+    viber: textOrNull(row.public_viber),
     // The fee is the cork-fee product's price while it is on sale (migration
     // 105): the page says exactly what the till will ring.
     corkage: effectiveCorkage(
@@ -1065,8 +1078,14 @@ export async function setPublicMenuAutoLimit(storeId: number, cents: number): Pr
 
 /** The place's public details as the owner's card reads and edits them. */
 export interface StoreProfile {
-  /** This kind of store can publish a menu at all; the card hides itself when not. */
+  /**
+   * The store has somewhere to show a profile: a vertical with a kitchen (the
+   * guest menu) or the online store's storefront (track ПШ). The card hides
+   * itself when not, and a write is refused.
+   */
   available: boolean;
+  /** The vertical has a kitchen — the cork fee is a café's and is offered only here. */
+  kitchen: boolean;
   logo_url: string | null;
   address: string | null;
   phone: string | null;
@@ -1078,6 +1097,9 @@ export interface StoreProfile {
   facebook: string | null;
   tiktok: string | null;
   google_url: string | null;
+  /** Addresses `profile.ts` built on the way in, checked again on the way out (track ПШ). */
+  telegram: string | null;
+  viber: string | null;
   /** The terms as the guest reads them — null while they are off (what a card built before 105 reads). */
   corkage: Corkage | null;
   /** Whether the terms are shown (migration 105). */
@@ -1090,16 +1112,18 @@ export interface StoreProfile {
 
 async function readProfile(storeId: number, client: DbClient = pool): Promise<StoreProfile> {
   const result = await client.query(
-    `SELECT vertical, public_logo_url, public_address, public_phone, public_hours,
+    `SELECT vertical, module_remotes, public_logo_url, public_address, public_phone, public_hours,
             public_email, public_instagram, public_facebook, public_tiktok, public_google_url, public_corkage,
-            public_corkage_on
+            public_corkage_on, public_telegram, public_viber
        FROM pos_stores WHERE id = $1`,
     [storeId]
   );
   const row = result.rows[0];
   if (!row) throw new PublicMenuError('Магазин не знайдено');
+  const kitchen = verticalOrDefault(row.vertical as string | undefined).kitchen;
   return {
-    available: verticalOrDefault(row.vertical as string | undefined).kitchen,
+    available: kitchen || runsOnlineStore(row.module_remotes),
+    kitchen,
     logo_url: typeof row.public_logo_url === 'string' ? row.public_logo_url : null,
     address: typeof row.public_address === 'string' ? row.public_address : null,
     phone: typeof row.public_phone === 'string' ? row.public_phone : null,
@@ -1109,9 +1133,18 @@ async function readProfile(storeId: number, client: DbClient = pool): Promise<St
     facebook: textOrNull(row.public_facebook),
     tiktok: textOrNull(row.public_tiktok),
     google_url: textOrNull(row.public_google_url),
+    telegram: readTelegram(row.public_telegram),
+    viber: readViber(row.public_viber),
     ...(await corkageView(client, storeId, readCorkage(row.public_corkage), row.public_corkage_on === true)),
   };
 }
+
+/** The online store is connected: its storefront shows the profile (an own key of `module_remotes`, as `deliveryAvailable` reads it). */
+function runsOnlineStore(remotes: unknown): boolean {
+  return !!remotes && typeof remotes === 'object' && Object.prototype.hasOwnProperty.call(remotes, 'online-store');
+}
+
+const PROFILE_NOT_AVAILABLE = 'Профіль закладу є в кафе, ресторані й інтернет-магазині';
 
 /** The cork fee's three faces on the owner's card: what the guest reads, what was saved, the product. */
 async function corkageView(
@@ -1141,12 +1174,17 @@ export function getStoreProfile(storeId: number): Promise<StoreProfile> {
 /**
  * Write the fields the owner sent (already checked by `normalizeProfilePatch`)
  * and leave the rest alone, then make the change visible on the guest's page
- * at once. Refused for a store whose vertical has no kitchen: the profile has
- * no other place to appear.
+ * at once. Refused for a store with nowhere to show it — no kitchen (the guest
+ * menu) and no online store (its storefront). The cork fee stays a café's: a
+ * store without a kitchen may send `corkage: null` (what any card sends while
+ * it is off), never terms.
  */
 export async function updateStoreProfile(storeId: number, patch: ProfilePatch): Promise<StoreProfile> {
   const current = await readProfile(storeId);
-  if (!current.available) throw new PublicMenuError(NOT_AVAILABLE);
+  if (!current.available) throw new PublicMenuError(PROFILE_NOT_AVAILABLE);
+  if (!current.kitchen && patch.corkage) throw new ProfileError('Корковий збір — лише для кафе й ресторану');
+  // Without a kitchen there is no cork-fee product to archive, and none must be made.
+  if (!current.kitchen) patch = { ...patch, corkage: undefined };
   const values: unknown[] = [storeId];
   const sets: string[] = [];
   const set = (column: string, value: unknown, cast = ''): void => {
@@ -1162,6 +1200,8 @@ export async function updateStoreProfile(storeId: number, patch: ProfilePatch): 
   if (patch.facebook !== undefined) set('public_facebook', patch.facebook);
   if (patch.tiktok !== undefined) set('public_tiktok', patch.tiktok);
   if (patch.google_url !== undefined) set('public_google_url', patch.google_url);
+  if (patch.telegram !== undefined) set('public_telegram', patch.telegram);
+  if (patch.viber !== undefined) set('public_viber', patch.viber);
   if (patch.corkage !== undefined && patch.corkage !== null) {
     // On: the terms as sent, the fee becoming the product's price below.
     set('public_corkage', JSON.stringify(patch.corkage), '::jsonb');

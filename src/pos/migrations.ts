@@ -308,6 +308,9 @@ export const POS_MIGRATIONS = [
   // frame, «лише після оплати» (TechDocs/POS_LIVE_DESK.md §18). Re-creates
   // `pos_stock_reserved` after 139 does.
   '146_pos_live_settings.sql',
+  // A store's Telegram and Viber links in its public profile — the guest menu's
+  // row of links and the online store's footer.
+  '147_pos_store_messengers.sql',
 ] as const;
 
 export function readMigration(file: string): string {

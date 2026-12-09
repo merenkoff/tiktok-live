@@ -46,8 +46,14 @@ import {
   normalizeLogoUrl,
   normalizePhone,
   normalizeProfilePatch,
+  normalizeTelegram,
+  normalizeViber,
   phoneHref,
+  readTelegram,
+  readViber,
   socialUrl,
+  TELEGRAM_MAX_LENGTH,
+  VIBER_MAX_LENGTH,
   type WeekHours,
 } from '../pos/public-menu/profile.js';
 import { renderMenuPage, renderQrCard } from '../pos/public-menu/render.js';
@@ -292,6 +298,111 @@ describe('profile validation', () => {
     it('reads blank as «none»', () => {
       expect(normalizeGoogleUrl('')).toBeNull();
       expect(normalizeGoogleUrl(null)).toBeNull();
+    });
+  });
+
+  describe('messengers: Telegram and Viber (ПШ1-Б)', () => {
+    it('reads what an owner pastes into one address it builds itself on t.me', () => {
+      const cases: Array<[string, string]> = [
+        ['@kids_shop_ua', 'https://t.me/kids_shop_ua'],
+        ['kids_shop_ua', 'https://t.me/kids_shop_ua'],
+        ['t.me/kids_shop_ua', 'https://t.me/kids_shop_ua'],
+        [' https://t.me/kids_shop_ua/ ', 'https://t.me/kids_shop_ua'],
+        ['http://telegram.me/kids_shop_ua?start=x#top', 'https://t.me/kids_shop_ua'],
+        ['https://t.me/+AbCdEfGhIjKlMn', 'https://t.me/+AbCdEfGhIjKlMn'],
+        ['https://www.t.me/joinchat/AbCdEfGhIjKl-_', 'https://t.me/joinchat/AbCdEfGhIjKl-_'],
+        // A channel's web view and a link to one of its posts are the channel.
+        ['https://t.me/s/kids_shop_ua', 'https://t.me/kids_shop_ua'],
+        ['https://t.me/kids_shop_ua/123', 'https://t.me/kids_shop_ua'],
+        ['t.me/s/kids_shop_ua/123', 'https://t.me/kids_shop_ua'],
+        // A collectible name bought on Fragment may be four letters long.
+        ['@kids', 'https://t.me/kids'],
+        ['https://t.me/kids', 'https://t.me/kids'],
+      ];
+      for (const [typed, stored] of cases) expect(normalizeTelegram(typed), typed).toBe(stored);
+      expect(normalizeTelegram('')).toBeNull();
+      expect(normalizeTelegram(null)).toBeNull();
+    });
+
+    it('refuses anything that is not a name or a t.me link, in words that say where to find one', () => {
+      for (const bad of [
+        'ab',
+        '1kidsshop',
+        'https://evil.example/kids_shop_ua',
+        'javascript:alert(1)',
+        'tg://resolve?domain=kids_shop_ua',
+        'https://user:pw@t.me/kids_shop_ua',
+        'https://t.me/+short',
+        'https://t.me/s',
+        'https://t.me/s/kids_shop_ua/abc',
+        'https://t.me/c/1234567890/45',
+        'https://t.me/share/url',
+        'https://t.me/kids shop',
+        'kid',
+        42,
+      ]) {
+        expect(() => normalizeTelegram(bad), String(bad)).toThrow(ProfileError);
+      }
+      expect(() => normalizeTelegram('no')).toThrow(/t\.me/);
+    });
+
+    it('keeps only the invite of a Viber link, and only on Viber\'s own hosts', () => {
+      expect(normalizeViber('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12&lang=uk')).toBe(
+        'https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12'
+      );
+      expect(normalizeViber('invite.viber.com/?g2=AQBzZ1n2xyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2xyz12');
+      // A group's link carries `g`, not `g2` — kept as `g`.
+      expect(normalizeViber('https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf&lang=ru')).toBe(
+        'https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf'
+      );
+      // A literal «+» pasted unencoded is base64's own character, not a space.
+      expect(normalizeViber('https://invite.viber.com/?g2=AQBzZ1n2+xyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12');
+      expect(normalizeViber(' https://vb.me/kidsshopua ')).toBe('https://vb.me/kidsshopua');
+      expect(normalizeViber('')).toBeNull();
+      expect(normalizeViber(null)).toBeNull();
+      for (const bad of [
+        'viber://chat?number=380671234567',
+        'https://invite.viber.com/?lang=uk',
+        'https://invite.viber.com/?g2=<x>',
+        'https://evil.example/?g2=AQBzZ1n2xyz12',
+        'https://vb.me/a/b',
+        'https://invite.viber.com/?g2=%E0%A4%A',
+        'https://invite.viber.com/?gg=AQBzZ1n2xyz12',
+        'javascript:alert(1)',
+      ]) {
+        expect(() => normalizeViber(bad), bad).toThrow(ProfileError);
+      }
+      // An invite that passes the pattern but whose address would not fit the
+      // column is refused in words, never left for the database to fail on.
+      const long = `https://invite.viber.com/?g2=${'+/'.repeat(100)}`;
+      expect(() => normalizeViber(long)).toThrow(/invite\.viber\.com/);
+      const longest = normalizeViber(`https://invite.viber.com/?g2=${'A'.repeat(200)}`);
+      expect(longest!.length).toBeLessThanOrEqual(VIBER_MAX_LENGTH);
+      expect(() => normalizeViber('viber://x')).toThrow(/invite\.viber\.com/);
+    });
+
+    it('builds no address wider than its column (migration 147)', async () => {
+      const { rows } = await pool.query<{ column_name: string; character_maximum_length: number | null }>(
+        `SELECT column_name, character_maximum_length FROM information_schema.columns
+          WHERE table_name = 'pos_stores' AND column_name IN ('public_telegram', 'public_viber')`
+      );
+      const width = Object.fromEntries(rows.map((r) => [r.column_name, r.character_maximum_length]));
+      expect(width).toEqual({ public_telegram: TELEGRAM_MAX_LENGTH, public_viber: VIBER_MAX_LENGTH });
+      // The longest Telegram address the rules can build still fits.
+      expect(normalizeTelegram(`https://t.me/joinchat/${'A'.repeat(64)}`)!.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
+      expect(normalizeTelegram(`@k${'a'.repeat(31)}`)!.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
+    });
+
+    it('reads a stored link back through the same check: a row written by hand is no link', () => {
+      expect(readTelegram('https://t.me/kids_shop_ua')).toBe('https://t.me/kids_shop_ua');
+      expect(readTelegram('javascript:alert(1)')).toBeNull();
+      expect(readViber('https://vb.me/kidsshopua')).toBe('https://vb.me/kidsshopua');
+      expect(readViber('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12');
+      expect(readViber('https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf')).toBe(
+        'https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf'
+      );
+      expect(readViber('https://evil.example/')).toBeNull();
+      expect(readViber(null)).toBeNull();
     });
   });
 
@@ -602,6 +713,7 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
     it('starts empty, and says whether this kind of store has a menu to put it on', async () => {
       expect((await profile(cafe.ownerToken)).json()).toEqual({
         available: true,
+        kitchen: true,
         logo_url: null,
         address: null,
         phone: null,
@@ -611,19 +723,56 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
         facebook: null,
         tiktok: null,
         google_url: null,
+        telegram: null,
+        viber: null,
         corkage: null,
         corkage_on: false,
         corkage_terms: null,
         corkage_product: null,
       });
-      expect((await profile(boutique.ownerToken)).json().available).toBe(false);
+      expect((await profile(boutique.ownerToken)).json()).toMatchObject({ available: false, kitchen: false });
     });
 
-    it('refuses to write a store that has no kitchen, with the menu’s own 409', async () => {
+    it('refuses to write a store with nowhere to show it — no kitchen, no online store — with a 409 in words', async () => {
       const res = await patch({ address: 'вул. Одягова, 1' }, boutique.ownerToken);
       expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe('Профіль закладу є в кафе, ресторані й інтернет-магазині');
       const row = await pool.query(`SELECT public_address FROM pos_stores WHERE id = $1`, [boutique.storeId]);
       expect(row.rows[0].public_address).toBeNull();
+    });
+
+    it('opens the profile to a store with the online store (ПШ1-Б), but never its cork fee', async () => {
+      await pool.query(
+        `UPDATE pos_stores SET module_remotes = '{"online-store":{"url":"https://example.test/online-store/remote-entry.js","title":"Інтернет-магазин","routePath":"/online-orders","nav":[]}}'::jsonb WHERE id = $1`,
+        [boutique.storeId]
+      );
+      try {
+        expect((await profile(boutique.ownerToken)).json()).toMatchObject({ available: true, kitchen: false });
+        const saved = await patch(
+          { address: 'вул. Одягова, 1', telegram: '@kids_shop_ua', viber: 'https://vb.me/kidsshopua' },
+          boutique.ownerToken
+        );
+        expect(saved.statusCode).toBe(200);
+        expect(saved.json()).toMatchObject({
+          address: 'вул. Одягова, 1',
+          telegram: 'https://t.me/kids_shop_ua',
+          viber: 'https://vb.me/kidsshopua',
+        });
+
+        // The cork fee stays a café's: terms are refused, an «off» from a card is harmless and makes no product.
+        const fee = await patch({ corkage: { fee_cents: 10000, min_food_cents: null, note: null } }, boutique.ownerToken);
+        expect(fee.statusCode).toBe(400);
+        expect(fee.json().error).toBe('Корковий збір — лише для кафе й ресторану');
+        expect((await patch({ phone: '+380 67 000 00 00', corkage: null }, boutique.ownerToken)).statusCode).toBe(200);
+        const products = await pool.query(`SELECT count(*)::int AS n FROM pos_products WHERE store_id = $1`, [boutique.storeId]);
+        expect(products.rows[0].n).toBe(0);
+      } finally {
+        await pool.query(
+          `UPDATE pos_stores SET module_remotes = '{}'::jsonb, public_address = NULL, public_phone = NULL,
+                  public_telegram = NULL, public_viber = NULL WHERE id = $1`,
+          [boutique.storeId]
+        );
+      }
     });
   });
 
@@ -658,6 +807,7 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
       expect(saved.statusCode).toBe(200);
       expect(saved.json()).toEqual({
         available: true,
+        kitchen: true,
         logo_url: null,
         address: 'м. Київ, вул. Прикладна, 1',
         phone: '+380 44 123-45-67',
@@ -667,6 +817,8 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
         facebook: null,
         tiktok: null,
         google_url: null,
+        telegram: null,
+        viber: null,
         corkage: null,
         corkage_on: false,
         corkage_terms: null,
@@ -717,6 +869,37 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
       expect(html).toContain('<li class="l-map"><a href="https://share.google/49kQb5FHbjSlkT7q6"');
       expect(html).toContain('href="https://www.instagram.com/shablya.cafe/"');
       expect(html).toContain('href="mailto:privit@zaklad.ua"');
+      expect(html).not.toContain('l-telegram');
+
+      // Telegram and Viber (ПШ1-Б): read from what the owner pasted, stored as an address we built.
+      const messengers = await patch({
+        telegram: 'https://t.me/+AbCdEfGhIjKlMn',
+        viber: 'invite.viber.com/?g2=AQBzZ1n2%2Bxyz12&lang=uk',
+      });
+      expect(messengers.statusCode).toBe(200);
+      expect(messengers.json()).toMatchObject({
+        telegram: 'https://t.me/+AbCdEfGhIjKlMn',
+        viber: 'https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12',
+      });
+      expect((await menu()).store).toMatchObject({
+        telegram: 'https://t.me/+AbCdEfGhIjKlMn',
+        viber: 'https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12',
+      });
+      const withMessengers = (await page()).body;
+      expect(withMessengers).toContain('<li class="l-telegram"><a href="https://t.me/+AbCdEfGhIjKlMn"');
+      expect(withMessengers).toContain('<li class="l-viber"><a href="https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12"');
+      expect(withMessengers.indexOf('l-tiktok')).toBeLessThan(withMessengers.indexOf('l-telegram'));
+      // A row written by hand past the check is no link on the page.
+      await pool.query(`UPDATE pos_stores SET public_viber = 'javascript:alert(1)' WHERE id = $1`, [cafe.storeId]);
+      invalidatePublicMenu(cafe.storeId);
+      const forged = (await page()).body;
+      expect(forged).not.toContain('l-viber');
+      expect(forged).not.toContain('javascript:');
+      expect((await profile(cafe.ownerToken)).json().viber).toBeNull();
+      for (const bad of [{ telegram: 'https://evil.example/x' }, { viber: 'viber://chat?number=380671234567' }]) {
+        const res = await patch(bad);
+        expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      }
 
       // One bad value refuses the whole patch, in the card's words.
       const bad = await patch({ email: 'ok@zaklad.ua', google_url: 'https://evil.example/maps' });
@@ -724,8 +907,24 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
       expect(bad.json().error).toContain('Google');
       expect((await profile(cafe.ownerToken)).json().email).toBe('privit@zaklad.ua');
 
-      const cleared = await patch({ email: null, instagram: null, facebook: null, tiktok: null, google_url: null });
-      expect(cleared.json()).toMatchObject({ email: null, instagram: null, facebook: null, tiktok: null, google_url: null });
+      const cleared = await patch({
+        email: null,
+        instagram: null,
+        facebook: null,
+        tiktok: null,
+        google_url: null,
+        telegram: null,
+        viber: null,
+      });
+      expect(cleared.json()).toMatchObject({
+        email: null,
+        instagram: null,
+        facebook: null,
+        tiktok: null,
+        google_url: null,
+        telegram: null,
+        viber: null,
+      });
       expect((await page()).body).not.toContain('class="links"');
     });
 
@@ -824,6 +1023,8 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
         facebook: null,
         tiktok: null,
         google_url: null,
+        telegram: null,
+        viber: null,
         corkage: null,
         feedback_enabled: false,
       });
@@ -850,7 +1051,9 @@ describe.skipIf(!hasDb)('POS store profile through the API', () => {
         'logo_url',
         'name',
         'phone',
+        'telegram',
         'tiktok',
+        'viber',
       ]);
       expect(res.body).not.toContain('public_');
       expect(res.body).not.toContain('secret');

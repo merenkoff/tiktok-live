@@ -108,13 +108,28 @@ ${footer(ctx)}
 </html>`;
 }
 
+/**
+ * A messenger address as the API sends it (`https://t.me/…`, `https://invite.viber.com/?g2=…`,
+ * `https://vb.me/…` — built there, never typed). Checked again here, so a link
+ * from anywhere else never reaches the footer.
+ */
+const MESSENGER_RE = /^https:\/\/(?:t\.me|invite\.viber\.com|vb\.me)\/[^\s"'<>]*$/;
+
+function messengerLink(url: string | null | undefined): string | null {
+  return url && MESSENGER_RE.test(url) ? url : null;
+}
+
 function footer(ctx: PageCtx): Html {
   const { shop, root } = ctx;
   const phoneDigits = shop.phone?.replace(/[^\d+]/g, '') ?? '';
-  const socials: Array<[string, string | null, string]> = [
-    ['Instagram', shop.instagram, 'https://instagram.com/'],
-    ['Facebook', shop.facebook, 'https://facebook.com/'],
-    ['TikTok', shop.tiktok, 'https://www.tiktok.com/@'],
+  const handle = (prefix: string, value: string | null): string | null => (value ? `${prefix}${encodeURIComponent(value)}` : null);
+  // Where the shop's buyers are first: the broadcast, then the networks and messengers.
+  const socials: Array<[string, string | null]> = [
+    ['TikTok', handle('https://www.tiktok.com/@', shop.tiktok)],
+    ['Instagram', handle('https://instagram.com/', shop.instagram)],
+    ['Telegram', messengerLink(shop.telegram)],
+    ['Viber', messengerLink(shop.viber)],
+    ['Facebook', handle('https://facebook.com/', shop.facebook)],
   ];
   return html`<footer class="foot">
   <div class="wrap foot-row">
@@ -127,8 +142,8 @@ function footer(ctx: PageCtx): Html {
     <div class="foot-links">
       <a href="${root}/info">Доставка, оплата й повернення</a>
       ${socials
-        .filter(([, handle]) => handle)
-        .map(([name, handle, prefix]) => html`<a href="${prefix}${encodeURIComponent(handle!)}" rel="noopener">${name}</a>`)}
+        .filter(([, href]) => href)
+        .map(([name, href]) => html`<a href="${href!}" rel="noopener">${name}</a>`)}
     </div>
   </div>
   <p class="wrap credit">Магазин працює на <a href="https://the-live.shop/pos" rel="noopener">The Live Shop</a></p>
