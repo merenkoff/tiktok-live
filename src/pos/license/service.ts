@@ -144,7 +144,7 @@ export async function runLicenseHeartbeat(): Promise<HeartbeatResult> {
   const token = licenseKey();
   const verdict = verifyLicenseToken(token || undefined, { now });
 
-  let row: LicenseRow | null = null;
+  let row: LicenseRow | null;
   try {
     row = await readRow();
   } catch (error) {
@@ -291,7 +291,7 @@ export interface LicenseStatusView {
 /** What `GET /api/pos/license/status` returns to an owner. Never includes a secret. */
 export async function getLicenseStatusForOwner(): Promise<LicenseStatusView> {
   const verdict = verifyLicenseToken(licenseKey() || undefined);
-  let row: LicenseRow | null = null;
+  let row: LicenseRow | null;
   try {
     row = await readRow();
   } catch {

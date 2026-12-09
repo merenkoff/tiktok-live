@@ -179,7 +179,6 @@ describe.skipIf(!hasDb)('POS QR payment', () => {
         storeId,
         staffId,
         items: [{ variant_id: variantId, quantity: 1 }],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         payments: [{ method: 'crypto' as any, amount_cents: 1500 }],
       })
     ).rejects.toThrow('Invalid payment method');

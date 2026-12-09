@@ -133,7 +133,7 @@ async function fetchVerifiedManifest(url: string): Promise<RemoteManifest> {
   const pubB64 = TRUSTED_REMOTE_KEYS[manifest.keyId];
   if (!pubB64) throw new RemoteVerifyError(`untrusted keyId ${manifest.keyId}`);
 
-  let ok = false;
+  let ok: boolean;
   try {
     const key = await subtle.importKey(
       'raw',

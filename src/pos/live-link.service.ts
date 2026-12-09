@@ -572,7 +572,7 @@ export async function createLiveOrder(
   const shown = claimIdsOf(input.claim_ids);
 
   const client = await pool.connect();
-  let ordered: number[] = [];
+  let ordered: number[];
   try {
     await client.query('BEGIN');
     const buyer = await buyerByToken(client, store.id, rawToken, true);

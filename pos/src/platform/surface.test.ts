@@ -51,7 +51,7 @@ function sameSurface(a: Snapshot['exports'], b: Snapshot['exports']): boolean {
 
 describe('@pos/platform surface', () => {
   it('matches surface.snapshot.json for the current PLATFORM_VERSION', () => {
-    let snapshot: Snapshot | null = null;
+    let snapshot: Snapshot | null;
     try {
       snapshot = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf-8')) as Snapshot;
     } catch {

@@ -160,7 +160,7 @@ export async function saveSharedProfiles(profiles: unknown): Promise<SharedPrint
 
 /** The profile a printer prints with and where it came from (`lib/printer.ts`, `PrinterEncodingPicker`). */
 export async function resolvePrinterEncoding(printerName: string): Promise<ResolvedPrinterEncoding> {
-  let own: unknown = null;
+  let own: unknown;
   try {
     own = await getMeta<unknown>(printerEncodingMetaKey(printerName));
   } catch {

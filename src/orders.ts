@@ -125,7 +125,7 @@ export async function updateOrderDetails(
     values.push(details.city);
   }
   if (details.branch) {
-    updates.push(`branch = $${paramCount++}`);
+    updates.push(`branch = $${paramCount}`);
     values.push(details.branch);
   }
 

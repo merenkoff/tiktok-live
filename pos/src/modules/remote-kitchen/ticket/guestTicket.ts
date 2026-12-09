@@ -100,7 +100,7 @@ export type TicketOutcome =
 export async function printGuestTicket(order: TicketOrder): Promise<TicketOutcome> {
   const slip = ticketSlip(order);
   if (!slip) return { kind: 'none' };
-  let printer: TicketPrinter | null = null;
+  let printer: TicketPrinter | null;
   try {
     printer = await resolveModuleStationPrinter(getMeta, REMOTE_KITCHEN_MODULE_ID, GUEST_TICKET_STATION);
   } catch {

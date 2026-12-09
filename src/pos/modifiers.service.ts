@@ -748,7 +748,7 @@ export async function saveGroupWhole(
   input: ModifierGroupWholeInput
 ): Promise<ModifierGroup> {
   const client = await pool.connect();
-  let savedId = 0;
+  let savedId: number;
   try {
     await client.query('BEGIN');
 

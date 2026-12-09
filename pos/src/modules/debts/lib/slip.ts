@@ -170,7 +170,7 @@ export type SlipOutcome =
  * already happened.
  */
 export async function printIssueSlip(slip: SlipData): Promise<SlipOutcome> {
-  let printer: TicketPrinter | null = null;
+  let printer: TicketPrinter | null;
   try {
     printer = await resolveModuleStationPrinter(getMeta, DEBTS_MODULE_ID, DEBTS_SLIP_STATION);
   } catch {

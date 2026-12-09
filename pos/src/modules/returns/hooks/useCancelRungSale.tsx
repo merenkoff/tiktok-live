@@ -6,6 +6,7 @@ import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { saleRowFromDetail } from '@pos/platform';
 import type { SaleDetail } from '@pos/platform';
 
+// eslint-disable-next-line react-refresh/only-export-components -- a lazy dialog local to this hook; nothing else in the file is a component to keep fresh
 const RefundSaleDialog = lazy(() =>
   import('../components/RefundSaleDialog').then((m) => ({ default: m.RefundSaleDialog }))
 );

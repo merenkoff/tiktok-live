@@ -334,7 +334,7 @@ async function giveBackChain(input: ChainReturnInput, mode: 'cancel' | 'goods'):
 
   const client = await pool.connect();
   const written: Array<{ sale: ChainSale; tx: RefundSaleTxResult }> = [];
-  let cashierName = '';
+  let cashierName: string;
   try {
     await client.query('BEGIN');
     const customer = await lockCustomer(client, input.storeId, input.customerId);

@@ -64,7 +64,6 @@ export interface RouteDef {
    */
   roles?: readonly PosRole[];
   // Real props travel in `props`; the registry is not the place to re-type every page.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   element: ComponentType<any> | LazyExoticComponent<ComponentType<any>>;
   /** Static props passed to `element` (e.g. `{ cashierShell: true }`, `{ type: 'receipt' }`). */
   props?: Record<string, unknown>;

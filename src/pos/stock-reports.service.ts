@@ -203,7 +203,7 @@ export async function documentSummary(
     params.push(filters.from);
   }
   if (filters.to) {
-    clauses.push(`occurred_at <= $${i++}`);
+    clauses.push(`occurred_at <= $${i}`);
     params.push(filters.to);
   }
   const result = await pool.query(
