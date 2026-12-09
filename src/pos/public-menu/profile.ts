@@ -294,11 +294,16 @@ export function normalizeGoogleUrl(raw: unknown): string | null {
  * the networks above it is kept as a URL — but never as typed. These read
  * what the owner pasted down to its parts and build the address themselves,
  * on the messenger's own host, so the only thing an `<a>` can ever carry is
- * `https://t.me/…`, `https://invite.viber.com/?g2=…` or `https://vb.me/…`.
+ * `https://t.me/…`, `https://invite.viber.com/?g2=…` (a community),
+ * `https://invite.viber.com/?g=…` (a group) or `https://vb.me/…`.
  */
 const TELEGRAM_HOSTS = new Set(['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me']);
-/** Telegram's own rule for a public name: 5–32 letters, digits and «_», starting with a letter. */
-const TELEGRAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+/**
+ * A public name: letters, digits and «_», starting with a letter, up to 32 —
+ * from 4, not Telegram's 5 for a free name, because a collectible name bought
+ * on Fragment may be four letters long.
+ */
+const TELEGRAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
 /** The hash of a private invite (`t.me/+…`, `t.me/joinchat/…`). */
 const TELEGRAM_INVITE_RE = /^[A-Za-z0-9_-]{10,64}$/;
 
@@ -315,7 +320,19 @@ function asUrl(text: string): URL | null {
   }
 }
 
-/** `https://t.me/<name>`, `https://t.me/+<invite>` or `https://t.me/joinchat/<invite>` — or null to clear. */
+/**
+ * The widths of `pos_stores.public_telegram` / `public_viber` (migration 147).
+ * An address this module builds is refused rather than written past them, or
+ * the save would fail in the database as a 500 instead of a 400 in words.
+ */
+export const TELEGRAM_MAX_LENGTH = 120;
+export const VIBER_MAX_LENGTH = 260;
+
+/**
+ * `https://t.me/<name>`, `https://t.me/+<invite>` or `https://t.me/joinchat/<invite>` — or null to clear.
+ * A channel's web view (`t.me/s/<name>`) and a link to one of its posts
+ * (`t.me/<name>/123`, `t.me/s/<name>/123`) read as the channel itself.
+ */
 export function normalizeTelegram(raw: unknown): string | null {
   if (raw === null) return null;
   if (typeof raw !== 'string') throw new ProfileError('Telegram має бути текстом');
@@ -343,19 +360,43 @@ export function normalizeTelegram(raw: unknown): string | null {
     if (!TELEGRAM_INVITE_RE.test(parts[1]!)) refuse();
     return `https://t.me/joinchat/${parts[1]}`;
   }
-  if (parts.length === 1 && TELEGRAM_NAME_RE.test(parts[0]!)) return `https://t.me/${parts[0]}`;
+  // The web view of a channel puts «s/» before its name; a post adds its number after it.
+  const channel = parts[0] === 's' ? parts.slice(1) : parts;
+  if (channel.length === 2 && /^\d{1,12}$/.test(channel[1]!)) channel.pop();
+  if (channel.length === 1 && TELEGRAM_NAME_RE.test(channel[0]!)) return `https://t.me/${channel[0]}`;
   return refuse();
 }
 
-/** A community or group invite, base64-like as Viber prints it. */
+/** A community (`g2`) or group (`g`) invite, base64-like as Viber prints it. */
 const VIBER_INVITE_RE = /^[A-Za-z0-9+/=_-]{8,200}$/;
+/** The invite's parameter: `g2` on a community's link, `g` on a group's. */
+const VIBER_INVITE_KEYS = ['g2', 'g'] as const;
 /** The code of a short `vb.me` link. */
 const VIBER_SHORT_RE = /^[A-Za-z0-9_-]{2,64}$/;
 
 const VIBER_HINT =
-  'Viber: вставте посилання-запрошення спільноти чи групи (https://invite.viber.com/?g2=… або https://vb.me/…) — у Viber: «Поділитися» → «Копіювати посилання»';
+  'Viber: вставте посилання-запрошення спільноти чи групи (https://invite.viber.com/?g2=…, https://invite.viber.com/?g=… або https://vb.me/…) — у Viber: «Поділитися» → «Копіювати посилання»';
 
-/** `https://invite.viber.com/?g2=<invite>` or `https://vb.me/<code>` — or null to clear. */
+/**
+ * The invite in a Viber link's query, read from the RAW query: `URLSearchParams`
+ * decodes it as form data, where a literal «+» — base64's own character, left
+ * unencoded by a paste that went through a chat — becomes a space.
+ */
+function viberInvite(search: string): { key: (typeof VIBER_INVITE_KEYS)[number]; invite: string } | null {
+  const pairs = search.replace(/^\?/, '').split('&');
+  for (const key of VIBER_INVITE_KEYS) {
+    const pair = pairs.find((p) => p.split('=', 1)[0] === key);
+    if (pair === undefined) continue;
+    try {
+      return { key, invite: decodeURIComponent(pair.slice(key.length + 1)) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** `https://invite.viber.com/?g2=<invite>`, `https://invite.viber.com/?g=<invite>` or `https://vb.me/<code>` — or null to clear. */
 export function normalizeViber(raw: unknown): string | null {
   if (raw === null) return null;
   if (typeof raw !== 'string') throw new ProfileError('Viber має бути текстом');
@@ -369,9 +410,11 @@ export function normalizeViber(raw: unknown): string | null {
   if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return refuse();
   const host = url.hostname.toLowerCase();
   if (host === 'invite.viber.com') {
-    const invite = url.searchParams.get('g2');
-    if (!invite || !VIBER_INVITE_RE.test(invite)) refuse();
-    return `https://invite.viber.com/?g2=${encodeURIComponent(invite!)}`;
+    const found = viberInvite(url.search);
+    if (!found || !VIBER_INVITE_RE.test(found.invite)) return refuse();
+    const address = `https://invite.viber.com/?${found.key}=${encodeURIComponent(found.invite)}`;
+    if (address.length > VIBER_MAX_LENGTH) refuse();
+    return address;
   }
   if (host === 'vb.me') {
     const parts = url.pathname.split('/').filter(Boolean);
