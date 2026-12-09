@@ -1,0 +1,43 @@
+/* «Казкова шафа» — the watercolour storybook (track ПШ3, look `kazka`): warm
+   pastels, rounded cards, little drawn signs beside the lines that matter, a
+   handwritten note «з любов'ю». Fonts are OFL (fonts/*/OFL.txt). */
+
+@font-face{font-family:"Lora";font-style:normal;font-weight:500;font-display:swap;src:url("fonts/lora/lora-cyrillic-500-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Lora";font-style:normal;font-weight:500;font-display:swap;src:url("fonts/lora/lora-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Lora";font-style:normal;font-weight:600;font-display:swap;src:url("fonts/lora/lora-cyrillic-600-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Lora";font-style:normal;font-weight:600;font-display:swap;src:url("fonts/lora/lora-latin-600-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/nunito/nunito-cyrillic-400-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/nunito/nunito-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/nunito/nunito-cyrillic-700-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Nunito";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/nunito/nunito-latin-700-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Bad Script";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/bad-script/bad-script-cyrillic-400-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Bad Script";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/bad-script/bad-script-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+.ev-kazka{
+  --ev-bg:#FAF4EC;--ev-surface:var(--ev-paper);--ev-rule:#EFE3D6;
+  --ev-accent:var(--ev-plum);--ev-second:var(--ev-navy);
+  --ev-head:"Lora",Georgia,serif;--ev-body:"Nunito",-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;--ev-script:"Bad Script",cursive;
+  --ev-head-weight:600;--ev-r:22px;--ev-card-r:20px;--ev-btn-r:999px;--ev-gap:22px;
+}
+.ev-kazka .ev-kicker{font-family:var(--ev-script);text-transform:none;letter-spacing:0;font-size:20px;color:var(--ev-plum)}
+.ev-kazka .ev-hero h1{font-weight:600}
+.ev-kazka .ev-accent{font-size:1.1em}
+.ev-kazka .ev-hero{position:relative}
+.ev-kazka .ev-hero-art{background:radial-gradient(closest-side,var(--ev-blush-soft),transparent 70%),radial-gradient(closest-side at 70% 60%,var(--ev-sky-soft),transparent 70%)}
+.ev-kazka .ev-btn,.ev-kazka .btn{box-shadow:0 6px 0 -2px color-mix(in srgb,var(--ev-plum) 35%,transparent)}
+.ev-kazka .ev-section>h2{position:relative;padding-left:34px}
+.ev-kazka .ev-section>h2::before{content:"";position:absolute;left:0;top:50%;width:26px;height:26px;margin-top:-13px;background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 27s-10-6.2-10-13.1C6 10 8.6 7.5 11.6 7.5c2 0 3.6 1.1 4.4 2.8.8-1.7 2.4-2.8 4.4-2.8 3 0 5.6 2.5 5.6 6.4C26 20.8 16 27 16 27z' fill='%23F3BDBC' stroke='%23912C62' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.ev-kazka .ev-tiles a{border:0;border-radius:var(--ev-card-r)}
+.ev-kazka .ev-tiles li:nth-child(odd) a{background:var(--ev-blush-soft)}
+.ev-kazka .ev-tiles li:nth-child(even) a{background:var(--ev-sky-soft)}
+.ev-kazka .ev-pic{box-shadow:0 10px 24px -14px rgba(24,30,53,.35)}
+.ev-kazka .ev-name{font-weight:700}
+.ev-kazka .ev-live{background:var(--ev-sky-soft)}
+.ev-kazka .ev-trust ul{border:0;background:var(--ev-surface);border-radius:var(--ev-r);padding:18px 20px;justify-content:flex-start;gap:12px 26px}
+.ev-kazka .ev-trust li{position:relative;padding-left:28px}
+.ev-kazka .ev-trust li::before{content:"";position:absolute;left:0;top:2px;width:20px;height:20px;background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4.5c1.2 0 2 .9 2 2 0 .9-.6 1.5-1.4 1.9L12 9l7.6 6.3c.9.8.4 2.2-.8 2.2H5.2c-1.2 0-1.7-1.4-.8-2.2L12 9' fill='none' stroke='%23C98550' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.ev-kazka .ev-social{background:var(--ev-blush-soft);border-radius:var(--ev-r);padding:24px 20px}
+.ev-kazka .ev-social::after{content:"з любов\2019 ю, Evelin";display:block;margin-top:14px;font-family:var(--ev-script);font-size:22px;color:var(--ev-plum)}
+.ev-kazka .chip span{border-radius:14px}
+.ev-kazka .ev-sizehelp{border:0;background:var(--ev-sky-soft)}
+.ev-kazka .ev-foot{background:var(--ev-surface);border-top:0}

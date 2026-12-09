@@ -32,4 +32,16 @@ export const EVELIN_LOOKS: Record<string, StoreTemplate> = {
     't/evelin/fonts/cormorant-garamond/cormorant-garamond-cyrillic-600-normal.woff2',
     't/evelin/fonts/manrope/manrope-cyrillic-400-normal.woff2',
   ]),
+  kazka: look('kazka', 'Казкова шафа', [
+    't/evelin/fonts/lora/lora-cyrillic-600-normal.woff2',
+    't/evelin/fonts/nunito/nunito-cyrillic-400-normal.woff2',
+  ]),
+  studio: look('studio', 'Студія ефіру', [
+    't/evelin/fonts/unbounded/unbounded-cyrillic-600-normal.woff2',
+    't/evelin/fonts/onest/onest-cyrillic-400-normal.woff2',
+  ]),
+  more: look('more', 'Морська класика', [
+    't/evelin/fonts/jost/jost-cyrillic-600-normal.woff2',
+    't/evelin/fonts/mulish/mulish-cyrillic-400-normal.woff2',
+  ]),
 };

@@ -32,6 +32,20 @@ const ICON = {
   bag: raw('<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5.5 8.5h13l-1 11.5h-11z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'),
 };
 
+/**
+ * The messengers within a thumb's reach — a bar a look may show at the foot of
+ * the screen (hidden by default; «Студія ефіру» shows it outside the product
+ * card, whose own bar is «Додати в кошик»).
+ */
+function dock(links: Array<{ name: string; href: string }>): Html | string {
+  const near = links.filter((l) => l.name === 'Viber' || l.name === 'Telegram');
+  if (!near.length) return '';
+  return html`<nav class="ev-dock" aria-label="Написати нам">${near.map(
+    (l) => html`<a href="${l.href}" rel="noopener">${l.name}</a>`
+  )}</nav>
+`;
+}
+
 /** The frame of the look `look`: `atelier`, `kazka`, `studio`, `more`. */
 export function evelinLayout(look: string) {
   return function layout(ctx: PageCtx, opts: LayoutOpts): Html {
@@ -68,7 +82,7 @@ ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${json
 <script src="${ctx.asset('shop.js')}" defer></script>
 ${ctx.template.scripts.map((script) => html`<script src="${ctx.asset(script)}" defer></script>`)}
 </head>
-<body class="ev ev-${look}" data-store="${shop.code}" data-root="${root}">
+<body class="ev ev-${look} ev-page-${opts.ogType ?? 'website'}" data-store="${shop.code}" data-root="${root}">
 ${lookBar(ctx)}<header class="ev-top">
   <div class="ev-wrap ev-top-row">
     <details class="ev-menu">
@@ -95,7 +109,7 @@ ${lookBar(ctx)}<header class="ev-top">
 <main class="ev-main wrap">
 ${opts.body}
 </main>
-<footer class="ev-foot">
+${dock(links)}<footer class="ev-foot">
   <div class="ev-wrap ev-foot-row">
     <div class="ev-foot-brand">
       <img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="" width="128" height="73" loading="lazy">
