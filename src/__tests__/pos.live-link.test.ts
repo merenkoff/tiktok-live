@@ -461,4 +461,32 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
       await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
     }
   });
+
+  it('offers a «лише після оплати» buyer’s repeated claim once, and the order takes what is on the shelf (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, buyerId, who } = await buyerWithCart(broadcast.id);
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${buyerId}/marks`,
+      headers: auth(store.sellerToken),
+      payload: { first_paid: true },
+    });
+    // «K7» again: one hat on the shelf, already in this buyer's cart — not a second.
+    const again = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: who, comment: 'K7' });
+    expect(again).toMatchObject({ status: 'held', soft: true });
+    const page = (await cart(token)).json();
+    expect(page.items.map((i: { claim_id: number }) => i.claim_id)).toEqual(claims);
+    expect(page.taken).toEqual([]);
+
+    const placed = await place(token, form({ claim_ids: claims }));
+    expect(placed.statusCode).toBe(201);
+    const { rows } = await pool.query(
+      `SELECT COALESCE(SUM(i.quantity), 0)::int AS n
+         FROM pos_online_order_items i JOIN pos_online_orders o ON o.id = i.order_id
+        WHERE o.store_id = $1 AND i.variant_id = $2`,
+      [store.storeId, hat]
+    );
+    expect(rows[0].n).toBe(1);
+    expect(await freeOf(hat)).toBe(0);
+  });
 });

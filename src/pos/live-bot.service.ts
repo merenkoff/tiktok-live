@@ -752,16 +752,22 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const now = options.now ?? new Date();
   const storeId = options.storeId ?? null;
   const result: BotSweepResult = { sent: 0, skipped: 0, failed: 0 };
-  // ЕФ8: a store that switched the bot off gets nothing written by it.
+  // ЕФ8: a store that switched the bot off gets nothing written by it — and
+  // what the bot would have said meanwhile is recorded as skipped, never sent
+  // once it is back on: an hours-old «Тримаємо» or «Ефір закінчився» is no
+  // longer true.
   const off = new Map<number, boolean>();
   const isOff = async (id: number) => {
     if (!off.has(id)) off.set(id, !(await liveBotEnabled(id)));
     return off.get(id) === true;
   };
   let candidates: Candidate[] = [];
+  const silenced: Candidate[] = [];
   for (const c of await findCandidates(storeId)) {
-    if (!(await isOff(c.store_id))) candidates.push(c);
+    if (await isOff(c.store_id)) silenced.push(c);
+    else candidates.push(c);
   }
+  const silencedIds = [...(await claimNotices(silenced)).values()];
   // A reminder waits for the morning where the night does not count.
   const asleep = new Map<number, boolean>();
   const kept: Candidate[] = [];
@@ -778,7 +784,15 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const won = await claimNotices(candidates);
   const pending: Delivery[] = [];
   for (const d of await retries(storeId)) {
-    if (!(await isOff(d.store_id))) pending.push(d);
+    if (await isOff(d.store_id)) silencedIds.push(...d.noticeIds);
+    else pending.push(d);
+  }
+  if (silencedIds.length > 0) {
+    await pool.query(
+      `UPDATE pos_live_bot_notices SET attempts = ${MAX_ATTEMPTS}, last_error = 'bot_off' WHERE id = ANY($1::bigint[])`,
+      [silencedIds]
+    );
+    result.skipped += silencedIds.length;
   }
   const deliveries = [...deliveriesOf(candidates, won), ...pending];
   for (const d of deliveries) {

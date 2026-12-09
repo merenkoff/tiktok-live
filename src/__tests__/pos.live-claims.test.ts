@@ -6,7 +6,7 @@
 // choosing the variant it asks for (track ЕФ, phase ЕФ1, pure).
 
 import { describe, expect, it } from 'vitest';
-import { parseClaimComment, resolveClaim, type ClaimVariant } from '../pos/live-claims.js';
+import { parseClaimComment, plainComment, resolveClaim, takesFrame, type ClaimVariant } from '../pos/live-claims.js';
 
 const CODES = new Set(['A12', 'K7', 'TX05', '98X']);
 
@@ -99,5 +99,29 @@ describe('resolveClaim', () => {
   it('says plainly when there is no code or the set is empty', () => {
     expect(resolveClaim(parse('беру'), set)).toEqual({ status: 'unmatched', reason: 'no_code' });
     expect(resolveClaim(parse('A12 98'), [])).toEqual({ status: 'unmatched', reason: 'no_variants' });
+  });
+});
+
+describe('takesFrame (ЕФ8, П3)', () => {
+  it('takes a short «беру»/«моє»/«+» with a size, and leaves chat', () => {
+    for (const yes of ['беру', 'Беру!', 'моє 104', '+', '++', '+104', 'я беру x2', 'моє 104 будь ласка', 'хочу М']) {
+      expect(takesFrame(yes), yes).toBe(true);
+    }
+    for (const no of ['хочу побачити ближче', 'а 98 є?', 'гарна сукня', '104', 'так', '']) {
+      expect(takesFrame(no), no).toBe(false);
+    }
+  });
+
+  it('reads past the emoji and «@mentions» TikTok comments carry', () => {
+    for (const yes of ['беру❤️', 'моє 😍 104', '🔥🔥 беру', '+👍🏽', '@evelin_shop беру 98', 'беру 104 ❤️‍🔥']) {
+      expect(takesFrame(yes), yes).toBe(true);
+    }
+    // An emoji is no take word by itself, and chat stays chat around one.
+    for (const no of ['❤️', '😍😍', 'гарна 😍', '@evelin_shop']) {
+      expect(takesFrame(no), no).toBe(false);
+    }
+    expect(plainComment('моє 104❤️')).toBe('моє 104');
+    expect(plainComment('@shop беру')).toBe('беру');
+    expect(parseClaimComment(plainComment('моє 104❤️'), CODES)).toMatchObject({ code: null, sizeText: '104' });
   });
 });

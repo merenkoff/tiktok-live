@@ -33,7 +33,7 @@ import { EventEmitter } from 'events';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
 import { parseOrder, validateOrder } from '../parser.js';
-import { CLAIM_MAX_QUANTITY, parseClaimComment, resolveClaim, takesFrame, type ClaimVariant } from './live-claims.js';
+import { CLAIM_MAX_QUANTITY, parseClaimComment, plainComment, resolveClaim, takesFrame, type ClaimVariant } from './live-claims.js';
 import { normalizeSaleCode } from './sale-code.js';
 import { BROADCAST_MAX_MINUTES, WAITLIST_DAYS, holdExpiry, type HoldRule } from './live-hold.js';
 
@@ -339,6 +339,12 @@ export interface LiveBroadcastView {
   ended_at: string | null;
   end_reason: string | null;
   live: boolean;
+  /**
+   * ЕФ8: what the server gives a «беру» without a code to (`PUT /live/frame`),
+   * null when nothing. A desk that opens mid-broadcast leaves a frame someone
+   * else set alone and fills only an empty one.
+   */
+  frame: { product_id: number; code: string | null } | null;
 }
 
 function broadcastView(row: Record<string, unknown>): LiveBroadcastView {
@@ -349,6 +355,10 @@ function broadcastView(row: Record<string, unknown>): LiveBroadcastView {
     ended_at: iso(row.ended_at),
     end_reason: (row.end_reason as string | null) ?? null,
     live: row.ended_at == null,
+    frame:
+      row.frame_product_id == null
+        ? null
+        : { product_id: Number(row.frame_product_id), code: (row.frame_code as string | null) ?? null },
   };
 }
 
@@ -537,6 +547,11 @@ async function lockAndReadFree(client: DbClient, storeId: number, variantIds: re
   return free;
 }
 
+/**
+ * How many wait for this variant. A «лише після оплати» buyer's entry (ЕФ8,
+ * `soft`) takes no place: it would hold nothing when its turn came, and it
+ * must not make the queue «повна» for anyone else.
+ */
 async function waitlistLength(
   client: DbClient,
   storeId: number,
@@ -546,6 +561,7 @@ async function waitlistLength(
   const { rows } = await client.query(
     `SELECT COUNT(*)::int AS n FROM pos_live_claims
       WHERE store_id = $1 AND variant_id = $2 AND status = 'waitlist'
+        AND NOT soft
         AND (expires_at IS NULL OR expires_at > NOW())
         AND ($3::bigint IS NULL OR id <> $3)`,
     [storeId, variantId, exceptClaimId]
@@ -647,6 +663,7 @@ async function claimViews(
             CASE WHEN c.status = 'waitlist' THEN (
               SELECT COUNT(*)::int FROM pos_live_claims w
                WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
+                 AND (NOT w.soft OR w.id = c.id)
                  AND (w.expires_at IS NULL OR w.expires_at > NOW())
                  AND (w.created_at, w.id) <= (c.created_at, c.id)
             ) END AS waitlist_position
@@ -917,9 +934,13 @@ export interface RecordCommentInput {
 export async function recordComment(input: RecordCommentInput): Promise<LiveClaimView | null> {
   const comment = String(input.comment ?? '').replace(/\s+/g, ' ').trim().slice(0, COMMENT_MAX);
   if (comment === '') return null;
-  const parse = parseClaimComment(comment, await storeCodes(input.storeId));
+  const codes = await storeCodes(input.storeId);
+  const coded = parseClaimComment(comment, codes);
   // ЕФ8, П3 as an option: a «беру» without a code takes the goods in the frame.
-  const frame = parse.code === null && takesFrame(comment) ? await frameForClaims(input.storeId, input.broadcastId) : null;
+  const frame = coded.code === null && takesFrame(comment) ? await frameForClaims(input.storeId, input.broadcastId) : null;
+  // Its size and count are read without the emoji and «@mentions» around them
+  // («моє 104❤️» is 104).
+  const parse = frame ? { ...parseClaimComment(plainComment(comment), codes), code: null } : coded;
   if (parse.code === null && !frame) {
     const old = parseOrder(comment);
     if (!old || !validateOrder(old)) return null;
@@ -1174,13 +1195,15 @@ function marksOf(row: Record<string, unknown>): LiveBuyerMarks {
 
 /**
  * «Лише після оплати» on: the buyer's open claims stop holding (soft) and the
- * goods they held go to the queue. The caller holds the buyer's row.
+ * goods they held go to the queue. The caller holds the buyer's row. The
+ * claims are locked before their shelves, as the desk's cancel and the expiry
+ * lock them — the other order would let the two wait on each other.
  */
 async function softenBuyerTx(client: DbClient, storeId: number, buyerId: number): Promise<number[]> {
   const { rows } = await client.query(
     `SELECT id, variant_id, status FROM pos_live_claims
       WHERE store_id = $1 AND buyer_id = $2 AND status IN ('held', 'waitlist') AND NOT soft
-      ORDER BY id`,
+      ORDER BY id FOR UPDATE`,
     [storeId, buyerId]
   );
   if (rows.length === 0) return [];
@@ -1203,7 +1226,7 @@ async function hardenBuyerTx(client: DbClient, storeId: number, buyerId: number)
   const { rows } = await client.query(
     `SELECT id, variant_id, status, quantity FROM pos_live_claims
       WHERE store_id = $1 AND buyer_id = $2 AND status IN ('held', 'waitlist') AND soft
-      ORDER BY id`,
+      ORDER BY id FOR UPDATE`,
     [storeId, buyerId]
   );
   const changed: number[] = [];
@@ -1229,7 +1252,7 @@ async function closeBuyerClaimsTx(client: DbClient, storeId: number, buyerId: nu
   const { rows } = await client.query(
     `SELECT id, variant_id, status FROM pos_live_claims
       WHERE store_id = $1 AND buyer_id = $2 AND status IN ('held', 'waitlist', 'needs_size', 'unmatched')
-      ORDER BY id`,
+      ORDER BY id FOR UPDATE`,
     [storeId, buyerId]
   );
   if (rows.length === 0) return [];
@@ -1281,7 +1304,9 @@ export async function markBuyer(storeId: number, buyerId: number, body: unknown)
       touched.push(...(await softenBuyerTx(client, storeId, buyerId)));
     } else if (firstPaid === false && row.first_paid === true) {
       await client.query(
-        `UPDATE pos_live_buyers SET first_paid = FALSE, first_paid_at = NULL, first_paid_auto = FALSE WHERE id = $1`,
+        `UPDATE pos_live_buyers
+            SET first_paid = FALSE, first_paid_at = NULL, first_paid_auto = FALSE, first_paid_cleared_at = NOW()
+          WHERE id = $1`,
         [buyerId]
       );
       touched.push(...(await hardenBuyerTx(client, storeId, buyerId)));
@@ -1293,16 +1318,37 @@ export async function markBuyer(storeId: number, buyerId: number, body: unknown)
       await client.query(`UPDATE pos_live_buyers SET blocked_at = NULL WHERE id = $1`, [buyerId]);
     }
     const after = await client.query(`SELECT * FROM pos_live_buyers WHERE id = $1`, [buyerId]);
-    return { marks: marksOf(after.rows[0]), changed: touched };
+    const shown = await buyerClaimIds(client, storeId, buyerId);
+    return { marks: marksOf(after.rows[0]), changed: [...touched, ...shown] };
   });
   await emitClaims(storeId, [...new Set(changed)]);
   return marks;
 }
 
 /**
+ * The buyer's claims a desk may be showing — open ones and the last day's —
+ * so a change of their marks reaches every row with that buyer's pill, not
+ * only the rows whose hold moved.
+ */
+async function buyerClaimIds(client: DbClient, storeId: number, buyerId: number): Promise<number[]> {
+  const { rows } = await client.query(
+    `SELECT id FROM pos_live_claims
+      WHERE store_id = $1 AND buyer_id = $2
+        AND (status IN ('held', 'waitlist', 'needs_size', 'unmatched') OR created_at > NOW() - INTERVAL '1 day')
+      ORDER BY id DESC
+      LIMIT 200`,
+    [storeId, buyerId]
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+/**
  * The rule (ЕФ8, `hoarder_lapses`): a buyer whose holds lapsed this many times
  * since their last order is «лише після оплати» from now on. Only holds that
- * held (`held_at`), never a queue entry that waited for nothing.
+ * held (`held_at`), never a queue entry that waited for nothing. An order the
+ * buyer let lapse unpaid or that was cancelled is no order here — ordering and
+ * not paying is the same hoarding — and a lapse before the desk last took the
+ * mark off («Знову тримати бронь») no longer counts: the seller decided.
  */
 async function markHoardersTx(client: DbClient, storeId: number, buyerIds: readonly number[]): Promise<number[]> {
   if (buyerIds.length === 0) return [];
@@ -1314,8 +1360,10 @@ async function markHoardersTx(client: DbClient, storeId: number, buyerIds: reado
         AND (SELECT COUNT(*) FROM pos_live_claims c
               WHERE c.buyer_id = b.id AND c.status = 'expired' AND c.held_at IS NOT NULL AND NOT c.soft
                 AND c.created_at > COALESCE(
-                  (SELECT MAX(o.created_at) FROM pos_online_orders o WHERE o.live_buyer_id = b.id),
+                  (SELECT MAX(o.created_at) FROM pos_online_orders o
+                    WHERE o.live_buyer_id = b.id AND o.status NOT IN ('cancelled', 'expired')),
                   '-infinity'::timestamptz)
+                AND c.closed_at > COALESCE(b.first_paid_cleared_at, '-infinity'::timestamptz)
             ) >= ls.hoarder_lapses
       ORDER BY b.id
       FOR UPDATE OF b`,
@@ -1329,8 +1377,10 @@ async function markHoardersTx(client: DbClient, storeId: number, buyerIds: reado
       [id]
     );
     changed.push(...(await softenBuyerTx(client, storeId, id)));
+    // Every desk shows the new pill, even on rows whose hold did not move.
+    changed.push(...(await buyerClaimIds(client, storeId, id)));
   }
-  return changed;
+  return [...new Set(changed)];
 }
 
 export interface LiveDeskView {
