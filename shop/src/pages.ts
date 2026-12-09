@@ -9,7 +9,7 @@
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
 import type { StoreTemplate } from './templates/types.js';
-import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
+import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
@@ -49,6 +49,8 @@ export interface LayoutOpts {
   body: Html;
   /** The current category, to mark it in the menu. */
   activeTag?: number;
+  /** The page's main photo, fetched before the stylesheets ask for it (ПШ1-В). */
+  preload?: { picture: Picture; sizes: string } | null;
 }
 
 /** A picture the API serves, as an absolute address; anything not ours or https is dropped. */
@@ -56,6 +58,42 @@ export function imageUrl(ctx: Pick<PageCtx, 'apiBase'>, url: string | null): str
   if (!url) return null;
   if (url.startsWith('/')) return `${ctx.apiBase}${url}`;
   return /^https:\/\//.test(url) ? url : null;
+}
+
+/** A product photo drawn at the size a page shows it (ПШ1-В). */
+export interface Picture {
+  /** The copy a browser that reads no `srcset` loads. */
+  src: string;
+  srcset: string;
+  /** Wider than tall: shown whole in an upright frame. */
+  wide: boolean;
+}
+
+/**
+ * The photo's copies as `srcset`, with `src` the narrowest copy at least `want`
+ * px wide (else the widest) — or null when the API sent no copies, and the
+ * page draws the photo as before.
+ */
+export function pictureOf(ctx: Pick<PageCtx, 'apiBase'>, image: ShopImage | null | undefined, want: number): Picture | null {
+  if (!image || !Array.isArray(image.sizes)) return null;
+  const sizes = image.sizes
+    .map((s) => ({ url: imageUrl(ctx, s.url), width: s.width }))
+    .filter((s): s is { url: string; width: number } => !!s.url && Number.isInteger(s.width) && s.width > 0)
+    .sort((a, b) => a.width - b.width);
+  if (sizes.length === 0) return null;
+  return {
+    src: (sizes.find((s) => s.width >= want) ?? sizes[sizes.length - 1]).url,
+    srcset: sizes.map((s) => `${s.url} ${s.width}w`).join(', '),
+    wide: image.width > image.height,
+  };
+}
+
+/** `<link rel="preload">` for a page's main photo, so it starts before the stylesheets are read. */
+export function preloadPicture(opts: Pick<LayoutOpts, 'preload'>): Html | string {
+  if (!opts.preload) return '';
+  const { picture, sizes } = opts.preload;
+  return html`
+<link rel="preload" as="image" href="${picture.src}" imagesrcset="${picture.srcset}" imagesizes="${sizes}" fetchpriority="high">`;
 }
 
 export function canonical(ctx: PageCtx, path: string): string {
@@ -92,7 +130,7 @@ ${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : htm
 ${opts.image ?? logo ? html`<meta property="og:image" content="${opts.image ?? logo}">` : ''}
 ${logo ? html`<link rel="icon" href="${logo}">` : ''}${ctx.template.fonts.map(
   (font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`
-)}
+)}${preloadPicture(opts)}
 ${ctx.headingFont
   ? html`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${ctx.headingFont.replace(/ /g, '+')}:wght@500;700&display=swap">`
   : ''}
@@ -383,8 +421,12 @@ export function productJsonLd(ctx: PageCtx, product: ShopProduct): unknown {
   };
 }
 
+/** How wide the base product page shows its photo: half of 1088 px from 860 px, else the screen. */
+const PRODUCT_SIZES = '(min-width: 860px) 560px, 100vw';
+
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
+  const picture = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
   const only = product.variants.length === 1;
   const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
@@ -402,9 +444,16 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ogType: 'product',
     activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
     jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    preload: picture ? { picture, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="gallery">${image ? html`<img src="${image}" alt="${product.name}" width="640" height="640">` : html`<div class="noimg"></div>`}</div>
+  <div class="gallery">${
+    picture
+      ? html`<img src="${picture.src}" srcset="${picture.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="640" fetchpriority="high">`
+      : image
+        ? html`<img src="${image}" alt="${product.name}" width="640" height="640">`
+        : html`<div class="noimg"></div>`
+  }</div>
   <div class="buy">
     <h1>${product.name}</h1>
     <p class="price-big"><span data-price>${priceLine(product)}</span></p>

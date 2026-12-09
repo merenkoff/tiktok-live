@@ -8,7 +8,7 @@
 // `[data-cart-count]` — are the base layout's, kept here (contract test).
 
 import { html, jsonForScript, raw, type Html } from '../../html.js';
-import { canonical, lookBar, messengerLink, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
+import { canonical, lookBar, messengerLink, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import type { Shop } from '../../types.js';
 
 export const BRAND = 't/evelin/brand';
@@ -75,7 +75,7 @@ ${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : htm
 <link rel="icon" href="${ctx.asset(`${BRAND}/favicon.svg`)}" type="image/svg+xml">
 <link rel="icon" href="${ctx.asset(`${BRAND}/favicon-32.png`)}" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="${ctx.asset(`${BRAND}/apple-touch-icon.png`)}">
-${ctx.template.fonts.map((font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`)}
+${ctx.template.fonts.map((font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`)}${preloadPicture(opts)}
 <link rel="stylesheet" href="${ctx.asset('shop.css')}">
 ${ctx.template.styles.map((style) => html`<link rel="stylesheet" href="${ctx.asset(style)}">`)}
 ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${jsonForScript(ld)}</script>`)}
