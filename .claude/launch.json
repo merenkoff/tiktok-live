@@ -44,6 +44,17 @@
       "port": 5014
     },
     {
+      "name": "online-store-remote",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "pos",
+        "run",
+        "serve:online-store-remote"
+      ],
+      "port": 5015
+    },
+    {
       "name": "pos-web",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

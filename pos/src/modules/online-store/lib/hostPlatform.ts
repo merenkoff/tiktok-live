@@ -99,3 +99,13 @@ export function statusOf(error: unknown): number | null {
 export function refusalBody(error: unknown): Record<string, unknown> | null {
   return body(error) as Record<string, unknown> | null;
 }
+
+/**
+ * An upload's `/pos-uploads/…` path against the API's own host, as the host
+ * shows its pictures (`assetUrl`). A host without it is a same-origin one.
+ */
+export function uploadUrl(path: string | null): string | null {
+  if (!path) return null;
+  const resolve = (host as unknown as { assetUrl?: (p: string) => string | null }).assetUrl;
+  return typeof resolve === 'function' ? resolve(path) : path;
+}

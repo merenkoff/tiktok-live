@@ -29,6 +29,9 @@ import { SectionHead } from '../../components/ui/Page';
 type DayKey = '1' | '2' | '3' | '4' | '5' | '6' | '7';
 type WeekHours = Partial<Record<DayKey, { open: string; close: string }>>;
 
+/** The fields this card shares with the online store's «Контакти й логотип» — sent only when changed here. */
+type ContactKey = 'address' | 'phone' | 'email' | 'instagram' | 'facebook' | 'tiktok' | 'telegram' | 'viber';
+
 interface StoreProfile {
   /** This kind of store can publish a menu at all. */
   available: boolean;
@@ -41,6 +44,9 @@ interface StoreProfile {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
+  /** Addresses the server built (`https://t.me/…`, `https://invite.viber.com/…`); absent from a server older than 147. */
+  telegram?: string | null;
+  viber?: string | null;
   google_url: string | null;
   /** Phase F2: the own-alcohol terms the menu shows under the name, or null for none. */
   corkage: Corkage | null;
@@ -194,6 +200,8 @@ export function StoreProfileCard() {
   const [instagram, setInstagram] = useState('');
   const [facebook, setFacebook] = useState('');
   const [tiktok, setTiktok] = useState('');
+  const [telegram, setTelegram] = useState('');
+  const [viber, setViber] = useState('');
   const [googleUrl, setGoogleUrl] = useState('');
   const [corkageOn, setCorkageOn] = useState(false);
   const [corkageFee, setCorkageFee] = useState('');
@@ -214,6 +222,8 @@ export function StoreProfileCard() {
     setInstagram(view.instagram ?? '');
     setFacebook(view.facebook ?? '');
     setTiktok(view.tiktok ?? '');
+    setTelegram(view.telegram ?? '');
+    setViber(view.viber ?? '');
     setGoogleUrl(view.google_url ?? '');
     // Switched off, the terms are still there (105): ticking the box again
     // brings back what the place had, not an empty form.
@@ -312,16 +322,27 @@ export function StoreProfileCard() {
     setMessage(null);
     try {
       const patch: Record<string, unknown> = {
-        address: address.trim() || null,
-        phone: phone.trim() || null,
         hours: toHours(week),
-        email: email.trim() || null,
-        instagram: instagram.trim() || null,
-        facebook: facebook.trim() || null,
-        tiktok: tiktok.trim() || null,
         google_url: googleUrl.trim() || null,
         corkage,
       };
+      // The contacts go along only when they changed here: the online store's
+      // «Контакти й логотип» edits the same fields, and a card opened before
+      // that save would otherwise send its stale copy back and wipe them.
+      const contacts: Array<[ContactKey, string]> = [
+        ['address', address],
+        ['phone', phone],
+        ['email', email],
+        ['instagram', instagram],
+        ['facebook', facebook],
+        ['tiktok', tiktok],
+        ['telegram', telegram],
+        ['viber', viber],
+      ];
+      for (const [key, value] of contacts) {
+        const next = value.trim();
+        if (next !== (saved?.[key] ?? '')) patch[key] = next || null;
+      }
       // The logo goes along only when it changed, so saving a phone number can
       // never re-send (or re-validate) a picture the owner did not touch.
       if (logo !== (saved?.logo_url ?? null)) patch.logo_url = logo;
@@ -523,6 +544,26 @@ export function StoreProfileCard() {
                 maxLength={120}
                 placeholder="нік без @, або вставте адресу профілю"
                 onChange={(e) => setTiktok(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-semibold text-sq-secondary">Telegram</span>
+              <input
+                className="sq-input"
+                value={telegram}
+                maxLength={200}
+                placeholder="@назва каналу або https://t.me/+…"
+                onChange={(e) => setTelegram(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-semibold text-sq-secondary">Viber</span>
+              <input
+                className="sq-input"
+                value={viber}
+                maxLength={400}
+                placeholder="https://invite.viber.com/?g2=…"
+                onChange={(e) => setViber(e.target.value)}
               />
             </label>
             <label className="flex flex-col gap-1.5 sm:col-span-2">
