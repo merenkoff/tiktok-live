@@ -66,6 +66,17 @@
       "port": 3002
     },
     {
+      "name": "shop",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "shop",
+        "run",
+        "dev"
+      ],
+      "port": 3010
+    },
+    {
       "name": "site-preview",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
