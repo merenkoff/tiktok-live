@@ -190,9 +190,10 @@ describe.skipIf(!hasDb)('one login and the store switcher (СК2)', () => {
     }
     await pool.query(`UPDATE pos_people SET is_active = FALSE WHERE id = $1`, [group.person.id]);
     try {
-      expect((await switchTo(login.token, b.storeId)).statusCode).toBe(404);
-      // The answer names no group for a person switched off.
-      expect((await me(login.token)).json().store_group).toBeNull();
+      // A person switched off has no session at all any more (СК5): not
+      // another store, and not this one either.
+      expect((await switchTo(login.token, b.storeId)).statusCode).toBe(401);
+      expect((await me(login.token)).statusCode).toBe(401);
     } finally {
       await pool.query(`UPDATE pos_people SET is_active = TRUE WHERE id = $1`, [group.person.id]);
     }

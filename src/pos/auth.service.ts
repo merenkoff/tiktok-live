@@ -35,6 +35,21 @@ import type {
   QrPaymentPublicConfig,
 } from './types.js';
 
+type DbClient = { query: typeof pool.query };
+
+/**
+ * A staff row's PIN hash as PIN login reads it (СК5): the row's own, or — for
+ * a row tied to a store group's person — the person's while the person is
+ * active. Needs `pos_staff st LEFT JOIN pos_people p ON p.id = st.person_id`.
+ * A CASE and never COALESCE: a tied row's own column is always NULL
+ * (`pos_staff_person_no_own_pin`), and a reader that forgot the person must
+ * let nobody in rather than fall back to anything.
+ */
+export const ROW_PIN_SQL = `CASE WHEN st.person_id IS NULL THEN st.pin_hash WHEN p.is_active THEN p.pin_hash END`;
+
+/** What a till says when two people of the store share a PIN and one of them is a store group's person. */
+export const PIN_SHARED_HERE = 'Цей PIN має ще хтось у цьому магазині. Попросіть власника дати вам інший PIN.';
+
 /**
  * The stores the owner of a store group may switch between (СК2,
  * TechDocs/POS_STORE_GROUPS.md): the group's stores where their person has an
@@ -589,8 +604,12 @@ export async function firstVerified<T extends { hash: string | null }>(
  */
 export type PinLoginOutcome =
   | { kind: 'ok'; auth: AuthResponse }
-  /** The PIN was right, but the role cannot work here (a marketer outside a café, М3). */
-  | { kind: 'refused'; error: string }
+  /**
+   * The PIN was right, but it cannot open the till: the role cannot work here
+   * (a marketer outside a café, М3), or two people of the store share it and
+   * one of them is a store group's person (СК5).
+   */
+  | { kind: 'refused'; error: string; code: 'role_unavailable' | 'pin_shared' }
   | { kind: 'invalid'; lock: PinLock | null }
   | { kind: 'locked'; lock: PinLock };
 
@@ -609,28 +628,52 @@ export async function attemptPinLogin(storeSlug: string, pin: string): Promise<P
 
   const staffResult = await pool.query(
     // Oldest first: two people who still share a PIN from before it had to be
-    // unique (track МР) always resolve to the same one, never at random.
-    `SELECT * FROM pos_staff
-     WHERE store_id = $1 AND is_active = TRUE AND pin_hash IS NOT NULL
-     ORDER BY id`,
+    // unique (track МР) always resolve to the same one, never at random. A row
+    // tied to a person of a store group (СК5) is opened by the person's PIN.
+    `SELECT st.id, st.role, st.person_id, ${ROW_PIN_SQL} AS pin_hash
+       FROM pos_staff st
+       LEFT JOIN pos_people p ON p.id = st.person_id
+      WHERE st.store_id = $1 AND st.is_active = TRUE AND ${ROW_PIN_SQL} IS NOT NULL
+      ORDER BY st.id`,
     [storeId]
   );
-
-  for (const staff of staffResult.rows) {
-    const ok = await verifyPin(normalizedPin, staff.pin_hash);
-    if (ok) {
-      await clearPinMisses(storeId);
-      if (!verticalOffersRole(vertical, String(staff.role))) {
-        logger.warn('POS PIN login refused: the store no longer offers the role', {
-          staffId: staff.id,
-          storeId,
-          role: staff.role,
-        });
-        return { kind: 'refused', error: ROLE_UNAVAILABLE };
-      }
-      logger.info('POS PIN login', { staffId: staff.id, storeId });
-      return { kind: 'ok', auth: await createSession(storeId, Number(staff.id)) };
+  type PinRow = { id: string; role: string; person_id: string | null; pin_hash: string };
+  const rows = staffResult.rows as PinRow[];
+  // A person's PIN reaches stores where nobody typed it — a store joining the
+  // group, a person switched back on, the owner's PIN moved by migration 148 —
+  // so in a store with such a row a PIN is not taken at its first match: two
+  // people opened by one PIN, one of them a person's, is a refusal in words,
+  // never a login as whoever came first.
+  const anyTied = rows.some((row) => row.person_id != null);
+  let staff: PinRow | null = null;
+  for (const row of rows) {
+    if (!(await verifyPin(normalizedPin, row.pin_hash))) continue;
+    if (!staff) {
+      staff = row;
+      if (!anyTied) break;
+      continue;
     }
+    if (staff.person_id != null || row.person_id != null) {
+      logger.warn('POS PIN login refused: two people of the store share the PIN', {
+        storeId,
+        staffIds: [staff.id, row.id],
+      });
+      return { kind: 'refused', error: PIN_SHARED_HERE, code: 'pin_shared' };
+    }
+  }
+
+  if (staff) {
+    await clearPinMisses(storeId);
+    if (!verticalOffersRole(vertical, String(staff.role))) {
+      logger.warn('POS PIN login refused: the store no longer offers the role', {
+        staffId: staff.id,
+        storeId,
+        role: staff.role,
+      });
+      return { kind: 'refused', error: ROLE_UNAVAILABLE, code: 'role_unavailable' };
+    }
+    logger.info('POS PIN login', { staffId: staff.id, storeId, person: staff.person_id != null });
+    return { kind: 'ok', auth: await createSession(storeId, Number(staff.id)) };
   }
 
   if (reservation.lockIfMissed) {
@@ -695,15 +738,30 @@ export async function notePinAuthor(storeId: number, staffId: number, supportId:
   );
 }
 
+/**
+ * A store group's person, as the owner's «Співробітники» shows a row tied to
+ * one (СК5): whether the person works at all, and the stores where they have
+ * an active row — where their one PIN opens a till — by name.
+ */
+export interface StaffPerson {
+  id: number;
+  is_active: boolean;
+  stores: Array<{ id: number; name: string }>;
+}
+
 export async function listStaff(storeId: number) {
   const result = await pool.query(
-    `SELECT id, store_id, role, display_name, login, is_active, created_at, blocked_sections,
-            (pin_hash IS NOT NULL) AS has_pin
-     FROM pos_staff
-     WHERE store_id = $1
-     ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'seller' THEN 1 ELSE 2 END, display_name ASC`,
+    `SELECT st.id, st.store_id, st.role, st.display_name, st.login, st.is_active, st.created_at,
+            st.blocked_sections, st.person_id, p.is_active AS person_active,
+            (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
+     FROM pos_staff st
+     LEFT JOIN pos_people p ON p.id = st.person_id
+     WHERE st.store_id = $1
+     ORDER BY CASE st.role WHEN 'owner' THEN 0 WHEN 'seller' THEN 1 ELSE 2 END, st.display_name ASC`,
     [storeId]
   );
+  const personIds = [...new Set(result.rows.filter((r) => r.person_id != null).map((r) => Number(r.person_id)))];
+  const stores = await storesOfPeople(pool, personIds);
   return result.rows.map((row) => ({
     id: Number(row.id),
     store_id: Number(row.store_id),
@@ -714,6 +772,14 @@ export async function listStaff(storeId: number) {
     has_pin: Boolean(row.has_pin),
     blocked_sections: row.role === 'owner' ? [] : readBlockedSections(row.blocked_sections),
     created_at: row.created_at,
+    person:
+      row.person_id == null
+        ? null
+        : ({
+            id: Number(row.person_id),
+            is_active: Boolean(row.person_active),
+            stores: stores.get(Number(row.person_id)) ?? [],
+          } satisfies StaffPerson),
   }));
 }
 
@@ -744,7 +810,7 @@ export async function setStaffSections(storeId: number, staffId: number, value: 
 export class StaffError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 | 409 = 400
+    readonly status: 400 | 403 | 404 | 409 = 400
   ) {
     super(message);
     this.name = 'StaffError';
@@ -754,7 +820,7 @@ export class StaffError extends Error {
 /** The roles an owner gives on «Співробітники»: never a second owner. */
 export type StaffRole = Exclude<PosRole, 'owner'>;
 
-function isStaffRole(value: unknown): value is StaffRole {
+export function isStaffRole(value: unknown): value is StaffRole {
   return value === 'seller' || value === 'marketer';
 }
 
@@ -762,7 +828,7 @@ function isStaffRole(value: unknown): value is StaffRole {
  * A PIN as this role must have it. A marketer's opens the cabinet, not a till,
  * so it is six digits (track МР, М2); a seller's stays four to six.
  */
-function pinForRole(pin: string, role: PosRole): string {
+export function pinForRole(pin: string, role: PosRole): string {
   const normalized = normalizePin(pin);
   if (role === 'marketer') {
     if (!/^\d{6}$/.test(normalized)) throw new StaffError('PIN маркетолога — 6 цифр: він відкриває кабінет');
@@ -773,29 +839,51 @@ function pinForRole(pin: string, role: PosRole): string {
 }
 
 /**
- * Refuse a PIN another active person of the store already has. The PIN is what
- * says who logs in (`attemptPinLogin` takes the first match), so two people
- * sharing one would log in as whichever row came first — and a seller's PIN
- * opening a marketer's cabinet, or the other way round, is not a coin toss we
- * can allow. Compared against every hash: a café has a handful of people.
+ * Refuse a PIN another active person already has in any of these stores. The
+ * PIN is what says who logs in (`attemptPinLogin`), so two people sharing one
+ * would log in as whichever row came first — and a seller's PIN opening a
+ * marketer's cabinet, or the other way round, is not a coin toss we can allow.
+ * Compared against every row's PIN as login reads it, a store group person's
+ * included (СК5); `except` is the very person being given the PIN — their own
+ * rows, or the rows about to become theirs. Each distinct hash is compared
+ * once: every row of one person carries the same.
  */
-async function assertPinFree(storeId: number, pin: string, exceptStaffId: number | null): Promise<void> {
-  const others = await pool.query(
-    `SELECT pin_hash FROM pos_staff
-     WHERE store_id = $1 AND is_active = TRUE AND pin_hash IS NOT NULL
-       AND ($2::bigint IS NULL OR id <> $2)`,
-    [storeId, exceptStaffId]
+export async function assertPinFree(
+  db: DbClient,
+  storeIds: readonly number[],
+  pin: string,
+  except: { staffIds?: readonly number[]; personId?: number | null } = {}
+): Promise<void> {
+  if (storeIds.length === 0) return;
+  const others = await db.query(
+    `SELECT s.name AS store_name, ${ROW_PIN_SQL} AS pin_hash
+       FROM pos_staff st
+       JOIN pos_stores s ON s.id = st.store_id
+       LEFT JOIN pos_people p ON p.id = st.person_id
+      WHERE st.store_id = ANY($1::bigint[]) AND st.is_active = TRUE AND ${ROW_PIN_SQL} IS NOT NULL
+        AND NOT (st.id = ANY($2::bigint[]))
+        AND ($3::bigint IS NULL OR st.person_id IS DISTINCT FROM $3::bigint)
+      ORDER BY lower(s.name), st.id`,
+    [[...storeIds], [...(except.staffIds ?? [])], except.personId ?? null]
   );
-  for (const row of others.rows) {
+  const free = new Set<string>();
+  for (const row of others.rows as Array<{ store_name: string; pin_hash: string }>) {
+    if (free.has(row.pin_hash)) continue;
     if (await verifyPin(pin, row.pin_hash)) {
-      throw new StaffError('Такий PIN уже має інший співробітник — оберіть інший', 409);
+      throw new StaffError(
+        storeIds.length > 1
+          ? `Такий PIN уже має інший співробітник у «${row.store_name}» — оберіть інший`
+          : 'Такий PIN уже має інший співробітник — оберіть інший',
+        409
+      );
     }
+    free.add(row.pin_hash);
   }
 }
 
 /** Refuse a role the store's vertical does not offer (only the café has a marketer). */
-async function assertRoleOffered(storeId: number, role: StaffRole): Promise<void> {
-  const store = await pool.query(`SELECT vertical FROM pos_stores WHERE id = $1`, [storeId]);
+export async function assertRoleOffered(storeId: number, role: StaffRole, db: DbClient = pool): Promise<void> {
+  const store = await db.query(`SELECT name, vertical FROM pos_stores WHERE id = $1`, [storeId]);
   if (!verticalOffersRole(store.rows[0]?.vertical as string | null, role)) {
     throw new StaffError('Роль «Маркетолог» є лише в кафе й ресторані');
   }
@@ -810,7 +898,7 @@ export async function createStaff(
   if (!isStaffRole(role)) throw new StaffError('Роль — продавець або маркетолог');
   await assertRoleOffered(storeId, role);
   const pin = pinForRole(input.pin, role);
-  await assertPinFree(storeId, pin, null);
+  await assertPinFree(pool, [storeId], pin);
   const pinHash = await hashPin(pin);
   const result = await pool.query(
     `INSERT INTO pos_staff (store_id, role, display_name, pin_hash)
@@ -830,14 +918,185 @@ export async function createSeller(
   return { id: created.id };
 }
 
-export async function setStaffPin(storeId: number, staffId: number, pin: string): Promise<void> {
-  const staff = await pool.query(`SELECT role FROM pos_staff WHERE id = $1 AND store_id = $2`, [staffId, storeId]);
+// ── A store group's person (СК5, TechDocs/POS_STORE_GROUPS.md) ──────────────
+
+/**
+ * What the owner of one store hears when they try to change the PIN of a
+ * person who works in other stores of a group they do not own — or a support
+ * visit tries it: the PIN opens those stores too.
+ */
+export const PERSON_PIN_OWNER_ONLY =
+  'PIN цієї людини спільний для кількох магазинів мережі — змінити його може лише власник мережі';
+
+/** The answer to a PIN write: the stores a person's one PIN opens, or null for a store's own row. */
+export interface StaffPinResult {
+  shared_stores: Array<{ id: number; name: string }> | null;
+}
+
+/** The stores where each person has an active row — where their PIN opens a till — by name. */
+export async function storesOfPeople(
+  db: DbClient,
+  personIds: readonly number[]
+): Promise<Map<number, Array<{ id: number; name: string }>>> {
+  const out = new Map<number, Array<{ id: number; name: string }>>();
+  if (personIds.length === 0) return out;
+  const result = await db.query(
+    `SELECT st.person_id, s.id, s.name
+       FROM pos_staff st
+       JOIN pos_stores s ON s.id = st.store_id
+      WHERE st.person_id = ANY($1::bigint[]) AND st.is_active
+      ORDER BY lower(s.name), s.id`,
+    [[...personIds]]
+  );
+  for (const row of result.rows) {
+    const list = out.get(Number(row.person_id)) ?? [];
+    list.push({ id: Number(row.id), name: String(row.name) });
+    out.set(Number(row.person_id), list);
+  }
+  return out;
+}
+
+/**
+ * May this session change a person's PIN, or anything else that reaches all of
+ * their stores? Only the owner of the person's group in their own session:
+ * never a support visit, which is one store's, and never a co-owner of one
+ * store who is not the group's.
+ */
+export async function mayEditPerson(db: DbClient, actor: PosAuthContext | undefined, personId: number): Promise<boolean> {
+  if (!actor || actor.support || actor.role !== 'owner' || actor.personId == null) return false;
+  const result = await db.query(
+    `SELECT 1 FROM pos_people o
+       JOIN pos_people p ON p.store_group_id = o.store_group_id
+      WHERE o.id = $1 AND o.is_group_owner AND o.is_active AND p.id = $2`,
+    [actor.personId, personId]
+  );
+  return result.rows.length > 0;
+}
+
+/**
+ * The role a person's PIN must suit: a marketer's six digits when any of their
+ * active rows — but `exceptStaffId`, whose role is about to change — is a
+ * marketer's, else `role`.
+ */
+export async function personPinRole(
+  db: DbClient,
+  personId: number,
+  role: PosRole,
+  exceptStaffId: number | null = null
+): Promise<PosRole> {
+  if (role === 'marketer') return role;
+  const marketer = await db.query(
+    `SELECT 1 FROM pos_staff
+      WHERE person_id = $1 AND is_active AND role = 'marketer' AND ($2::bigint IS NULL OR id <> $2::bigint)
+      LIMIT 1`,
+    [personId, exceptStaffId]
+  );
+  return marketer.rows.length ? 'marketer' : role;
+}
+
+/**
+ * Give a person a PIN, inside the caller's transaction, which has locked the
+ * person. The PIN opens every store where they have an active row, so it is
+ * checked free in each — `alsoStoreIds` too, the stores of rows about to
+ * become theirs — and `exceptStaffIds` are those rows. The caller reopens PIN
+ * login in the stores it returns, once committed (`reopenPinLogin`).
+ */
+export async function givePersonPinTx(
+  client: DbClient,
+  personId: number,
+  pin: string,
+  opts: { alsoStoreIds?: readonly number[]; exceptStaffIds?: readonly number[] } = {}
+): Promise<Array<{ id: number; name: string }>> {
+  const active = (await storesOfPeople(client, [personId])).get(personId) ?? [];
+  const storeIds = [...new Set([...active.map((s) => s.id), ...(opts.alsoStoreIds ?? [])])];
+  await assertPinFree(client, storeIds, pin, { personId, staffIds: opts.exceptStaffIds });
+  const hash = await hashPin(pin);
+  await client.query(`UPDATE pos_people SET pin_hash = $2, updated_at = NOW() WHERE id = $1`, [personId, hash]);
+  return active;
+}
+
+/** The owner's rule for a new PIN, in every store it reaches: PIN login opens again. */
+export async function reopenPinLogin(storeIds: readonly number[]): Promise<void> {
+  for (const id of new Set(storeIds)) await clearPinMisses(id);
+}
+
+/** A person's PIN, checked against a stored hash — does the typed PIN stay what it was? */
+export async function personPinMatches(db: DbClient, personId: number, pin: string): Promise<boolean> {
+  const result = await db.query(`SELECT pin_hash FROM pos_people WHERE id = $1`, [personId]);
+  const hash = result.rows[0]?.pin_hash as string | null | undefined;
+  return hash ? verifyPin(pin, hash) : false;
+}
+
+/** A store's own row's PIN, checked against its stored hash. */
+export async function rowPinMatches(db: DbClient, staffId: number, pin: string): Promise<boolean> {
+  const result = await db.query(`SELECT pin_hash FROM pos_staff WHERE id = $1`, [staffId]);
+  const hash = result.rows[0]?.pin_hash as string | null | undefined;
+  return hash ? verifyPin(pin, hash) : false;
+}
+
+/**
+ * A person's PIN from one store's «Співробітники» — or from the group's page
+ * «Люди»: the person's, checked in every store it opens.
+ */
+export async function setPersonPin(
+  personId: number,
+  pin: string,
+  role: PosRole,
+  actor: PosAuthContext | undefined,
+  exceptStaffId: number | null = null
+): Promise<Array<{ id: number; name: string }>> {
+  if (!(await mayEditPerson(pool, actor, personId))) throw new StaffError(PERSON_PIN_OWNER_ONLY, 403);
+  const normalized = pinForRole(pin, await personPinRole(pool, personId, role, exceptStaffId));
+  const stores = await inTransaction(async (client) => {
+    const person = await client.query(`SELECT id FROM pos_people WHERE id = $1 FOR UPDATE`, [personId]);
+    if (person.rows.length === 0) throw new StaffError('Співробітника не знайдено', 404);
+    return givePersonPinTx(client, personId, normalized);
+  });
+  await reopenPinLogin(stores.map((s) => s.id));
+  return stores;
+}
+
+async function inTransaction<T>(work: (client: DbClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await work(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * A new PIN for a staff row. A row tied to a store group's person (СК5) has
+ * no PIN of its own: the person's changes, in every store where they work,
+ * and the answer names those stores.
+ */
+export async function setStaffPin(
+  storeId: number,
+  staffId: number,
+  pin: string,
+  actor?: PosAuthContext
+): Promise<StaffPinResult> {
+  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2`, [
+    staffId,
+    storeId,
+  ]);
+  const role = (staff.rows[0]?.role as PosRole | undefined) ?? 'seller';
   // Same order as before: a bad PIN is refused before an unknown person is.
-  const normalized = pinForRole(pin, (staff.rows[0]?.role as PosRole | undefined) ?? 'seller');
+  const normalized = pinForRole(pin, role);
   if (staff.rows.length === 0) {
     throw new Error('Staff not found');
   }
-  await assertPinFree(storeId, normalized, staffId);
+  if (staff.rows[0].person_id != null) {
+    const stores = await setPersonPin(Number(staff.rows[0].person_id), normalized, role, actor);
+    return { shared_stores: stores };
+  }
+  await assertPinFree(pool, [storeId], normalized, { staffIds: [staffId] });
   const pinHash = await hashPin(normalized);
   await pool.query(
     `UPDATE pos_staff
@@ -847,24 +1106,31 @@ export async function setStaffPin(storeId: number, staffId: number, pin: string)
   );
   // The owner's rule: a new PIN for anyone reopens PIN login, like «Розблокувати».
   await clearPinMisses(storeId);
+  return { shared_stores: null };
 }
 
 /**
  * Make a seller a marketer or the other way round (track МР, М9). Becoming a
  * marketer takes a new six-digit PIN in the same call — the stored hash cannot
  * say how long the old one is. Every session of that person ends: a till
- * logged in as a seller must not carry on as someone else.
+ * logged in as a seller must not carry on as someone else. The role is the
+ * store's; a store group person's PIN given with it is the person's (СК5).
  */
 export async function setStaffRole(
   storeId: number,
   staffId: number,
-  input: { role: unknown; pin?: unknown }
-): Promise<{ id: number; role: StaffRole }> {
+  input: { role: unknown; pin?: unknown },
+  actor?: PosAuthContext
+): Promise<{ id: number; role: StaffRole; shared_stores: StaffPinResult['shared_stores'] }> {
   if (!isStaffRole(input.role)) throw new StaffError('Роль — продавець або маркетолог');
   const role = input.role;
-  const staff = await pool.query(`SELECT role FROM pos_staff WHERE id = $1 AND store_id = $2`, [staffId, storeId]);
+  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2`, [
+    staffId,
+    storeId,
+  ]);
   if (staff.rows.length === 0) throw new StaffError('Співробітника не знайдено', 404);
   const before = staff.rows[0].role as PosRole;
+  const personId = staff.rows[0].person_id == null ? null : Number(staff.rows[0].person_id);
   if (before === 'owner') throw new StaffError('Роль власника не змінюється');
   await assertRoleOffered(storeId, role);
   const pinGiven = typeof input.pin === 'string' && input.pin.trim() !== '';
@@ -872,9 +1138,14 @@ export async function setStaffRole(
     throw new StaffError('Маркетологу потрібен новий PIN із 6 цифр');
   }
   let pinHash: string | null = null;
-  if (pinGiven) {
+  let shared: StaffPinResult['shared_stores'] = null;
+  if (pinGiven && personId != null) {
+    // The person's PIN, at the length every one of their rows needs — this one
+    // counted with its new role.
+    shared = await setPersonPin(personId, pinForRole(input.pin as string, role), role, actor, staffId);
+  } else if (pinGiven) {
     const pin = pinForRole(input.pin as string, role);
-    await assertPinFree(storeId, pin, staffId);
+    await assertPinFree(pool, [storeId], pin, { staffIds: [staffId] });
     pinHash = await hashPin(pin);
   }
   await pool.query(
@@ -885,24 +1156,41 @@ export async function setStaffRole(
   );
   if (before !== role) await pool.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
   if (pinHash) await clearPinMisses(storeId);
-  return { id: staffId, role };
+  return { id: staffId, role, shared_stores: shared };
 }
 
+/**
+ * Switch one row on or off — «більше не працює тут» for a store group's person
+ * (СК5): their other stores are untouched. A person the group's owner switched
+ * off everywhere is switched back on only there, on «Люди».
+ */
 export async function setStaffActive(
   storeId: number,
   staffId: number,
   isActive: boolean
 ): Promise<void> {
-  const result = await pool.query(
-    `UPDATE pos_staff
-     SET is_active = $1, updated_at = NOW()
-     WHERE id = $2 AND store_id = $3 AND role <> 'owner'
-     RETURNING id`,
-    [isActive, staffId, storeId]
+  const row = await pool.query(
+    `SELECT st.person_id, p.is_active AS person_active
+       FROM pos_staff st
+       LEFT JOIN pos_people p ON p.id = st.person_id
+      WHERE st.id = $1 AND st.store_id = $2 AND st.role <> 'owner'`,
+    [staffId, storeId]
   );
-  if (result.rows.length === 0) {
+  if (row.rows.length === 0) {
     throw new Error('Seller not found');
   }
+  if (isActive && row.rows[0].person_id != null && !row.rows[0].person_active) {
+    throw new StaffError(
+      'Цю людину вимкнено в усіх магазинах мережі — увімкнути її може власник мережі на сторінці «Люди»',
+      409
+    );
+  }
+  await pool.query(
+    `UPDATE pos_staff
+     SET is_active = $1, updated_at = NOW()
+     WHERE id = $2 AND store_id = $3 AND role <> 'owner'`,
+    [isActive, staffId, storeId]
+  );
   if (!isActive) {
     await pool.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
   }

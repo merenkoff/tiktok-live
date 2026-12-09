@@ -224,6 +224,7 @@ interface OwnerRow {
   display_name: string;
   login: string | null;
   password_hash: string | null;
+  pin_hash: string | null;
 }
 
 /** The stores, locked in id order so two acts never wait on each other in a ring. */
@@ -261,7 +262,7 @@ async function assertFree(client: PoolClient, store: LockedStore): Promise<void>
  */
 async function ownerRowOf(client: PoolClient, store: LockedStore, staffId: unknown): Promise<OwnerRow> {
   const owners = await client.query(
-    `SELECT id, display_name, login, password_hash FROM pos_staff
+    `SELECT id, display_name, login, password_hash, pin_hash FROM pos_staff
       WHERE store_id = $1 AND role = 'owner' AND is_active AND person_id IS NULL
       ORDER BY id FOR UPDATE`,
     [store.id]
@@ -271,6 +272,7 @@ async function ownerRowOf(client: PoolClient, store: LockedStore, staffId: unkno
     display_name: String(row.display_name),
     login: row.login ?? null,
     password_hash: row.password_hash ?? null,
+    pin_hash: row.pin_hash ?? null,
   }));
   if (staffId !== undefined && staffId !== null && staffId !== '') {
     const wanted = idOf(staffId, 'Власник');
@@ -301,11 +303,19 @@ async function tieRow(
       `У магазині «${store.name}» логін «${person.login}» уже має інший працівник — змініть його там або оберіть інший логін`
     );
   }
-  await client.query(`UPDATE pos_staff SET login = $2, password_hash = NULL, person_id = $3 WHERE id = $1`, [
-    row.id,
-    person.login,
-    person.id,
-  ]);
+  // The PIN lives on the person too (СК5): the first tied row's PIN becomes
+  // the person's, every later one stops working. PIN login refuses a PIN that
+  // reaches a store where someone else has it (`attemptPinLogin`).
+  if (row.pin_hash) {
+    await client.query(`UPDATE pos_people SET pin_hash = $2 WHERE id = $1 AND pin_hash IS NULL`, [
+      person.id,
+      row.pin_hash,
+    ]);
+  }
+  await client.query(
+    `UPDATE pos_staff SET login = $2, password_hash = NULL, pin_hash = NULL, person_id = $3 WHERE id = $1`,
+    [row.id, person.login, person.id]
+  );
   await client.query(`UPDATE pos_stores SET store_group_id = $2 WHERE id = $1`, [store.id, groupId]);
 }
 
@@ -453,7 +463,10 @@ export async function createStoreGroup(input: CreateStoreGroupInput): Promise<St
       [groupId, displayName, login, hash, sourceId]
     );
     const personRef = { id: Number(person.rows[0].id), login };
-    for (const m of members) await tieRow(client, stores.get(m.storeId)!, rows.get(m.storeId)!, personRef, groupId);
+    // The store whose password is kept is tied first, so its owner's PIN is the
+    // one that stays (СК5).
+    const order = [...members].sort((a, b) => Number(b.storeId === sourceId) - Number(a.storeId === sourceId));
+    for (const m of order) await tieRow(client, stores.get(m.storeId)!, rows.get(m.storeId)!, personRef, groupId);
 
     let sessionsEnded = 0;
     if (fresh) {
@@ -563,12 +576,23 @@ export async function removeStoreFromGroup(groupId: number, storeId: number): Pr
       groupId,
     ]);
     if (store.rows.length === 0) return false;
+    // Every tied row of the store — its owner's and its staff's (СК5) — gets
+    // the person's password and PIN back; a person switched off everywhere
+    // leaves a row that is off too, or untying would bring them back here.
     await client.query(
       `UPDATE pos_staff st
-          SET password_hash = p.password_hash, person_id = NULL
+          SET password_hash = p.password_hash, pin_hash = p.pin_hash, person_id = NULL,
+              is_active = st.is_active AND p.is_active
          FROM pos_people p
         WHERE st.person_id = p.id AND st.store_id = $1 AND p.store_group_id = $2`,
       [storeId, groupId]
+    );
+    // A person who worked only there has no row left to be a person of.
+    await client.query(
+      `DELETE FROM pos_people p
+        WHERE p.store_group_id = $1 AND NOT p.is_group_owner
+          AND NOT EXISTS (SELECT 1 FROM pos_staff st WHERE st.person_id = p.id)`,
+      [groupId]
     );
     await client.query(`UPDATE pos_stores SET store_group_id = NULL WHERE id = $1`, [storeId]);
     await client.query(`UPDATE pos_people SET last_store_id = NULL WHERE store_group_id = $2 AND last_store_id = $1`, [

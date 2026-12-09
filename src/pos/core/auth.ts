@@ -64,6 +64,7 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
        st.blocked_sections,
        st.is_active AS staff_active,
        st.person_id,
+       person.is_active AS person_active,
        store.store_group_id,
        store.name AS store_name,
        store.slug AS store_slug,
@@ -103,6 +104,7 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
      FROM pos_sessions s
      LEFT JOIN pos_support_sessions sup ON sup.id = s.support_session_id
      JOIN pos_staff st ON st.id = s.staff_id
+     LEFT JOIN pos_people person ON person.id = st.person_id
      JOIN pos_stores store ON store.id = s.store_id
      LEFT JOIN pos_fiscal_settings fs ON fs.store_id = store.id
      WHERE s.token = $1 AND s.expires_at > NOW()`,
@@ -112,6 +114,9 @@ export async function getAuthByToken(token: string): Promise<PosAuthContext | nu
   if (result.rows.length === 0) return null;
   const row = result.rows[0];
   if (!row.staff_active) return null;
+  // A store group's person switched off everywhere (СК5) loses every session —
+  // the act deletes them; this is the belt to that, for a login that raced it.
+  if (row.person_id != null && !row.person_active) return null;
   // A support visit (СА9) lives only while the super admin key that gave it
   // does: a rotated password ends every visit at once.
   if (row.support_session_id) {
