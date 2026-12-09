@@ -52,6 +52,8 @@ import {
   readTelegram,
   readViber,
   socialUrl,
+  TELEGRAM_MAX_LENGTH,
+  VIBER_MAX_LENGTH,
   type WeekHours,
 } from '../pos/public-menu/profile.js';
 import { renderMenuPage, renderQrCard } from '../pos/public-menu/render.js';
@@ -309,6 +311,13 @@ describe('profile validation', () => {
         ['http://telegram.me/kids_shop_ua?start=x#top', 'https://t.me/kids_shop_ua'],
         ['https://t.me/+AbCdEfGhIjKlMn', 'https://t.me/+AbCdEfGhIjKlMn'],
         ['https://www.t.me/joinchat/AbCdEfGhIjKl-_', 'https://t.me/joinchat/AbCdEfGhIjKl-_'],
+        // A channel's web view and a link to one of its posts are the channel.
+        ['https://t.me/s/kids_shop_ua', 'https://t.me/kids_shop_ua'],
+        ['https://t.me/kids_shop_ua/123', 'https://t.me/kids_shop_ua'],
+        ['t.me/s/kids_shop_ua/123', 'https://t.me/kids_shop_ua'],
+        // A collectible name bought on Fragment may be four letters long.
+        ['@kids', 'https://t.me/kids'],
+        ['https://t.me/kids', 'https://t.me/kids'],
       ];
       for (const [typed, stored] of cases) expect(normalizeTelegram(typed), typed).toBe(stored);
       expect(normalizeTelegram('')).toBeNull();
@@ -324,13 +333,17 @@ describe('profile validation', () => {
         'tg://resolve?domain=kids_shop_ua',
         'https://user:pw@t.me/kids_shop_ua',
         'https://t.me/+short',
-        'https://t.me/s/kids_shop_ua',
+        'https://t.me/s',
+        'https://t.me/s/kids_shop_ua/abc',
+        'https://t.me/c/1234567890/45',
+        'https://t.me/share/url',
         'https://t.me/kids shop',
+        'kid',
         42,
       ]) {
         expect(() => normalizeTelegram(bad), String(bad)).toThrow(ProfileError);
       }
-      expect(() => normalizeTelegram('nope')).toThrow(/t\.me/);
+      expect(() => normalizeTelegram('no')).toThrow(/t\.me/);
     });
 
     it('keeps only the invite of a Viber link, and only on Viber\'s own hosts', () => {
@@ -338,6 +351,12 @@ describe('profile validation', () => {
         'https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12'
       );
       expect(normalizeViber('invite.viber.com/?g2=AQBzZ1n2xyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2xyz12');
+      // A group's link carries `g`, not `g2` — kept as `g`.
+      expect(normalizeViber('https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf&lang=ru')).toBe(
+        'https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf'
+      );
+      // A literal «+» pasted unencoded is base64's own character, not a space.
+      expect(normalizeViber('https://invite.viber.com/?g2=AQBzZ1n2+xyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12');
       expect(normalizeViber(' https://vb.me/kidsshopua ')).toBe('https://vb.me/kidsshopua');
       expect(normalizeViber('')).toBeNull();
       expect(normalizeViber(null)).toBeNull();
@@ -347,17 +366,41 @@ describe('profile validation', () => {
         'https://invite.viber.com/?g2=<x>',
         'https://evil.example/?g2=AQBzZ1n2xyz12',
         'https://vb.me/a/b',
+        'https://invite.viber.com/?g2=%E0%A4%A',
+        'https://invite.viber.com/?gg=AQBzZ1n2xyz12',
         'javascript:alert(1)',
       ]) {
         expect(() => normalizeViber(bad), bad).toThrow(ProfileError);
       }
+      // An invite that passes the pattern but whose address would not fit the
+      // column is refused in words, never left for the database to fail on.
+      const long = `https://invite.viber.com/?g2=${'+/'.repeat(100)}`;
+      expect(() => normalizeViber(long)).toThrow(/invite\.viber\.com/);
+      const longest = normalizeViber(`https://invite.viber.com/?g2=${'A'.repeat(200)}`);
+      expect(longest!.length).toBeLessThanOrEqual(VIBER_MAX_LENGTH);
       expect(() => normalizeViber('viber://x')).toThrow(/invite\.viber\.com/);
+    });
+
+    it('builds no address wider than its column (migration 147)', async () => {
+      const { rows } = await pool.query<{ column_name: string; character_maximum_length: number | null }>(
+        `SELECT column_name, character_maximum_length FROM information_schema.columns
+          WHERE table_name = 'pos_stores' AND column_name IN ('public_telegram', 'public_viber')`
+      );
+      const width = Object.fromEntries(rows.map((r) => [r.column_name, r.character_maximum_length]));
+      expect(width).toEqual({ public_telegram: TELEGRAM_MAX_LENGTH, public_viber: VIBER_MAX_LENGTH });
+      // The longest Telegram address the rules can build still fits.
+      expect(normalizeTelegram(`https://t.me/joinchat/${'A'.repeat(64)}`)!.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
+      expect(normalizeTelegram(`@k${'a'.repeat(31)}`)!.length).toBeLessThanOrEqual(TELEGRAM_MAX_LENGTH);
     });
 
     it('reads a stored link back through the same check: a row written by hand is no link', () => {
       expect(readTelegram('https://t.me/kids_shop_ua')).toBe('https://t.me/kids_shop_ua');
       expect(readTelegram('javascript:alert(1)')).toBeNull();
       expect(readViber('https://vb.me/kidsshopua')).toBe('https://vb.me/kidsshopua');
+      expect(readViber('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12')).toBe('https://invite.viber.com/?g2=AQBzZ1n2%2Bxyz12');
+      expect(readViber('https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf')).toBe(
+        'https://invite.viber.com/?g=7w0wXMIc7kW6FfTZv9tfA0E1DCvxKOnf'
+      );
       expect(readViber('https://evil.example/')).toBeNull();
       expect(readViber(null)).toBeNull();
     });

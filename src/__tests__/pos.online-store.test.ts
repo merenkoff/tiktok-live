@@ -178,18 +178,24 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
       `UPDATE pos_stores SET public_telegram = 'https://t.me/+AbCdEfGhIjKlMn', public_viber = 'https://vb.me/kidsshopua' WHERE id = $1`,
       [store.storeId]
     );
-    const parent = await pool.query(`INSERT INTO pos_tags (store_id, name) VALUES ($1, 'Розмір') RETURNING id`, [store.storeId]);
-    const sizes = ['104', '110', '50', '56', '98-104'];
-    for (const size of sizes) {
-      const tag = await pool.query(`INSERT INTO pos_tags (store_id, parent_id, name) VALUES ($1, $2, $3) RETURNING id`, [
-        store.storeId,
-        parent.rows[0].id,
-        size,
-      ]);
-      const item = await seedProduct(store.storeId, { name: `Боді ${size}`, quantity: 1 });
-      await pool.query(`INSERT INTO pos_product_tags (product_id, tag_id) VALUES ($1, $2)`, [item.productId, tag.rows[0].id]);
-    }
+    // What this test adds to the file's shared store, taken out again in `finally`.
+    const tagIds: number[] = [];
+    const productIds: number[] = [];
     try {
+      const parent = await pool.query(`INSERT INTO pos_tags (store_id, name) VALUES ($1, 'Розмір') RETURNING id`, [store.storeId]);
+      tagIds.push(Number(parent.rows[0].id));
+      const sizes = ['104', '110', '50', '56', '98-104'];
+      for (const size of sizes) {
+        const tag = await pool.query(`INSERT INTO pos_tags (store_id, parent_id, name) VALUES ($1, $2, $3) RETURNING id`, [
+          store.storeId,
+          parent.rows[0].id,
+          size,
+        ]);
+        tagIds.unshift(Number(tag.rows[0].id));
+        const item = await seedProduct(store.storeId, { name: `Боді ${size}`, quantity: 1 });
+        productIds.push(item.productId);
+        await pool.query(`INSERT INTO pos_product_tags (product_id, tag_id) VALUES ($1, $2)`, [item.productId, tag.rows[0].id]);
+      }
       const res = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` });
       expect(res.statusCode).toBe(200);
       const shop = res.json();
@@ -204,6 +210,9 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
       expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` })).json().telegram).toBeNull();
     } finally {
       await pool.query(`UPDATE pos_stores SET public_telegram = NULL, public_viber = NULL WHERE id = $1`, [store.storeId]);
+      // Variants, stock and tag links go with their products (ON DELETE CASCADE); the sizes before «Розмір».
+      await pool.query(`DELETE FROM pos_products WHERE id = ANY($1::bigint[])`, [productIds]);
+      for (const id of tagIds) await pool.query(`DELETE FROM pos_tags WHERE id = $1`, [id]);
     }
   });
 
