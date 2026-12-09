@@ -87,3 +87,10 @@ export function logoProblem(file: { type: string; size: number }): string | null
   if (file.size > LOGO_MAX_BYTES) return 'Логотип більший за 5 МБ. Стисніть картинку й спробуйте ще раз.';
   return null;
 }
+
+/** The parts of the «Інтернет-магазин» page that differ from what the server holds, in the owner's words. */
+export function unsavedParts(settings: boolean, contacts: boolean): string[] {
+  return [settings ? 'налаштування сайту' : null, contacts ? 'контакти й логотип' : null].filter(
+    (part): part is string => part !== null
+  );
+}

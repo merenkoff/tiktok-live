@@ -125,7 +125,7 @@ describe('StoreProfileCard', () => {
     expect(screen.queryByLabelText('Середа: з')).not.toBeInTheDocument();
   });
 
-  it('sends the address, phone and hours — and not the logo it never touched', async () => {
+  it('sends the changed phone with the hours — and not the address or the logo it never touched', async () => {
     await open(FILLED);
     posRequest.mockResolvedValueOnce({ ...FILLED, phone: '+380 44 999 99 99' });
     await userEvent.clear(phone());
@@ -135,14 +135,24 @@ describe('StoreProfileCard', () => {
     await waitFor(() => expect(lastPatch()).toBeDefined());
     const [, path, body] = lastPatch()!;
     expect(path).toBe('/store/profile');
-    expect(body).toEqual({
-      address: FILLED.address,
-      phone: '+380 44 999 99 99',
-      hours: FILLED.hours,
-      ...NO_LINKS,
-    });
+    expect(body).toEqual({ phone: '+380 44 999 99 99', hours: FILLED.hours, google_url: null, corkage: null });
     expect(body).not.toHaveProperty('logo_url');
     expect(await screen.findByRole('status')).toHaveTextContent('Збережено');
+  });
+
+  it('never sends back a contact it did not touch — the online store\'s form may have changed it since', async () => {
+    const linked = { ...FILLED, telegram: 'https://t.me/shablya_cafe', viber: 'https://vb.me/shablya', tiktok: 'shablya' };
+    await open(linked);
+    posRequest.mockResolvedValueOnce(linked);
+    await userEvent.click(day('Середа'));
+    await userEvent.click(save());
+
+    await waitFor(() => expect(lastPatch()).toBeDefined());
+    const body = lastPatch()![2] as Record<string, unknown>;
+    for (const key of ['address', 'phone', 'email', 'instagram', 'facebook', 'tiktok', 'telegram', 'viber']) {
+      expect(body).not.toHaveProperty(key);
+    }
+    expect(body).toHaveProperty('hours');
   });
 
   it('saves an emptied address and phone as «none», and a week with no working day as «no hours»', async () => {
@@ -154,7 +164,7 @@ describe('StoreProfileCard', () => {
     await userEvent.click(save());
 
     await waitFor(() => expect(lastPatch()).toBeDefined());
-    expect(lastPatch()![2]).toEqual({ address: null, phone: null, hours: null, ...NO_LINKS });
+    expect(lastPatch()![2]).toEqual({ address: null, phone: null, hours: null, google_url: null, corkage: null });
   });
 
   it('fills and sends the mailbox, the handles and the Google card as typed — the server reads them down', async () => {
@@ -170,13 +180,9 @@ describe('StoreProfileCard', () => {
     await userEvent.click(save());
 
     await waitFor(() => expect(lastPatch()).toBeDefined());
+    // The mailbox and Instagram were not touched, so they stay out of the patch.
     expect(lastPatch()![2]).toEqual({
-      address: FILLED.address,
-      phone: FILLED.phone,
       hours: FILLED.hours,
-      email: 'privit@zaklad.ua',
-      instagram: 'shablya.cafe',
-      facebook: null,
       tiktok: 'https://www.tiktok.com/@shablya',
       telegram: '@shablya_cafe',
       viber: 'https://vb.me/shablya',

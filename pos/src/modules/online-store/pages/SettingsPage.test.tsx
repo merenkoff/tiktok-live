@@ -1,0 +1,236 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// «Інтернет-магазин»: the shop's settings and «Контакти й логотип» under ONE
+// «Зберегти» that sends each changed part, says what is not saved, keeps the
+// fields still while a save is on its way, and asks before the page is left.
+
+import { Route, Routes } from 'react-router-dom';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '@host/test/utils';
+
+const posRequest = vi.fn();
+
+vi.mock('@pos/platform', async () => {
+  const real = await vi.importActual<typeof import('@pos/platform')>('@pos/platform');
+  return {
+    ...real,
+    api: { posRequest: (...a: unknown[]) => posRequest(...a) },
+    getMeta: async () => null,
+  };
+});
+
+const { SettingsPage } = await import('./SettingsPage');
+
+const SETTINGS = {
+  enabled: true,
+  title: null,
+  texts: {},
+  delivery_methods: ['np_warehouse'],
+  payment_methods: ['cod_np'],
+  prepay_details: null,
+  hold_minutes: 1440,
+  store_code: 'evelin',
+};
+
+const PROFILE = {
+  available: true,
+  kitchen: false,
+  logo_url: null,
+  address: null,
+  phone: '+380 67 123 45 67',
+  hours: { '1': { open: '10:00', close: '18:00' } },
+  email: null,
+  instagram: 'kids.shop',
+  facebook: null,
+  tiktok: null,
+  google_url: null,
+  telegram: null,
+  viber: null,
+};
+
+type Handler = (method: string, path: string, body?: unknown) => unknown;
+
+/** Answers the two reads; `onWrite` answers the writes (default: echo). */
+function serve(onWrite?: Handler, profile: Record<string, unknown> = PROFILE) {
+  posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+    if (method === 'get' && path === '/online-store/settings') return SETTINGS;
+    if (method === 'get' && path === '/store/profile') return profile;
+    if (onWrite) return onWrite(method, path, body);
+    if (path === '/online-store/settings') return { ...SETTINGS, ...body };
+    if (path === '/store/profile') return { ...profile, ...body };
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+}
+
+function writes(path: string) {
+  return posRequest.mock.calls.filter(([m, p]) => m !== 'get' && p === path);
+}
+
+async function openPage() {
+  renderWithProviders(
+    <Routes>
+      <Route path="/admin/online-store" element={<SettingsPage />} />
+      <Route path="/admin/delivery" element={<p>Сторінка доставки</p>} />
+    </Routes>,
+    { route: '/admin/online-store' }
+  );
+  await screen.findByLabelText('Telegram');
+  await screen.findByText('Сайт приймає замовлення');
+}
+
+const saveButton = () => screen.getByRole('button', { name: 'Зберегти' });
+const bar = () => screen.getByTestId('online-store-save-bar');
+
+describe('«Інтернет-магазин» — one save for the settings and the contacts', () => {
+  beforeEach(() => {
+    posRequest.mockReset();
+  });
+
+  it('has one «Зберегти», which sends only the contacts that changed and shows the address the server built', async () => {
+    serve((method, path, body) => {
+      if (path === '/store/profile') return { ...PROFILE, ...(body as object), telegram: 'https://t.me/kids_shop_ua' };
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    expect(screen.getAllByRole('button', { name: /Зберегти/ })).toHaveLength(1);
+    expect(saveButton()).toBeDisabled();
+    expect(screen.getByTestId('contacts-footer')).toHaveTextContent('У підвалі сайту: Instagram');
+
+    await userEvent.type(screen.getByLabelText('Telegram'), '@kids_shop_ua');
+    await userEvent.type(screen.getByLabelText('TikTok'), 'kids.shop');
+    expect(screen.getByTestId('contacts-footer')).toHaveTextContent('TikTok · Instagram · Telegram');
+    expect(bar()).toHaveTextContent('Не збережено: контакти й логотип');
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Збережено'));
+    expect(writes('/store/profile')[0]?.[2]).toEqual({ tiktok: 'kids.shop', telegram: '@kids_shop_ua' });
+    // The settings did not change, so they were not sent.
+    expect(writes('/online-store/settings')).toHaveLength(0);
+    expect(screen.getByLabelText('Telegram')).toHaveValue('https://t.me/kids_shop_ua');
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('saves both parts with one press', async () => {
+    serve();
+    await openPage();
+    await userEvent.type(screen.getByLabelText('Назва на сайті (порожньо — назва магазину)'), 'Evelin Kids');
+    await userEvent.type(screen.getByLabelText('Instagram'), '_ua');
+    expect(bar()).toHaveTextContent('Не збережено: налаштування сайту, контакти й логотип');
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Збережено'));
+    expect(writes('/online-store/settings')[0]?.[2]).toMatchObject({ title: 'Evelin Kids' });
+    expect(writes('/store/profile')[0]?.[2]).toEqual({ instagram: 'kids.shop_ua' });
+  });
+
+  it('saves the settings even when the contacts are refused, and drops the refusal once the field changes', async () => {
+    serve((method, path, body) => {
+      if (path === '/online-store/settings') return { ...SETTINGS, ...(body as object) };
+      throw { response: { status: 400, data: { error: 'Viber: вставте посилання-запрошення спільноти чи групи' } } };
+    });
+    await openPage();
+    await userEvent.type(screen.getByLabelText('Назва на сайті (порожньо — назва магазину)'), 'Evelin Kids');
+    await userEvent.type(screen.getByLabelText('Viber'), 'viber://chat');
+    await userEvent.click(saveButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Viber: вставте посилання-запрошення');
+    expect(writes('/online-store/settings')).toHaveLength(1);
+    expect(bar()).toHaveTextContent('Не збережено: контакти й логотип');
+    expect(bar()).not.toHaveTextContent('налаштування сайту');
+
+    await userEvent.clear(screen.getByLabelText('Viber'));
+    await userEvent.type(screen.getByLabelText('Viber'), 'https://vb.me/kidsshop');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps every field still while the save is on its way, so its answer replaces nothing typed', async () => {
+    let answer: (view: unknown) => void = () => undefined;
+    serve(
+      (_method, path, body) =>
+        path === '/store/profile'
+          ? new Promise((resolve) => {
+              answer = () => resolve({ ...PROFILE, ...(body as object) });
+            })
+          : undefined
+    );
+    await openPage();
+    await userEvent.type(screen.getByLabelText('TikTok'), 'kids.shop');
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(screen.getByLabelText('Viber')).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Зберігаємо…' })).toBeDisabled();
+    answer(null);
+    await waitFor(() => expect(screen.getByLabelText('Viber')).toBeEnabled());
+    expect(screen.getByLabelText('TikTok')).toHaveValue('kids.shop');
+  });
+
+  it('asks before leaving with unsaved contacts, and can save on the way out', async () => {
+    serve();
+    await openPage();
+    await userEvent.type(screen.getByLabelText('Пошта'), 'shop@evelin.ua');
+    await userEvent.click(screen.getByRole('link', { name: '«Доставка»' }));
+
+    expect(await screen.findByTestId('online-store-leave')).toHaveTextContent('Не збережено: контакти й логотип.');
+    await userEvent.click(screen.getByRole('button', { name: 'Залишитися' }));
+    expect(screen.queryByTestId('online-store-leave')).toBeNull();
+    expect(screen.getByLabelText('Пошта')).toHaveValue('shop@evelin.ua');
+
+    await userEvent.click(screen.getByRole('link', { name: '«Доставка»' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Зберегти й піти' }));
+    expect(await screen.findByText('Сторінка доставки')).toBeInTheDocument();
+    expect(writes('/store/profile')[0]?.[2]).toEqual({ email: 'shop@evelin.ua' });
+  });
+
+  it('leaves without asking when nothing changed', async () => {
+    serve();
+    await openPage();
+    await userEvent.click(screen.getByRole('link', { name: '«Доставка»' }));
+    expect(await screen.findByText('Сторінка доставки')).toBeInTheDocument();
+    expect(screen.queryByTestId('online-store-leave')).toBeNull();
+  });
+
+  it('leaves without saving when told so', async () => {
+    serve();
+    await openPage();
+    await userEvent.type(screen.getByLabelText('Пошта'), 'shop@evelin.ua');
+    await userEvent.click(screen.getByRole('link', { name: '«Доставка»' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Піти без збереження' }));
+    expect(await screen.findByText('Сторінка доставки')).toBeInTheDocument();
+    expect(writes('/store/profile')).toHaveLength(0);
+  });
+
+  it('lets the same file be picked again after it was refused (compressed under the same name)', async () => {
+    serve((method, path) => {
+      if (path === '/store/logo') return { url: '/pos-uploads/logo.png', filename: 'logo.png' };
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    const input = screen.getByTestId('contacts-logo-file') as HTMLInputElement;
+    await userEvent.upload(input, new File([new Uint8Array(6 * 1024 * 1024)], 'logo.png', { type: 'image/png' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('5 МБ');
+    expect(input.value).toBe('');
+
+    await userEvent.upload(input, new File([new Uint8Array(1000)], 'logo.png', { type: 'image/png' }));
+    await waitFor(() => expect(writes('/store/logo')).toHaveLength(1));
+    expect(await screen.findByAltText('Логотип')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(bar()).toHaveTextContent('Не збережено: контакти й логотип');
+  });
+
+  it('takes no longer a phone than the server keeps', async () => {
+    serve();
+    await openPage();
+    expect(screen.getByLabelText('Телефон')).toHaveAttribute('maxLength', '32');
+  });
+
+  it('says so, instead of the contacts, on a server that cannot keep a shop\'s profile yet', async () => {
+    serve(undefined, { ...PROFILE, available: false });
+    renderWithProviders(<SettingsPage />);
+    expect(await screen.findByText(/Сервер ще не вміє зберігати контакти/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Telegram')).toBeNull();
+  });
+});

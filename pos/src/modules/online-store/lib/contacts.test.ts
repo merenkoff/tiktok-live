@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { describe, expect, it } from 'vitest';
-import { contactsPatch, draftOf, footerChannels, logoProblem, type StoreProfileView } from './contacts';
+import { contactsPatch, draftOf, footerChannels, logoProblem, unsavedParts, type StoreProfileView } from './contacts';
 
 const SAVED: StoreProfileView = {
   available: true,
@@ -56,5 +56,11 @@ describe('the contacts form', () => {
     expect(logoProblem({ type: 'image/png', size: 1000 })).toBeNull();
     expect(logoProblem({ type: 'application/pdf', size: 1000 })).toContain('JPEG');
     expect(logoProblem({ type: 'image/jpeg', size: 6 * 1024 * 1024 })).toContain('5 МБ');
+  });
+
+  it('names the parts of the page that are not saved yet', () => {
+    expect(unsavedParts(false, false)).toEqual([]);
+    expect(unsavedParts(false, true)).toEqual(['контакти й логотип']);
+    expect(unsavedParts(true, true)).toEqual(['налаштування сайту', 'контакти й логотип']);
   });
 });

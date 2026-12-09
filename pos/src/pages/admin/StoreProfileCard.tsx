@@ -29,6 +29,9 @@ import { SectionHead } from '../../components/ui/Page';
 type DayKey = '1' | '2' | '3' | '4' | '5' | '6' | '7';
 type WeekHours = Partial<Record<DayKey, { open: string; close: string }>>;
 
+/** The fields this card shares with the online store's «Контакти й логотип» — sent only when changed here. */
+type ContactKey = 'address' | 'phone' | 'email' | 'instagram' | 'facebook' | 'tiktok' | 'telegram' | 'viber';
+
 interface StoreProfile {
   /** This kind of store can publish a menu at all. */
   available: boolean;
@@ -319,18 +322,27 @@ export function StoreProfileCard() {
     setMessage(null);
     try {
       const patch: Record<string, unknown> = {
-        address: address.trim() || null,
-        phone: phone.trim() || null,
         hours: toHours(week),
-        email: email.trim() || null,
-        instagram: instagram.trim() || null,
-        facebook: facebook.trim() || null,
-        tiktok: tiktok.trim() || null,
-        telegram: telegram.trim() || null,
-        viber: viber.trim() || null,
         google_url: googleUrl.trim() || null,
         corkage,
       };
+      // The contacts go along only when they changed here: the online store's
+      // «Контакти й логотип» edits the same fields, and a card opened before
+      // that save would otherwise send its stale copy back and wipe them.
+      const contacts: Array<[ContactKey, string]> = [
+        ['address', address],
+        ['phone', phone],
+        ['email', email],
+        ['instagram', instagram],
+        ['facebook', facebook],
+        ['tiktok', tiktok],
+        ['telegram', telegram],
+        ['viber', viber],
+      ];
+      for (const [key, value] of contacts) {
+        const next = value.trim();
+        if (next !== (saved?.[key] ?? '')) patch[key] = next || null;
+      }
       // The logo goes along only when it changed, so saving a phone number can
       // never re-send (or re-validate) a picture the owner did not touch.
       if (logo !== (saved?.logo_url ?? null)) patch.logo_url = logo;
