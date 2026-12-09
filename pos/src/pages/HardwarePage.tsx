@@ -621,6 +621,11 @@ export function HardwarePage() {
                 Завантажити оновлення
               </button>
             )}
+            {updateInfo.can_self_update && updateInfo.asks_admin_password && (
+              <p className="text-[13px] text-sq-muted">
+                Система спитає пароль адміністратора цього комп'ютера — без нього оновлення не встановиться.
+              </p>
+            )}
             {installError && <p className="text-[13px] text-red-600">{installError}</p>}
           </div>
         ) : (

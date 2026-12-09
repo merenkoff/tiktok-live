@@ -105,13 +105,24 @@ jobs:
             # Placeholder until the notes are written by hand. The body is
             # user-facing twice over: on the release page, and inside the
             # cashier itself — HardwarePage shows the first lines of it as the
-            # update notes — so it is in the same language as the app.
+            # update notes — so it is in the same language as the app. It ends
+            # with the same install commands every hand-written notes file ends
+            # with (pos/src/releaseNotes.test.ts holds both to them).
             body="$(printf '%s\n' \
               'Оновлення десктопної каси LiveShop POS.' \
               '' \
               'Збірка без підпису Apple/Microsoft — на першому запуску система може показати попередження.' \
-              'Встановлення на macOS однією командою, без попереджень:' \
-              'curl -fsSL https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-macos.sh | bash')"
+              '' \
+              '## Як встановити' \
+              '' \
+              'macOS — у «Терміналі»:' \
+              'curl -fsSL https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-macos.sh | bash' \
+              '' \
+              'Ubuntu / Debian — у «Терміналі»:' \
+              'wget -qO- https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-linux.sh | bash' \
+              '' \
+              'Windows — у PowerShell:' \
+              'irm https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-windows.ps1 | iex')"
           fi
           {
             echo "body<<__RELEASE_BODY__"
@@ -224,11 +235,14 @@ jobs:
         working-directory: pos
         run: npm ci
 
-      # In-app update (macOS .app.tar.gz, Linux AppImage) needs signed updater
-      # artifacts plus a latest.json manifest. Both are switched on only once
-      # TAURI_SIGNING_PRIVATE_KEY exists, so a repo without the secret keeps
-      # producing exactly the installers it produced before. Windows stays out:
-      # its NSIS updater path wants a code-signed installer we don't have.
+      # In-app update (macOS .app.tar.gz, Linux AppImage and .deb, Windows
+      # setup.exe) needs signed updater artifacts plus a latest.json manifest.
+      # Both are switched on only once TAURI_SIGNING_PRIVATE_KEY exists, so a
+      # repo without the secret keeps producing exactly the installers it
+      # produced before. «Signed» here is the updater's own minisign key, not a
+      # code-signing certificate: the Windows installer the updater starts
+      # carries no mark of the web, so SmartScreen does not judge it, and it
+      # installs per user, so it needs no administrator (update.rs).
       #
       # The check runs as a step output because the `secrets` context is not
       # available in a step's `if:` — reading it there makes the whole workflow
@@ -239,7 +253,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -n "$SIGNING_KEY" ] && [ "$RUNNER_OS" != "Windows" ]; then
+          if [ -n "$SIGNING_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -264,4 +278,8 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: ${{ steps.signing.outputs.enabled == 'true' }}
+          # The bare `windows-x86_64` entry is the setup.exe: an .msi till keeps
+          # the download link (update.rs), and the -nsis entry is what the
+          # updater reads first anyway.
+          updaterJsonPreferNsis: true
           args: ${{ matrix.args }}

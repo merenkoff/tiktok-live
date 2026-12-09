@@ -91,7 +91,7 @@ cd pos && npm run dev    # http://localhost:3002
 
 **Site** (`site/`): one HTML template per page, prerendered at build time (crawlers do not run JavaScript). Everything it claims about the product comes from `src/lib/productFacts.ts`; JSON-LD is built in `src/lib/jsonLd/` and attached in `routes.tsx`, never rendered from a component.
 
-**Releases**: both release workflows read the Actions variable `RELEASE_ROLE`. Here it is `mirror`: «POS Release» starts from an exported `pos-v*` tag, builds the installers and drafts the GitHub Release — it never commits or moves a tag; «Module Release» publishes only open modules.
+**Releases**: both release workflows read the Actions variable `RELEASE_ROLE`. Here it is `mirror`: «POS Release» starts from an exported `pos-v*` tag, builds the installers and drafts the GitHub Release — it never commits or moves a tag; «Module Release» publishes only open modules. A release's notes (`.github/releases/pos-vX.Y.Z.md`, the Release body) end with the section «## Як встановити» — the one-line install commands for macOS (`pos/scripts/install-macos.sh`), Ubuntu/Debian (`pos/scripts/install-linux.sh`) and Windows (`pos/scripts/install-windows.ps1`), copied from `INSTALL_SECTION` in `pos/src/releaseNotes.test.ts`, which fails without it. A desktop till updates itself from «Обладнання» on macOS, from a Linux AppImage, from a Linux `.deb` — after the system's administrator-password dialog — and from the Windows `setup.exe` (`pos/src-tauri/src/update.rs`); a Windows `.msi` gets a download link.
 
 ## Conventions
 
