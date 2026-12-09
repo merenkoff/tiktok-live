@@ -90,3 +90,23 @@ describe('the base template, page by page', () => {
     });
   }
 });
+
+// The looks of «Evelin Kids» being chosen between (track ПШ3), by `?look=`.
+// Their files are fingerprinted too; read back to plain names.
+const LOOK_PAGES: Array<[string, string]> = [
+  ['home', '/evelin/'],
+  ['product', '/evelin/p/7'],
+];
+
+describe('the «Evelin Kids» looks, page by page', () => {
+  for (const look of ['atelier']) {
+    for (const [name, path] of LOOK_PAGES) {
+      it(`draws ${look} ${name}`, async () => {
+        const res = await server().inject({ url: `${path}?look=${look}` });
+        expect(res.statusCode).toBe(200);
+        const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
+        await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${look}-${name}.html`);
+      });
+    }
+  }
+});

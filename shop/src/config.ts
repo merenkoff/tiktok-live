@@ -6,6 +6,11 @@
 //   SHOP_SHARED_HOSTS  more hosts that serve every store by path, comma
 //                      separated (the public base's host always does).
 //   PORT               where to listen (Railway sets it).
+//   SHOP_HOST_ALIASES  development only: a local name answering as a store's
+//                      real domain, `evelinkids.localhost=evelinkids.com.ua`
+//                      (comma separated) — `*.localhost` reaches this machine
+//                      in a browser, so a store's own-domain pages can be seen
+//                      here, at the root, as buyers see them.
 //
 // Any other host is a store's own domain (ІМ6): the API says whose.
 
@@ -15,6 +20,8 @@ export interface ShopConfig {
   port: number;
   /** Hosts that serve every store by path, besides the public base's own. */
   sharedHosts?: string[];
+  /** Development only (`SHOP_HOST_ALIASES`): a local host read as the domain it stands for. */
+  hostAliases?: Map<string, string>;
 }
 
 function trimSlash(value: string): string {
@@ -30,6 +37,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ShopConfig {
       .split(',')
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
+    hostAliases: new Map(
+      (env.SHOP_HOST_ALIASES ?? '')
+        .split(',')
+        .map((pair) => pair.split('=').map((h) => hostOf(h)))
+        .filter((pair): pair is [string, string] => pair.length === 2 && !!pair[0] && !!pair[1])
+    ),
   };
 }
 

@@ -1,0 +1,131 @@
+/* «Evelin Kids» — the frame, the home page and the product card for every look
+   (track ПШ, phase ПШ3). A look's own stylesheet (atelier.css, …) comes after
+   this one and sets the custom properties below, its fonts and a few touches.
+   The base stylesheet (shop.css) is loaded first, so the base pages — cart,
+   checkout, the broadcast cart — keep their markup and take these colours
+   through the same properties (--bg, --card, --ink, --accent…). */
+
+:root{
+  --ev-plum:#912C62;--ev-navy:#024586;--ev-blush:#F3BDBC;--ev-sky:#81BCE3;--ev-wood:#C98550;
+  --ev-cream:#FBF6F3;--ev-paper:#FEFEFD;--ev-ink:#181E35;--ev-muted:#636A83;--ev-blush-soft:#FBECEB;--ev-sky-soft:#E3EFF7;
+  /* What a look sets. */
+  --ev-bg:var(--ev-cream);--ev-surface:var(--ev-paper);--ev-text:var(--ev-ink);--ev-sub:var(--ev-muted);
+  --ev-accent:var(--ev-plum);--ev-accent-ink:var(--ev-paper);--ev-second:var(--ev-navy);--ev-rule:#EBE2DC;
+  --ev-head:Georgia,serif;--ev-body:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;--ev-script:var(--ev-head);
+  --ev-head-weight:600;--ev-head-tracking:0;--ev-head-case:none;
+  --ev-r:16px;--ev-card-r:14px;--ev-btn-r:999px;--ev-gap:20px;
+  /* The base pages read these. */
+  --bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);
+  --accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head);
+}
+body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);font-size:16px;line-height:1.55}
+.ev h1,.ev h2,.ev h3{font-family:var(--ev-head);font-weight:var(--ev-head-weight);letter-spacing:var(--ev-head-tracking);text-transform:var(--ev-head-case);color:var(--ev-text)}
+.ev a{color:var(--ev-second)}
+/* The preview strip scrolls away here: the header is what stays on top. */
+.ev .look-bar{position:static}
+.ev .look-bar a{color:#fff}
+.ev-wrap{max-width:1180px;margin:0 auto;padding:0 16px}
+
+/* ── header ── */
+.ev-top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--ev-bg) 92%,transparent);backdrop-filter:saturate(1.2) blur(8px);border-bottom:1px solid var(--ev-rule)}
+.ev-top-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:68px}
+.ev-brand{justify-self:center;display:block}
+.ev-brand img{height:48px;width:auto}
+.ev-actions{justify-self:end;display:flex;gap:4px}
+.ev-icon{display:inline-flex;align-items:center;justify-content:center;position:relative;width:44px;height:44px;border-radius:50%;color:var(--ev-text);text-decoration:none}
+.ev-icon:hover{background:var(--ev-surface)}
+.ev-cart .cart-count{position:absolute;top:4px;right:2px;min-width:18px;height:18px;line-height:18px;padding:0 5px;font-size:11px;background:var(--ev-accent);color:var(--ev-accent-ink)}
+.ev-menu{justify-self:start;position:relative}
+.ev-menu summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;cursor:pointer;color:var(--ev-text)}
+.ev-menu summary::-webkit-details-marker{display:none}
+.ev-menu[open] summary{background:var(--ev-surface)}
+.ev-menu-panel{position:absolute;left:0;top:52px;min-width:260px;display:flex;flex-direction:column;padding:10px;background:var(--ev-surface);border:1px solid var(--ev-rule);border-radius:var(--ev-r);box-shadow:0 18px 40px rgba(24,30,53,.12)}
+.ev-menu-panel a{padding:10px 12px;border-radius:10px;color:var(--ev-text);text-decoration:none}
+.ev-menu-panel a:hover,.ev-menu-panel a[aria-current]{background:var(--ev-bg)}
+.ev-cats{display:none;border-top:1px solid var(--ev-rule)}
+.ev-cats .ev-wrap{display:flex;justify-content:center;gap:28px;padding-top:10px;padding-bottom:10px}
+.ev-cats a{color:var(--ev-text);text-decoration:none;font-size:15px}
+.ev-cats a[aria-current]{color:var(--ev-accent)}
+@media(min-width:900px){.ev-cats{display:block}.ev-brand img{height:56px}}
+
+/* ── buttons ── */
+.ev-btn,.ev .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;border:0;border-radius:var(--ev-btn-r);background:var(--ev-accent);color:var(--ev-accent-ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.ev a.ev-btn{color:var(--ev-accent-ink)}
+.ev-btn-quiet,.ev a.ev-btn-quiet{background:transparent;color:var(--ev-text);box-shadow:inset 0 0 0 1px var(--ev-rule)}
+
+/* ── home ── */
+.ev-main{padding-bottom:24px}
+.ev-hero{display:grid;gap:12px;align-items:center;padding:28px 0 8px}
+.ev-kicker{margin:0 0 8px;font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:var(--ev-sub)}
+.ev-hero h1{font-size:clamp(34px,8vw,64px);line-height:1.05;margin:0 0 14px}
+.ev-accent{color:var(--ev-accent);font-family:var(--ev-script)}
+.ev-lede{max-width:36ch;margin:0 0 22px;color:var(--ev-sub);font-size:17px}
+.ev-hero-art{position:relative;display:flex;justify-content:center;align-items:flex-end;min-height:220px}
+.ev-hero-art img{width:44%;max-width:240px;height:auto}
+.ev-dress{transform:rotate(-6deg) translateX(10%)}
+.ev-romper{transform:rotate(5deg) translateX(-8%)}
+@media(min-width:900px){.ev-hero{grid-template-columns:1.1fr 1fr;padding:56px 0 24px}.ev-hero-art{min-height:360px}}
+.ev-section{margin:36px 0}
+.ev-section>h2{font-size:clamp(24px,4vw,34px);margin:0 0 16px}
+.ev-tiles{list-style:none;margin:0;padding:0;display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
+.ev-tiles li{flex:0 0 auto}
+.ev-tiles a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:92px;height:72px;padding:0 16px;border-radius:var(--ev-card-r);background:var(--ev-surface);border:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
+.ev-tile-name{font-size:18px;font-family:var(--ev-head)}
+.ev-tiles small{font-size:12px;color:var(--ev-sub)}
+.ev-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ev-gap) 12px}
+@media(min-width:700px){.ev-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1000px){.ev-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 20px}}
+.ev-card a{display:flex;flex-direction:column;gap:6px;color:var(--ev-text);text-decoration:none}
+.ev-pic{position:relative;display:block;aspect-ratio:4/5;border-radius:var(--ev-card-r);overflow:hidden;background:var(--ev-surface)}
+.ev-pic img{width:100%;height:100%;object-fit:cover;transition:transform .4s ease}
+.ev-card a:hover .ev-pic img{transform:scale(1.03)}
+.ev-badge{position:absolute;left:8px;top:8px;padding:2px 10px;border-radius:999px;background:var(--ev-surface);color:var(--ev-sub);font-size:12px}
+.ev-card.out .ev-pic img{opacity:.55}
+.ev-name{font-size:15px;line-height:1.3}
+.ev-price .price{font-weight:600}
+.ev-empty{color:var(--ev-sub)}
+.ev-live{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin:8px 0 0;padding:16px 18px;border-radius:var(--ev-r);background:var(--ev-blush-soft)}
+.ev-live p{margin:0;flex:1 1 260px}
+.ev-live-links{display:flex;flex-wrap:wrap;gap:8px}
+.ev-dot{width:12px;height:12px;border-radius:50%;background:#E5484D;box-shadow:0 0 0 0 rgba(229,72,77,.5);animation:ev-pulse 1.6s infinite}
+@keyframes ev-pulse{70%{box-shadow:0 0 0 10px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
+@media(prefers-reduced-motion:reduce){.ev-dot{animation:none}.ev-pic img{transition:none}}
+.ev-trust ul{list-style:none;margin:36px 0;padding:18px;display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:center;border-top:1px solid var(--ev-rule);border-bottom:1px solid var(--ev-rule);color:var(--ev-sub);font-size:15px}
+.ev-social p{color:var(--ev-sub);margin:-6px 0 14px}
+.ev-social-links{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
+.ev-social-links a{display:inline-block;padding:10px 18px;border-radius:var(--ev-btn-r);background:var(--ev-surface);border:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
+
+/* ── product ── */
+.ev .crumbs{margin-top:18px}
+.ev-product{display:grid;gap:22px;grid-template-columns:minmax(0,1fr);margin-top:10px}
+@media(min-width:900px){.ev-product{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px}}
+.ev-gallery img,.ev-noimg{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:var(--ev-r);background:var(--ev-surface)}
+.ev-buy h1{font-size:clamp(28px,4.4vw,42px);line-height:1.1;margin:0 0 10px}
+.ev-price-big{font-size:22px;margin:0 0 18px}
+.ev-pick legend{font-size:14px;letter-spacing:.04em;color:var(--ev-sub);font-weight:600}
+.ev .chip span{min-width:62px;padding:10px 12px;border-radius:12px;border-color:var(--ev-rule);background:var(--ev-surface)}
+.ev .chip input:checked+span{border-color:var(--ev-accent);box-shadow:0 0 0 2px var(--ev-accent)}
+.ev-sizehelp{margin:6px 0 12px;padding:12px 14px;border-radius:12px;background:var(--ev-surface);border:1px solid var(--ev-rule);font-size:15px}
+.ev-sizehelp summary{cursor:pointer;color:var(--ev-second);font-weight:600}
+.ev-sizehelp table{width:100%;border-collapse:collapse;margin-top:8px}
+.ev-sizehelp th,.ev-sizehelp td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--ev-rule)}
+.ev-sizehelp th{font-weight:600;color:var(--ev-sub);font-size:13px}
+.ev-addbar{position:sticky;bottom:0;z-index:5;margin:0 -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--ev-bg) 94%,transparent);backdrop-filter:blur(6px)}
+@media(min-width:900px){.ev-addbar{position:static;margin:0;padding:0;background:none;backdrop-filter:none}}
+.ev-addbar .btn.big{max-width:none}
+@media(min-width:900px){.ev-addbar .btn.big{max-width:420px}}
+.ev-desc{margin-top:20px}
+.ev-info{margin-top:20px;padding-top:16px;border-top:1px solid var(--ev-rule);font-size:15px;color:var(--ev-sub)}
+.ev-info p{margin:6px 0}
+.ev-info strong{color:var(--ev-text);font-weight:600}
+
+/* ── footer ── */
+.ev-foot{margin-top:56px;padding:36px 0 18px;background:var(--ev-surface);border-top:1px solid var(--ev-rule)}
+.ev-foot-row{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.ev-foot-row{grid-template-columns:1.2fr 1fr 1fr}}
+.ev-foot-brand img{height:56px;width:auto}
+.ev-foot-brand p{margin:8px 0 0;color:var(--ev-sub);font-size:14px}
+.ev-foot-col{display:flex;flex-direction:column;gap:8px}
+.ev-foot-col a,.ev-foot-col span{color:var(--ev-text);text-decoration:none}
+.ev-credit{margin-top:24px;font-size:13px;color:var(--ev-sub)}
+.ev-credit a{color:var(--ev-sub)}

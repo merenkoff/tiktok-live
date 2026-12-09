@@ -48,7 +48,7 @@ import {
 } from './pages.js';
 import { robotsTxt, sitemapXml } from './seo.js';
 import { REGISTRY, lookOf, templateFor } from './templates/index.js';
-import type { PageSet, StoreTemplate, TemplateRegistry } from './templates/types.js';
+import type { Blocks, PageSet, StoreTemplate, TemplateRegistry } from './templates/types.js';
 import { themeCss, themeFor } from './theme.js';
 import type { Shop, ShopProduct } from './types.js';
 
@@ -140,7 +140,9 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     // A store's own domain is routed under `/_h/<host>` (see the header).
     rewriteUrl: (req) => {
       const url = req.url ?? '/';
-      const host = hostOf(req.headers.host);
+      const asked = hostOf(req.headers.host);
+      // A local name for a real domain (`SHOP_HOST_ALIASES`, development only).
+      const host = config.hostAliases?.get(asked) ?? asked;
       if (HOST_WIDE.test(url)) return url;
       if (isSharedHost(config, host)) {
         // The internal prefix is not an address: asked by hand on the shared host, it is no store.
@@ -257,7 +259,22 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       template,
       look,
       asset: (path) => assets.url(path),
+      blocks: {},
     };
+  }
+
+  /**
+   * What the template's `data` asked for, each block settled apart (track ПШ3):
+   * one that fails is logged and left out, and the page draws without it.
+   */
+  async function readBlocks(ctx: PageCtx, blocks: Blocks | undefined): Promise<void> {
+    if (!blocks) return;
+    const names = Object.keys(blocks);
+    const settled = await Promise.allSettled(names.map((name) => blocks[name]!));
+    settled.forEach((result, i) => {
+      if (result.status === 'fulfilled') ctx.blocks[names[i]!] = result.value;
+      else app.log.warn({ block: names[i], error: String(result.reason) }, 'storefront: a template block failed');
+    });
   }
 
   /**
@@ -378,6 +395,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       try {
         const found = await api.catalog(ctx.shop.code, { page });
         if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+        await readBlocks(ctx, ctx.template.data?.home?.(api, ctx.shop));
         return send(reply, pagesOf(ctx).homePage(ctx, found));
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
@@ -424,6 +442,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       try {
         const product = await api.product(ctx.shop.code, id);
         if (!product) return send(reply, pagesOf(ctx).missingPage(ctx, 'Товар не знайдено'), 404);
+        await readBlocks(ctx, ctx.template.data?.product?.(api, ctx.shop, product));
         return send(reply, pagesOf(ctx).productPage(ctx, product));
       } catch (error) {
         return failed(reply, error);

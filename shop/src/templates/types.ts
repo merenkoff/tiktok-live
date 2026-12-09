@@ -10,7 +10,9 @@
 // sitemap and canonical links. Routing, the store lookup, the relays and the
 // cache headers stay the server's.
 
+import type { StorefrontApi } from '../api.js';
 import type * as base from '../pages.js';
+import type { Shop, ShopProduct } from '../types.js';
 
 /** The pages a template may draw itself; one it leaves out is the base one. */
 export type PageSet = Pick<
@@ -37,9 +39,26 @@ export interface TemplateCsp {
   connect?: string[];
 }
 
+/**
+ * What a template's pages need beyond the page's own data, read before drawing
+ * (track ПШ, ПШ3): each block is its own promise, settled apart — a block whose
+ * read fails is left out of `ctx.blocks` and the page draws without it.
+ */
+export type Blocks = Record<string, Promise<unknown>>;
+
+export interface TemplateData {
+  home?: (api: StorefrontApi, shop: Shop) => Blocks;
+  product?: (api: StorefrontApi, shop: Shop, product: ShopProduct) => Blocks;
+}
+
 export interface StoreTemplate {
   /** `base`, `evelin`, `evelin-a`… — also the folder of its files: `public/t/<id>/`. */
   id: string;
+  /** What the preview strip calls it: «Ательє». */
+  title?: string;
+  /** Its own frame (header, menu, footer) for every page, the base pages included. */
+  layout?: typeof base.layout;
+  data?: TemplateData;
   /** Stylesheets under `public/`, linked after the base ones: `t/evelin/evelin.css`. */
   styles: string[];
   /** Scripts under `public/`, loaded after `shop.js` (deferred): `t/evelin/evelin.js`. */

@@ -33,9 +33,11 @@ export interface PageCtx {
   look: string | null;
   /** The fingerprinted address of a file under `public/` (`../assets.ts`). */
   asset: (path: string) => string;
+  /** What the template's `data` read for this page (track ПШ3), by block; a failed block is absent. */
+  blocks: Record<string, unknown>;
 }
 
-interface LayoutOpts {
+export interface LayoutOpts {
   title: string;
   description?: string;
   /** The page's own path under the store root, '' for the home page. */
@@ -60,8 +62,13 @@ export function canonical(ctx: PageCtx, path: string): string {
   return `${ctx.canonicalBase}${path}`;
 }
 
-function topCategories(shop: Shop): ShopCategory[] {
+export function topCategories(shop: Shop): ShopCategory[] {
   return shop.categories.filter((c) => c.parent_id == null);
+}
+
+/** The frame a page is drawn in: the store's template's own, else the base one (track ПШ3). */
+export function frameOf(ctx: PageCtx): (ctx: PageCtx, opts: LayoutOpts) => Html {
+  return ctx.template.layout ?? layout;
 }
 
 export function layout(ctx: PageCtx, opts: LayoutOpts): Html {
@@ -125,9 +132,9 @@ ${footer(ctx)}
  * The strip over a previewed look (track ПШ, `?look=`): whoever opened the
  * link sees which variant this is and the way back; buyers never get here.
  */
-function lookBar(ctx: PageCtx): Html | string {
+export function lookBar(ctx: PageCtx): Html | string {
   if (!ctx.look) return '';
-  return html`<div class="look-bar" role="status">Варіант дизайну «${ctx.look}» — бачите лише ви. <a href="?look=off">Повернутися до сайту</a></div>
+  return html`<div class="look-bar" role="status">Варіант дизайну «${ctx.template.title ?? ctx.look}» — бачите лише ви. <a href="?look=off">Повернутися до сайту</a></div>
 `;
 }
 
@@ -138,7 +145,7 @@ function lookBar(ctx: PageCtx): Html | string {
  */
 const MESSENGER_RE = /^https:\/\/(?:t\.me|invite\.viber\.com|vb\.me)\/[^\s"'<>]*$/;
 
-function messengerLink(url: string | null | undefined): string | null {
+export function messengerLink(url: string | null | undefined): string | null {
   return url && MESSENGER_RE.test(url) ? url : null;
 }
 
@@ -183,7 +190,7 @@ export function shownOldPrice(product: ShopProduct): number | null {
   return first != null && cheapest.every((v) => v.compare_at_cents === first) ? first : null;
 }
 
-function priceLine(product: ShopProduct): Html {
+export function priceLine(product: ShopProduct): Html {
   const several = new Set(product.variants.map((v) => v.price_cents)).size > 1;
   const old = shownOldPrice(product);
   return html`<span class="price${old ? ' sale' : ''}">${several ? 'від ' : ''}${uah(product.price_from_cents)}</span>${
@@ -207,7 +214,7 @@ function grid(ctx: PageCtx, page: ShopPage, emptyText: string): Html {
   return html`<ul class="grid">${page.products.map((p) => productCard(ctx, p))}</ul>`;
 }
 
-function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string, string> = {}): Html {
+export function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string, string> = {}): Html {
   if (page.pages <= 1) return raw('');
   const link = (n: number) => {
     const params = new URLSearchParams(extra);
@@ -222,7 +229,7 @@ function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string,
 </nav>`;
 }
 
-function storeJsonLd(ctx: PageCtx): unknown {
+export function storeJsonLd(ctx: PageCtx): unknown {
   const { shop } = ctx;
   return {
     '@context': 'https://schema.org',
@@ -240,7 +247,7 @@ function storeJsonLd(ctx: PageCtx): unknown {
 // ── pages ───────────────────────────────────────────────────────────
 
 export function homePage(ctx: PageCtx, page: ShopPage): Html {
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: page.page > 1 ? `${ctx.shop.name} — сторінка ${page.page}` : ctx.shop.name,
     description: `${ctx.shop.name}: каталог, ціни й наявність. Доставка Новою Поштою.`,
     path: page.page > 1 ? `/?page=${page.page}` : '/',
@@ -251,7 +258,7 @@ ${pager(ctx, page, '/')}`,
   });
 }
 
-function trail(shop: Shop, id: number): ShopCategory[] {
+export function trail(shop: Shop, id: number): ShopCategory[] {
   const byId = new Map(shop.categories.map((c) => [c.id, c]));
   const out: ShopCategory[] = [];
   let current = byId.get(id);
@@ -278,7 +285,7 @@ export function categoryLabel(shop: Shop, category: ShopCategory): string {
   return parent ? `${parent.name}: ${category.name}` : category.name;
 }
 
-function breadcrumbs(ctx: PageCtx, crumbs: Array<{ name: string; path: string }>): { markup: Html; ld: unknown } {
+export function breadcrumbs(ctx: PageCtx, crumbs: Array<{ name: string; path: string }>): { markup: Html; ld: unknown } {
   const all = [{ name: ctx.shop.name, path: '/' }, ...crumbs];
   return {
     markup: html`<nav class="crumbs" aria-label="Шлях">${all.map((c, i) =>
@@ -301,7 +308,7 @@ export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPag
   const children = ctx.shop.categories.filter((c) => c.parent_id === category.id);
   const top = trail(ctx.shop, category.id)[0];
   const label = categoryLabel(ctx.shop, category);
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `${label} — ${ctx.shop.name}${page.page > 1 ? `, сторінка ${page.page}` : ''}`,
     description: `${label} у магазині ${ctx.shop.name}: ${goodsCount(page.total)}, ціни й наявність.`,
     path: page.page > 1 ? `${path}?page=${page.page}` : path,
@@ -316,7 +323,7 @@ ${pager(ctx, page, path)}`,
 }
 
 export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html {
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: q ? `«${q}» — пошук — ${ctx.shop.name}` : `Пошук — ${ctx.shop.name}`,
     path: '/search',
     noindex: true,
@@ -344,7 +351,7 @@ export function colourGroups(variants: ShopVariant[]): Array<{ colour: string | 
   return groups;
 }
 
-function variantChip(variant: ShopVariant, only: boolean): Html {
+export function variantChip(variant: ShopVariant, only: boolean): Html {
   const caption = variant.size ?? variant.label ?? '';
   return html`<label class="chip${variant.available ? '' : ' none'}">
   <input type="radio" name="variant" value="${variant.id}"${only && variant.available ? raw(' checked') : ''}${variant.available ? '' : raw(' disabled')}
@@ -385,7 +392,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: categoryLabel(ctx.shop, c), path: `/c/${c.id}` })) : []),
     { name: product.name, path: `/p/${product.id}` },
   ]);
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `${product.name} — ${ctx.shop.name}`,
     description:
       product.description?.slice(0, 200) ??
@@ -420,7 +427,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
 }
 
 export function cartPage(ctx: PageCtx): Html {
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Кошик — ${ctx.shop.name}`,
     path: '/cart',
     noindex: true,
@@ -437,7 +444,7 @@ export function cartPage(ctx: PageCtx): Html {
 }
 
 export function checkoutPage(ctx: PageCtx): Html {
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Оформлення замовлення — ${ctx.shop.name}`,
     path: '/checkout',
     noindex: true,
@@ -598,7 +605,7 @@ ${gone}
 ${orders}
 ${waitlist}
 <p><a href="${ctx.root}/">До каталогу</a></p>`;
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Ваш кошик з ефіру — ${ctx.shop.name}`,
     path: `/l/${token}`,
     noindex: true,
@@ -630,7 +637,7 @@ export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo): Html {
   <button type="submit" class="btn big" data-reserve-submit>Отримати код</button>
 </form>`
     : html`<p class="box" data-reserve-off>Зараз ефіру немає. Код можна отримати, поки йде ефір, — тоді оновіть цю сторінку. Якщо продавець уже надіслав вам посилання на кошик, відкрийте його.</p>`;
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Мої резерви з ефіру — ${ctx.shop.name}`,
     description: `Знайдіть речі, які ви взяли в ефірі ${ctx.shop.name}, і оформіть замовлення.`,
     path: '/live',
@@ -662,7 +669,7 @@ export function orderPage(ctx: PageCtx, order: BuyerOrder): Html {
     order.delivery.method === 'pickup'
       ? html`Самовивіз${ctx.shop.address ? html`: ${ctx.shop.address}` : ''}`
       : html`${DELIVERY_WORDS[order.delivery.method]}: ${[order.delivery.city_name, order.delivery.warehouse_name].filter(Boolean).join(', ')}`;
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Замовлення ${order.number} — ${ctx.shop.name}`,
     path: `/order/${order.client_uuid}`,
     noindex: true,
@@ -691,7 +698,7 @@ export function infoPage(ctx: PageCtx): Html {
   const { texts } = ctx.shop;
   const block = (title: string, text: string | undefined) => (text ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}</section>` : '');
   const any = texts.delivery || texts.payment || texts.returns;
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `Доставка, оплата й повернення — ${ctx.shop.name}`,
     path: '/info',
     body: html`<h1>Доставка, оплата й повернення</h1>
@@ -704,7 +711,7 @@ ${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods
 
 /** A page for a store that is there but a thing in it that is not. */
 export function missingPage(ctx: PageCtx, what: string): Html {
-  return layout(ctx, {
+  return frameOf(ctx)(ctx, {
     title: `${what} — ${ctx.shop.name}`,
     path: '/',
     noindex: true,
