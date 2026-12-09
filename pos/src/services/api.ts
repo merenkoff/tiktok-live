@@ -40,6 +40,7 @@ import type {
   SaleListItem,
   ShowcaseResult,
   StaffMember,
+  StaffPinAnswer,
   SalesSummary,
   CustomerChild,
   Supplier,
@@ -885,8 +886,10 @@ class PosApi {
     return data as { id: number };
   }
 
-  async setStaffPin(id: number, pin: string) {
-    await this.client.post(`/staff/${id}/pin`, { pin });
+  /** A new PIN; for a person of a store group it is theirs in every store, which the answer names (СК5). */
+  async setStaffPin(id: number, pin: string): Promise<StaffPinAnswer> {
+    const { data } = await this.client.post<Partial<StaffPinAnswer>>(`/staff/${id}/pin`, { pin });
+    return { shared_stores: data?.shared_stores ?? null };
   }
 
   async setStaffActive(id: number, is_active: boolean) {
