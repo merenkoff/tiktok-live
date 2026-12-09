@@ -12,6 +12,7 @@ import { registerPosRoutes } from './pos.controller.js';
 import { registerPosVersioning } from './pos.versioning.js';
 import { registerPublicMenuPages } from './public-menu/pages.routes.js';
 import {
+  backfillSizes,
   backfillThumbs,
   ensureUploadsDir,
   POS_UPLOADS_DIR,
@@ -25,7 +26,7 @@ export async function registerPosPlugin(fastify: FastifyInstance): Promise<void>
   await ensureUploadsDir();
   // In the background, one photo at a time: first the metadata out of every
   // photo already on the volume (GPS, phone, hour — ПШ1-В), then the cards'
-  // thumbnails for photos uploaded before F10. The API comes up at once, the
+  // thumbnails for photos uploaded before F10, then the photos' sizes. The API comes up at once, the
   // guest menu picks the thumbnails up within its 15 s cache. Not under
   // vitest, which builds this plugin for every test file.
   if (!process.env.VITEST) {
@@ -34,7 +35,11 @@ export async function registerPosPlugin(fastify: FastifyInstance): Promise<void>
       .catch((error) => logger.error('Upload metadata pass failed', { error }))
       .then(() => backfillThumbs())
       .then((r) => logger.info('Upload thumbnails ready', r))
-      .catch((error) => logger.error('Upload thumbnails backfill failed', { error }));
+      .catch((error) => logger.error('Upload thumbnails backfill failed', { error }))
+      // Then the sizes a product page draws (ПШ1-В) — the longest of the three.
+      .then(() => backfillSizes())
+      .then((r) => logger.info('Upload sizes ready', r))
+      .catch((error) => logger.error('Upload sizes backfill failed', { error }));
     // A broadcast's Nova Poshta key onto its store, once (track ДС, ДС1).
     void copyLiveNovaPoshtaKeys().catch((error) =>
       logger.error('Delivery: moving Nova Poshta keys onto stores failed', { error })

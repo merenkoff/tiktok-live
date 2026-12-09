@@ -11,7 +11,8 @@
 // non-guessable name. Since F10 (TechDocs/POS_QR_MENU_FEEDBACK.md §11.2) also
 // the thumbnail made beside every raster photo, and the boot-time backfill;
 // since ПШ1-В the metadata (GPS, phone, hour) taken out of every stored photo —
-// the format rules themselves are pos.image-metadata.test.ts.
+// the format rules themselves are pos.image-metadata.test.ts — and the sizes
+// a product page draws (`.s480/.s960/.s1600.webp`).
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
@@ -21,18 +22,24 @@ import { Readable } from 'stream';
 import sharp from 'sharp';
 import type { MultipartFile } from '@fastify/multipart';
 import {
+  IMAGE_SIZES,
   POS_UPLOADS_DIR,
   POS_UPLOADS_PREFIX,
   THUMB_SIZE,
   THUMB_SUFFIX,
+  backfillSizes,
   backfillThumbs,
   ensureUploadsDir,
+  imageSetOf,
+  resetKnownImages,
+  sizeNameOf,
   resetKnownThumbs,
   saveImageBuffer,
   saveProductImage,
   stripUploadsMetadata,
   thumbNameOf,
   thumbUrlOf,
+  whenSizesIdle,
 } from '../pos/uploads.service.js';
 
 const written: string[] = [];
@@ -57,8 +64,11 @@ async function save(opts: Parameters<typeof fakeFile>[0]) {
 }
 
 afterAll(async () => {
+  await whenSizesIdle();
   await Promise.all(
-    written.flatMap((f) => [f, thumbNameOf(f)]).map((f) => rm(path.join(POS_UPLOADS_DIR, f), { force: true }))
+    written
+      .flatMap((f) => [f, thumbNameOf(f), ...IMAGE_SIZES.map((box) => sizeNameOf(f, box))])
+      .map((f) => rm(path.join(POS_UPLOADS_DIR, f), { force: true }))
   );
 });
 
@@ -329,5 +339,91 @@ describe('no GPS position, phone or hour on a stored photo (ПШ1-В)', () => {
     await stripUploadsMetadata();
     const after = await stat(path.join(POS_UPLOADS_DIR, name));
     expect(after.mtimeMs).toBe(before.mtimeMs); // nothing left to take out: not rewritten
+  });
+});
+
+describe('the sizes a product page draws (ПШ1-В)', () => {
+  /** A photo taken sideways like a phone's: stored 4000×3000 with orientation 6, shown 3000×4000. */
+  const sidewaysPhoto = async () =>
+    sharp(await sharp({ create: { width: 4000, height: 3000, channels: 3, background: { r: 230, g: 190, b: 200 } } }).jpeg({ quality: 70 }).toBuffer())
+      .withMetadata({ orientation: 6 })
+      .jpeg({ quality: 70 })
+      .toBuffer();
+
+  async function widthOf(name: string) {
+    const meta = await sharp(path.join(POS_UPLOADS_DIR, name)).metadata();
+    return [meta.width, meta.height, meta.format];
+  }
+
+  it('fits the long side into 480, 960 and 1600 after the upload is answered, turned upright, and lists them', async () => {
+    const source = await sidewaysPhoto();
+    expect((await sharp(source).metadata()).orientation).toBe(6);
+    const saved = await saveImageBuffer(source);
+    written.push(saved.filename);
+    expect(imageSetOf(saved.url)).toBeNull(); // the answer did not wait for them
+    await whenSizesIdle();
+
+    const set = imageSetOf(saved.url)!;
+    expect(set.url).toBe(saved.url);
+    expect([set.width, set.height]).toEqual([3000, 4000]); // upright, as a page shows it
+    expect(set.sizes.map((s) => s.width)).toEqual([360, 720, 1200]);
+    expect(set.sizes.map((s) => s.url)).toEqual(IMAGE_SIZES.map((box) => `${POS_UPLOADS_PREFIX}/${sizeNameOf(saved.filename, box)}`));
+    // The 4000 px original is never among them.
+    expect(set.sizes.some((s) => s.url === saved.url)).toBe(false);
+    for (const box of IMAGE_SIZES) {
+      const [sw, sh, format] = await widthOf(sizeNameOf(saved.filename, box));
+      expect(format).toBe('webp');
+      expect(sh).toBe(box); // turned upright: the height is the long side
+      expect(sw).toBe((box * 3) / 4);
+    }
+  });
+
+  it('never enlarges: a small photo gets the boxes it is larger than, and is itself the largest choice', async () => {
+    const small = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#3060a0' } }).jpeg().toBuffer();
+    const saved = await saveImageBuffer(small);
+    written.push(saved.filename);
+    await whenSizesIdle();
+    const set = imageSetOf(saved.url)!;
+    expect(set.sizes).toEqual([
+      { url: `${POS_UPLOADS_PREFIX}/${sizeNameOf(saved.filename, 480)}`, width: 480 },
+      { url: saved.url, width: 800 },
+    ]);
+    await expect(stat(path.join(POS_UPLOADS_DIR, sizeNameOf(saved.filename, 960)))).rejects.toThrow();
+  });
+
+  it('knows nothing of a picture that is not a photo of the volume', () => {
+    expect(imageSetOf(null)).toBeNull();
+    expect(imageSetOf('/demo-cafe/latte.svg')).toBeNull();
+    expect(imageSetOf('https://cdn.example.com/photo.jpg')).toBeNull();
+    expect(imageSetOf(`${POS_UPLOADS_PREFIX}/never-uploaded.jpg`)).toBeNull();
+  });
+
+  it('makes the missing ones at boot, reads the ones there on the next, and never treats a size as a photo', async () => {
+    await ensureUploadsDir();
+    const name = `sizes-${Date.now()}.png`;
+    written.push(name);
+    await writeFile(path.join(POS_UPLOADS_DIR, name), await sharp({ create: { width: 1200, height: 1000, channels: 3, background: '#a06030' } }).png().toBuffer());
+    const leftover = `.${sizeNameOf(name, 480)}.tmp`;
+    await writeFile(path.join(POS_UPLOADS_DIR, leftover), Buffer.from('half-written'));
+    resetKnownImages();
+
+    const first = await backfillSizes();
+    expect(first.made).toBeGreaterThanOrEqual(1);
+    const url = `${POS_UPLOADS_PREFIX}/${name}`;
+    expect(imageSetOf(url)?.sizes.map((s) => s.width)).toEqual([480, 960, 1200]);
+    const madeAt = (await stat(path.join(POS_UPLOADS_DIR, sizeNameOf(name, 960)))).mtimeMs;
+
+    resetKnownImages();
+    const again = await backfillSizes();
+    expect(again.had).toBeGreaterThanOrEqual(1);
+    expect(imageSetOf(url)?.sizes.map((s) => s.width)).toEqual([480, 960, 1200]);
+    expect((await stat(path.join(POS_UPLOADS_DIR, sizeNameOf(name, 960)))).mtimeMs).toBe(madeAt);
+
+    // A size gets no thumbnail and no sizes of its own; a pass's leftover is swept.
+    await backfillThumbs();
+    await expect(stat(path.join(POS_UPLOADS_DIR, thumbNameOf(sizeNameOf(name, 480))))).rejects.toThrow();
+    await expect(stat(path.join(POS_UPLOADS_DIR, sizeNameOf(sizeNameOf(name, 960), 480)))).rejects.toThrow();
+    await stripUploadsMetadata();
+    await expect(stat(path.join(POS_UPLOADS_DIR, leftover))).rejects.toThrow();
   });
 });

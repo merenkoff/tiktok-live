@@ -20,7 +20,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
+import { rm } from 'fs/promises';
+import path from 'path';
+import sharp from 'sharp';
 import { expireOnlineOrders, resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
+import { IMAGE_SIZES, POS_UPLOADS_DIR, saveImageBuffer, sizeNameOf, thumbNameOf, whenSizesIdle } from '../pos/uploads.service.js';
 import {
   applyPosMigrations,
   auth,
@@ -161,7 +165,7 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
 
     const product = body.products[0];
     expect(Object.keys(product).sort()).toEqual(
-      ['available', 'description', 'id', 'image_url', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
+      ['available', 'description', 'id', 'image', 'image_url', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
     );
     expect(Object.keys(product.variants[0]).sort()).toEqual(
       ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size', 'size_hint'].sort()
@@ -171,6 +175,42 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect(body.products[1].available).toBe(false);
     expect((await shopVariant(gone.productId, gone.variantId))?.available).toBe(false);
     expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${hidden.productId}` })).statusCode).toBe(404);
+  });
+
+  it('gives a product the photo\'s size and its smaller copies, and null for a picture it does not hold (ПШ1-В)', async () => {
+    const photo = await saveImageBuffer(
+      await sharp({ create: { width: 2000, height: 2500, channels: 3, background: '#e0b0c0' } }).jpeg().toBuffer()
+    );
+    try {
+      await whenSizesIdle();
+      const item = await seedProduct(store.storeId, { name: 'Ромпер «Матроска»', quantity: 1 });
+      const other = await seedProduct(store.storeId, { name: 'Ромпер «Демо»', quantity: 1 });
+      await pool.query(`UPDATE pos_products SET image_url = $2 WHERE id = $1`, [item.productId, photo.url]);
+      await pool.query(`UPDATE pos_products SET image_url = '/demo-clothing/romper.svg' WHERE id = $1`, [other.productId]);
+
+      const res = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${item.productId}` });
+      expect(res.statusCode).toBe(200);
+      const product = res.json();
+      expect(product.image).toEqual({
+        url: photo.url,
+        width: 2000,
+        height: 2500,
+        sizes: [384, 768, 1280].map((width, k) => ({ url: `/pos-uploads/${sizeNameOf(photo.filename, IMAGE_SIZES[k])}`, width })),
+      });
+      expect(product.image_url).toBe(photo.url);
+
+      const demo = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${other.productId}` });
+      const demoProduct = demo.json();
+      expect(demoProduct.image).toBeNull();
+      expect(demoProduct.image_url).toBe('/demo-clothing/romper.svg');
+      await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = ANY($1::bigint[])`, [[item.productId, other.productId]]);
+    } finally {
+      await Promise.all(
+        [photo.filename, thumbNameOf(photo.filename), ...IMAGE_SIZES.map((box) => sizeNameOf(photo.filename, box))].map((f) =>
+          rm(path.join(POS_UPLOADS_DIR, f), { force: true })
+        )
+      );
+    }
   });
 
   it('names the store\'s Telegram and Viber, and lists numbered categories as numbers (ПШ1-Б)', async () => {

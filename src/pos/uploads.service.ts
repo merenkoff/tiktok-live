@@ -16,9 +16,16 @@
 // pixels — the GPS position, the phone, the hour (image-metadata.ts, track ПШ
 // phase ПШ1-В): an upload before it is answered, and the photos already on the
 // volume once at boot, each replaced only after its pixels were compared.
+//
+// And every photo gets SIZES beside it for a page that shows it larger than a
+// card: `<uuid>.s480.webp`, `.s960.webp`, `.s1600.webp`, the long side fitted
+// into the box (ПШ1-В, TechDocs/POS_ONLINE_STORE_PREMIUM.md §16.2) — made
+// after the upload is answered, one file at a time, and for the photos that
+// predate them at boot. Like the thumbnails, nothing goes into the database:
+// the server remembers each photo's size and its sizes (`imageSetOf`).
 
 import { createWriteStream } from 'fs';
-import { mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'fs/promises';
+import { mkdir, open, readFile, readdir, rename, statfs, unlink, writeFile } from 'fs/promises';
 import path from 'path';
 import { pipeline } from 'stream/promises';
 import { randomUUID } from 'crypto';
@@ -81,7 +88,11 @@ export function thumbUrlOf(imageUrl: string | null | undefined): string | null {
 
 /** Whether a file of the uploads directory is a photo a thumbnail is made for (not a thumbnail, not an SVG). */
 function isRasterPhoto(filename: string): boolean {
-  return !filename.endsWith(THUMB_SUFFIX) && RASTER_EXT.has(path.extname(filename).toLowerCase());
+  return (
+    !filename.endsWith(THUMB_SUFFIX) &&
+    !SIZE_RE.test(filename) &&
+    RASTER_EXT.has(path.extname(filename).toLowerCase())
+  );
 }
 
 /**
@@ -177,6 +188,8 @@ export async function saveProductImage(file: MultipartFile): Promise<{ url: stri
   // card's thumbnail (F10). Neither ever fails the upload.
   await stripStoredPhoto(filename);
   await makeThumb(filename);
+  // The sizes after the answer: a phone's photo takes a second to cut.
+  void queueSizes(filename);
 
   return {
     filename,
@@ -215,13 +228,18 @@ export async function saveImageBuffer(buffer: Buffer): Promise<{ url: string; fi
   await writeFile(path.join(POS_UPLOADS_DIR, filename), buffer);
   await stripStoredPhoto(filename);
   await makeThumb(filename);
+  void queueSizes(filename);
   return { filename, url: `${POS_UPLOADS_PREFIX}/${filename}` };
 }
 
 // ── What a photo says about itself (track ПШ, phase ПШ1-В) ──────────────────
 
-/** A file the strip writes before it replaces a photo: a dot name, which `/pos-uploads` never hands out. */
-const STRIP_TMP_RE = /^\..+\.strip\.tmp$/;
+/**
+ * A file written before it takes its real name — a stripped photo or a size:
+ * a dot name, which `/pos-uploads` never hands out. A pass interrupted
+ * mid-write leaves one, which the next boot sweeps.
+ */
+const TEMP_RE = /^\..+\.(strip|s\d+\.webp)\.tmp$/;
 /** How much of a JPEG the boot pass reads to see whether it has anything to take out. */
 const HEAD_BYTES = 256 * 1024;
 
@@ -301,7 +319,7 @@ export async function stripUploadsMetadata(): Promise<{ checked: number; strippe
   for (const entry of files) {
     if (!entry.isFile()) continue;
     const name = entry.name;
-    if (STRIP_TMP_RE.test(name)) {
+    if (TEMP_RE.test(name)) {
       await unlink(path.join(POS_UPLOADS_DIR, name)).catch(() => undefined);
       continue;
     }
@@ -320,4 +338,198 @@ export async function stripUploadsMetadata(): Promise<{ checked: number; strippe
     else if (outcome === 'failed') out.failed += 1;
   }
   return out;
+}
+
+// ── Sizes (track ПШ, phase ПШ1-В) ────────────────────────────────────────────
+
+/** The boxes a photo's long side is fitted into: a card on a 3× phone, a product photo, a large screen. */
+export const IMAGE_SIZES = [480, 960, 1600] as const;
+const SIZE_QUALITY = 80;
+const SIZE_RE = /\.s\d+\.webp$/;
+/** Below this much free space on the volume the boot pass makes no sizes. */
+const MIN_FREE_BYTES = 500 * 1024 * 1024;
+/** A breath between two photos of the boot pass, so requests are not kept waiting. */
+const PASS_PAUSE_MS = 50;
+
+sharp.concurrency(1);
+
+interface ImageInfo {
+  /** The photo as it is shown: after its orientation is applied. */
+  width: number;
+  height: number;
+  /** The sizes made, by box, with the width each came out at. */
+  sizes: Array<{ box: number; width: number }>;
+}
+
+/** What the server knows of each photo of the volume, by file name. */
+const knownImages = new Map<string, ImageInfo>();
+
+/** `<uuid>.jpg` → `<uuid>.s960.webp`. */
+export function sizeNameOf(filename: string, box: number): string {
+  const ext = path.extname(filename);
+  return `${ext ? filename.slice(0, -ext.length) : filename}.s${box}.webp`;
+}
+
+export interface ImageSet {
+  /** The photo itself. */
+  url: string;
+  /** Its width and height as shown (orientation applied). */
+  width: number;
+  height: number;
+  /**
+   * The pictures a page may choose from, narrowest first, with their widths:
+   * the sizes made, and the photo itself when it is no larger than the
+   * biggest box (a 4032 px original never is).
+   */
+  sizes: Array<{ url: string; width: number }>;
+}
+
+/**
+ * Everything a page needs to draw a photo of the volume at the size it
+ * shows it, or null — a demo SVG, an https picture, a file the server has
+ * not read yet (the page then loads `image_url`, as before).
+ */
+export function imageSetOf(imageUrl: string | null | undefined): ImageSet | null {
+  if (!imageUrl || !imageUrl.startsWith(`${POS_UPLOADS_PREFIX}/`)) return null;
+  const file = imageUrl.slice(POS_UPLOADS_PREFIX.length + 1);
+  if (!file || file.includes('/')) return null;
+  const info = knownImages.get(file);
+  if (!info) return null;
+  const sizes = info.sizes.map((s) => ({ url: `${POS_UPLOADS_PREFIX}/${sizeNameOf(file, s.box)}`, width: s.width }));
+  if (Math.max(info.width, info.height) <= IMAGE_SIZES[IMAGE_SIZES.length - 1]) {
+    sizes.push({ url: imageUrl, width: info.width });
+  }
+  sizes.sort((a, b) => a.width - b.width);
+  return { url: imageUrl, width: info.width, height: info.height, sizes };
+}
+
+/** The photo's width and height as shown, read from its header. */
+async function shownSize(file: string): Promise<{ width: number; height: number } | null> {
+  const meta = await sharp(file, { animated: false }).metadata();
+  if (meta.autoOrient?.width && meta.autoOrient?.height) return { width: meta.autoOrient.width, height: meta.autoOrient.height };
+  if (!meta.width || !meta.height) return null;
+  return (meta.orientation ?? 1) >= 5 ? { width: meta.height, height: meta.width } : { width: meta.width, height: meta.height };
+}
+
+/** The boxes a photo needs: those its long side is larger than. */
+function boxesFor(width: number, height: number): number[] {
+  return IMAGE_SIZES.filter((box) => Math.max(width, height) > box);
+}
+
+/**
+ * Make the sizes of one photo the volume holds and remember them. The photo
+ * is decoded once (turned by its orientation, at the largest box it needs)
+ * and each size is cut from that; each file is written under a dot name and
+ * then renamed, so a half-written size is never served. Returns null when the
+ * photo could not be read — logged, never thrown.
+ */
+async function makeSizes(filename: string): Promise<ImageInfo | null> {
+  const src = path.join(POS_UPLOADS_DIR, filename);
+  try {
+    const shown = await shownSize(src);
+    if (!shown) return null;
+    const boxes = boxesFor(shown.width, shown.height);
+    const sizes: ImageInfo['sizes'] = [];
+    if (boxes.length > 0) {
+      const largest = boxes[boxes.length - 1];
+      const base = await sharp(src, { animated: false })
+        .rotate()
+        .resize(largest, largest, { fit: 'inside', withoutEnlargement: true })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const raw = { raw: { width: base.info.width, height: base.info.height, channels: base.info.channels } };
+      for (const box of boxes) {
+        const name = sizeNameOf(filename, box);
+        const tmp = path.join(POS_UPLOADS_DIR, `.${name}.tmp`);
+        const out = await sharp(base.data, raw)
+          .resize(box, box, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: SIZE_QUALITY })
+          .toFile(tmp);
+        await rename(tmp, path.join(POS_UPLOADS_DIR, name));
+        sizes.push({ box, width: out.width });
+      }
+    }
+    const info = { ...shown, sizes };
+    knownImages.set(filename, info);
+    return info;
+  } catch (error) {
+    logger.warn('Photo sizes not made', { filename, error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
+/** One photo at a time, uploads and the boot pass alike. */
+let sizeQueue: Promise<unknown> = Promise.resolve();
+
+/** Make a photo's sizes after whatever is already being made; resolves when they are. */
+export function queueSizes(filename: string): Promise<ImageInfo | null> {
+  if (!isRasterPhoto(filename)) return Promise.resolve(null);
+  const job = sizeQueue.then(() => makeSizes(filename));
+  sizeQueue = job.catch(() => undefined);
+  return job;
+}
+
+/** Resolves once every size asked for so far is made (tests; a graceful stop could wait on it too). */
+export function whenSizesIdle(): Promise<void> {
+  return sizeQueue.then(() => undefined);
+}
+
+/** What the sizes already on disk say about a photo: their widths, read from their headers. */
+async function readSizes(
+  filename: string,
+  shown: { width: number; height: number },
+  present: Set<string>
+): Promise<ImageInfo> {
+  const sizes: ImageInfo['sizes'] = [];
+  for (const box of boxesFor(shown.width, shown.height)) {
+    if (!present.has(sizeNameOf(filename, box))) continue;
+    const meta = await sharp(path.join(POS_UPLOADS_DIR, sizeNameOf(filename, box))).metadata();
+    if (meta.width) sizes.push({ box, width: meta.width });
+  }
+  return { ...shown, sizes };
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Once at boot, after the thumbnails: read every photo's size and the sizes it
+ * has, and make the ones missing — one photo at a time, with a breath between
+ * two, never when the volume has less than 500 MB free (the photos are still
+ * known then, with the sizes they have). Safe to run again: a second pass
+ * makes nothing.
+ */
+export async function backfillSizes(): Promise<{ had: number; made: number; failed: number; skipped: number }> {
+  await ensureUploadsDir();
+  const files = await readdir(POS_UPLOADS_DIR);
+  const present = new Set(files);
+  const space = await statfs(POS_UPLOADS_DIR).catch(() => null);
+  const lowSpace = space ? space.bavail * space.bsize < MIN_FREE_BYTES : false;
+  if (lowSpace) logger.warn('Photo sizes: less than 500 MB free on the volume, none made');
+  const out = { had: 0, made: 0, failed: 0, skipped: 0 };
+  for (const f of files) {
+    if (!isRasterPhoto(f)) continue;
+    try {
+      const shown = await shownSize(path.join(POS_UPLOADS_DIR, f));
+      if (!shown) { out.failed += 1; continue; }
+      const complete = boxesFor(shown.width, shown.height).every((box) => present.has(sizeNameOf(f, box)));
+      if (complete || lowSpace) {
+        knownImages.set(f, await readSizes(f, shown, present).catch(() => ({ ...shown, sizes: [] })));
+        if (complete) out.had += 1;
+        else out.skipped += 1;
+        continue;
+      }
+    } catch {
+      out.failed += 1;
+      continue;
+    }
+    if (await queueSizes(f)) out.made += 1;
+    else out.failed += 1;
+    await pause(PASS_PAUSE_MS);
+  }
+  return out;
+}
+
+/** Test seam: forget what is known of the photos (the directory itself is left alone). */
+export function resetKnownImages(): void {
+  knownImages.clear();
 }
