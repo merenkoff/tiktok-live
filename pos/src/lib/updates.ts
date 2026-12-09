@@ -11,8 +11,13 @@ export interface UpdateInfo {
   download_url: string | null;
   release_url: string | null;
   notes: string | null;
-  /** macOS and Linux AppImage installs update in place; the rest download by hand. */
+  /** macOS, the Linux AppImage and the Linux `.deb` update in place; the rest download by hand. */
   can_self_update: boolean;
+  /**
+   * The press opens the system's administrator-password dialog (a Linux `.deb`,
+   * installed by `dpkg` as root). Absent from a desktop released up to 2.11.0.
+   */
+  asks_admin_password?: boolean;
 }
 
 export function checkForUpdate(): Promise<UpdateInfo> {

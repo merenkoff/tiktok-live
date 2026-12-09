@@ -7,12 +7,20 @@ on:
       - 'pos/**'
       - 'design/icons/**'
       - 'scripts/gen-icons.mjs'
+      # pos/src/releaseNotes.test.ts reads the release notes and the release
+      # workflow — a PR that only writes notes must still run it.
+      - '.github/releases/**'
+      - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
   pull_request:
     paths:
       - 'pos/**'
       - 'design/icons/**'
       - 'scripts/gen-icons.mjs'
+      # pos/src/releaseNotes.test.ts reads the release notes and the release
+      # workflow — a PR that only writes notes must still run it.
+      - '.github/releases/**'
+      - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
 
 jobs:

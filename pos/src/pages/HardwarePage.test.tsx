@@ -237,4 +237,20 @@ describe('HardwarePage in-place update', () => {
     expect(await screen.findByText(/не підтвердив ліцензію цієї копії/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Встановити оновлення/ })).toBeEnabled();
   });
+
+  it('warns that a Linux .deb install asks for the administrator password', async () => {
+    updateState.info = { ...available, asks_admin_password: true };
+    signIn('clothing');
+    renderWithProviders(<HardwarePage />, { shell: 'cashier' });
+    expect(await screen.findByRole('button', { name: /Встановити оновлення/ })).toBeInTheDocument();
+    expect(screen.getByText(/спитає пароль адміністратора/)).toBeInTheDocument();
+  });
+
+  it('says nothing about a password where the update needs none (macOS, AppImage, an older desktop)', async () => {
+    updateState.info = available;
+    signIn('clothing');
+    renderWithProviders(<HardwarePage />, { shell: 'cashier' });
+    expect(await screen.findByRole('button', { name: /Встановити оновлення/ })).toBeInTheDocument();
+    expect(screen.queryByText(/спитає пароль адміністратора/)).toBeNull();
+  });
 });

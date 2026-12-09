@@ -35,9 +35,26 @@ pub struct UpdateInfo {
     /// install, i.e. whether the UI offers a button instead of a download
     /// link. False does not mean "no update" — it means "update by hand".
     pub can_self_update: bool,
+    /// The system will ask for an administrator's password on the press — a
+    /// Linux `.deb` install, which only root may replace. The UI says so
+    /// beside the button, so the cashier is not surprised by the dialog.
+    pub asks_admin_password: bool,
+}
+
+/// How this install can take an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelfUpdate {
+    /// Only by hand: the UI offers the download link.
+    ByHand,
+    /// In place, with no questions: macOS and the Linux AppImage.
+    InPlace,
+    /// In place, after the system's own administrator-password dialog: the
+    /// Linux `.deb`, which the updater installs with `dpkg -i` as root.
+    InPlaceWithPassword,
 }
 
 fn no_update(current_version: &Version) -> UpdateInfo {
+    let how = self_update();
     UpdateInfo {
         current_version: current_version.to_string(),
         latest_version: None,
@@ -45,25 +62,39 @@ fn no_update(current_version: &Version) -> UpdateInfo {
         download_url: None,
         release_url: None,
         notes: None,
-        can_self_update: self_update_supported(),
+        can_self_update: how != SelfUpdate::ByHand,
+        asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
     }
 }
 
-/// Tauri's updater replaces the running bundle in place, and only knows how to
-/// do that for two of the five artifacts `pos-release.yml` builds:
+/// Tauri's updater replaces the running program in place, and of the five
+/// artifacts `pos-release.yml` builds this app lets it do so for three:
 ///
 ///   * macOS — swaps the `.app` for the one inside `.app.tar.gz`. Needs the
 ///     bundle to be writable by the user running it: a `sudo`-installed copy is
 ///     root-owned and the updater cannot elevate, so probe before offering it.
-///   * Linux — AppImage only, rewritten in place. `APPIMAGE` is set by the
-///     runtime, so its absence means this is the deb/rpm install instead.
+///   * Linux AppImage — rewritten in place. `APPIMAGE` is set by the runtime.
+///   * Linux `.deb` — the updater writes the new package to a temp folder and
+///     runs `dpkg -i` on it as root: through `pkexec` (the system's own password
+///     dialog), else a `zenity`/`kdialog` password box fed to `sudo -S`, else a
+///     plain `sudo`, which has no terminal to ask on in a desktop app and fails.
+///     So the button is offered only where one of the dialogs exists, and the
+///     UI warns that a password will be asked. The bundler marks the binary
+///     inside the `.deb` (`bundle_type()` = `Deb`), which is how the updater
+///     itself picks the `linux-x86_64-deb` entry of `latest.json`.
 ///
-/// Windows is deliberately out: the NSIS path wants a code-signed installer,
-/// which this build does not have yet. Those installs keep the download link.
-fn self_update_supported() -> bool {
+/// The `.rpm` would work the same way (`rpm -U`) but no shop runs one, so it
+/// keeps the download link until somebody tries it. Windows is deliberately
+/// out: the NSIS path wants a code-signed installer, which this build does not
+/// have yet. Those installs keep the download link.
+fn self_update() -> SelfUpdate {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("APPIMAGE").is_some()
+        linux_self_update(
+            std::env::var_os("APPIMAGE").is_some(),
+            tauri::utils::platform::bundle_type(),
+            ["pkexec", "zenity", "kdialog"].iter().any(|name| on_path(name)),
+        )
     }
 
     #[cfg(target_os = "macos")]
@@ -72,22 +103,61 @@ fn self_update_supported() -> bool {
         // fails with PermissionDenied on a root-owned bundle — exactly the
         // case where the update would die halfway through.
         let Ok(exe) = std::env::current_exe() else {
-            return false;
+            return SelfUpdate::ByHand;
         };
         // …/LiveShop POS.app/Contents/MacOS/liveshop-pos -> …/LiveShop POS.app/Contents
         let Some(contents) = exe.parent().and_then(|p| p.parent()) else {
-            return false;
+            return SelfUpdate::ByHand;
         };
-        std::fs::OpenOptions::new()
+        if std::fs::OpenOptions::new()
             .write(true)
             .open(contents.join("Info.plist"))
             .is_ok()
+        {
+            SelfUpdate::InPlace
+        } else {
+            SelfUpdate::ByHand
+        }
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        false
+        SelfUpdate::ByHand
     }
+}
+
+/// The Linux half of [`self_update`], apart from the environment so it can be
+/// tested: whether this is an AppImage, what the bundler marked the binary as,
+/// and whether a graphical password dialog exists to install a `.deb` with.
+#[cfg(any(target_os = "linux", test))]
+fn linux_self_update(
+    appimage: bool,
+    bundle: Option<tauri::utils::config::BundleType>,
+    password_dialog: bool,
+) -> SelfUpdate {
+    use tauri::utils::config::BundleType;
+    if appimage {
+        return SelfUpdate::InPlace;
+    }
+    match bundle {
+        Some(BundleType::Deb) if password_dialog => SelfUpdate::InPlaceWithPassword,
+        _ => SelfUpdate::ByHand,
+    }
+}
+
+/// Whether an executable of that name is on `PATH` — the same lookup the
+/// updater's `Command::new(name)` does.
+#[cfg(target_os = "linux")]
+fn on_path(name: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| {
+        std::fs::metadata(dir.join(name))
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    })
 }
 
 /// Picks the installer matching this OS from the release assets. Matches the
@@ -141,6 +211,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, Strin
         return Ok(no_update(&current_version));
     }
 
+    let how = self_update();
     Ok(UpdateInfo {
         current_version: current_version.to_string(),
         latest_version: Some(latest_version.to_string()),
@@ -148,7 +219,8 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, Strin
         download_url: pick_asset(&release.assets),
         release_url: Some(release.html_url),
         notes: release.body,
-        can_self_update: self_update_supported(),
+        can_self_update: how != SelfUpdate::ByHand,
+        asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
     })
 }
 
@@ -209,7 +281,7 @@ pub async fn install_update(
 ) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
 
-    if !self_update_supported() {
+    if self_update() == SelfUpdate::ByHand {
         return Err("Ця збірка оновлюється вручну — завантажте нову версію зі сторінки релізу.".into());
     }
 
@@ -246,14 +318,59 @@ pub async fn install_update(
     update
         .download_and_install(|_chunk, _total| {}, || {})
         .await
-        .map_err(|e| format!("Не вдалося встановити оновлення: {e}"))?;
+        .map_err(install_error_text)?;
 
     app.restart();
+}
+
+/// The cashier's sentence for a failed install. The `.deb` path fails in two
+/// ways a person can act on — the password dialog was closed or the password
+/// was wrong, or `dpkg` refused (most often because the system is installing
+/// its own updates right now and holds the package lock) — so those two say
+/// what to do; the rest keep the plugin's words after ours.
+fn install_error_text(e: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    match e {
+        Error::AuthenticationFailed => "Оновлення не встановлено: потрібен пароль адміністратора цього комп'ютера. \
+             Натисніть «Встановити оновлення» ще раз і введіть його."
+            .into(),
+        Error::PackageInstallFailed => "Оновлення не встановлено: система не дала поставити пакет. \
+             Можливо, пароль не підтверджено або комп'ютер саме ставить власні оновлення — \
+             спробуйте за кілька хвилин. Не допоможе — встановіть касу командою з нотаток до релізу."
+            .into(),
+        e => format!("Не вдалося встановити оновлення: {e}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::utils::config::BundleType;
+
+    #[test]
+    fn an_appimage_updates_in_place_whatever_else_is_true() {
+        assert_eq!(linux_self_update(true, None, false), SelfUpdate::InPlace);
+        assert_eq!(linux_self_update(true, Some(BundleType::AppImage), false), SelfUpdate::InPlace);
+    }
+
+    #[test]
+    fn a_deb_updates_in_place_after_a_password_where_a_dialog_can_ask_it() {
+        assert_eq!(
+            linux_self_update(false, Some(BundleType::Deb), true),
+            SelfUpdate::InPlaceWithPassword
+        );
+    }
+
+    #[test]
+    fn a_deb_with_no_password_dialog_keeps_the_download_link() {
+        assert_eq!(linux_self_update(false, Some(BundleType::Deb), false), SelfUpdate::ByHand);
+    }
+
+    #[test]
+    fn rpm_and_an_unmarked_binary_keep_the_download_link() {
+        assert_eq!(linux_self_update(false, Some(BundleType::Rpm), true), SelfUpdate::ByHand);
+        assert_eq!(linux_self_update(false, None, true), SelfUpdate::ByHand);
+    }
 
     const REAL_SHAPE: &str = "v1.q83vEjRWeJq83vEjRWeJqwNd5g7O.AbCdEfGhIjKlMnOpQrStUv";
 

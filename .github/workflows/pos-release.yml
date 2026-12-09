@@ -105,13 +105,21 @@ jobs:
             # Placeholder until the notes are written by hand. The body is
             # user-facing twice over: on the release page, and inside the
             # cashier itself — HardwarePage shows the first lines of it as the
-            # update notes — so it is in the same language as the app.
+            # update notes — so it is in the same language as the app. It ends
+            # with the same install commands every hand-written notes file ends
+            # with (pos/src/releaseNotes.test.ts holds both to them).
             body="$(printf '%s\n' \
               'Оновлення десктопної каси LiveShop POS.' \
               '' \
               'Збірка без підпису Apple/Microsoft — на першому запуску система може показати попередження.' \
-              'Встановлення на macOS однією командою, без попереджень:' \
-              'curl -fsSL https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-macos.sh | bash')"
+              '' \
+              '## Як встановити' \
+              '' \
+              'macOS — у «Терміналі»:' \
+              'curl -fsSL https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-macos.sh | bash' \
+              '' \
+              'Ubuntu / Debian — у «Терміналі»:' \
+              'wget -qO- https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-linux.sh | bash')"
           fi
           {
             echo "body<<__RELEASE_BODY__"
@@ -224,7 +232,7 @@ jobs:
         working-directory: pos
         run: npm ci
 
-      # In-app update (macOS .app.tar.gz, Linux AppImage) needs signed updater
+      # In-app update (macOS .app.tar.gz, Linux AppImage and .deb) needs signed updater
       # artifacts plus a latest.json manifest. Both are switched on only once
       # TAURI_SIGNING_PRIVATE_KEY exists, so a repo without the secret keeps
       # producing exactly the installers it produced before. Windows stays out:
