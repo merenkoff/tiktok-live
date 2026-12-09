@@ -310,7 +310,7 @@ async function newPerson(client: DbClient, scope: Scope, name: string): Promise<
 async function tieRows(client: DbClient, personId: number, staffIds: readonly number[]): Promise<void> {
   if (staffIds.length === 0) return;
   await client.query(
-    `UPDATE pos_staff SET person_id = $1, pin_hash = NULL, password_hash = NULL, updated_at = NOW()
+    `UPDATE pos_staff SET person_id = $1, pin_hash = NULL, pin_unchecked = FALSE, password_hash = NULL, updated_at = NOW()
       WHERE id = ANY($2::bigint[]) AND person_id IS NULL`,
     [personId, [...staffIds]]
   );
@@ -430,6 +430,9 @@ export async function mergePeople(
   const persons = [...new Set(rows.map((r) => r.person_id).filter((id): id is number => id != null))];
   if (persons.length > 1) {
     throw new PeopleError('Двоє з них уже записані як різні люди — спершу відʼєднайте одного з магазину', 409);
+  }
+  if (rows.every((r) => r.person_id != null)) {
+    throw new PeopleError('Це вже одна людина — обʼєднувати нічого. PIN змінюють окремо');
   }
   const personId0 = persons[0] ?? null;
   const name = nameOf(body.display_name) ?? rows.find((r) => r.person_name)?.person_name ?? rows[0].display_name;
@@ -573,7 +576,8 @@ export async function untiePersonRow(auth: PosAuthContext, personId: number, sto
     const staffId = await personRowIn(client, personId, storeId);
     await client.query(
       `UPDATE pos_staff st
-          SET person_id = NULL, pin_hash = p.pin_hash, is_active = st.is_active AND p.is_active, updated_at = NOW()
+          SET person_id = NULL, pin_hash = p.pin_hash, pin_unchecked = (p.pin_hash IS NOT NULL),
+              is_active = st.is_active AND p.is_active, updated_at = NOW()
          FROM pos_people p
         WHERE st.id = $1 AND p.id = st.person_id`,
       [staffId]

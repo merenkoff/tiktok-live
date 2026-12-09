@@ -630,21 +630,25 @@ export async function attemptPinLogin(storeSlug: string, pin: string): Promise<P
     // Oldest first: two people who still share a PIN from before it had to be
     // unique (track МР) always resolve to the same one, never at random. A row
     // tied to a person of a store group (СК5) is opened by the person's PIN.
-    `SELECT st.id, st.role, st.person_id, ${ROW_PIN_SQL} AS pin_hash
+    `SELECT st.id, st.role, st.person_id, st.pin_unchecked, ${ROW_PIN_SQL} AS pin_hash
        FROM pos_staff st
        LEFT JOIN pos_people p ON p.id = st.person_id
       WHERE st.store_id = $1 AND st.is_active = TRUE AND ${ROW_PIN_SQL} IS NOT NULL
       ORDER BY st.id`,
     [storeId]
   );
-  type PinRow = { id: string; role: string; person_id: string | null; pin_hash: string };
+  type PinRow = { id: string; role: string; person_id: string | null; pin_unchecked: boolean; pin_hash: string };
   const rows = staffResult.rows as PinRow[];
+  // Guarded: a person's row, or a row that kept a copy of a person's PIN when
+  // it stopped being theirs («Відʼєднати», a store leaving the group) and has
+  // not yet proved that PIN is its alone here.
+  const guarded = (row: PinRow) => row.person_id != null || row.pin_unchecked === true;
   // A person's PIN reaches stores where nobody typed it — a store joining the
   // group, a person switched back on, the owner's PIN moved by migration 148 —
   // so in a store with such a row a PIN is not taken at its first match: two
   // people opened by one PIN, one of them a person's, is a refusal in words,
   // never a login as whoever came first.
-  const anyTied = rows.some((row) => row.person_id != null);
+  const anyTied = rows.some(guarded);
   let staff: PinRow | null = null;
   for (const row of rows) {
     if (!(await verifyPin(normalizedPin, row.pin_hash))) continue;
@@ -653,17 +657,24 @@ export async function attemptPinLogin(storeSlug: string, pin: string): Promise<P
       if (!anyTied) break;
       continue;
     }
-    if (staff.person_id != null || row.person_id != null) {
+    if (guarded(staff) || guarded(row)) {
       logger.warn('POS PIN login refused: two people of the store share the PIN', {
         storeId,
         staffIds: [staff.id, row.id],
       });
+      // The PIN was right: it is no wrong guess, and two people who can only
+      // be told to see the owner must not close PIN login for the whole store.
+      await clearPinMisses(storeId);
       return { kind: 'refused', error: PIN_SHARED_HERE, code: 'pin_shared' };
     }
   }
 
   if (staff) {
     await clearPinMisses(storeId);
+    // Every row was compared and this one alone matched: its copied PIN is its own here.
+    if (staff.pin_unchecked) {
+      await pool.query(`UPDATE pos_staff SET pin_unchecked = FALSE WHERE id = $1`, [staff.id]);
+    }
     if (!verticalOffersRole(vertical, String(staff.role))) {
       logger.warn('POS PIN login refused: the store no longer offers the role', {
         staffId: staff.id,
@@ -753,6 +764,8 @@ export async function listStaff(storeId: number) {
   const result = await pool.query(
     `SELECT st.id, st.store_id, st.role, st.display_name, st.login, st.is_active, st.created_at,
             st.blocked_sections, st.person_id, p.is_active AS person_active,
+            -- «A PIN is set», not «it opens a till now»: a person switched off everywhere
+            -- still has theirs, and `person.is_active` beside it says they cannot log in.
             (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
      FROM pos_staff st
      LEFT JOIN pos_people p ON p.id = st.person_id
@@ -883,7 +896,7 @@ export async function assertPinFree(
 
 /** Refuse a role the store's vertical does not offer (only the café has a marketer). */
 export async function assertRoleOffered(storeId: number, role: StaffRole, db: DbClient = pool): Promise<void> {
-  const store = await db.query(`SELECT name, vertical FROM pos_stores WHERE id = $1`, [storeId]);
+  const store = await db.query(`SELECT vertical FROM pos_stores WHERE id = $1`, [storeId]);
   if (!verticalOffersRole(store.rows[0]?.vertical as string | null, role)) {
     throw new StaffError('Роль «Маркетолог» є лише в кафе й ресторані');
   }
@@ -975,8 +988,9 @@ export async function mayEditPerson(db: DbClient, actor: PosAuthContext | undefi
 
 /**
  * The role a person's PIN must suit: a marketer's six digits when any of their
- * active rows — but `exceptStaffId`, whose role is about to change — is a
- * marketer's, else `role`.
+ * rows — but `exceptStaffId`, whose role is about to change — is a marketer's,
+ * else `role`. A row that is switched off counts too: switching it back on
+ * checks no PIN, and a stored hash cannot say how long the PIN is.
  */
 export async function personPinRole(
   db: DbClient,
@@ -987,7 +1001,7 @@ export async function personPinRole(
   if (role === 'marketer') return role;
   const marketer = await db.query(
     `SELECT 1 FROM pos_staff
-      WHERE person_id = $1 AND is_active AND role = 'marketer' AND ($2::bigint IS NULL OR id <> $2::bigint)
+      WHERE person_id = $1 AND role = 'marketer' AND ($2::bigint IS NULL OR id <> $2::bigint)
       LIMIT 1`,
     [personId, exceptStaffId]
   );
@@ -1100,7 +1114,7 @@ export async function setStaffPin(
   const pinHash = await hashPin(normalized);
   await pool.query(
     `UPDATE pos_staff
-     SET pin_hash = $1, updated_at = NOW()
+     SET pin_hash = $1, pin_unchecked = FALSE, updated_at = NOW()
      WHERE id = $2 AND store_id = $3`,
     [pinHash, staffId, storeId]
   );
@@ -1141,8 +1155,24 @@ export async function setStaffRole(
   let shared: StaffPinResult['shared_stores'] = null;
   if (pinGiven && personId != null) {
     // The person's PIN, at the length every one of their rows needs — this one
-    // counted with its new role.
-    shared = await setPersonPin(personId, pinForRole(input.pin as string, role), role, actor, staffId);
+    // counted with its new role — and the role, in ONE transaction: a PIN that
+    // changed in every store beside a role that did not would be half an act.
+    if (!(await mayEditPerson(pool, actor, personId))) throw new StaffError(PERSON_PIN_OWNER_ONLY, 403);
+    const pin = pinForRole(input.pin as string, await personPinRole(pool, personId, role, staffId));
+    shared = await inTransaction(async (client) => {
+      const person = await client.query(`SELECT id FROM pos_people WHERE id = $1 FOR UPDATE`, [personId]);
+      if (person.rows.length === 0) throw new StaffError('Співробітника не знайдено', 404);
+      const stores = await givePersonPinTx(client, personId, pin);
+      await client.query(`UPDATE pos_staff SET role = $1, updated_at = NOW() WHERE id = $2 AND store_id = $3`, [
+        role,
+        staffId,
+        storeId,
+      ]);
+      if (before !== role) await client.query(`DELETE FROM pos_sessions WHERE staff_id = $1`, [staffId]);
+      return stores;
+    });
+    await reopenPinLogin(shared.map((s) => s.id));
+    return { id: staffId, role, shared_stores: shared };
   } else if (pinGiven) {
     const pin = pinForRole(input.pin as string, role);
     await assertPinFree(pool, [storeId], pin, { staffIds: [staffId] });
@@ -1150,7 +1180,8 @@ export async function setStaffRole(
   }
   await pool.query(
     `UPDATE pos_staff
-     SET role = $1, pin_hash = COALESCE($2, pin_hash), updated_at = NOW()
+     SET role = $1, pin_hash = COALESCE($2, pin_hash),
+         pin_unchecked = CASE WHEN $2::text IS NULL THEN pin_unchecked ELSE FALSE END, updated_at = NOW()
      WHERE id = $3 AND store_id = $4`,
     [role, pinHash, staffId, storeId]
   );
