@@ -926,7 +926,7 @@ export async function createSeller(
  * visit tries it: the PIN opens those stores too.
  */
 export const PERSON_PIN_OWNER_ONLY =
-  'PIN цієї людини спільний для кількох магазинів мережі — змінити його може лише власник мережі';
+  'PIN цієї людини спільний для кількох магазинів — змінити його може лише власник усіх цих магазинів';
 
 /** The answer to a PIN write: the stores a person's one PIN opens, or null for a store's own row. */
 export interface StaffPinResult {
@@ -1181,7 +1181,7 @@ export async function setStaffActive(
   }
   if (isActive && row.rows[0].person_id != null && !row.rows[0].person_active) {
     throw new StaffError(
-      'Цю людину вимкнено в усіх магазинах мережі — увімкнути її може власник мережі на сторінці «Люди»',
+      'Цю людину вимкнено в усіх магазинах — увімкнути її може власник усіх цих магазинів',
       409
     );
   }

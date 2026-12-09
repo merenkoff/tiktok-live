@@ -265,7 +265,7 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
     const coToken = await issueToken(a.storeId, Number(co.id));
     const refused = await call(coToken, 'POST', `/staff/${a.sellerId}/pin`, { pin: '9191' });
     expect(refused.statusCode).toBe(403);
-    expect(refused.json().error).toContain('власник мережі');
+    expect(refused.json().error).toContain('власник усіх цих магазинів');
   });
 
   it('counts a person’s PIN when another store gives one of its own', async () => {
