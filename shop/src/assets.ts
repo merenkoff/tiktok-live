@@ -9,10 +9,15 @@
 // never joined onto a directory, so `..` reaches nothing. The plain
 // `/assets/shop.css` and `/assets/shop.js` keep answering (an hour's cache) for
 // pages that some cache still holds from before the fingerprints.
+//
+// A stylesheet names its fonts and pictures by relative paths
+// (`url("fonts/serif.woff2")`): those are rewritten to the files' fingerprinted
+// addresses before the stylesheet itself is hashed, so a new font is a new
+// stylesheet name too.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { extname, join, posix } from 'node:path';
 
 const TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -71,13 +76,25 @@ export function buildManifest(publicDir: string): AssetManifest {
   }
   const byPath = new Map<string, Asset>();
   const byRequest = new Map<string, { asset: Asset; immutable: boolean }>();
-  for (const path of paths) {
-    const type = TYPES[extname(path)];
-    if (!type) continue;
-    const body = readFileSync(join(publicDir, path));
-    const asset: Asset = { path, hashed: hashedName(path, body), type, body };
+  const add = (path: string, body: Buffer) => {
+    const asset: Asset = { path, hashed: hashedName(path, body), type: TYPES[extname(path)]!, body };
     byPath.set(path, asset);
     byRequest.set(asset.hashed, { asset, immutable: true });
+  };
+  const served = paths.filter((path) => TYPES[extname(path)]);
+  // Everything but the stylesheets first: a stylesheet's `url()` needs their fingerprints.
+  for (const path of served.filter((p) => extname(p) !== '.css')) add(path, readFileSync(join(publicDir, path)));
+  for (const path of served.filter((p) => extname(p) === '.css')) {
+    const dir = posix.dirname(path);
+    const css = readFileSync(join(publicDir, path), 'utf8').replace(
+      /url\(\s*(["']?)([^"')]+)\1\s*\)/g,
+      (whole, quote: string, ref: string) => {
+        if (/^(?:[a-z]+:|\/|#)/i.test(ref)) return whole;
+        const target = byPath.get(posix.normalize(posix.join(dir, ref)));
+        return target ? `url(${quote}/assets/${target.hashed}${quote})` : whole;
+      }
+    );
+    add(path, Buffer.from(css, 'utf8'));
   }
   for (const path of LEGACY) {
     const asset = byPath.get(path);
