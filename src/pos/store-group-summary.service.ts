@@ -40,7 +40,7 @@ export interface StoreGroupSummary {
 /** How many stores are read at once — a group of fifty must not take the pool. */
 const PARALLEL = 4;
 
-interface GroupStoreRow {
+export interface GroupStoreRow {
   group_id: number;
   group_name: string;
   id: number;
@@ -51,7 +51,8 @@ interface GroupStoreRow {
   timezone: string;
 }
 
-async function storesOf(personId: number): Promise<GroupStoreRow[]> {
+/** The group's stores where the person has an active owner row — the switcher's list, by name. */
+export async function groupStoresOf(personId: number): Promise<GroupStoreRow[]> {
   const result = await pool.query(
     `SELECT g.id AS group_id, g.name AS group_name, s.id, s.name, s.slug, s.vertical, s.currency, s.timezone
        FROM pos_people p
@@ -85,7 +86,7 @@ export async function storeGroupSummary(
   window: { from?: string; to?: string } = {}
 ): Promise<StoreGroupSummary | null> {
   if (auth.personId == null || auth.role !== 'owner' || auth.support) return null;
-  const rows = await storesOf(auth.personId);
+  const rows = await groupStoresOf(auth.personId);
   if (rows.length === 0) return null;
 
   const stores: GroupStoreSummary[] = [];

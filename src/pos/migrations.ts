@@ -311,6 +311,9 @@ export const POS_MIGRATIONS = [
   // A store's Telegram and Viber links in its public profile — the guest menu's
   // row of links and the online store's footer.
   '147_pos_store_messengers.sql',
+  // One person in several stores of a group: the PIN moves to the person, a
+  // tied row keeps none (track СК, СК5, TechDocs/POS_STORE_GROUPS.md).
+  '148_pos_people_staff.sql',
 ] as const;
 
 export function readMigration(file: string): string {

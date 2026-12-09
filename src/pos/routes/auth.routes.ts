@@ -58,8 +58,9 @@ export function registerAuthRoutes(fastify: FastifyInstance): void {
       return outcome.auth;
     }
     if (outcome.kind === 'locked') return sendPinLock(reply, outcome.lock, false);
-    // The right PIN of a role this store cannot have any more (track МР, М3).
-    if (outcome.kind === 'refused') return reply.code(403).send({ error: outcome.error, code: 'role_unavailable' });
+    // The right PIN of a role this store cannot have any more (track МР, М3),
+    // or one two people of the store share (СК5).
+    if (outcome.kind === 'refused') return reply.code(403).send({ error: outcome.error, code: outcome.code });
     // A miss that earned a wait says so at once — the next tap would hear it anyway.
     if (outcome.lock) return sendPinLock(reply, outcome.lock, true);
     return reply.code(401).send({ error: 'Invalid PIN or store' });

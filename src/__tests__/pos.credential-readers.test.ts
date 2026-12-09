@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/__tests__/pos.credential-readers.test.ts — who may touch a password or a
-// PIN hash (TechDocs/POS_STORE_GROUPS.md, СК1).
+// PIN hash (TechDocs/POS_STORE_GROUPS.md, СК1 and СК5).
 //
 // Since migration 128 a store owner's row tied to a group's person keeps no
 // password: the person's is the one that counts. A reader that forgets that
@@ -27,6 +27,10 @@ const ALLOWED = [
   'pos/super.service.ts',
   // The groups themselves: tying moves the password to the person, untying back.
   'pos/store-groups.service.ts',
+  // One person in several stores (СК5): tying a seller's row moves its PIN to
+  // the person, «Відʼєднати» gives it back; the PIN itself is checked and
+  // written by auth.service.ts.
+  'pos/store-group-people.service.ts',
   // The local demo seed.
   'pos/seed.ts',
   // The row's type.

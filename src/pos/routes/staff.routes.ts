@@ -50,10 +50,13 @@ export function registerStaffRoutes(fastify: FastifyInstance): void {
     const body = request.body as { pin?: string };
     try {
       if (!body.pin) return reply.code(400).send({ error: 'pin required' });
-      await authService.setStaffPin(auth.storeId, Number(id), body.pin);
+      // A row tied to a store group's person (СК5) gives the PERSON the PIN, in
+      // every store they work in — only the group's owner may, and the answer
+      // names those stores.
+      const result = await authService.setStaffPin(auth.storeId, Number(id), body.pin, auth);
       // A PIN a support visit gave is watched for a day (СА9); the owner's own clears it.
       await authService.notePinAuthor(auth.storeId, Number(id), auth.support?.id ?? null);
-      return { ok: true };
+      return { ok: true, shared_stores: result.shared_stores };
     } catch (error) {
       return sendStaffError(reply, error);
     }
@@ -94,14 +97,22 @@ export function registerStaffRoutes(fastify: FastifyInstance): void {
         if (body.role === undefined && typeof body.is_active !== 'boolean') return { ok: true, blocked_sections: blocked };
       }
       // A seller ↔ marketer switch (track МР, М9), a new PIN with it when needed.
+      let shared: authService.StaffPinResult['shared_stores'] = null;
       if (body.role !== undefined) {
-        await authService.setStaffRole(auth.storeId, Number(id), { role: body.role, pin: body.pin });
+        const changed = await authService.setStaffRole(
+          auth.storeId,
+          Number(id),
+          { role: body.role, pin: body.pin },
+          auth
+        );
+        shared = changed.shared_stores;
         if (typeof body.pin === 'string' && body.pin.trim() !== '') {
           await authService.notePinAuthor(auth.storeId, Number(id), auth.support?.id ?? null);
         }
       }
+      // One row only — «більше не працює тут» for a store group's person (СК5).
       if (typeof body.is_active === 'boolean') await authService.setStaffActive(auth.storeId, Number(id), body.is_active);
-      return { ok: true };
+      return shared ? { ok: true, shared_stores: shared } : { ok: true };
     } catch (error) {
       return sendStaffError(reply, error);
     }
