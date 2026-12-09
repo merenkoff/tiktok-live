@@ -91,7 +91,7 @@ cd pos && npm run dev    # http://localhost:3002
 
 **Site** (`site/`): one HTML template per page, prerendered at build time (crawlers do not run JavaScript). Everything it claims about the product comes from `src/lib/productFacts.ts`; JSON-LD is built in `src/lib/jsonLd/` and attached in `routes.tsx`, never rendered from a component.
 
-**Releases**: both release workflows read the Actions variable `RELEASE_ROLE`. Here it is `mirror`: «POS Release» starts from an exported `pos-v*` tag, builds the installers and drafts the GitHub Release — it never commits or moves a tag; «Module Release» publishes only open modules.
+**Releases**: both release workflows read the Actions variable `RELEASE_ROLE`. Here it is `mirror`: «POS Release» starts from an exported `pos-v*` tag, builds the installers and drafts the GitHub Release — it never commits or moves a tag; «Module Release» publishes only open modules. The `@tauri-apps/*` npm packages in `pos/` and their crates in `pos/src-tauri/Cargo.lock` stay on one major.minor (`npm run check:tauri-versions` in `pos-tests.yml`): `tauri build` refuses a split, and only «POS Release» runs it.
 
 ## Conventions
 

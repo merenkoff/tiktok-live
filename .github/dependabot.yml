@@ -117,6 +117,17 @@ updates:
       # time, over this repository's own CSS and content globs).
       - dependency-name: tailwindcss
         versions: ['>=4']
+      # The Tauri npm packages share major.minor with the crates in
+      # pos/src-tauri/Cargo.lock: `tauri build` refuses @tauri-apps/api 2.13
+      # beside the tauri crate 2.12, and only «POS Release» runs it, so #554
+      # (api and cli 2.12 -> 2.13, the crate left behind) went green and broke
+      # pos-v2.11.0 on every platform. A Tauri minor is a PR by hand that moves
+      # both sides at once (the crate bump changes webkit2gtk/wry underneath,
+      # so it is a desktop release of its own); patches still ride along.
+      # `npm run check:tauri-versions` in pos-tests.yml fails a PR that splits
+      # them anyway. The same rule sits in the cargo block below.
+      - dependency-name: '@tauri-apps/*'
+        update-types: [version-update:semver-minor]
 
   # ── Tauri desktop shell (Rust) ───────────────────────────────────────────
   # tauri-check.yml compiles the crate on any change under pos/src-tauri/, so
@@ -137,3 +148,11 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: [version-update:semver-major]
+      # A Tauri minor moves with the @tauri-apps npm packages, by hand — see
+      # the frontend block above.
+      - dependency-name: 'tauri'
+        update-types: [version-update:semver-minor]
+      - dependency-name: 'tauri-build'
+        update-types: [version-update:semver-minor]
+      - dependency-name: 'tauri-plugin-*'
+        update-types: [version-update:semver-minor]

@@ -43,6 +43,9 @@ jobs:
       # Linux is case-sensitive, the release runners for macOS/Windows are not.
       - run: npm run check:case-collisions
       - run: npm run check:tauri-capabilities
+      # `tauri build` refuses a Tauri npm package and its crate on different
+      # major.minor, and only «POS Release» runs it — #554 broke 2.11.0 so.
+      - run: npm run check:tauri-versions
       # An official host build must never trust the dev module-signing key.
       - run: npm run check:prod-no-dev-key
       - run: npm run test:coverage
