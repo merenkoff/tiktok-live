@@ -11,9 +11,14 @@
 // it. The card loads the thumbnail, the dish's sheet still loads the full
 // photo. Nothing is recorded in the database: the server keeps the set of
 // thumbnails it has seen on disk, and `thumbUrlOf` answers from that set.
+//
+// Every photo is also stripped of what it says about itself beyond its
+// pixels — the GPS position, the phone, the hour (image-metadata.ts, track ПШ
+// phase ПШ1-В): an upload before it is answered, and the photos already on the
+// volume once at boot, each replaced only after its pixels were compared.
 
 import { createWriteStream } from 'fs';
-import { mkdir, readdir, unlink, writeFile } from 'fs/promises';
+import { mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'fs/promises';
 import path from 'path';
 import { pipeline } from 'stream/promises';
 import { randomUUID } from 'crypto';
@@ -21,6 +26,7 @@ import { fileURLToPath } from 'url';
 import type { MultipartFile } from '@fastify/multipart';
 import sharp from 'sharp';
 import { logger } from '../logger.js';
+import { jpegHeadNeedsStrip, stripImageMetadata } from './image-metadata.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const POS_UPLOADS_DIR = path.join(__dirname, '..', '..', 'data', 'pos-uploads');
@@ -167,7 +173,9 @@ export async function saveProductImage(file: MultipartFile): Promise<{ url: stri
     throw error;
   }
 
-  // The card's thumbnail (F10); its failure is logged, never thrown.
+  // No GPS position, phone or hour on a photo anyone can open; then the
+  // card's thumbnail (F10). Neither ever fails the upload.
+  await stripStoredPhoto(filename);
   await makeThumb(filename);
 
   return {
@@ -205,6 +213,111 @@ export async function saveImageBuffer(buffer: Buffer): Promise<{ url: string; fi
   const filename = `${randomUUID()}${EXT_BY_MIME[mime]}`;
   await ensureUploadsDir();
   await writeFile(path.join(POS_UPLOADS_DIR, filename), buffer);
+  await stripStoredPhoto(filename);
   await makeThumb(filename);
   return { filename, url: `${POS_UPLOADS_PREFIX}/${filename}` };
+}
+
+// ── What a photo says about itself (track ПШ, phase ПШ1-В) ──────────────────
+
+/** A file the strip writes before it replaces a photo: a dot name, which `/pos-uploads` never hands out. */
+const STRIP_TMP_RE = /^\..+\.strip\.tmp$/;
+/** How much of a JPEG the boot pass reads to see whether it has anything to take out. */
+const HEAD_BYTES = 256 * 1024;
+
+export type StripOutcome = 'clean' | 'stripped' | 'kept' | 'failed';
+
+/**
+ * The same picture, as `sharp` draws it (turned by its orientation, at most
+ * 512 px): what must not change when metadata leaves a file.
+ */
+async function samePixels(before: Buffer, after: Buffer): Promise<boolean> {
+  const draw = (b: Buffer) =>
+    sharp(b, { animated: false })
+      .rotate()
+      .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+  const [a, b] = await Promise.all([draw(before), draw(after)]);
+  return (
+    a.info.width === b.info.width &&
+    a.info.height === b.info.height &&
+    a.info.channels === b.info.channels &&
+    a.data.equals(b.data)
+  );
+}
+
+/**
+ * Take the metadata out of one stored photo, in place: the stripped bytes go
+ * to a temporary file and replace the photo only when its pixels are the same.
+ * `clean` — nothing to take out; `kept` — a structure not read with certainty
+ * (left as it is); `failed` — the check or the write failed (left as it is).
+ * Never throws.
+ */
+export async function stripStoredPhoto(filename: string): Promise<StripOutcome> {
+  const file = path.join(POS_UPLOADS_DIR, filename);
+  const tmp = path.join(POS_UPLOADS_DIR, `.${filename}.strip.tmp`);
+  try {
+    const before = await readFile(file);
+    const result = stripImageMetadata(before);
+    if (!result) return 'kept';
+    if (!result.changed) return 'clean';
+    if (!(await samePixels(before, result.buffer))) {
+      logger.warn('Photo metadata not stripped: the pixels would change', { filename });
+      return 'failed';
+    }
+    await writeFile(tmp, result.buffer);
+    await rename(tmp, file);
+    return 'stripped';
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    logger.warn('Photo metadata not stripped', { filename, error: error instanceof Error ? error.message : String(error) });
+    return 'failed';
+  }
+}
+
+/** The first bytes of a file (all of it when it is shorter). */
+async function readHead(file: string, bytes: number): Promise<Buffer> {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Once at boot, before the thumbnails: every photo on the volume loses its
+ * metadata, one file at a time. A JPEG is judged by its first 256 KB, so a
+ * second boot reads heads only; temporary files an interrupted pass left are
+ * removed. Safe to run again: a second pass strips nothing.
+ */
+export async function stripUploadsMetadata(): Promise<{ checked: number; stripped: number; kept: number; failed: number }> {
+  await ensureUploadsDir();
+  const files = await readdir(POS_UPLOADS_DIR, { withFileTypes: true });
+  const out = { checked: 0, stripped: 0, kept: 0, failed: 0 };
+  for (const entry of files) {
+    if (!entry.isFile()) continue;
+    const name = entry.name;
+    if (STRIP_TMP_RE.test(name)) {
+      await unlink(path.join(POS_UPLOADS_DIR, name)).catch(() => undefined);
+      continue;
+    }
+    if (!isRasterPhoto(name)) continue;
+    out.checked += 1;
+    try {
+      const head = await readHead(path.join(POS_UPLOADS_DIR, name), HEAD_BYTES);
+      if (jpegHeadNeedsStrip(head) === false) continue;
+    } catch {
+      out.failed += 1;
+      continue;
+    }
+    const outcome = await stripStoredPhoto(name);
+    if (outcome === 'stripped') out.stripped += 1;
+    else if (outcome === 'kept') out.kept += 1;
+    else if (outcome === 'failed') out.failed += 1;
+  }
+  return out;
 }
