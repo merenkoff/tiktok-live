@@ -17,6 +17,7 @@
 <meta property="og:url" content="https://shop.example.test/evelin/p/7">
 <meta property="og:image" content="https://api.example.test/pos-uploads/dress.jpg">
 <link rel="icon" href="https://api.example.test/pos-uploads/logo.png">
+<link rel="preload" as="image" imagesrcset="https://api.example.test/pos-uploads/dress.s480.webp 360w, https://api.example.test/pos-uploads/dress.s960.webp 720w, https://api.example.test/pos-uploads/dress.s1600.webp 1200w" imagesizes="(min-width: 1120px) 558px, (min-width: 860px) calc((100vw - 56px) * 0.524), calc(100vw - 32px)" fetchpriority="high">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&display=swap">
 <link rel="stylesheet" href="/assets/shop.css">
 <link rel="stylesheet" href="/assets/theme/evelin.css">
@@ -37,7 +38,7 @@
 <main class="wrap">
 <nav class="crumbs" aria-label="Шлях"><a href="/evelin/">Evelin &lt;kids&gt;</a><span aria-hidden="true">›</span><a href="/evelin/c/1">Дівчаткам</a><span aria-hidden="true">›</span><a href="/evelin/c/2">Сукні</a><span aria-hidden="true">›</span><span>Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;</span></nav>
 <article class="product" data-product="7" data-name="Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;" data-image="https://api.example.test/pos-uploads/dress.t.webp">
-  <div class="gallery"><img src="https://api.example.test/pos-uploads/dress.jpg" alt="Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;" width="640" height="640"></div>
+  <div class="gallery"><img src="https://api.example.test/pos-uploads/dress.s960.webp" srcset="https://api.example.test/pos-uploads/dress.s480.webp 360w, https://api.example.test/pos-uploads/dress.s960.webp 720w, https://api.example.test/pos-uploads/dress.s1600.webp 1200w" sizes="(min-width: 1120px) 558px, (min-width: 860px) calc((100vw - 56px) * 0.524), calc(100vw - 32px)" alt="Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;" width="640" height="640" fetchpriority="high"></div>
   <div class="buy">
     <h1>Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;</h1>
     <p class="price-big"><span data-price><span class="price sale">690 ₴</span> <s class="old">890 ₴</s></span></p>

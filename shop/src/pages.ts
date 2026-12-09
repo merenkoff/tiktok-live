@@ -9,7 +9,7 @@
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
 import type { StoreTemplate } from './templates/types.js';
-import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopPage, ShopProduct, ShopVariant } from './types.js';
+import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
@@ -49,6 +49,8 @@ export interface LayoutOpts {
   body: Html;
   /** The current category, to mark it in the menu. */
   activeTag?: number;
+  /** The page's main photo, fetched before the stylesheets ask for it (ПШ1-В). */
+  preload?: { picture: Picture; sizes: string } | null;
 }
 
 /** A picture the API serves, as an absolute address; anything not ours or https is dropped. */
@@ -56,6 +58,80 @@ export function imageUrl(ctx: Pick<PageCtx, 'apiBase'>, url: string | null): str
   if (!url) return null;
   if (url.startsWith('/')) return `${ctx.apiBase}${url}`;
   return /^https:\/\//.test(url) ? url : null;
+}
+
+/** A product photo drawn at the size a page shows it (ПШ1-В). */
+export interface Picture {
+  /** The copy a browser that reads no `srcset` loads. */
+  src: string;
+  srcset: string;
+  /** Wider than tall: shown whole in an upright frame. */
+  wide: boolean;
+}
+
+/**
+ * The longest side of the largest copy the server makes (`.s1600.webp`). The
+ * API lists the photo itself among the copies when it is no larger than this —
+ * and also when a copy it needs is missing (no room on the volume, a copy that
+ * could not be read), which for a phone's 4032 px original means 3–5 MB.
+ */
+export const LARGEST_COPY = 1600;
+
+export interface PictureOpts {
+  /**
+   * Leave the photo itself out unless it is known to be no larger than the
+   * largest copy: a card never loads a 3–5 MB original. With no copy left the
+   * answer is null, and the card draws its thumbnail (ПШ1-В, §16.3).
+   */
+  copiesOnly?: boolean;
+}
+
+const isPixels = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
+
+/**
+ * The photo's copies as `srcset`, with `src` the narrowest copy at least `want`
+ * px wide (else the widest) — or null when the API sent no copies, and the
+ * page draws the photo as before. Anything in `image` of the wrong shape is
+ * passed by, never thrown on: the shop may meet an API of another version.
+ */
+export function pictureOf(
+  ctx: Pick<PageCtx, 'apiBase'>,
+  image: ShopImage | null | undefined,
+  want: number,
+  opts: PictureOpts = {}
+): Picture | null {
+  if (!image || typeof image !== 'object' || !Array.isArray(image.sizes)) return null;
+  const shown = isPixels(image.width) && isPixels(image.height);
+  const small = shown && Math.max(image.width, image.height) <= LARGEST_COPY;
+  const sizes = (image.sizes as unknown[])
+    .filter((s): s is { url: string; width: number } => {
+      if (!s || typeof s !== 'object') return false;
+      const { url, width } = s as { url?: unknown; width?: unknown };
+      return typeof url === 'string' && isPixels(width);
+    })
+    .filter((s) => !opts.copiesOnly || ((small || s.url !== image.url) && s.width <= LARGEST_COPY))
+    .map((s) => ({ url: imageUrl(ctx, s.url), width: s.width }))
+    .filter((s): s is { url: string; width: number } => !!s.url)
+    .sort((a, b) => a.width - b.width);
+  if (sizes.length === 0) return null;
+  return {
+    src: (sizes.find((s) => s.width >= want) ?? sizes[sizes.length - 1]).url,
+    srcset: sizes.map((s) => `${s.url} ${s.width}w`).join(', '),
+    wide: shown && image.width > image.height,
+  };
+}
+
+/**
+ * `<link rel="preload">` for a page's main photo, so it starts before the
+ * stylesheets are read. No `href`: a browser that reads no `imagesrcset`
+ * (Safari before 17.2) would preload it and then load another copy for the
+ * `<img>` — without one it preloads nothing.
+ */
+export function preloadPicture(opts: Pick<LayoutOpts, 'preload'>): Html | string {
+  if (!opts.preload) return '';
+  const { picture, sizes } = opts.preload;
+  return html`
+<link rel="preload" as="image" imagesrcset="${picture.srcset}" imagesizes="${sizes}" fetchpriority="high">`;
 }
 
 export function canonical(ctx: PageCtx, path: string): string {
@@ -92,7 +168,7 @@ ${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : htm
 ${opts.image ?? logo ? html`<meta property="og:image" content="${opts.image ?? logo}">` : ''}
 ${logo ? html`<link rel="icon" href="${logo}">` : ''}${ctx.template.fonts.map(
   (font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`
-)}
+)}${preloadPicture(opts)}
 ${ctx.headingFont
   ? html`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${ctx.headingFont.replace(/ /g, '+')}:wght@500;700&display=swap">`
   : ''}
@@ -383,8 +459,17 @@ export function productJsonLd(ctx: PageCtx, product: ShopProduct): unknown {
   };
 }
 
+/**
+ * How wide the base product page shows its photo, from `shop.css`: `.wrap` is
+ * 1120 px at most with 16 px each side, so the page is `100vw − 32px` up to
+ * 1088 px; from 860 px the photo is 1.1 of 2.1 parts of it less the 24 px gap —
+ * 557 px at most, ≈ 421 px at 860 px.
+ */
+const PRODUCT_SIZES = '(min-width: 1120px) 558px, (min-width: 860px) calc((100vw - 56px) * 0.524), calc(100vw - 32px)';
+
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
+  const picture = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
   const only = product.variants.length === 1;
   const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
@@ -402,9 +487,16 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ogType: 'product',
     activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
     jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    preload: picture ? { picture, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="gallery">${image ? html`<img src="${image}" alt="${product.name}" width="640" height="640">` : html`<div class="noimg"></div>`}</div>
+  <div class="gallery">${
+    picture
+      ? html`<img src="${picture.src}" srcset="${picture.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="640" fetchpriority="high">`
+      : image
+        ? html`<img src="${image}" alt="${product.name}" width="640" height="640">`
+        : html`<div class="noimg"></div>`
+  }</div>
   <div class="buy">
     <h1>${product.name}</h1>
     <p class="price-big"><span data-price>${priceLine(product)}</span></p>
