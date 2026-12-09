@@ -78,6 +78,9 @@ export interface PublicShop {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
+  /** The store's Telegram and Viber (track ПШ), addresses the profile built itself — the storefront links them as they are. */
+  telegram: string | null;
+  viber: string | null;
   texts: ShopStore['settings']['texts'];
   delivery_methods: ShopStore['settings']['delivery_methods'];
   payment_methods: ShopStore['settings']['payment_methods'];
@@ -106,6 +109,8 @@ function attribute(attrs: unknown, key: string): string | null {
   if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs)) return null;
   return text((attrs as Record<string, unknown>)[key]);
 }
+
+const TAG_NAME_ORDER = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' });
 
 /** The categories that lead somewhere: a tag with a visible product in it or under it. */
 async function visibleCategories(storeId: number): Promise<PublicShopCategory[]> {
@@ -138,7 +143,15 @@ async function visibleCategories(storeId: number): Promise<PublicShopCategory[]>
       id = parentOf.get(id) ?? null;
     }
   }
-  return tags.rows
+  // Sizes and ages are tags named by numbers: «50, 56 … 104, 110», never the
+  // text order «104, 110 … 50, 56». The till's own tag tree keeps its order.
+  return [...tags.rows]
+    .sort(
+      (a, b) =>
+        Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) ||
+        TAG_NAME_ORDER.compare(String(a.name), String(b.name)) ||
+        Number(a.id) - Number(b.id)
+    )
     .filter((row) => keep.has(Number(row.id)))
     .map((row) => ({
       id: Number(row.id),
@@ -164,6 +177,8 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     instagram: profile.instagram,
     facebook: profile.facebook,
     tiktok: profile.tiktok,
+    telegram: profile.telegram,
+    viber: profile.viber,
     texts: store.settings.texts,
     delivery_methods: store.settings.delivery_methods,
     payment_methods: store.settings.payment_methods,

@@ -22,6 +22,9 @@ export interface Shop {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
+  /** Telegram and Viber addresses the API built itself (track ПШ, ПШ1-Б). Absent from an older API. */
+  telegram?: string | null;
+  viber?: string | null;
   texts: Partial<Record<'delivery' | 'payment' | 'returns', string>>;
   delivery_methods: DeliveryMethod[];
   payment_methods: PaymentMethod[];

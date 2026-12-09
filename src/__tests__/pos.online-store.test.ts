@@ -173,6 +173,40 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${hidden.productId}` })).statusCode).toBe(404);
   });
 
+  it('names the store\'s Telegram and Viber, and lists numbered categories as numbers (ПШ1-Б)', async () => {
+    await pool.query(
+      `UPDATE pos_stores SET public_telegram = 'https://t.me/+AbCdEfGhIjKlMn', public_viber = 'https://vb.me/kidsshopua' WHERE id = $1`,
+      [store.storeId]
+    );
+    const parent = await pool.query(`INSERT INTO pos_tags (store_id, name) VALUES ($1, 'Розмір') RETURNING id`, [store.storeId]);
+    const sizes = ['104', '110', '50', '56', '98-104'];
+    for (const size of sizes) {
+      const tag = await pool.query(`INSERT INTO pos_tags (store_id, parent_id, name) VALUES ($1, $2, $3) RETURNING id`, [
+        store.storeId,
+        parent.rows[0].id,
+        size,
+      ]);
+      const item = await seedProduct(store.storeId, { name: `Боді ${size}`, quantity: 1 });
+      await pool.query(`INSERT INTO pos_product_tags (product_id, tag_id) VALUES ($1, $2)`, [item.productId, tag.rows[0].id]);
+    }
+    try {
+      const res = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` });
+      expect(res.statusCode).toBe(200);
+      const shop = res.json();
+      expect(shop).toMatchObject({ telegram: 'https://t.me/+AbCdEfGhIjKlMn', viber: 'https://vb.me/kidsshopua' });
+      const under = (shop.categories as Array<{ parent_id: number | null; name: string }>)
+        .filter((c) => c.parent_id === Number(parent.rows[0].id))
+        .map((c) => c.name);
+      expect(under).toEqual(['50', '56', '98-104', '104', '110']);
+
+      // A row written past the check reaches no buyer.
+      await pool.query(`UPDATE pos_stores SET public_telegram = 'javascript:alert(1)' WHERE id = $1`, [store.storeId]);
+      expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` })).json().telegram).toBeNull();
+    } finally {
+      await pool.query(`UPDATE pos_stores SET public_telegram = NULL, public_viber = NULL WHERE id = $1`, [store.storeId]);
+    }
+  });
+
   it('holds the goods of an order, answers a repeat with the same order, and finds the customer by phone', async () => {
     const coat = await seedProduct(store.storeId, { name: 'Куртка', priceCents: 150000, quantity: 2 });
     await pool.query(

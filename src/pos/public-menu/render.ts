@@ -231,6 +231,10 @@ const GLYPH = {
     '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.6 15V9.4h1.9l.3-2.4H9.6V5.6c0-.7.2-1.2 1.2-1.2H12V2.2c-.3 0-1-.2-1.9-.2-1.9 0-3.1 1.2-3.1 3.3V7H5v2.4h2V15Z" fill="currentColor"/></svg>',
   tiktok:
     '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 1.5h2.3c.2 1.6 1.2 2.6 2.7 2.8v2.3a5 5 0 0 1-2.7-.9v4.5a4 4 0 1 1-4-4h.6v2.4h-.6a1.6 1.6 0 1 0 1.7 1.6Z" fill="currentColor"/></svg>',
+  telegram:
+    '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.2 2 1.8 7l4.3 1.7L12 4.5 7.6 9.6l.3 4.4 2.3-2.9 3 2.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+  viber:
+    '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8c3.4 0 6 2.2 6 5.2s-2.6 5.2-6 5.2c-.6 0-1.2-.1-1.8-.2L3.5 14l.6-2.9C2.8 10.2 2 8.7 2 7c0-3 2.6-5.2 6-5.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.3 5.1c.4-.2.7 0 .9.4l.3.7c.1.3 0 .6-.2.8l-.3.2c.3.7.9 1.3 1.6 1.6l.2-.3c.2-.2.5-.3.8-.2l.7.3c.4.2.6.5.4.9-.3.7-1 1.1-1.7.9C7.6 10 6 8.4 5.5 6.8c-.2-.7.2-1.4.8-1.7Z" fill="currentColor"/></svg>',
   wine:
     '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h8l-.6 5.3a3.4 3.4 0 0 1-6.8 0Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 10.4V14M5.5 14h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   mail:
@@ -285,8 +289,9 @@ function chip(glyph: keyof typeof GLYPH, href: string, label: string, newTab = t
 
 /**
  * The row of buttons under the contacts (phase F1): the map, the networks the
- * owner named, the mailbox. Every address here is built from a checked HANDLE
- * (`socialUrl`) or is the checked Google link — an owner never types a URL
+ * owner named, the messengers, the mailbox. Every address here is built from a
+ * checked HANDLE (`socialUrl`), is the checked Google link, or is a messenger
+ * address `profile.ts` assembled itself (track ПШ) — an owner never types a URL
  * that lands in an `<a>` as typed. Nothing filled in, no row.
  */
 function renderLinks(store: PublicMenuStore): string {
@@ -296,6 +301,8 @@ function renderLinks(store: PublicMenuStore): string {
   if (store.instagram) items.push(chip('instagram', socialUrl('instagram', store.instagram), 'Instagram'));
   if (store.facebook) items.push(chip('facebook', socialUrl('facebook', store.facebook), 'Facebook'));
   if (store.tiktok) items.push(chip('tiktok', socialUrl('tiktok', store.tiktok), 'TikTok'));
+  if (store.telegram) items.push(chip('telegram', store.telegram, 'Telegram'));
+  if (store.viber) items.push(chip('viber', store.viber, 'Viber'));
   if (store.email) items.push(chip('mail', `mailto:${store.email}`, 'Пошта', false));
   return items.length ? `<ul class="links" aria-label="Посилання закладу">${items.join('')}</ul>` : '';
 }

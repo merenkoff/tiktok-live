@@ -287,6 +287,119 @@ export function normalizeGoogleUrl(raw: unknown): string | null {
   return text;
 }
 
+// ── messengers: Telegram and Viber (track ПШ, phase ПШ1-Б) ──────────
+
+/**
+ * A messenger link is an ADDRESS (a group's invite has no handle), so unlike
+ * the networks above it is kept as a URL — but never as typed. These read
+ * what the owner pasted down to its parts and build the address themselves,
+ * on the messenger's own host, so the only thing an `<a>` can ever carry is
+ * `https://t.me/…`, `https://invite.viber.com/?g2=…` or `https://vb.me/…`.
+ */
+const TELEGRAM_HOSTS = new Set(['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me']);
+/** Telegram's own rule for a public name: 5–32 letters, digits and «_», starting with a letter. */
+const TELEGRAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+/** The hash of a private invite (`t.me/+…`, `t.me/joinchat/…`). */
+const TELEGRAM_INVITE_RE = /^[A-Za-z0-9_-]{10,64}$/;
+
+const TELEGRAM_HINT =
+  'Telegram: вкажіть нік каналу чи групи (@назва) або посилання t.me — для закритої групи: «Запросити за посиланням» → «Копіювати»';
+
+/** A host-less paste («t.me/x», «vb.me/x») reads as https; anything with another scheme is left for the caller to refuse. */
+function asUrl(text: string): URL | null {
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  try {
+    return new URL(withScheme);
+  } catch {
+    return null;
+  }
+}
+
+/** `https://t.me/<name>`, `https://t.me/+<invite>` or `https://t.me/joinchat/<invite>` — or null to clear. */
+export function normalizeTelegram(raw: unknown): string | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'string') throw new ProfileError('Telegram має бути текстом');
+  const text = raw.trim();
+  if (!text) return null;
+  const refuse = (): never => {
+    throw new ProfileError(TELEGRAM_HINT);
+  };
+  if (text.length > 200) refuse();
+  const name = text.replace(/^@/, '');
+  if (!text.includes('/') && !text.includes(':')) {
+    if (!TELEGRAM_NAME_RE.test(name)) refuse();
+    return `https://t.me/${name}`;
+  }
+  const url = asUrl(text);
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return refuse();
+  if (!TELEGRAM_HOSTS.has(url.hostname.toLowerCase())) return refuse();
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts.length === 1 && parts[0]!.startsWith('+')) {
+    const invite = parts[0]!.slice(1);
+    if (!TELEGRAM_INVITE_RE.test(invite)) refuse();
+    return `https://t.me/+${invite}`;
+  }
+  if (parts.length === 2 && parts[0] === 'joinchat') {
+    if (!TELEGRAM_INVITE_RE.test(parts[1]!)) refuse();
+    return `https://t.me/joinchat/${parts[1]}`;
+  }
+  if (parts.length === 1 && TELEGRAM_NAME_RE.test(parts[0]!)) return `https://t.me/${parts[0]}`;
+  return refuse();
+}
+
+/** A community or group invite, base64-like as Viber prints it. */
+const VIBER_INVITE_RE = /^[A-Za-z0-9+/=_-]{8,200}$/;
+/** The code of a short `vb.me` link. */
+const VIBER_SHORT_RE = /^[A-Za-z0-9_-]{2,64}$/;
+
+const VIBER_HINT =
+  'Viber: вставте посилання-запрошення спільноти чи групи (https://invite.viber.com/?g2=… або https://vb.me/…) — у Viber: «Поділитися» → «Копіювати посилання»';
+
+/** `https://invite.viber.com/?g2=<invite>` or `https://vb.me/<code>` — or null to clear. */
+export function normalizeViber(raw: unknown): string | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'string') throw new ProfileError('Viber має бути текстом');
+  const text = raw.trim();
+  if (!text) return null;
+  const refuse = (): never => {
+    throw new ProfileError(VIBER_HINT);
+  };
+  if (text.length > 400) refuse();
+  const url = asUrl(text);
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return refuse();
+  const host = url.hostname.toLowerCase();
+  if (host === 'invite.viber.com') {
+    const invite = url.searchParams.get('g2');
+    if (!invite || !VIBER_INVITE_RE.test(invite)) refuse();
+    return `https://invite.viber.com/?g2=${encodeURIComponent(invite!)}`;
+  }
+  if (host === 'vb.me') {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length !== 1 || !VIBER_SHORT_RE.test(parts[0]!)) refuse();
+    return `https://vb.me/${parts[0]}`;
+  }
+  return refuse();
+}
+
+/** The stored link checked again on the way out: anything the rules above would not build reads as no link. */
+export function readTelegram(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    return normalizeTelegram(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function readViber(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    return normalizeViber(raw);
+  } catch {
+    return null;
+  }
+}
+
 // ── house rules: the cork fee (phase F2) ────────────────────────────
 
 /**
@@ -367,6 +480,8 @@ export interface ProfilePatch {
   facebook?: string | null;
   tiktok?: string | null;
   google_url?: string | null;
+  telegram?: string | null;
+  viber?: string | null;
   corkage?: Corkage | null;
 }
 
@@ -380,6 +495,8 @@ export const PROFILE_FIELDS = [
   'facebook',
   'tiktok',
   'google_url',
+  'telegram',
+  'viber',
   'corkage',
 ] as const;
 
@@ -399,6 +516,8 @@ export function normalizeProfilePatch(body: Record<string, unknown>): ProfilePat
   if (body.facebook !== undefined) patch.facebook = normalizeHandle(body.facebook, 'facebook');
   if (body.tiktok !== undefined) patch.tiktok = normalizeHandle(body.tiktok, 'tiktok');
   if (body.google_url !== undefined) patch.google_url = normalizeGoogleUrl(body.google_url);
+  if (body.telegram !== undefined) patch.telegram = normalizeTelegram(body.telegram);
+  if (body.viber !== undefined) patch.viber = normalizeViber(body.viber);
   if (body.corkage !== undefined) patch.corkage = normalizeCorkage(body.corkage);
   return patch;
 }

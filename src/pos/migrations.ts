@@ -304,6 +304,9 @@ export const POS_MIGRATIONS = [
   // ЕФ7: the broadcast's Telegram bot — a chat tied to a buyer by the same
   // code, and the messages it sends (TechDocs/POS_LIVE_DESK.md §17).
   '145_pos_live_telegram.sql',
+  // A store's Telegram and Viber links in its public profile — the guest menu's
+  // row of links and the online store's footer.
+  '147_pos_store_messengers.sql',
 ] as const;
 
 export function readMigration(file: string): string {
