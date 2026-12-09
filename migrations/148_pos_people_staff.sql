@@ -31,6 +31,13 @@ ALTER TABLE pos_people ALTER COLUMN login DROP NOT NULL;
 ALTER TABLE pos_people ALTER COLUMN password_hash DROP NOT NULL;
 ALTER TABLE pos_people ADD COLUMN IF NOT EXISTS pin_hash TEXT;
 
+-- A row that stopped being a person's («Відʼєднати», its store leaving the
+-- group) takes a copy of the person's PIN — a hash nobody can check is free in
+-- that store. Until that PIN has once logged in as the only match, or the row
+-- is given a new one, PIN login guards it exactly like a person's row: a clash
+-- is a refusal in words, never a login as the older row.
+ALTER TABLE pos_staff ADD COLUMN IF NOT EXISTS pin_unchecked BOOLEAN NOT NULL DEFAULT FALSE;
+
 ALTER TABLE pos_people DROP CONSTRAINT IF EXISTS pos_people_credentials;
 ALTER TABLE pos_people ADD CONSTRAINT pos_people_credentials CHECK (
   (is_group_owner AND login IS NOT NULL AND password_hash IS NOT NULL)

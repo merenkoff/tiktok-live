@@ -239,6 +239,18 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
       pin: '2468',
     });
     expect(short.statusCode).toBe(400);
+
+    // A marketer's row that is switched off still counts: switching it back on
+    // checks no PIN, so the person's PIN stays six digits.
+    await ok(owner, 'POST', '/store-group/people/add-to-store', { staff_id: marketer.id, store_id: b.storeId, pin: '246811' });
+    await pool.query(`UPDATE pos_staff SET role = 'seller' WHERE id = $1`, [marketer.id]);
+    await pool.query(`UPDATE pos_staff SET is_active = FALSE WHERE person_id = $1 AND store_id = $2`, [
+      (await staffRow(marketer.id)).person_id,
+      b.storeId,
+    ]);
+    const four = await call(owner, 'POST', `/staff/${marketer.id}/pin`, { pin: '2469' });
+    expect(four.statusCode, four.body).toBe(400);
+    await ok(owner, 'POST', `/staff/${marketer.id}/pin`, { pin: '246812' });
   });
 
   it('«Співробітники» marks the person and changes their PIN in every store — only in the group owner’s hands', async () => {
@@ -301,6 +313,12 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
     expect(await pinOpens(b, '5555')).toBe(inBOwn.id);
     expect(await pinOpens(a, '6666')).toBeNull();
 
+    // Rows that are one person already: nothing to join, and no PIN change by the back door.
+    const already = await call(owner, 'POST', '/store-group/people/merge', { staff_ids: [inA.id, inBOwn.id], pin: '5656' });
+    expect(already.statusCode).toBe(400);
+    expect(already.json().error).toContain('вже одна людина');
+    expect(await pinOpens(a, '5555')).toBe(inA.id);
+
     const otherPerson = await call(owner, 'POST', '/store-group/people/merge', {
       staff_ids: [inA.id, inB],
       pin: '5555',
@@ -353,16 +371,36 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
     const res = await pinLogin(b, '8888');
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe('pin_shared');
+    // The PIN was right: it is no miss, and repeating it never locks the store.
+    for (let i = 0; i < 5; i += 1) {
+      const next = await app.inject({ method: 'POST', url: '/api/pos/auth/staff/pin', payload: { store_slug: b.slug, pin: '8888' } });
+      expect(next.statusCode).toBe(403);
+    }
+    const counter = await pool.query(`SELECT pin_failed_count, pin_locked_until FROM pos_stores WHERE id = $1`, [b.storeId]);
+    expect(counter.rows[0]).toMatchObject({ pin_failed_count: 0, pin_locked_until: null });
     await pool.query(`DELETE FROM pos_staff WHERE id = $1`, [Number(legacy.rows[0].id)]);
     expect(await pinOpens(b, '8888')).toBe(inB);
   });
 
   it('«Відʼєднати» gives the row the person’s PIN; a person with no row left is gone', async () => {
+    // Someone in the store already has that PIN — a clash the untying cannot see in a hash.
+    const twin = await pool.query(
+      `INSERT INTO pos_staff (store_id, role, display_name, pin_hash) VALUES ($1, 'seller', 'Двійник', $2) RETURNING id`,
+      [c.storeId, await hashPin('8888')]
+    );
     const untied = await ok(owner, 'DELETE', `/store-group/people/${person}/stores/${c.storeId}`);
-    const cRow = untied.people.find((p: PersonView) => p.person_id === null && p.rows.some((r) => r.store_id === c.storeId && r.staff_id !== c.sellerId));
+    const cRow = untied.people.find((p: PersonView) => p.person_id === null && p.rows.some((r) => r.store_id === c.storeId && r.staff_id !== c.sellerId && r.staff_id !== Number(twin.rows[0].id)));
     expect(cRow).toBeTruthy();
     expect(cRow.rows[0].is_active).toBe(true);
+    // The copied PIN is guarded like a person's: a clash is said, never a login as the other row.
+    expect((await staffRow(cRow.rows[0].staff_id)).pin_unchecked).toBe(true);
+    const clash = await pinLogin(c, '8888');
+    expect(clash.statusCode).toBe(403);
+    expect(clash.json().code).toBe('pin_shared');
+    await pool.query(`DELETE FROM pos_staff WHERE id = $1`, [Number(twin.rows[0].id)]);
     expect(await pinOpens(c, '8888')).toBe(cRow.rows[0].staff_id);
+    // It logged in as the only match: the PIN is the row's own from now on.
+    expect((await staffRow(cRow.rows[0].staff_id)).pin_unchecked).toBe(false);
     expect(personOf(untied.people, inB).rows.map((r) => r.store_id)).toEqual([a.storeId, b.storeId]);
 
     const olena = (await pool.query(`SELECT person_id FROM pos_staff WHERE display_name = $1 AND store_id = $2`, [
@@ -384,6 +422,7 @@ describe.skipIf(!hasDb)('one person in several stores (СК5)', () => {
     expect(removed.statusCode, removed.body).toBe(200);
     expect((await staffRow(inB)).person_id).toBeNull();
     expect((await staffRow(inB)).pin_hash).toBeTruthy();
+    expect((await staffRow(inB)).pin_unchecked).toBe(true);
     expect(await pinOpens(b, '8888')).toBe(inB);
     expect(await pinOpens(a, '8888')).toBe(a.sellerId);
     expect((await pool.query(`SELECT 1 FROM pos_people WHERE id = $1`, [lone])).rows).toHaveLength(0);

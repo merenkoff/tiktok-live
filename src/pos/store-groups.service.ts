@@ -313,7 +313,7 @@ async function tieRow(
     ]);
   }
   await client.query(
-    `UPDATE pos_staff SET login = $2, password_hash = NULL, pin_hash = NULL, person_id = $3 WHERE id = $1`,
+    `UPDATE pos_staff SET login = $2, password_hash = NULL, pin_hash = NULL, pin_unchecked = FALSE, person_id = $3 WHERE id = $1`,
     [row.id, person.login, person.id]
   );
   await client.query(`UPDATE pos_stores SET store_group_id = $2 WHERE id = $1`, [store.id, groupId]);
@@ -582,6 +582,7 @@ export async function removeStoreFromGroup(groupId: number, storeId: number): Pr
     await client.query(
       `UPDATE pos_staff st
           SET password_hash = p.password_hash, pin_hash = p.pin_hash, person_id = NULL,
+              pin_unchecked = (p.pin_hash IS NOT NULL),
               is_active = st.is_active AND p.is_active
          FROM pos_people p
         WHERE st.person_id = p.id AND st.store_id = $1 AND p.store_group_id = $2`,
