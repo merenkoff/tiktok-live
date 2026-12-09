@@ -434,7 +434,7 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '20 minutes' WHERE broadcast_id = $1`, [first.id]);
     await sweepLiveBot();
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toMatch(/^Нагадуємо: бронь діє до \d\d:\d\d, потім річ повернеться в продаж\.\n• Сукня/);
+    expect(sent[0]!.text).toMatch(/^Нагадуємо: бронь діє до \d\d:\d\d(?:, \d\d\.\d\d)?, потім річ повернеться в продаж\.\n• Сукня/);
     expect(sent[0]!.text).not.toContain('Пальто');
   });
 
