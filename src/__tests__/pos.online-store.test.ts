@@ -24,7 +24,15 @@ import { rm } from 'fs/promises';
 import path from 'path';
 import sharp from 'sharp';
 import { expireOnlineOrders, resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
-import { IMAGE_SIZES, POS_UPLOADS_DIR, saveImageBuffer, sizeNameOf, thumbNameOf, whenSizesIdle } from '../pos/uploads.service.js';
+import {
+  IMAGE_SIZES,
+  POS_UPLOADS_DIR,
+  saveImageBuffer,
+  setUploadSizesForTests,
+  sizeNameOf,
+  thumbNameOf,
+  whenSizesIdle,
+} from '../pos/uploads.service.js';
 import {
   applyPosMigrations,
   auth,
@@ -178,6 +186,7 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
   });
 
   it('gives a product the photo\'s size and its smaller copies, and null for a picture it does not hold (ПШ1-В)', async () => {
+    setUploadSizesForTests(true); // under vitest an upload cuts no sizes unless a test asks
     const photo = await saveImageBuffer(
       await sharp({ create: { width: 2000, height: 2500, channels: 3, background: '#e0b0c0' } }).jpeg().toBuffer()
     );
@@ -205,6 +214,8 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
       expect(demoProduct.image_url).toBe('/demo-clothing/romper.svg');
       await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = ANY($1::bigint[])`, [[item.productId, other.productId]]);
     } finally {
+      setUploadSizesForTests(false);
+      await whenSizesIdle();
       await Promise.all(
         [photo.filename, thumbNameOf(photo.filename), ...IMAGE_SIZES.map((box) => sizeNameOf(photo.filename, box))].map((f) =>
           rm(path.join(POS_UPLOADS_DIR, f), { force: true })
