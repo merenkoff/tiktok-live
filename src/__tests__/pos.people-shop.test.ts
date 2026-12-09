@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: see LICENSE for the contact.
 
 // src/__tests__/pos.people-shop.test.ts — the guest's mark on the online
-// store's storefront (src/pos/people-share/shop-guest.ts, migration 147): the
+// store's storefront (src/pos/people-share/shop-guest.ts, migration pos_shop_guest_mark): the
 // shop description says whether to mark; the trip out is signed for this guest
 // and the way back keeps the pair; a browsing page is one row, a cart or an
 // order never; an order carries the mark; the people export sends opens and

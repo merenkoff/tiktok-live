@@ -295,6 +295,13 @@ export const POS_MIGRATIONS = [
   // The number a guest left joins the guest's own record in the people base
   // once a waiter links the card (TechDocs/POS_PEOPLE_SHARE.md).
   '142_pos_guest_phone_share.sql',
+  // A guest of the online store's storefront joins the people base: the pages
+  // they open and the mark on the order they place (the pair 137 made). It has
+  // no number on purpose: the order of this list is the order of application,
+  // so a name that is nobody else's cannot collide with a branch that takes the
+  // next number, and it sits here and not at the tail, where two branches that
+  // both append conflict whatever their files are called.
+  'pos_shop_guest_mark.sql',
   // A broadcast buyer's personal link to their cart on the storefront and the
   // order placed from it (track ЕФ, phase ЕФ5, TechDocs/POS_LIVE_DESK.md §15).
   '143_pos_live_buyer_links.sql',
@@ -308,9 +315,6 @@ export const POS_MIGRATIONS = [
   // frame, «лише після оплати» (TechDocs/POS_LIVE_DESK.md §18). Re-creates
   // `pos_stock_reserved` after 139 does.
   '146_pos_live_settings.sql',
-  // A guest of the online store's storefront joins the people base: the pages
-  // they open and the mark on the order they place (the pair 137 made).
-  '147_pos_shop_guest.sql',
 ] as const;
 
 export function readMigration(file: string): string {
