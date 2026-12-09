@@ -115,6 +115,37 @@ describe('PeoplePage', () => {
     expect(screen.queryByTestId('merge-bar')).toBeNull();
   });
 
+  it('keeps the name of the one who is a person already, whichever was ticked first', async () => {
+    const view = peopleView([
+      olya({ rows: [{ staff_id: 101, store_id: 7, role: 'seller', is_active: true, closed_sections: 0 }] }),
+      { person_id: null, display_name: 'Оля К.', is_active: true, has_pin: true, rows: [{ staff_id: 202, store_id: 9, role: 'seller', is_active: true, closed_sections: 0 }] },
+    ]);
+    await open(view);
+    // The store's own row first, the person second: the bar was mounted with the first.
+    fireEvent.click(screen.getByTestId('person-pick-s202'));
+    fireEvent.click(screen.getByTestId('person-pick-p31'));
+    const bar = screen.getByTestId('merge-bar');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Це та сама людина' }));
+    expect(within(bar).getByLabelText('Імʼя')).toHaveValue('Оля');
+    fireEvent.change(within(bar).getByLabelText('PIN для всіх магазинів'), { target: { value: '4321' } });
+    posRequest.mockResolvedValueOnce({ ...view, pin_stores: [] });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Обʼєднати' }));
+    await waitFor(() =>
+      expect(posRequest).toHaveBeenLastCalledWith('post', '/store-group/people/merge', {
+        staff_ids: [101, 202],
+        pin: '4321',
+        display_name: 'Оля',
+      })
+    );
+  });
+
+  it('lets the last store’s row of a person be switched on and untied', async () => {
+    await open(peopleView([olya({ rows: [{ staff_id: 101, store_id: 7, role: 'seller', is_active: false, closed_sections: 0 }] })]));
+    const row = screen.getByTestId('person-row-101');
+    expect(within(row).getByRole('button', { name: 'Увімкнути тут' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: 'Відʼєднати' })).toBeInTheDocument();
+  });
+
   it('switches a person off everywhere after a question, and back on', async () => {
     await open();
     const card = screen.getByTestId('person-p31');

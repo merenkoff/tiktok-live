@@ -38,7 +38,16 @@ export function switchOffWord(member: StaffMember): string {
  */
 export function mayChangePin(member: StaffMember, auth: AuthResponse | null): boolean {
   if (member.person == null) return true;
-  return auth?.store_group != null && auth.support == null;
+  if (!auth || auth.support != null) return false;
+  // `null` is the server saying «not a group's owner». A login kept from before
+  // the server said either way (no field at all) is offered the button — the
+  // server still judges — rather than told the group's own owner may not.
+  return auth.store_group !== null;
+}
+
+/** Whether the PIN must be a marketer's six digits: this row's role, or any row of the person. */
+export function needsLongPin(member: StaffMember): boolean {
+  return member.role === 'marketer' || member.person?.marketer === true;
 }
 
 /** After a PIN change: where the new PIN opens a till, when that is more than here. */

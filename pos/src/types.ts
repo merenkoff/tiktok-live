@@ -1883,6 +1883,8 @@ export interface StaffPersonInfo {
   is_active: boolean;
   /** Where the person's PIN opens a till, this store among them. */
   stores: Array<{ id: number; name: string }>;
+  /** A marketer in some store, so the PIN is six digits everywhere. Absent from an older server. */
+  marketer?: boolean;
 }
 
 /** A PIN write's answer: the stores a person's one PIN opens now, or null for a store's own row (СК5). */

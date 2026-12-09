@@ -11,7 +11,7 @@ import { Plus, User } from '../../platform/glyphs';
 import { PinLockNotice } from './PinLockNotice';
 import { StaffAccessDialog } from './StaffAccessDialog';
 import { closedLabels, tillSections } from './staffAccess';
-import { mayChangePin, offEverywhere, sharedPinNotice, sharedPinText, switchOffWord } from './staffPerson';
+import { mayChangePin, needsLongPin, offEverywhere, sharedPinNotice, sharedPinText, switchOffWord } from './staffPerson';
 import { allModules } from '../../modules/registry';
 import { useNavOverrides } from '../../modules/useNavOverrides';
 
@@ -86,7 +86,7 @@ export function StaffPage() {
   }
 
   async function resetPin(member: StaffMember) {
-    const next = prompt(`Новий ${pinHint(member.role === 'marketer' ? 'marketer' : 'seller')}`);
+    const next = prompt(`Новий ${pinHint(needsLongPin(member) ? 'marketer' : 'seller')}`);
     if (!next) return;
     setError(null);
     setNotice(null);

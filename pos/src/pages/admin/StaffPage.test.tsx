@@ -41,6 +41,8 @@ function serve(onWrite: (method: string, path: string, body: unknown) => Respons
   );
 }
 
+import { mayChangePin, needsLongPin } from './staffPerson';
+
 describe('StaffPage — the café marketer', () => {
   afterEach(() => {
     useAuthStore.setState({ auth: null } as never);
@@ -245,6 +247,17 @@ describe('StaffPage — a person of several stores', () => {
       expect(screen.getByTestId('staff-pin-notice')).toHaveTextContent('Оля: новий PIN діє в «Кухня», «Парк».')
     );
     expect(pins).toEqual([{ id: '2', body: { pin: '4321' } }]);
+  });
+
+  it('asks six digits for a person who is a marketer in another store, and offers the PIN to a login that says nothing of groups', () => {
+    const row = { id: 2, role: 'seller', display_name: 'Оля', person: { id: 31, is_active: true, stores: [], marketer: true } } as never;
+    expect(needsLongPin(row)).toBe(true);
+    expect(needsLongPin({ id: 4, role: 'seller', display_name: 'Ігор', person: null } as never)).toBe(false);
+    const cached = makeAuthResponse({});
+    delete (cached as { store_group?: unknown }).store_group;
+    expect(mayChangePin(row, cached)).toBe(true);
+    expect(mayChangePin(row, makeAuthResponse({ store_group: null }))).toBe(false);
+    expect(mayChangePin(row, null)).toBe(false);
   });
 
   it('shows a person switched off everywhere without the row’s own «Увімкнути»', async () => {

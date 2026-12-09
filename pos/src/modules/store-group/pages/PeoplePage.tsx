@@ -253,7 +253,7 @@ function PersonCard({
           <li key={row.staff_id} className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid={`person-row-${row.staff_id}`}>
             <span className={`text-[15px] ${row.is_active ? '' : 'text-sq-muted'}`}>«{storeName(view, row.store_id)}»</span>
             <span className="text-[13px] text-sq-secondary">{rowText(row)}</span>
-            {id != null && several && (
+            {id != null && (
               <span className="ml-auto flex gap-4">
                 <button
                   type="button"
@@ -574,10 +574,14 @@ function MergeBar({
   const refusal = mergeRefusal(view, chosen);
   const names = [...new Set(chosen.map((p) => p.display_name))];
   const already = chosen.find((p) => p.person_id != null);
-  const [name, setName] = useState(already?.display_name ?? names[0] ?? '');
+  // The name the owner picked by hand; until then — the name of the one who
+  // is a person already (theirs is in several stores), else the first chosen.
+  // Worked out from the selection as it is NOW: the bar is mounted by the first
+  // tick, and a person ticked second must not be renamed to the first row's name.
+  const [picked, setName] = useState<string | null>(null);
   const [pin, setPin] = useState('');
   const role = pinRoleOf(chosen);
-  const nameOk = names.includes(name) ? name : names[0] ?? '';
+  const nameOk = picked != null && names.includes(picked) ? picked : (already?.display_name ?? names[0] ?? '');
 
   function submit(e: FormEvent) {
     e.preventDefault();
