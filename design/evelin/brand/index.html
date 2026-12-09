@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Evelin Kids — бренд-кит</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="tokens.css">
+<!-- Приватна сторінка-огляд ПШ2 (TechDocs/POS_ONLINE_STORE_PREMIUM.md §14.5). Не публікується;
+     відкривається локально з design/evelin/brand/. Кольори — з tokens.css. -->
+<style>
+  :root { --dark: #1F2133; --line: rgba(24, 30, 53, .12); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ev-cream); color: var(--ev-ink);
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 16px 80px; }
+  header.top { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  header.top img { height: 88px; }
+  h1 { font: 600 28px/1.2 Georgia, "Times New Roman", serif; color: var(--ev-plum); margin: 0; }
+  h2 { font: 600 22px/1.25 Georgia, "Times New Roman", serif; color: var(--ev-plum); margin: 56px 0 6px; }
+  h3 { font-size: 15px; margin: 0 0 8px; color: var(--ev-ink); }
+  p.lede, p.note { color: var(--ev-muted); margin: 0 0 18px; max-width: 760px; }
+  p.note { font-size: 14px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  .card { background: var(--ev-paper); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+  .card.dark { background: var(--dark); border-color: var(--dark); color: #E9E7EE; }
+  .card.dark h3 { color: #E9E7EE; }
+  .card.cream { background: var(--ev-cream); }
+  .stage { display: grid; place-items: center; min-height: 220px; }
+  .stage img { max-width: 100%; max-height: 300px; }
+  .cap { font-size: 13px; color: var(--ev-muted); margin-top: 8px; }
+  .card.dark .cap { color: #A9A7B8; }
+  .badge { background: var(--ev-cream); border-radius: 50%; padding: 6%; width: 280px; aspect-ratio: 1; display: grid; place-items: center; }
+  .badge img { width: 100%; }
+  .inline-mono { height: 120px; display: block; margin: 0 auto; }
+
+  .sizes { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+  .sizes figure { margin: 0; text-align: center; }
+  .sizes figcaption { font-size: 12px; color: var(--ev-muted); margin-top: 4px; }
+  .card.dark .sizes figcaption { color: #A9A7B8; }
+  .tabs { display: flex; gap: 0; border-radius: 10px 10px 0 0; padding: 8px 8px 0; }
+  .tabs.light { background: #DEE1E6; }
+  .tabs.darkbar { background: #202124; }
+  .tab { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 8px 8px 0 0;
+         font-size: 13px; width: 230px; }
+  .tabs.light .tab.on { background: #FFFFFF; color: #202124; }
+  .tabs.light .tab { color: #5F6368; }
+  .tabs.darkbar .tab.on { background: #35363A; color: #E8EAED; }
+  .tabs.darkbar .tab { color: #9AA0A6; }
+  .tab img { width: 16px; height: 16px; }
+  .icons { display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap; }
+  .icons img.r { border-radius: 22%; }
+
+  .garments { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .garments .tile { border-radius: 14px; padding: 14px; display: flex; gap: 6px; justify-content: center; align-items: flex-end; }
+  .garments .tile img { width: 46%; }
+  .t-cream { background: var(--ev-cream); border: 1px solid var(--line); }
+  .t-blush { background: var(--ev-blush-soft); }
+  .t-sky { background: var(--ev-sky-soft); }
+  .t-dark { background: var(--dark); }
+  .t-check { background-color: #fff; background-image:
+      linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%);
+    background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; }
+
+  .qa img { width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; }
+
+  .swatches { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .sw { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--ev-paper); }
+  .sw .chip { height: 84px; }
+  .sw .meta { padding: 10px 12px; font-size: 13px; }
+  .sw .meta b { display: block; font-size: 14px; }
+  .sw code { font-size: 12px; color: var(--ev-muted); }
+
+  .matrix-wrap { overflow-x: auto; }
+  table.matrix { border-collapse: separate; border-spacing: 4px; font-size: 12px; }
+  table.matrix th { font-weight: 600; text-align: left; padding: 4px 6px; color: var(--ev-muted); white-space: nowrap; }
+  table.matrix td { border-radius: 8px; padding: 8px 10px; min-width: 92px; border: 1px solid var(--line); }
+  table.matrix td .aa { font: 600 18px/1 Georgia, serif; display: block; margin-bottom: 4px; }
+  table.matrix td .r { display: block; font-variant-numeric: tabular-nums; }
+  table.matrix td .v { display: inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 6px;
+                       background: rgba(255,255,255,.85); color: #181E35; font-weight: 600; }
+  table.matrix td.bad { opacity: .45; }
+
+  .og img { width: 100%; max-width: 720px; border-radius: 12px; border: 1px solid var(--line); display: block; }
+  .tg { max-width: 420px; background: #fff; border-radius: 14px; padding: 10px; border: 1px solid var(--line); }
+  .tg .bar { border-left: 3px solid #3390EC; padding-left: 10px; }
+  .tg .site { color: #3390EC; font-weight: 600; font-size: 14px; }
+  .tg .t { font-weight: 600; font-size: 14px; }
+  .tg .d { font-size: 14px; color: #555; }
+  .tg img { width: 100%; border-radius: 8px; margin-top: 8px; display: block; }
+
+  ol.ask { padding-left: 20px; }
+  ol.ask li { margin-bottom: 8px; }
+  footer { margin-top: 48px; font-size: 13px; color: var(--ev-muted); }
+  @media (max-width: 560px) { h1 { font-size: 22px; } header.top img { height: 64px; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <img src="evelin-wordmark.svg" alt="Evelin Kids">
+    <div>
+      <h1>Бренд-кит Evelin Kids</h1>
+      <p class="lede">Фаза ПШ2 треку «преміум-шаблон», 9 грудня 2026. Усе зроблено з одного JPEG 1800 px
+        скриптом <code>design/evelin/tools/trace_logo.py</code> — запустити ще раз можна будь-коли.</p>
+    </div>
+  </header>
+
+  <h2>1. Логотипи</h2>
+  <p class="lede">Напис перемальовано векторами за кольорами (рішення ПШ-Д26), акварельні речі — картинкою без
+    фону, не трасовані.</p>
+  <div class="grid two">
+    <div class="card cream"><h3>Wordmark — для шапки сайту</h3>
+      <div class="stage"><img src="evelin-wordmark.svg" alt="Evelin Kids"></div>
+      <div class="cap">evelin-wordmark.svg — «Evelin» сливовим, «kids» синім, без кола й речей</div></div>
+    <div class="card dark"><h3>Wordmark на темному</h3>
+      <div class="stage"><img src="evelin-wordmark-on-dark.svg" alt="Evelin Kids"></div>
+      <div class="cap">evelin-wordmark-on-dark.svg — освітлені пудровий і небесний</div></div>
+    <div class="card cream"><h3>Круглий логотип</h3>
+      <div class="stage"><img src="evelin-round.svg" alt="Evelin Kids — магазин дитячого одягу" style="max-height:340px"></div>
+      <div class="cap">evelin-round.svg — повний, з написом по колу; речі всередині картинкою</div></div>
+    <div class="card dark"><h3>Круглий на темному — на кремовому колі</h3>
+      <div class="stage"><div class="badge"><img src="evelin-round.svg" alt=""></div></div>
+      <div class="cap">так само — аватар для TikTok, Telegram, Viber, Instagram</div></div>
+    <div class="card"><h3>Одним кольором</h3>
+      <div class="stage"><img class="inline-mono" src="evelin-wordmark-mono.svg" alt="Evelin Kids"></div>
+      <div class="cap">evelin-wordmark-mono.svg — один колір; вбудований у сторінку бере колір тексту (currentColor), як картинка — чорний. Для печаток, наліпок, вишивки</div></div>
+  </div>
+
+  <h2>2. Якість трасування</h2>
+  <p class="lede">Найризикованіше місце — тонкі каліграфічні лінії. Ліворуч — оригінал JPEG, збільшений у 4 рази
+    (видно квадратики стиснення), праворуч — вектор. Зелена лінія на нижніх кадрах — край вектора поверх оригіналу,
+    400 %. Лінії не рвуться і не «пливуть».</p>
+  <div class="grid two qa">
+    <div class="card"><h3>Верх «E»: петля й волосна лінія</h3><img src="qa/before-after-e-top.png" alt=""></div>
+    <div class="card"><h3>Розчерк «E» ліворуч</h3><img src="qa/before-after-e-swash.png" alt=""></div>
+    <div class="card"><h3>Волосна лінія до «v»</h3><img src="qa/before-after-v-hairline.png" alt=""></div>
+    <div class="card"><h3>Розчерк «kids» ліворуч</h3><img src="qa/before-after-kids-left.png" alt=""></div>
+    <div class="card"><h3>Накладання: верх «E», 400 %</h3><img src="qa/overlay-400-e-top.png" alt=""></div>
+    <div class="card"><h3>Накладання: «k», 400 %</h3><img src="qa/overlay-400-kids-left.png" alt=""></div>
+  </div>
+  <p class="note">Повне накладання — <a href="qa/overlay.png">qa/overlay.png</a> (весь напис, 200 %).</p>
+
+  <h2>3. Монограма й фавікон</h2>
+  <p class="lede">Монограма — «E» з «Evelin». На кремовому колі вона гарна від 64 px, але на 16–32 px у вкладці
+    браузера кремове коло зникає на білому, а волосні лінії — разом із ним. Тому <b>фавікон і іконки на телефоні —
+    сливове коло з кремовою «E»</b>, трохи жирнішою.</p>
+  <div class="grid two">
+    <div class="card dark"><h3>Монограма на кремовому колі</h3>
+      <div class="sizes"><figure><img src="evelin-monogram.svg" width="256" height="256" alt=""><figcaption>256 px</figcaption></figure><figure><img src="evelin-monogram.svg" width="128" height="128" alt=""><figcaption>128 px</figcaption></figure><figure><img src="evelin-monogram.svg" width="64" height="64" alt=""><figcaption>64 px</figcaption></figure><figure><img src="evelin-monogram.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure><figure><img src="evelin-monogram.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure></div>
+      <div class="cap">evelin-monogram.svg — коло видно на темному й кольоровому тлі; на кремовій сторінці «E» стоїть сама. 512 px — сам файл</div></div>
+    <div class="card"><h3>Монограма на сливовому</h3>
+      <div class="sizes"><figure><img src="evelin-monogram-plum.svg" width="256" height="256" alt=""><figcaption>256 px</figcaption></figure><figure><img src="evelin-monogram-plum.svg" width="128" height="128" alt=""><figcaption>128 px</figcaption></figure><figure><img src="evelin-monogram-plum.svg" width="64" height="64" alt=""><figcaption>64 px</figcaption></figure><figure><img src="evelin-monogram-plum.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure><figure><img src="evelin-monogram-plum.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure></div>
+      <div class="cap">evelin-monogram-plum.svg</div></div>
+    <div class="card"><h3>Фавікон у вкладці браузера</h3>
+      <div class="tabs light"><div class="tab on"><img src="favicon.svg" alt="">Evelin Kids — дитячий одяг</div><div class="tab"><img src="favicon-32.png" alt="">Нова вкладка</div></div>
+      <div style="height:10px"></div>
+      <div class="tabs darkbar"><div class="tab on"><img src="favicon.svg" alt="">Evelin Kids — дитячий одяг</div><div class="tab">Нова вкладка</div></div>
+      <div class="sizes" style="margin-top:14px"><figure><img src="favicon.svg" width="64" height="64" alt=""><figcaption>64 px</figcaption></figure><figure><img src="favicon.svg" width="48" height="48" alt=""><figcaption>48 px</figcaption></figure><figure><img src="favicon.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure><figure><img src="favicon.svg" width="24" height="24" alt=""><figcaption>24 px</figcaption></figure><figure><img src="favicon.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure></div>
+      <div class="cap">favicon.svg, favicon-32.png</div></div>
+    <div class="card"><h3>Іконка на екрані телефона</h3>
+      <div class="icons">
+        <figure style="margin:0;text-align:center"><img class="r" src="apple-touch-icon.png" width="90" height="90" alt=""><figcaption class="cap">iPhone, 180</figcaption></figure>
+        <figure style="margin:0;text-align:center"><img style="border-radius:50%" src="icon-192.png" width="96" height="96" alt=""><figcaption class="cap">Android, 192</figcaption></figure>
+        <figure style="margin:0;text-align:center"><img class="r" src="icon-512.png" width="128" height="128" alt=""><figcaption class="cap">512</figcaption></figure>
+      </div>
+      <div class="cap">apple-touch-icon.png, icon-192.png, icon-512.png — «E» у безпечній зоні, обрізка колом не зачіпає</div></div>
+  </div>
+
+  <h2>4. Речі з логотипа</h2>
+  <p class="lede">Сукня-матроска й ромпер на дерев'яних плічках вирізані з оригіналу: білий фон став прозорим із
+    м'яким краєм, а білі смужки комірця, бант і спідниця лишилися білими. Акварель не трасували — інакше зникла б
+    фактура.</p>
+  <div class="garments">
+    <div class="tile t-cream"><img src="dress.webp" alt="Сукня"><img src="romper.webp" alt="Ромпер"></div>
+    <div class="tile t-blush"><img src="dress.webp" alt=""><img src="romper.webp" alt=""></div>
+    <div class="tile t-sky"><img src="dress.webp" alt=""><img src="romper.webp" alt=""></div>
+    <div class="tile t-dark"><img src="dress.webp" alt=""><img src="romper.webp" alt=""></div>
+    <div class="tile t-check"><img src="dress.png" alt=""><img src="romper.png" alt=""></div>
+  </div>
+  <p class="note">dress.webp / romper.webp (≈ 60 КБ) для сайту, dress.png / romper.png — з прозорістю без втрат.
+    Останній кадр — на «шаховці», щоб було видно, де прозоро.</p>
+
+  <h2>5. Палітра</h2>
+  <p class="lede">Кольори бренда зняті з самого логотипа (k-means по пікселях кожної частини), нейтральні дібрані
+    до них. Пудровий і небесний — для тла й ілюстрацій, текстом ними не пишемо.</p>
+  <div class="swatches" id="swatches"></div>
+  <h3 style="margin-top:24px">Контраст тексту й тла (WCAG 2.1)</h3>
+  <p class="note">AA — від 4,5 : 1 для звичайного тексту; «великий» — лише для заголовків від 24 px (від 3 : 1);
+    бліді клітинки — не для тексту. Таблиця з числами — palette.md.</p>
+  <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+
+  <h2>6. Картинка для посилань (Open Graph)</h2>
+  <p class="lede">1200 × 630, кремове тло, повний логотип ліворуч, праве поле порожнє — тексту на картинці немає
+    (як у QR-меню). Ось як посилання на сайт виглядатиме в Telegram:</p>
+  <div class="grid two">
+    <div class="og"><img src="og-evelin.png" alt="og-evelin.png"></div>
+    <div class="tg"><div class="bar"><div class="site">evelinkids.com.ua</div><div class="t">Evelin Kids — дитячий одяг</div>
+      <div class="d">Магазин дитячого одягу.</div><img src="og-evelin.png" alt=""></div></div>
+  </div>
+
+  <h2>7. Що затвердити</h2>
+  <ol class="ask">
+    <li><b>Логотип векторами</b> — якість без дизайнера (§2 вище) або потрібен дизайнер.</li>
+    <li><b>Фавікон сливовий</b> з кремовою «E» замість кремового кола (§3).</li>
+    <li><b>Палітра</b> — кольори й нейтральні (§5).</li>
+    <li><b>Стандарт зйомки</b> для дружини — <code>design/evelin/shooting-standard.md</code>.</li>
+  </ol>
+  <footer>Шрифти — не тут: кожен арт-напрям ПШ3 прийде зі своєю парою. Затверджене стає джерелом для ПШ3.</footer>
+</main>
+<script>
+(function () {
+  // Swatches and contrasts read the colours from tokens.css, so the page never disagrees with it.
+  var names = {
+    plum: 'Слива', navy: 'Синій', blush: 'Пудровий', sky: 'Небесний', wood: 'Дерево',
+    cream: 'Крем — тло', paper: 'Папір — картки', ink: 'Чорнило — текст', muted: 'Приглушений текст',
+    'blush-soft': 'Пудровий світлий', 'sky-soft': 'Небесний світлий'
+  };
+  var css = getComputedStyle(document.documentElement);
+  function tok(k) { return css.getPropertyValue('--ev-' + k).trim(); }
+  function rgb(hex) { hex = hex.replace('#', ''); return [0, 2, 4].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
+  function lum(c) {
+    var v = rgb(c).map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+
+  var sw = document.getElementById('swatches');
+  Object.keys(names).forEach(function (k) {
+    var d = document.createElement('div'); d.className = 'sw';
+    var chip = document.createElement('div'); chip.className = 'chip'; chip.style.background = tok(k);
+    var m = document.createElement('div'); m.className = 'meta';
+    var b = document.createElement('b'); b.textContent = names[k];
+    var c = document.createElement('code'); c.textContent = '--ev-' + k + '  ' + tok(k);
+    m.appendChild(b); m.appendChild(c); d.appendChild(chip); d.appendChild(m); sw.appendChild(d);
+  });
+
+  var fgs = ['ink', 'muted', 'plum', 'navy', 'wood', 'paper'];
+  var bgs = ['paper', 'cream', 'blush-soft', 'sky-soft', 'blush', 'sky', 'plum', 'navy'];
+  var t = document.getElementById('matrix');
+  var head = document.createElement('tr'); head.appendChild(document.createElement('th'));
+  bgs.forEach(function (b) { var th = document.createElement('th'); th.textContent = 'тло: ' + b; head.appendChild(th); });
+  t.appendChild(head);
+  fgs.forEach(function (f) {
+    var tr = document.createElement('tr');
+    var th = document.createElement('th'); th.textContent = 'текст: ' + f; tr.appendChild(th);
+    bgs.forEach(function (b) {
+      var td = document.createElement('td');
+      if (f === b) { td.style.border = 'none'; tr.appendChild(td); return; }
+      var r = ratio(tok(f), tok(b));
+      td.style.background = tok(b); td.style.color = tok(f);
+      var v = r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'великий' : 'ні';
+      if (r < 3) td.className = 'bad';
+      var aa = document.createElement('span'); aa.className = 'aa'; aa.textContent = 'Аа';
+      var rr = document.createElement('span'); rr.className = 'r'; rr.textContent = r.toFixed(2).replace('.', ',') + ' : 1';
+      var vv = document.createElement('span'); vv.className = 'v'; vv.textContent = v;
+      td.appendChild(aa); td.appendChild(rr); td.appendChild(vv); tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+
+})();
+</script>
+</body>
+</html>
