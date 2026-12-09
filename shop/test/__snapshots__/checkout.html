@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оформлення замовлення — Evelin &lt;kids&gt;</title>
+<meta name="description" content="Evelin &lt;kids&gt; — інтернет-магазин.">
+<meta name="robots" content="noindex">
+<meta property="og:site_name" content="Evelin &lt;kids&gt;">
+<meta property="og:title" content="Оформлення замовлення — Evelin &lt;kids&gt;">
+<meta property="og:description" content="Evelin &lt;kids&gt; — інтернет-магазин.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://shop.example.test/evelin/checkout">
+<meta property="og:image" content="https://api.example.test/pos-uploads/logo.png">
+<link rel="icon" href="https://api.example.test/pos-uploads/logo.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&display=swap">
+<link rel="stylesheet" href="/assets/shop.css">
+<link rel="stylesheet" href="/assets/theme/evelin.css">
+
+<script src="/assets/shop.js" defer></script>
+</head>
+<body data-store="evelin" data-root="/evelin">
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/evelin/"><img src="https://api.example.test/pos-uploads/logo.png" alt="" width="40" height="40"><span>Evelin &lt;kids&gt;</span></a>
+    <form class="search" action="/evelin/search" method="get" role="search">
+      <input type="search" name="q" placeholder="Пошук" aria-label="Пошук товарів">
+    </form>
+    <a class="cart-link" href="/evelin/cart">Кошик <span class="cart-count" data-cart-count hidden></span></a>
+  </div>
+  <nav class="wrap cats" aria-label="Категорії"><a href="/evelin/c/1">Дівчаткам</a></nav>
+</header>
+<main class="wrap">
+<h1>Оформлення замовлення</h1>
+<form class="checkout" data-checkout novalidate>
+  <section class="box" data-summary><p class="muted">Завантаження кошика…</p></section>
+  <section class="box">
+    <h2>Отримувач</h2>
+    <label>Ім’я та прізвище<input name="name" autocomplete="name" required maxlength="100"></label>
+    <label>Телефон<input name="phone" type="tel" autocomplete="tel" inputmode="tel" required placeholder="067 123 45 67"></label>
+  </section>
+  <section class="box">
+    <h2>Доставка</h2>
+    <label class="radio"><input type="radio" name="delivery" value="np_warehouse" checked> Нова Пошта — відділення</label><label class="radio"><input type="radio" name="delivery" value="np_postomat"> Нова Пошта — поштомат</label><label class="radio"><input type="radio" name="delivery" value="pickup"> Самовивіз</label>
+    <div data-np>
+      <label>Місто<input name="city" autocomplete="off" placeholder="Почніть вводити назву" data-city></label>
+      <ul class="suggest" data-city-list></ul>
+      <label>Відділення або поштомат<input name="warehouse" autocomplete="off" placeholder="Номер або вулиця" data-warehouse disabled></label>
+      <ul class="suggest" data-warehouse-list></ul>
+    </div>
+    <p class="muted" data-pickup hidden>Самовивіз: м. Малин, вул. Соборна, 1</p>
+  </section>
+  <section class="box">
+    <h2>Оплата</h2>
+    <label class="radio"><input type="radio" name="payment" value="cod_np" checked> <span data-pickup-words="Оплата при отриманні в магазині" data-post-words="Накладений платіж — оплата при отриманні на Новій Пошті">Накладений платіж — оплата при отриманні на Новій Пошті</span></label><label class="radio"><input type="radio" name="payment" value="iban_bank"> <span>Передоплата на рахунок</span></label>
+  </section>
+  <section class="box">
+    <label>Коментар (необов’язково)<textarea name="comment" maxlength="500" rows="3"></textarea></label>
+    <label class="hp" aria-hidden="true">Сайт<input name="website" tabindex="-1" autocomplete="off"></label>
+  </section>
+  <p class="muted">Неоплачене замовлення тримаємо за вами 24 год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>
+  <p class="warn" data-checkout-error role="alert" hidden></p>
+  <button type="submit" class="btn big" data-submit>Підтвердити замовлення</button>
+</form>
+<noscript><p class="warn">Для оформлення потрібен JavaScript.</p></noscript>
+</main>
+<footer class="foot">
+  <div class="wrap foot-row">
+    <div>
+      <strong>Evelin &lt;kids&gt;</strong>
+      <p>м. Малин, вул. Соборна, 1</p>
+      <p><a href="tel:+380671234567">+380 67 123 45 67</a></p>
+      <p><a href="mailto:shop@example.test">shop@example.test</a></p>
+    </div>
+    <div class="foot-links">
+      <a href="/evelin/info">Доставка, оплата й повернення</a>
+      <a href="https://instagram.com/evelin.kids" rel="noopener">Instagram</a>
+    </div>
+  </div>
+  <p class="wrap credit">Магазин працює на <a href="https://the-live.shop/pos" rel="noopener">The Live Shop</a></p>
+</footer>
+</body>
+</html>
