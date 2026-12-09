@@ -301,13 +301,28 @@ function sizeLike(token: string): boolean {
 }
 
 /**
+ * A TikTok comment without what decorates it: emoji (a heart, a fire, their
+ * skin tones and joiners) and «@mentions» — «моє 😍 104», «беру❤️», «@shop
+ * беру» say the same as «моє 104», «беру», «беру». Digits, «+» and «#» stay.
+ */
+export function plainComment(comment: string): string {
+  return String(comment ?? '')
+    .normalize('NFC')
+    .replace(/(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|\u20e3)/gu, ' ')
+    .replace(/(^|\s)@[^\s@]+/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Whether a comment without a code takes the goods in the frame: short, no
  * question, a «беру»/«моє»/«хочу» or a «+» in it, and nothing else but a size,
- * a quantity or a word like «я», «будь ласка». Chat («хочу побачити ближче»,
- * «а 98 є?») has other words or asks.
+ * a quantity or a word like «я», «будь ласка» (emoji and «@mentions» aside,
+ * `plainComment`). Chat («хочу побачити ближче», «а 98 є?») has other words or
+ * asks.
  */
 export function takesFrame(comment: string): boolean {
-  const raw = String(comment ?? '').normalize('NFC').trim().slice(0, MAX_COMMENT);
+  const raw = plainComment(comment).slice(0, MAX_COMMENT);
   if (raw === '' || raw.includes('?')) return false;
   const tokens = words(raw.toLowerCase().replace(/^(\++)/, '$1 '));
   if (tokens.length === 0 || tokens.length > TAKE_MAX_WORDS) return false;

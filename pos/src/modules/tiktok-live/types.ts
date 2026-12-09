@@ -146,6 +146,11 @@ export interface LiveBroadcast {
   ended_at: string | null;
   end_reason: string | null;
   live: boolean;
+  /**
+   * ЕФ8: what the server gives a «беру» without a code to; null when nothing,
+   * absent from an older server.
+   */
+  frame?: { product_id: number; code: string | null } | null;
 }
 
 /** A broadcast in the review's list (ЕФ4, `GET /live/broadcasts`): when, and what it left. */

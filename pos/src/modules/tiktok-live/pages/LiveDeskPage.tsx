@@ -294,7 +294,13 @@ function DeskScreen({
   };
   // ЕФ8, П3 as an option: the server learns what is in the frame, so a «беру»
   // without a code can go to it.
-  useFrameSync(frameState.pick, onAir && desk.desk?.settings.frame_claims === true, broadcast?.id ?? null);
+  useFrameSync(
+    frameState.pick,
+    frameState.restored,
+    onAir && desk.desk?.settings.frame_claims === true,
+    broadcast?.id ?? null,
+    broadcast?.frame
+  );
   const holdText = holdWords(desk.desk?.settings.hold_minutes ?? 0);
 
   const statusPill = (
