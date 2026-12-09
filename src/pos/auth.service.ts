@@ -760,12 +760,15 @@ export interface StaffPerson {
   stores: Array<{ id: number; name: string }>;
 }
 
+/**
+ * `has_pin` is «a PIN is set», not «it opens a till now»: a person switched off
+ * everywhere still has theirs, and `person.is_active` beside it says they
+ * cannot log in.
+ */
 export async function listStaff(storeId: number) {
   const result = await pool.query(
     `SELECT st.id, st.store_id, st.role, st.display_name, st.login, st.is_active, st.created_at,
             st.blocked_sections, st.person_id, p.is_active AS person_active,
-            -- «A PIN is set», not «it opens a till now»: a person switched off everywhere
-            -- still has theirs, and `person.is_active` beside it says they cannot log in.
             (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
      FROM pos_staff st
      LEFT JOIN pos_people p ON p.id = st.person_id
