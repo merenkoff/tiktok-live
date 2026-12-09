@@ -5,12 +5,13 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { api, useAuthStore, useEnabledModules } from '@pos/platform';
-import type { PosRole, StaffMember } from '../../types';
+import type { PosRole, StaffMember, StaffPinAnswer } from '../../types';
 import { PageHeader } from '../../components/ui/Page';
 import { Plus, User } from '../../platform/glyphs';
 import { PinLockNotice } from './PinLockNotice';
 import { StaffAccessDialog } from './StaffAccessDialog';
 import { closedLabels, tillSections } from './staffAccess';
+import { mayChangePin, offEverywhere, sharedPinNotice, sharedPinText, switchOffWord } from './staffPerson';
 import { allModules } from '../../modules/registry';
 import { useNavOverrides } from '../../modules/useNavOverrides';
 
@@ -43,6 +44,9 @@ export function StaffPage() {
   const [pin, setPin] = useState('');
   const [role, setRole] = useState<StaffRole>('seller');
   const [error, setError] = useState<string | null>(null);
+  // Where a person's new PIN opens a till, said once after the change (СК5).
+  const [notice, setNotice] = useState<string | null>(null);
+  const auth = useAuthStore((s) => s.auth);
   // Bumped after a PIN change, which also reopens a closed PIN login.
   const [pinVersion, setPinVersion] = useState(0);
   // The roles this store's vertical offers besides the seller: the café's
@@ -85,8 +89,10 @@ export function StaffPage() {
     const next = prompt(`Новий ${pinHint(member.role === 'marketer' ? 'marketer' : 'seller')}`);
     if (!next) return;
     setError(null);
+    setNotice(null);
     try {
-      await api.setStaffPin(member.id, next);
+      const answer = await api.setStaffPin(member.id, next);
+      setNotice(sharedPinNotice(member, answer.shared_stores));
       setPinVersion((v) => v + 1);
       await reload();
     } catch (err) {
@@ -103,8 +109,14 @@ export function StaffPage() {
       if (!newPin) return;
     }
     setError(null);
+    setNotice(null);
     try {
-      await api.posRequest('patch', `/staff/${member.id}`, newPin ? { role: next, pin: newPin } : { role: next });
+      const answer = await api.posRequest<{ shared_stores?: StaffPinAnswer['shared_stores'] }>(
+        'patch',
+        `/staff/${member.id}`,
+        newPin ? { role: next, pin: newPin } : { role: next }
+      );
+      setNotice(sharedPinNotice(member, answer?.shared_stores ?? null));
       setPinVersion((v) => v + 1);
       await reload();
     } catch (err) {
@@ -127,6 +139,16 @@ export function StaffPage() {
       {error && (
         <div className="rounded-xl bg-red-50 text-red-700 px-4 py-3 text-[15px]" role="alert">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className="rounded-xl bg-sq-blue/10 text-sq-text px-4 py-3 text-[15px]"
+          role="status"
+          data-testid="staff-pin-notice"
+        >
+          {notice}
         </div>
       )}
 
@@ -168,69 +190,98 @@ export function StaffPage() {
       </form>
 
       <ul className="shadow-[0_-1px_0_rgb(var(--sq-divider-rgb))]">
-        {staff.map((member) => (
-          <li key={member.id} className="sq-row min-h-[60px] py-2 flex items-center gap-3">
-            <User size={24} className={`shrink-0 ${member.is_active ? '' : 'opacity-40'}`} />
-            <div className="flex-1 min-w-0">
-              <p className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`text-base font-medium truncate ${member.is_active ? 'text-sq-text' : 'text-sq-muted'}`}
-                >
-                  {member.display_name}
-                </span>
-                <span className="h-[22px] px-2 rounded-md ring-1 ring-inset ring-sq-divider text-xs font-medium text-sq-secondary inline-flex items-center shrink-0">
-                  {ROLE_WORDS[member.role] ?? member.role}
-                </span>
-              </p>
-              <p className="text-[13px] text-sq-muted truncate">
-                {member.login || (member.role === 'marketer' ? 'PIN-вхід у кабінет' : 'PIN-доступ')} ·{' '}
-                {member.is_active ? 'активний' : 'вимкнений'}
-              </p>
-              {member.role === 'seller' && <AccessSummary labels={closedLabels(member.blocked_sections, sections)} />}
-            </div>
-            {member.role !== 'owner' && (
-              <div className="flex shrink-0 items-center gap-4">
-                {member.role === 'seller' && member.is_active && (
-                  <button
-                    type="button"
-                    className="min-h-9 text-[15px] font-semibold text-sq-blue"
-                    onClick={() => setAccessFor(member)}
+        {staff.map((member) => {
+          const shared = sharedPinText(member);
+          const off = offEverywhere(member);
+          const pinEditable = mayChangePin(member, auth);
+          return (
+            <li
+              key={member.id}
+              className="sq-row min-h-[60px] py-2 flex items-center gap-3"
+              data-testid={`staff-${member.id}`}
+            >
+              <User size={24} className={`shrink-0 ${member.is_active ? '' : 'opacity-40'}`} />
+              <div className="flex-1 min-w-0">
+                <p className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`text-base font-medium truncate ${member.is_active ? 'text-sq-text' : 'text-sq-muted'}`}
                   >
-                    Доступ
-                  </button>
+                    {member.display_name}
+                  </span>
+                  <span className="h-[22px] px-2 rounded-md ring-1 ring-inset ring-sq-divider text-xs font-medium text-sq-secondary inline-flex items-center shrink-0">
+                    {ROLE_WORDS[member.role] ?? member.role}
+                  </span>
+                </p>
+                <p className="text-[13px] text-sq-muted truncate">
+                  {member.login || (member.role === 'marketer' ? 'PIN-вхід у кабінет' : 'PIN-доступ')} ·{' '}
+                  {off ? 'вимкнено в усіх магазинах' : member.is_active ? 'активний' : 'вимкнений'}
+                </p>
+                {shared && member.role !== 'owner' && (
+                  <p className="text-[13px] text-sq-secondary mt-0.5" data-testid="staff-shared-pin">
+                    {shared}
+                  </p>
                 )}
-                {offersMarketer && member.is_active && (
-                  <button
-                    type="button"
-                    className="min-h-9 text-[15px] font-semibold text-sq-blue"
-                    onClick={() => void switchRole(member)}
-                  >
-                    {member.role === 'marketer' ? 'Зробити продавцем' : 'Зробити маркетологом'}
-                  </button>
+                {member.role !== 'owner' && !pinEditable && (
+                  <p className="text-[13px] text-sq-muted mt-0.5">
+                    PIN змінює власник усіх магазинів, де працює ця людина
+                  </p>
                 )}
-                <button
-                  type="button"
-                  className="min-h-9 text-[15px] font-semibold text-sq-blue"
-                  onClick={() => void resetPin(member)}
-                >
-                  PIN
-                </button>
-                <button
-                  type="button"
-                  className={`min-h-9 text-[15px] font-semibold ${member.is_active ? 'text-red-600' : 'text-sq-blue'}`}
-                  onClick={() =>
-                    void api
-                      .setStaffActive(member.id, !member.is_active)
-                      .then(reload)
-                      .catch((err: unknown) => setError(serverSentence(err, 'Не вдалося змінити')))
-                  }
-                >
-                  {member.is_active ? 'Вимкнути' : 'Увімкнути'}
-                </button>
+                {member.role === 'seller' && <AccessSummary labels={closedLabels(member.blocked_sections, sections)} />}
               </div>
-            )}
-          </li>
-        ))}
+              {member.role !== 'owner' && (
+                <div className="flex shrink-0 items-center gap-4">
+                  {member.role === 'seller' && member.is_active && (
+                    <button
+                      type="button"
+                      className="min-h-9 text-[15px] font-semibold text-sq-blue"
+                      onClick={() => setAccessFor(member)}
+                    >
+                      Доступ
+                    </button>
+                  )}
+                  {offersMarketer && member.is_active && (member.role === 'marketer' || pinEditable) && (
+                    <button
+                      type="button"
+                      className="min-h-9 text-[15px] font-semibold text-sq-blue"
+                      onClick={() => void switchRole(member)}
+                    >
+                      {member.role === 'marketer' ? 'Зробити продавцем' : 'Зробити маркетологом'}
+                    </button>
+                  )}
+                  {pinEditable && (
+                    <button
+                      type="button"
+                      className="min-h-9 text-[15px] font-semibold text-sq-blue"
+                      onClick={() => void resetPin(member)}
+                    >
+                      PIN
+                    </button>
+                  )}
+                  {/* A person switched off everywhere comes back only all at once — not from one store's row. */}
+                  {!(off && !member.is_active) && (
+                    <button
+                      type="button"
+                      className={`min-h-9 text-[15px] font-semibold ${member.is_active ? 'text-red-600' : 'text-sq-blue'}`}
+                      title={
+                        member.is_active && switchOffWord(member) === 'Вимкнути тут'
+                          ? 'Лише в цьому магазині — в інших людина працює далі'
+                          : undefined
+                      }
+                      onClick={() =>
+                        void api
+                          .setStaffActive(member.id, !member.is_active)
+                          .then(reload)
+                          .catch((err: unknown) => setError(serverSentence(err, 'Не вдалося змінити')))
+                      }
+                    >
+                      {member.is_active ? switchOffWord(member) : 'Увімкнути'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       {accessFor && (

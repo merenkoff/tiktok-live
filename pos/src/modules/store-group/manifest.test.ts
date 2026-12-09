@@ -39,13 +39,14 @@ describe('store-group manifest', () => {
     expect(storeGroupModule.routes.map((r) => [r.path, r.mount ?? 'root', r.roles])).toEqual([
       ['stores', 'admin', ['owner']],
       ['stores/menu', 'admin', ['owner']],
+      ['stores/people', 'admin', ['owner']],
     ]);
     expect(storeGroupModule.analytics?.Panels).toBeDefined();
     expect(storeGroupModule.till).toBeUndefined();
     expect(storeGroupModule.offline).toBeUndefined();
     for (const item of storeGroupModule.nav) {
       expect(item.location).toBe('admin-sidebar');
-      expect(['/admin/stores', '/admin/stores/menu']).toContain(item.to);
+      expect(['/admin/stores', '/admin/stores/menu', '/admin/stores/people']).toContain(item.to);
       expect(Object.keys(NAV_ICONS)).toContain(item.icon);
     }
   });
@@ -63,6 +64,21 @@ describe('store-group manifest', () => {
     expect(shown()).toEqual([]);
     signIn(null);
     expect(shown()).toEqual([]);
+  });
+
+  it('draws «Працівники всіх …» in the group’s words, and not for a store alone (СК5)', () => {
+    const peopleRows = () =>
+      storeGroupModule.nav
+        .filter((item) => item.to === '/admin/stores/people' && item.visible?.({ shell: 'web', role: 'owner' }))
+        .map((i) => [i.label, i.group, i.icon]);
+    signIn([store(1, 'cafe'), store(2, 'cafe')]);
+    expect(peopleRows()).toEqual([['Працівники всіх закладів', 'system', 'Users']]);
+    signIn([store(1, 'cafe'), store(2, 'clothing')]);
+    expect(peopleRows()).toEqual([['Працівники всіх магазинів', 'system', 'Users']]);
+    signIn([store(1, 'cafe')]);
+    expect(peopleRows()).toEqual([]);
+    signIn(null);
+    expect(peopleRows()).toEqual([]);
   });
 
   it('offers the menu of another store only where one of the same type of business is in the group (Д20)', () => {

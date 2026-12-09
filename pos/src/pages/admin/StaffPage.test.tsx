@@ -7,7 +7,7 @@
 // becoming one takes a new six-digit PIN, and the server's refusal is shown in
 // its own words.
 
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../hooks/useAuth';
@@ -191,5 +191,78 @@ describe('StaffPage — «Доступ до каси» (TechDocs/POS_STAFF_SECTI
     expect(screen.getByTestId('section-customers')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('staff-access-count')).toHaveTextContent('Уся каса відкрита');
     expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+  });
+});
+
+// A row tied to a store group's person (СК5): one PIN for every store the
+// person works in, changed only by the owner of all of them, and a person
+// switched off everywhere comes back only all at once.
+describe('StaffPage — a person of several stores', () => {
+  const PARK = { id: 7, name: 'Парк' };
+  const KITCHEN = { id: 9, name: 'Кухня' };
+  const TIED = [
+    { id: 1, store_id: 7, role: 'owner', display_name: 'Олена', login: 'owner@cafe.shop', is_active: true, has_pin: true, person: { id: 30, is_active: true, stores: [PARK, KITCHEN] } },
+    { id: 2, store_id: 7, role: 'seller', display_name: 'Оля', login: null, is_active: true, has_pin: true, person: { id: 31, is_active: true, stores: [KITCHEN, PARK] } },
+    { id: 3, store_id: 7, role: 'seller', display_name: 'Петро', login: null, is_active: false, has_pin: true, person: { id: 32, is_active: false, stores: [PARK] } },
+    { id: 4, store_id: 7, role: 'seller', display_name: 'Ігор', login: null, is_active: true, has_pin: true, person: null },
+  ];
+  const group = { id: 3, name: 'Пульчинелла', stores: [{ ...PARK, slug: 'park', vertical: 'cafe' }, { ...KITCHEN, slug: 'kitchen', vertical: 'cafe' }] };
+
+  function serveTied(pins: Array<{ id: string; body: unknown }>) {
+    server.use(
+      http.get(url('/staff'), () => HttpResponse.json(TIED)),
+      http.get(url('/staff/pin-lock'), () => HttpResponse.json({ failed_count: 0, locked_until: null, blocked: false })),
+      http.post(url('/staff/:id/pin'), async ({ request, params }) => {
+        pins.push({ id: String(params.id), body: await request.json() });
+        return HttpResponse.json({ ok: true, shared_stores: params.id === '2' ? [KITCHEN, PARK] : null });
+      })
+    );
+  }
+
+  afterEach(() => {
+    useAuthStore.setState({ auth: null } as never);
+    vi.restoreAllMocks();
+  });
+
+  it('marks the shared PIN, switches off only here, and says where a new PIN opens a till', async () => {
+    const pins: Array<{ id: string; body: unknown }> = [];
+    serveTied(pins);
+    useAuthStore.setState({ auth: makeAuthResponse({ store_group: group }) } as never);
+    renderWithProviders(<StaffPage />);
+    const olya = await screen.findByTestId('staff-2');
+    expect(olya).toHaveTextContent('PIN спільний: «Кухня», «Парк»');
+    expect(within(olya).getByRole('button', { name: 'Вимкнути тут' })).toBeInTheDocument();
+    // A store's own employee: as before.
+    const ihor = screen.getByTestId('staff-4');
+    expect(ihor).not.toHaveTextContent('PIN спільний');
+    expect(within(ihor).getByRole('button', { name: 'Вимкнути' })).toBeInTheDocument();
+    // The owner's own row names no shared PIN — the owner's PIN is not this page's.
+    expect(screen.getByTestId('staff-1')).not.toHaveTextContent('PIN спільний');
+
+    vi.spyOn(window, 'prompt').mockReturnValue('4321');
+    fireEvent.click(within(olya).getByRole('button', { name: 'PIN' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('staff-pin-notice')).toHaveTextContent('Оля: новий PIN діє в «Кухня», «Парк».')
+    );
+    expect(pins).toEqual([{ id: '2', body: { pin: '4321' } }]);
+  });
+
+  it('shows a person switched off everywhere without the row’s own «Увімкнути»', async () => {
+    serveTied([]);
+    useAuthStore.setState({ auth: makeAuthResponse({ store_group: group }) } as never);
+    renderWithProviders(<StaffPage />);
+    const petro = await screen.findByTestId('staff-3');
+    expect(petro).toHaveTextContent('вимкнено в усіх магазинах');
+    expect(within(petro).queryByRole('button', { name: 'Увімкнути' })).toBeNull();
+  });
+
+  it('offers a co-owner no PIN of a person — only the owner of all their stores changes it', async () => {
+    serveTied([]);
+    useAuthStore.setState({ auth: makeAuthResponse({ store_group: null }) } as never);
+    renderWithProviders(<StaffPage />);
+    const olya = await screen.findByTestId('staff-2');
+    expect(within(olya).queryByRole('button', { name: 'PIN' })).toBeNull();
+    expect(olya).toHaveTextContent('PIN змінює власник усіх магазинів, де працює ця людина');
+    expect(within(screen.getByTestId('staff-4')).getByRole('button', { name: 'PIN' })).toBeInTheDocument();
   });
 });

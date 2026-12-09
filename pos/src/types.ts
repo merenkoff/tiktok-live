@@ -1868,6 +1868,26 @@ export interface StaffMember {
    * (TechDocs/POS_STAFF_SECTIONS.md). Absent from an older server.
    */
   blocked_sections?: string[];
+  /**
+   * A row tied to a store group's person (СК5, TechDocs/POS_STORE_GROUPS.md):
+   * whether the person works at all and the stores where their one PIN opens
+   * a till. Null — this store's own row; absent from an older server.
+   */
+  person?: StaffPersonInfo | null;
+}
+
+/** The person behind a «Співробітники» row (СК5). */
+export interface StaffPersonInfo {
+  id: number;
+  /** Off — switched off in every store at once; only the group's owner switches it back. */
+  is_active: boolean;
+  /** Where the person's PIN opens a till, this store among them. */
+  stores: Array<{ id: number; name: string }>;
+}
+
+/** A PIN write's answer: the stores a person's one PIN opens now, or null for a store's own row (СК5). */
+export interface StaffPinAnswer {
+  shared_stores: Array<{ id: number; name: string }> | null;
 }
 
 export type StockDocumentType =
