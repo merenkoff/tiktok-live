@@ -83,10 +83,19 @@ fn no_update(current_version: &Version) -> UpdateInfo {
 ///     inside the `.deb` (`bundle_type()` = `Deb`), which is how the updater
 ///     itself picks the `linux-x86_64-deb` entry of `latest.json`.
 ///
+///   * Windows `setup.exe` (NSIS) — the updater writes the new installer to a
+///     temp folder, starts it with `/P /UPDATE /R` (a progress bar, no
+///     questions, the till started again at the end) and quits. No code-signing
+///     certificate is needed: the file written by the updater carries no
+///     «downloaded from the internet» mark, so SmartScreen never looks at it,
+///     and the installer is per-user (`%LOCALAPPDATA%\LiveShop POS`), so
+///     Windows asks no administrator either. The `latest.json` entry is
+///     `windows-x86_64-nsis`, picked by the same `bundle_type()` marker.
+///
 /// The `.rpm` would work the same way (`rpm -U`) but no shop runs one, so it
-/// keeps the download link until somebody tries it. Windows is deliberately
-/// out: the NSIS path wants a code-signed installer, which this build does not
-/// have yet. Those installs keep the download link.
+/// keeps the download link until somebody tries it. So does the Windows `.msi`:
+/// it installs for every user of the computer, so updating it means the UAC
+/// prompt, and `install-windows.ps1` moves such a till onto the `setup.exe`.
 fn self_update() -> SelfUpdate {
     #[cfg(target_os = "linux")]
     {
@@ -120,9 +129,25 @@ fn self_update() -> SelfUpdate {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_self_update(tauri::utils::platform::bundle_type())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         SelfUpdate::ByHand
+    }
+}
+
+/// The Windows half of [`self_update`]: only the per-user `setup.exe` updates
+/// itself; the per-machine `.msi` and an unmarked binary keep the link.
+#[cfg(any(target_os = "windows", test))]
+fn windows_self_update(bundle: Option<tauri::utils::config::BundleType>) -> SelfUpdate {
+    use tauri::utils::config::BundleType;
+    match bundle {
+        Some(BundleType::Nsis) => SelfUpdate::InPlace,
+        _ => SelfUpdate::ByHand,
     }
 }
 
@@ -370,6 +395,17 @@ mod tests {
     fn rpm_and_an_unmarked_binary_keep_the_download_link() {
         assert_eq!(linux_self_update(false, Some(BundleType::Rpm), true), SelfUpdate::ByHand);
         assert_eq!(linux_self_update(false, None, true), SelfUpdate::ByHand);
+    }
+
+    #[test]
+    fn the_windows_setup_exe_updates_in_place_with_no_question() {
+        assert_eq!(windows_self_update(Some(BundleType::Nsis)), SelfUpdate::InPlace);
+    }
+
+    #[test]
+    fn the_windows_msi_and_an_unmarked_binary_keep_the_download_link() {
+        assert_eq!(windows_self_update(Some(BundleType::Msi)), SelfUpdate::ByHand);
+        assert_eq!(windows_self_update(None), SelfUpdate::ByHand);
     }
 
     const REAL_SHAPE: &str = "v1.q83vEjRWeJq83vEjRWeJqwNd5g7O.AbCdEfGhIjKlMnOpQrStUv";

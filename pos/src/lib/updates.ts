@@ -11,7 +11,7 @@ export interface UpdateInfo {
   download_url: string | null;
   release_url: string | null;
   notes: string | null;
-  /** macOS, the Linux AppImage and the Linux `.deb` update in place; the rest download by hand. */
+  /** macOS, the Linux AppImage, the Linux `.deb` and the Windows `setup.exe` update in place; the rest download by hand. */
   can_self_update: boolean;
   /**
    * The press opens the system's administrator-password dialog (a Linux `.deb`,

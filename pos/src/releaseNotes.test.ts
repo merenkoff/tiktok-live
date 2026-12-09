@@ -4,9 +4,10 @@
 
 // Every POS release's notes (`.github/releases/pos-vX.Y.Z.md`, the body of the
 // GitHub Release and the message of its tag) end with a short «Як встановити»:
-// the one-line install command for macOS and for Ubuntu/Debian. The builds are
-// not signed, so a browser download is the wrong way in on both — the scripts
-// are the right one, and the release page is where an owner looks for it.
+// the one-line install command for macOS, for Ubuntu/Debian and for Windows.
+// The builds are not signed, so a browser download is the wrong way in on all
+// three — the scripts are the right one, and the release page is where an
+// owner looks for it.
 //
 // If this test fails on your new notes, paste INSTALL_SECTION below at the very
 // end of the file, as it is. The till shows only the first lines of the notes
@@ -24,6 +25,9 @@ const MAC_COMMAND =
 // wget, not curl: a fresh Ubuntu desktop has wget and no curl.
 const LINUX_COMMAND =
   'wget -qO- https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-linux.sh | bash';
+// `irm | iex` runs the text in memory, so the execution policy does not stop it.
+const WINDOWS_COMMAND =
+  'irm https://raw.githubusercontent.com/merenkoff/tiktok-live/main/pos/scripts/install-windows.ps1 | iex';
 
 const HEADING = '## Як встановити';
 
@@ -40,6 +44,12 @@ ${MAC_COMMAND}
 
 \`\`\`bash
 ${LINUX_COMMAND}
+\`\`\`
+
+**Windows** — відкрийте PowerShell (меню «Пуск» → «PowerShell») і вставте:
+
+\`\`\`powershell
+${WINDOWS_COMMAND}
 \`\`\`
 
 Уже встановлена каса оновлюється з програми: «Обладнання» → «Встановити оновлення» (на Linux система спитає пароль адміністратора). Немає такої кнопки — запустіть команду ще раз: вона поставить нову версію поверх старої.
@@ -72,6 +82,7 @@ function installSectionProblem(text: string): string | null {
   const section = lines.slice(headings[at].i + 1).map((line) => line.trim());
   if (!section.includes(MAC_COMMAND)) return 'у розділі немає команди для macOS';
   if (!section.includes(LINUX_COMMAND)) return 'у розділі немає команди для Ubuntu / Debian';
+  if (!section.includes(WINDOWS_COMMAND)) return 'у розділі немає команди для Windows';
   return null;
 }
 
@@ -92,6 +103,9 @@ describe('release notes end with «Як встановити»', () => {
     expect(installSectionProblem(`${body}\n${INSTALL_SECTION.replace(MAC_COMMAND, '')}`)).toMatch(
       /macOS/
     );
+    expect(installSectionProblem(`${body}\n${INSTALL_SECTION.replace(WINDOWS_COMMAND, '')}`)).toMatch(
+      /Windows/
+    );
   });
 
   it('reads the notes folder (a wrong path would check nothing)', () => {
@@ -110,19 +124,21 @@ describe('release notes end with «Як встановити»', () => {
   }
 
   it('the commands name scripts that exist and say the same about themselves', () => {
-    for (const [command, script] of [
-      [MAC_COMMAND, 'pos/scripts/install-macos.sh'],
-      [LINUX_COMMAND, 'pos/scripts/install-linux.sh'],
+    for (const [command, script, runner] of [
+      [MAC_COMMAND, 'pos/scripts/install-macos.sh', 'bash'],
+      [LINUX_COMMAND, 'pos/scripts/install-linux.sh', 'bash'],
+      [WINDOWS_COMMAND, 'pos/scripts/install-windows.ps1', 'iex'],
     ]) {
-      expect(command).toContain(`/main/${script} | bash`);
+      expect(command).toContain(`/main/${script} | ${runner}`);
       // Each script's header shows the command to run it; keep the two in step.
       expect(readFileSync(path.join(ROOT, script), 'utf8')).toContain(command);
     }
   });
 
-  it('the placeholder body of a release with no notes carries both commands too', () => {
+  it('the placeholder body of a release with no notes carries the commands too', () => {
     const workflow = readFileSync(path.join(ROOT, '.github/workflows/pos-release.yml'), 'utf8');
     expect(workflow).toContain(MAC_COMMAND);
     expect(workflow).toContain(LINUX_COMMAND);
+    expect(workflow).toContain(WINDOWS_COMMAND);
   });
 });
