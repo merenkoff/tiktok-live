@@ -98,8 +98,10 @@ export function Home() {
                 <p className="eyebrow text-white/80">А ще — продаж в ефірі</p>
                 <h2 className="h-section mt-3">TikTok LIVE</h2>
                 <p className="text-white/85 mt-4 max-w-xl leading-relaxed">
-                  Бот читає коментарі, тримає товар бронею, збирає ім'я, телефон і відділення в Telegram і
-                  сам створює ТТН Нової Пошти — поки ви показуєте наступну модель.
+                  Каса читає коментарі з кодом товару, тримає річ бронею на тому самому складі, що й у
+                  залі, ставить у чергу на розмір, а покупець сам оформлює доставку у своєму кошику — за
+                  посиланням, через «Мої резерви» чи бота в Telegram. ТТН Нової Пошти — з картки
+                  замовлення, поки ви показуєте наступну модель.
                 </p>
                 <p className="mt-4 text-sm font-semibold text-white/80">{PRICING.live.label}</p>
                 <a href="/live" className="btn mt-6 bg-paper text-live hover:bg-white/90" data-cta={CTA.homeToLive}>
@@ -109,13 +111,13 @@ export function Home() {
               <FloatingCard rotate={-4} delay={0.35} className="w-64 hidden lg:block justify-self-end">
                 <div className="px-3 py-2.5 space-y-1.5 text-ink">
                   <div className="bg-side rounded-xl rounded-bl-sm px-2.5 py-1.5 text-[11px] leading-snug max-w-[85%]">
-                    Бронь на A12, розмір 104 створена ✅
+                    Тримаємо для вас до 20:40: A12 · біла · 104 ✅
                   </div>
                   <div className="bg-live text-white rounded-xl rounded-br-sm px-2.5 py-1.5 text-[11px] leading-snug max-w-[85%] ml-auto">
-                    +380 67 123 45 67
+                    4821
                   </div>
                   <div className="bg-side rounded-xl rounded-bl-sm px-2.5 py-1.5 text-[11px] leading-snug max-w-[85%]">
-                    Замовлення №1042 — ТТН надішлемо сюди 💬
+                    Ваш кошик: доставка й оплата — тут 💬
                   </div>
                 </div>
               </FloatingCard>
@@ -128,8 +130,9 @@ export function Home() {
             <Reveal>
               <h2 className="h-section">Не обов'язково брати все одразу</h2>
               <p className="lede mt-4 max-w-2xl mx-auto">
-                Каса і TikTok LIVE — два окремі продукти, кожен зі своєю базою товарів. Столи для
-                ресторану вмикаються окремим модулем. Почніть з того, що зараз болить більше, і
+                Каса і TikTok LIVE — два окремі продукти з окремими тарифами, але склад у них один:
+                ефір продає товари каси за кодами продажу. Столи для ресторану вмикаються окремим
+                модулем. Почніть з того, що зараз болить більше, і
                 підключіть решту, коли буде потрібно.
               </p>
             </Reveal>

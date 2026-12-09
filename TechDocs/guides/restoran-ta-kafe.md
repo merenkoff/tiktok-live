@@ -1,6 +1,6 @@
 # Ресторан і кав'ярня: власник і офіціант
 
-Посібники: [Власник](vlasnyk-pochatok.md) · [Касир](kasyr.md) · **Ресторан і кафе** · [Квітковий магазин](kvitkovyi-magazyn.md)
+Посібники: [Власник](vlasnyk-pochatok.md) · [Касир](kasyr.md) · **Ресторан і кафе** · [Квітковий магазин](kvitkovyi-magazyn.md) · [Ефір у TikTok](efir-tiktok.md)
 
 ---
 
