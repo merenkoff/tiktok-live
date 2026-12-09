@@ -375,17 +375,31 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
   }));
 }
 
-/**
- * A soft claim (ЕФ8, «лише після оплати») is orderable only while what it asks
- * for is free: it holds nothing itself, so the shelf less every reserve.
- */
-const SOFT_FREE_SQL = `(
+/** What is free of a claim's variant: the shelf less every reserve (a soft claim is none). */
+const SHELF_FREE_SQL = `(
   COALESCE((SELECT s.quantity FROM pos_stock s WHERE s.variant_id = c.variant_id), 0)
   - COALESCE((SELECT r.reserved FROM pos_stock_reserved r
-               WHERE r.variant_id = c.variant_id AND r.store_id = c.store_id), 0)
+               WHERE r.variant_id = c.variant_id AND r.store_id = c.store_id), 0))`;
+
+/**
+ * A soft claim (ЕФ8, «лише після оплати») is orderable only while what it asks
+ * for is free: it holds nothing itself, so the shelf less every reserve — and
+ * less every OLDER soft claim of the same buyer on that variant, or two
+ * «A12 104» on the last dress would both reach one order (2 of 1 on the shelf).
+ */
+const SOFT_FREE_SQL = `(
+  ${SHELF_FREE_SQL}
+  - COALESCE((SELECT SUM(e.quantity) FROM pos_live_claims e
+               WHERE e.store_id = c.store_id AND e.buyer_id = c.buyer_id AND e.variant_id = c.variant_id
+                 AND e.status = 'held' AND e.soft AND (e.expires_at IS NULL OR e.expires_at > NOW())
+                 AND (e.created_at, e.id) < (c.created_at, c.id)), 0)
   >= c.quantity)`;
 
-/** A «лише після оплати» buyer's claims someone else took first. */
+/**
+ * A «лише після оплати» buyer's claims someone else took first: the shelf no
+ * longer covers them. One that only repeats the buyer's own older claim on the
+ * last unit is not «taken» — it is simply not offered twice.
+ */
 async function takenClaims(storeId: number, buyerId: number): Promise<Array<{ name: string; label: string }>> {
   const { rows } = await pool.query(
     `SELECT p.name AS product_name, v.label
@@ -394,7 +408,7 @@ async function takenClaims(storeId: number, buyerId: number): Promise<Array<{ na
        JOIN pos_products p ON p.id = v.product_id
       WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held' AND c.soft
         AND (c.expires_at IS NULL OR c.expires_at > NOW())
-        AND NOT ${SOFT_FREE_SQL}
+        AND NOT (${SHELF_FREE_SQL} >= c.quantity)
       ORDER BY c.created_at, c.id
       LIMIT 30`,
     [storeId, buyerId]
@@ -402,8 +416,19 @@ async function takenClaims(storeId: number, buyerId: number): Promise<Array<{ na
   return rows.map((row) => ({ name: String(row.product_name), label: String(row.label ?? '') }));
 }
 
-/** Lock the shelves of the buyer's soft claims, so «free» stays free until the order commits. */
+/**
+ * Lock the shelves of the buyer's soft claims, so «free» stays free until the
+ * order commits. The buyer's held claims are locked FIRST: the desk's cancel
+ * and the expiry lock a claim and then its shelf, and the other order would
+ * let the two wait on each other.
+ */
 async function lockSoftShelves(client: DbClient, storeId: number, buyerId: number): Promise<void> {
+  await client.query(
+    `SELECT id FROM pos_live_claims
+      WHERE store_id = $1 AND buyer_id = $2 AND status = 'held'
+      ORDER BY id FOR UPDATE`,
+    [storeId, buyerId]
+  );
   await client.query(
     `SELECT s.variant_id FROM pos_stock s
       WHERE s.variant_id IN (
@@ -444,6 +469,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
     `SELECT p.name AS product_name, v.label,
             (SELECT COUNT(*)::int FROM pos_live_claims w
               WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
+                AND (NOT w.soft OR w.id = c.id)
                 AND (w.expires_at IS NULL OR w.expires_at > NOW())
                 AND (w.created_at, w.id) <= (c.created_at, c.id)) AS position
        FROM pos_live_claims c

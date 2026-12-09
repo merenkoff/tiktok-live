@@ -288,7 +288,8 @@ export function ClaimRow({
               )}
             </div>
           )}
-          {onMark && claim.buyer && tone !== 'closed' && (
+          {/* A blocked buyer's rows are all closed — «Розблокувати» stays on them. */}
+          {onMark && claim.buyer && (tone !== 'closed' || claim.buyer.blocked === true) && (
             <div className="mt-1">
               <BuyerMarks buyer={claim.buyer} onMark={onMark} large={large} />
             </div>

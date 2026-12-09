@@ -99,6 +99,24 @@ describe('BroadcastSettings (ЕФ8)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('від 15 хвилин до 3 днів');
   });
 
+  it('says a failed read in words and reads again on «Спробувати ще раз», never hiding the section', async () => {
+    const user = userEvent.setup();
+    settings.mockRejectedValueOnce(new Error('Network Error'));
+    renderWithProviders(<BroadcastSettings />);
+    await user.click(await screen.findByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await screen.findByTestId('broadcast-settings-save')).toBeDisabled();
+    expect(settings).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws nothing in a shell too old for the desk', async () => {
+    const { HostTooOldError } = await import('../lib/hostPlatform');
+    settings.mockRejectedValue(new HostTooOldError(['posRequest']));
+    const { container } = renderWithProviders(<BroadcastSettings />);
+    await waitFor(() => expect(settings).toHaveBeenCalled());
+    await waitFor(() => expect(container.querySelector('[data-testid="broadcast-settings"]')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Спробувати ще раз' })).not.toBeInTheDocument();
+  });
+
   it('draws nothing on a server without the settings', async () => {
     settings.mockRejectedValue({ response: { status: 404 } });
     const { container } = renderWithProviders(<BroadcastSettings />);

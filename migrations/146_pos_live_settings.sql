@@ -12,7 +12,8 @@
 --                        default), and after how many lapsed holds a buyer
 --                        is marked «лише після оплати» by itself (0 = never).
 --   pos_live_buyers    — when and how the mark was put (by the desk or by
---                        the rule); `first_paid` itself is 139's.
+--                        the rule) and when the desk last took it off;
+--                        `first_paid` itself is 139's.
 --   pos_live_claims    — `soft`: a claim of a buyer marked «лише після
 --                        оплати». It is seen on the desk and in the cart but
 --                        holds nothing — the goods go to whoever orders first.
@@ -33,7 +34,11 @@ ALTER TABLE pos_live_settings
 ALTER TABLE pos_live_buyers
   ADD COLUMN IF NOT EXISTS first_paid_at TIMESTAMPTZ,
   -- TRUE when the rule (`hoarder_lapses`) put the mark, not the desk.
-  ADD COLUMN IF NOT EXISTS first_paid_auto BOOLEAN NOT NULL DEFAULT FALSE;
+  ADD COLUMN IF NOT EXISTS first_paid_auto BOOLEAN NOT NULL DEFAULT FALSE,
+  -- When the desk last took the mark off («Знову тримати бронь»): the rule
+  -- counts only holds that lapsed after it, so one more lapse does not undo
+  -- the seller's decision.
+  ADD COLUMN IF NOT EXISTS first_paid_cleared_at TIMESTAMPTZ;
 
 ALTER TABLE pos_live_claims
   ADD COLUMN IF NOT EXISTS soft BOOLEAN NOT NULL DEFAULT FALSE;

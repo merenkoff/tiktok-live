@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { SectionHead } from '@pos/platform/ui';
 import { deskApi, deskError, deskStatus } from '../lib/deskApi';
+import { HostTooOldError } from '../lib/hostPlatform';
 import { useDeskChime } from '../hooks/useDeskChime';
 import { hoarderChoiceText, holdChoiceText } from '../lib/settingsWords';
 import type { LiveBroadcastSettings } from '../types';
@@ -70,9 +71,10 @@ export function BroadcastSettings() {
       })
       .catch((e) => {
         if (!alive) return;
-        // An older shell or server: the section is simply not there yet.
-        const code = deskStatus(e);
-        setStatus(code === 404 || code === null ? 'unavailable' : 'error');
+        // An older shell (no `api.posRequest`) or server (404): the section is
+        // simply not there yet. Anything else — no network included — is a
+        // failure to read, with «Спробувати ще раз», never a section gone.
+        setStatus(e instanceof HostTooOldError || deskStatus(e) === 404 ? 'unavailable' : 'error');
       });
     return () => {
       alive = false;

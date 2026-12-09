@@ -542,5 +542,13 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     } finally {
       await pool.query(`UPDATE pos_live_settings SET path_bot = TRUE WHERE store_id = $1`, [store.storeId]);
     }
+    // Back on: what it would have said meanwhile stays unsaid — an hours-old
+    // «Тримаємо» is no longer news. A hold made now is.
+    await sweepLiveBot({ storeId: store.storeId });
+    expect(sent).toEqual([]);
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await sweepLiveBot({ storeId: store.storeId });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Тримаємо для вас/);
   });
 });

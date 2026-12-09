@@ -182,7 +182,8 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     await pool.query(`DELETE FROM pos_live_broadcasts WHERE store_id = $1`, [store.storeId]);
     await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
     await pool.query(
-      `UPDATE pos_live_buyers SET blocked_at = NULL, first_paid = FALSE, first_paid_auto = FALSE WHERE store_id = $1`,
+      `UPDATE pos_live_buyers SET blocked_at = NULL, first_paid = FALSE, first_paid_auto = FALSE, first_paid_cleared_at = NULL
+        WHERE store_id = $1`,
       [store.storeId]
     );
     await setStock(v98, 1);
@@ -577,5 +578,96 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       ]);
       expect(rows[0]).toEqual(round === 0 ? { first_paid: false, first_paid_auto: false } : { first_paid: true, first_paid_auto: true });
     }
+  });
+
+  it('counts a hoarder’s lapses after the desk unmarked them, and an expired order does not reset them (ЕФ8)', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, hoarder_lapses) VALUES ($1, 2)`, [store.storeId]);
+    const b = buyer();
+    const flag = async (id: number) =>
+      (await pool.query(`SELECT first_paid, first_paid_auto FROM pos_live_buyers WHERE id = $1`, [id])).rows[0];
+    const lapse = async () => {
+      const broadcast = await openBroadcast(store.storeId, null);
+      const claim = await comment('K7', b, broadcast.id);
+      expect(claim).toMatchObject({ status: 'held', soft: false });
+      await endBroadcast(store.storeId, 'stop');
+      await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [claim!.id]);
+      await expireLiveClaims();
+      return claim!.buyer!.id;
+    };
+
+    const buyerId = await lapse();
+    expect(await flag(buyerId)).toEqual({ first_paid: false, first_paid_auto: false });
+    // An order that lapsed unpaid is no proof the buyer pays.
+    await pool.query(
+      `INSERT INTO pos_online_orders (store_id, number, client_uuid, buyer_name, buyer_phone, payment, status, total_cents, source, live_buyer_id)
+       VALUES ($1, 900001, gen_random_uuid(), 'Олена', '380671234567', 'cod_np', 'expired', 0, 'live', $2)`,
+      [store.storeId, buyerId]
+    );
+    try {
+      await lapse();
+      expect(await flag(buyerId)).toEqual({ first_paid: true, first_paid_auto: true });
+
+      // The desk takes it off: the rule starts counting again, from then.
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/pos/live/buyers/${buyerId}/marks`,
+        headers: auth(store.sellerToken),
+        payload: { first_paid: false },
+      });
+      expect(res.json()).toMatchObject({ first_paid: false, first_paid_auto: false });
+      await lapse();
+      expect(await flag(buyerId)).toEqual({ first_paid: false, first_paid_auto: false });
+      await lapse();
+      expect(await flag(buyerId)).toEqual({ first_paid: true, first_paid_auto: true });
+    } finally {
+      await pool.query(`DELETE FROM pos_online_orders WHERE store_id = $1`, [store.storeId]);
+    }
+  });
+
+  it('keeps a «лише після оплати» buyer’s queue entry out of the queue’s limit and places (ЕФ8)', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, waitlist_limit) VALUES ($1, 1)`, [store.storeId]);
+    const broadcast = await openBroadcast(store.storeId, null);
+    expect(await comment('K7', buyer(), broadcast.id)).toMatchObject({ status: 'held' });
+    const hoarder = await comment('K7', buyer(), broadcast.id);
+    expect(hoarder).toMatchObject({ status: 'waitlist' });
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${hoarder!.buyer!.id}/marks`,
+      headers: auth(store.sellerToken),
+      payload: { first_paid: true },
+    });
+
+    // The queue of one is not full: the hoarder's entry would hold nothing in its turn.
+    const next = await comment('K7', buyer(), broadcast.id);
+    expect(next).toMatchObject({ status: 'waitlist' });
+    const desk = new Map((await readDesk(store.storeId, broadcast.id)).claims.map((c) => [c.id, c]));
+    expect(desk.get(next!.id)).toMatchObject({ waitlist_position: 1 });
+    expect(desk.get(hoarder!.id)).toMatchObject({ status: 'waitlist', soft: true, waitlist_position: 1 });
+    expect(await comment('K7', buyer(), broadcast.id)).toMatchObject({ status: 'cancelled', reason: 'waitlist_full' });
+  });
+
+  it('reads a «беру» past emoji and «@mentions» for the goods in the frame (ЕФ8, П3)', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, frame_claims) VALUES ($1, TRUE)`, [store.storeId]);
+    const broadcast = await openBroadcast(store.storeId, null);
+    const set = await app.inject({
+      method: 'PUT',
+      url: '/api/pos/live/frame',
+      headers: auth(store.sellerToken),
+      payload: { product_id: productId },
+    });
+    expect(set.json()).toMatchObject({ live: true, product_id: productId });
+
+    expect(await comment('моє 😍 104', buyer(), broadcast.id)).toMatchObject({
+      status: 'held',
+      source: 'frame',
+      variant: { id: v104 },
+    });
+    expect(await comment('@evelin_shop беру 98❤️', buyer(), broadcast.id)).toMatchObject({
+      status: 'held',
+      source: 'frame',
+      variant: { id: v98 },
+    });
+    expect(await comment('беру❤️', buyer(), broadcast.id)).toMatchObject({ status: 'needs_size', source: 'frame' });
+    expect(await comment('😍😍', buyer(), broadcast.id)).toBeNull();
   });
 });
