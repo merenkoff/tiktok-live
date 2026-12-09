@@ -47,6 +47,8 @@ const EXPECTED_COMMANDS = [
   'print_receipt',
   'print_slip',
   'print_webview',
+  'privat_terminal',
+  'privat_terminal_interrupt',
   'prune_module_remotes',
   'sync_module_remote',
   'window_close',

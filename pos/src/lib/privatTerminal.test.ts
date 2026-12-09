@@ -1,0 +1,196 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// PrivatBank's terminal answers, read the way the payment screen needs them.
+// The shapes are the bank's own examples («ECR PrivatBank protocol (JSON
+// based)» 1.0.3.5, clauses 4, 5.1.2 and 5.32.2).
+
+import { describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+import {
+  amountCents,
+  classifyPurchase,
+  normalizePrivatSettings,
+  privatCardTerminal,
+  privatHostProblem,
+  providerRefOf,
+  readLastOperation,
+  terminalName,
+  type PrivatReply,
+} from './privatTerminal';
+
+const APPROVED = {
+  method: 'Purchase',
+  step: 0,
+  params: {
+    amount: '220.50',
+    approvalCode: '999999',
+    invoiceNumber: '131220',
+    issuerName: 'VISA PRIVAT',
+    pan: '4731XXXXXXXX9838',
+    responseCode: '0000',
+    rrn: '014721258513',
+    terminalId: 'TSTSALE2',
+    paymentSystem: 'VISA',
+    txnType: '1',
+    date: '02.10.2019',
+    time: '09:11:07',
+  },
+  error: false,
+  errorDescription: '',
+};
+
+const reply = (response: unknown, sent = true, error: string | null = null): PrivatReply => ({
+  sent,
+  response: response as PrivatReply['response'],
+  error,
+});
+
+describe('classifyPurchase', () => {
+  it('approves the exact sum and keeps what finds it on the terminal again', () => {
+    expect(classifyPurchase(reply(APPROVED), 22_050)).toEqual({
+      kind: 'approved',
+      amountCents: 22_050,
+      providerRef: 'privatbank:TSTSALE2:131220:014721258513',
+      summary: 'VISA 4731XXXXXXXX9838 · код 999999',
+    });
+  });
+
+  it('reads the cancel (1001), a bank decline and a terminal code in words', () => {
+    expect(classifyPurchase(reply({ method: 'Purchase', params: { responseCode: '1001' }, error: true }), 100)).toEqual({
+      kind: 'cancelled',
+    });
+    expect(
+      classifyPurchase(
+        reply({
+          method: 'Purchase',
+          params: { responseCode: '0005', receipt: '…' },
+          error: true,
+          errorDescription: 'REJECTED! CONTACT THE CARD ISSUING BANK',
+        }),
+        100
+      )
+    ).toEqual({ kind: 'declined', message: 'REJECTED! CONTACT THE CARD ISSUING BANK' });
+    expect(classifyPurchase(reply({ method: 'Purchase', params: { responseCode: '1004' }, error: true }), 100)).toEqual({
+      kind: 'declined',
+      message: 'Немає зв’язку термінала з банком',
+    });
+  });
+
+  it('never calls a sum the terminal did not answer «paid»', () => {
+    expect(classifyPurchase(reply(null, false, 'Термінал не відповідає'), 100)).toEqual({
+      kind: 'unreachable',
+      message: 'Термінал не відповідає',
+    });
+    expect(classifyPurchase(reply(null, true, 'Термінал закрив з’єднання'), 100)).toEqual({
+      kind: 'unknown',
+      message: 'Термінал закрив з’єднання',
+    });
+    expect(classifyPurchase(reply(null, false, 'Термінал ще виконує попередню операцію'), 100)).toEqual({ kind: 'busy' });
+    expect(
+      classifyPurchase(reply({ method: 'ServiceMessage', params: { msgType: 'deviceBusy' }, error: false }), 100)
+    ).toEqual({ kind: 'busy' });
+    expect(
+      classifyPurchase(reply({ method: 'ServiceMessage', params: { msgType: 'methodNotImplemented' } }), 100).kind
+    ).toBe('declined');
+  });
+
+  it('refuses a partial approval of another sum', () => {
+    const partial = { ...APPROVED, params: { ...APPROVED.params, amount: '100.00', responseCode: '0010' } };
+    const out = classifyPurchase(reply(partial), 22_050);
+    expect(out.kind).toBe('mismatch');
+  });
+});
+
+describe('readLastOperation', () => {
+  it('describes the last purchase and offers it only when approved', () => {
+    const last = readLastOperation(reply({ ...APPROVED, method: 'GetReceiptInfo' }));
+    expect(last).toEqual({
+      approvedPurchase: true,
+      amountCents: 22_050,
+      summary: 'Оплата · 220,50 ₴ · 02.10.2019 09:11:07 · VISA 4731XXXXXXXX9838 · код 999999 · схвалено',
+      providerRef: 'privatbank:TSTSALE2:131220:014721258513',
+    });
+    const refund = readLastOperation(
+      reply({ ...APPROVED, method: 'GetReceiptInfo', params: { ...APPROVED.params, txnType: '5' } })
+    );
+    expect(refund).toMatchObject({ approvedPurchase: false, providerRef: null });
+    const declined = readLastOperation(
+      reply({ ...APPROVED, method: 'GetReceiptInfo', params: { ...APPROVED.params, responseCode: '0005' } })
+    );
+    expect(declined).toMatchObject({ approvedPurchase: false });
+  });
+
+  it('says what went wrong when the terminal cannot tell', () => {
+    expect(readLastOperation(reply(null, false, 'нема'))).toEqual({ error: 'нема' });
+    expect(
+      readLastOperation(
+        reply({
+          method: 'GetReceiptInfo',
+          params: { responseCode: '1000' },
+          error: true,
+          errorDescription: 'Cannot get receipt: Invalid merchant!',
+        })
+      )
+    ).toEqual({ error: 'Термінал відмовив в операції' });
+  });
+});
+
+describe('helpers', () => {
+  it('reads the protocol amount', () => {
+    expect(amountCents('0.60')).toBe(60);
+    expect(amountCents('220,5')).toBe(22_050);
+    expect(amountCents('12')).toBe(1200);
+    expect(amountCents('1.234')).toBeNull();
+    expect(amountCents(undefined)).toBeNull();
+  });
+
+  it('takes only a local IP, as Rust does', () => {
+    expect(privatHostProblem('192.168.1.50')).toBeNull();
+    expect(privatHostProblem('10.0.0.7')).toBeNull();
+    expect(privatHostProblem('172.31.0.1')).toBeNull();
+    expect(privatHostProblem('8.8.8.8')).toMatch(/локальній мережі/);
+    expect(privatHostProblem('172.32.0.1')).toMatch(/локальній мережі/);
+    expect(privatHostProblem('terminal.local')).toMatch(/цифрами/);
+    expect(privatHostProblem('')).toMatch(/Вкажіть/);
+  });
+
+  it('normalizes a stored setting', () => {
+    expect(normalizePrivatSettings(undefined)).toEqual({ enabled: false, host: '', port: 2000 });
+    expect(normalizePrivatSettings({ enabled: true, host: ' 192.168.0.9 ', port: 'x' })).toEqual({
+      enabled: true,
+      host: '192.168.0.9',
+      port: 2000,
+    });
+  });
+
+  it('names the terminal and builds a reference from what is there', () => {
+    expect(terminalName({ params: { vendor: 'PAX', model: 'A920' } })).toBe('PAX A920');
+    expect(terminalName(null)).toBeNull();
+    expect(providerRefOf({ rrn: '1' })).toBe('privatbank:::1');
+  });
+});
+
+describe('privatCardTerminal', () => {
+  it('sends the purchase through the one Rust command and reads its answer', async () => {
+    invoke.mockResolvedValueOnce(reply(APPROVED));
+    const terminal = privatCardTerminal({ enabled: true, host: '192.168.1.50', port: 2000 });
+    const out = await terminal.purchase(22_050);
+    expect(invoke).toHaveBeenCalledWith('privat_terminal', {
+      host: '192.168.1.50',
+      port: 2000,
+      op: { op: 'purchase', amount_cents: 22_050 },
+    });
+    expect(out.kind).toBe('approved');
+  });
+
+  it('turns a refused command into «not sent»', async () => {
+    invoke.mockRejectedValueOnce('Термінал має бути в локальній мережі');
+    const out = await privatCardTerminal({ enabled: true, host: '8.8.8.8', port: 2000 }).purchase(100);
+    expect(out).toEqual({ kind: 'unreachable', message: 'Термінал має бути в локальній мережі' });
+  });
+});

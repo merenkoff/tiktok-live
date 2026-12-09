@@ -18,6 +18,7 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { AboutCard } from '../components/AboutCard';
 import { PrinterEncodingPicker } from '../components/PrinterEncodingPicker';
+import { PrivatTerminalSection } from '../components/PrivatTerminalSection';
 import { HardwareDevice, listHardware } from '../lib/hardware';
 import { installUpdate } from '../lib/updates';
 import { fetchUpdateToken } from '../lib/updateToken';
@@ -743,6 +744,8 @@ export function HardwarePage() {
           </>
         )}
       </section>
+
+      <PrivatTerminalSection className={CARD} />
 
       {cafe && (
         <>

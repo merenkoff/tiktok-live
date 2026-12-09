@@ -41,6 +41,7 @@ import { getMeta } from '../../offline/db';
 import { printKitchenTickets } from '../../offline/kitchenTickets';
 import type { ExchangeResult, PaymentMethod, SaleDetail, SalePaymentInput } from '../../types';
 import { CheckoutModal, type CheckoutSplit } from '../../components/CheckoutModal';
+import { useCardTerminal } from '../../hooks/useCardTerminal';
 import { ReceiptSharePanel } from './ReceiptSharePanel';
 import { ExchangeCheckout } from '../../components/cashier/ExchangeCheckout';
 import { ConfirmSheet } from '../../components/cashier/ConfirmSheet';
@@ -194,6 +195,8 @@ export function RegisterPage() {
   const customerPanels = useModuleSlots('customer.Panel');
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  // PrivatBank's terminal set on «Обладнання» — the desktop till only (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md).
+  const cardTerminal = useCardTerminal(shell === 'cashier', checkoutOpen);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   // Putting this cart aside, and the shelf of carts any till can take back.
   // See TechDocs/POS_FLORIST_BENCH.md §9.
@@ -1771,6 +1774,7 @@ export function RegisterPage() {
           }}
           onConfirm={(payments, opts) => void pay(payments, { cashRounding: opts.cashRounding })}
           split={checkoutSplit}
+          cardTerminal={checkoutSplit ? null : cardTerminal}
         />
       )}
 
