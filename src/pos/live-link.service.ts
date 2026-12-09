@@ -42,7 +42,7 @@
 import { randomBytes } from 'crypto';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
-import { emitClaims, LiveDeskError } from './live-desk.service.js';
+import { emitClaims, LiveDeskError, readLiveSettings } from './live-desk.service.js';
 import { safeImageUrl } from './public-menu/menu.service.js';
 import { primaryDomainOf } from './store-domains.service.js';
 import { SHOP_ORDERABLE_SQL } from './online-store/sql.js';
@@ -149,6 +149,13 @@ export async function buyerLinks(
       'shop_off'
     );
   }
+  if (!(await readLiveSettings(pool, storeId)).paths.link) {
+    throw new LiveDeskError(
+      409,
+      'Посилання від продавчині вимкнено в налаштуваннях ефіру — увімкніть їх там, щоб надсилати покупцям.',
+      'path_off'
+    );
+  }
   // A token is made once; a race between two desks is settled by the
   // COALESCE — the second keeps the first one's token.
   for (const id of ids) {
@@ -223,8 +230,9 @@ export async function deskLinks(
 ): Promise<LiveDeskLinks> {
   const buyerIds = [...new Set(claims.map((c) => c.buyer?.id).filter((id): id is number => id != null))];
   const orderIds = [...new Set(claims.map((c) => c.online_order_id).filter((id): id is number => id != null))];
-  const [base, buyers, orders] = await Promise.all([
+  const [base, settings, buyers, orders] = await Promise.all([
     shopLinkBase(storeId),
+    readLiveSettings(pool, storeId),
     buyerIds.length
       ? pool.query(
           `SELECT id, link_token IS NOT NULL AS made, link_given_at, link_opened_at, verified_at
@@ -241,8 +249,9 @@ export async function deskLinks(
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
   ]);
   return {
-    links: base != null,
-    reserve_url: base ? `${base}/live` : null,
+    // ЕФ8: a way the owner switched off is not offered.
+    links: base != null && settings.paths.link,
+    reserve_url: base && settings.paths.reserves ? `${base}/live` : null,
     buyers: buyers.rows.map((row) => ({
       id: Number(row.id),
       link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
@@ -296,6 +305,13 @@ export interface LiveCartView {
   more: boolean;
   /** Holds the page cannot order (`SHOP_ORDERABLE_SQL`): the seller settles them. */
   other: Array<{ name: string; label: string }>;
+  /**
+   * ЕФ8: the buyer is «лише після оплати» and someone else took these first —
+   * the claim holds nothing, so it is not in the cart.
+   */
+  taken: Array<{ name: string; label: string }>;
+  /** ЕФ8: what is in the cart is not held for this buyer — the first to order takes it. */
+  first_paid: boolean;
   waitlist: Array<{ name: string; label: string; position: number }>;
   orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
 }
@@ -339,6 +355,7 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
       WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held'
         AND (c.expires_at IS NULL OR c.expires_at > NOW())
         AND ${SHOP_ORDERABLE_SQL}
+        AND (NOT c.soft OR ${SOFT_FREE_SQL})
       ORDER BY c.created_at, c.id
       LIMIT ${CART_MAX_CLAIMS + 1}${lock ? ' FOR UPDATE OF c' : ''}`,
     [storeId, buyerId]
@@ -356,6 +373,70 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
     free: 0,
     image_url: row.image_url ?? null,
   }));
+}
+
+/** What is free of a claim's variant: the shelf less every reserve (a soft claim is none). */
+const SHELF_FREE_SQL = `(
+  COALESCE((SELECT s.quantity FROM pos_stock s WHERE s.variant_id = c.variant_id), 0)
+  - COALESCE((SELECT r.reserved FROM pos_stock_reserved r
+               WHERE r.variant_id = c.variant_id AND r.store_id = c.store_id), 0))`;
+
+/**
+ * A soft claim (ЕФ8, «лише після оплати») is orderable only while what it asks
+ * for is free: it holds nothing itself, so the shelf less every reserve — and
+ * less every OLDER soft claim of the same buyer on that variant, or two
+ * «A12 104» on the last dress would both reach one order (2 of 1 on the shelf).
+ */
+const SOFT_FREE_SQL = `(
+  ${SHELF_FREE_SQL}
+  - COALESCE((SELECT SUM(e.quantity) FROM pos_live_claims e
+               WHERE e.store_id = c.store_id AND e.buyer_id = c.buyer_id AND e.variant_id = c.variant_id
+                 AND e.status = 'held' AND e.soft AND (e.expires_at IS NULL OR e.expires_at > NOW())
+                 AND (e.created_at, e.id) < (c.created_at, c.id)), 0)
+  >= c.quantity)`;
+
+/**
+ * A «лише після оплати» buyer's claims someone else took first: the shelf no
+ * longer covers them. One that only repeats the buyer's own older claim on the
+ * last unit is not «taken» — it is simply not offered twice.
+ */
+async function takenClaims(storeId: number, buyerId: number): Promise<Array<{ name: string; label: string }>> {
+  const { rows } = await pool.query(
+    `SELECT p.name AS product_name, v.label
+       FROM pos_live_claims c
+       JOIN pos_variants v ON v.id = c.variant_id
+       JOIN pos_products p ON p.id = v.product_id
+      WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held' AND c.soft
+        AND (c.expires_at IS NULL OR c.expires_at > NOW())
+        AND NOT (${SHELF_FREE_SQL} >= c.quantity)
+      ORDER BY c.created_at, c.id
+      LIMIT 30`,
+    [storeId, buyerId]
+  );
+  return rows.map((row) => ({ name: String(row.product_name), label: String(row.label ?? '') }));
+}
+
+/**
+ * Lock the shelves of the buyer's soft claims, so «free» stays free until the
+ * order commits. The buyer's held claims are locked FIRST: the desk's cancel
+ * and the expiry lock a claim and then its shelf, and the other order would
+ * let the two wait on each other.
+ */
+async function lockSoftShelves(client: DbClient, storeId: number, buyerId: number): Promise<void> {
+  await client.query(
+    `SELECT id FROM pos_live_claims
+      WHERE store_id = $1 AND buyer_id = $2 AND status = 'held'
+      ORDER BY id FOR UPDATE`,
+    [storeId, buyerId]
+  );
+  await client.query(
+    `SELECT s.variant_id FROM pos_stock s
+      WHERE s.variant_id IN (
+        SELECT c.variant_id FROM pos_live_claims c
+         WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held' AND c.soft AND c.variant_id IS NOT NULL)
+      ORDER BY s.variant_id FOR UPDATE OF s`,
+    [storeId, buyerId]
+  );
 }
 
 /** The buyer's holds the page cannot order — named, never priced or ordered. */
@@ -382,10 +463,13 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
   const held = await heldClaims(pool, store.id, buyer.id);
   const shown = held.slice(0, CART_MAX_CLAIMS);
   const other = await otherHolds(store.id, buyer.id);
+  const taken = await takenClaims(store.id, buyer.id);
+  const marks = await pool.query(`SELECT first_paid FROM pos_live_buyers WHERE id = $1`, [buyer.id]);
   const waiting = await pool.query(
     `SELECT p.name AS product_name, v.label,
             (SELECT COUNT(*)::int FROM pos_live_claims w
               WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
+                AND (NOT w.soft OR w.id = c.id)
                 AND (w.expires_at IS NULL OR w.expires_at > NOW())
                 AND (w.created_at, w.id) <= (c.created_at, c.id)) AS position
        FROM pos_live_claims c
@@ -431,6 +515,8 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
     hold_until: ends[0] ?? null,
     more: held.length > CART_MAX_CLAIMS,
     other,
+    taken,
+    first_paid: marks.rows[0]?.first_paid === true,
     waitlist: waiting.rows.map((row) => ({
       name: String(row.product_name),
       label: String(row.label ?? ''),
@@ -502,6 +588,9 @@ export async function createLiveOrder(
       await client.query('ROLLBACK');
       return { order: await buyerView(pool, store, mine), created: false };
     }
+    // ЕФ8: a «лише після оплати» buyer's claims are in the cart only while the
+    // goods are free — their shelves are locked before that is read.
+    await lockSoftShelves(client, store.id, buyer.id);
     // The oldest a cart takes — exactly what the page showed; the rest keep holding.
     const held = (await heldClaims(client, store.id, buyer.id, true)).slice(0, CART_MAX_CLAIMS);
     if (held.length === 0) {

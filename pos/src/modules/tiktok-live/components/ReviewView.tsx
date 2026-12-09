@@ -17,6 +17,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClaimRow } from './ClaimsPanel';
+import { BuyerMarkPills, BuyerMarks } from './BuyerMarks';
+import { deskApi, deskError } from '../lib/deskApi';
 import { BindProduct } from './BindProduct';
 import { PrintSheet } from './PrintSheet';
 import { useClaimChoices } from '../hooks/useClaimChoices';
@@ -486,11 +488,23 @@ function BuyerCard({
   const releasable = [...group.held.filter((c) => c.status === 'held'), ...group.queue].map((c) => c.id);
   const working = releasable.some((id) => busy.has(id));
   const holds = group.held.some((c) => c.status === 'held');
+  const buyer = [...group.held, ...group.queue, ...group.action, ...group.closed].find((c) => c.buyer)?.buyer ?? null;
+  // ЕФ8: marks move holds — the review is read again.
+  const mark = async (buyerId: number, marks: { first_paid?: boolean; blocked?: boolean }) => {
+    try {
+      await deskApi.marks(buyerId, marks);
+      review.reload();
+      return null;
+    } catch (e) {
+      return deskError(e);
+    }
+  };
 
   return (
     <article className="rounded-card bg-white p-4 shadow-card md:p-5" data-testid="review-buyer">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h4 className="text-[17px] font-semibold text-sq-heading">{group.name}</h4>
+        <BuyerMarkPills buyer={buyer} />
         {group.heldCents > 0 && (
           <span className="text-[17px] font-semibold tabular-nums text-sq-heading" data-testid="review-buyer-sum">
             {money(group.heldCents)}
@@ -562,6 +576,11 @@ function BuyerCard({
       </div>
       {(error || send.error) && <p className="mt-2 text-sm text-sq-danger">{error ?? send.error}</p>}
       {send.manual && <ManualText text={send.manual} onCopy={send.copiedByHand} />}
+      {buyer && (
+        <div className="mt-2">
+          <BuyerMarks buyer={buyer} onMark={mark} large={large} />
+        </div>
+      )}
     </article>
   );
 }

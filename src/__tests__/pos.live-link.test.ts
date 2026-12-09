@@ -408,4 +408,85 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     expect(noPhone.json().error).toMatch(/телефон/);
     expect((await pool.query(`SELECT COUNT(*)::int AS n FROM pos_live_claims WHERE id = ANY($1::bigint[]) AND status = 'held'`, [claims])).rows[0].n).toBe(2);
   });
+
+  // ── ЕФ8 ───────────────────────────────────────────────────────────────
+
+  it('gives a «лише після оплати» buyer what is still free; someone else’s hold wins (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, buyerId } = await buyerWithCart(broadcast.id);
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${buyerId}/marks`,
+      headers: auth(store.sellerToken),
+      payload: { first_paid: true },
+    });
+    // Their claims hold nothing now: the dresses and the hat are free on the shelf.
+    expect(await freeOf(dress)).toBe(3);
+    expect(await freeOf(hat)).toBe(1);
+    let page = (await cart(token)).json();
+    expect(page).toMatchObject({ first_paid: true, taken: [] });
+    expect(page.items.map((i: { claim_id: number }) => i.claim_id)).toEqual(claims);
+
+    // Someone takes the hat first: it leaves the hoarder's cart, named as taken.
+    expect(
+      await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: buyer(), comment: 'K7' })
+    ).toMatchObject({ status: 'held', soft: false });
+    page = (await cart(token)).json();
+    expect(page.items.map((i: { claim_id: number }) => i.claim_id)).toEqual([claims[0]]);
+    expect(page.taken).toEqual([{ name: 'Шапка', label: expect.any(String) }]);
+
+    // The page's cart (the dresses) still orders.
+    const placed = await place(token, form({ claim_ids: [claims[0]] }));
+    expect(placed.statusCode).toBe(201);
+    expect(await freeOf(dress)).toBe(1);
+  });
+
+  it('offers only the ways the owner left on (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: buyer(), comment: 'K7' });
+    await pool.query(
+      `INSERT INTO pos_live_settings (store_id, path_link, path_reserves) VALUES ($1, FALSE, FALSE)
+       ON CONFLICT (store_id) DO UPDATE SET path_link = FALSE, path_reserves = FALSE`,
+      [store.storeId]
+    );
+    try {
+      const refused = await links([claim!.buyer!.id]);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe('path_off');
+      const desk = (await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) })).json();
+      expect(desk).toMatchObject({ links: false, reserve_url: null });
+      const page = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/live-verify` });
+      expect(page.statusCode).toBe(404);
+    } finally {
+      await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
+    }
+  });
+
+  it('offers a «лише після оплати» buyer’s repeated claim once, and the order takes what is on the shelf (ЕФ8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, buyerId, who } = await buyerWithCart(broadcast.id);
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${buyerId}/marks`,
+      headers: auth(store.sellerToken),
+      payload: { first_paid: true },
+    });
+    // «K7» again: one hat on the shelf, already in this buyer's cart — not a second.
+    const again = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: who, comment: 'K7' });
+    expect(again).toMatchObject({ status: 'held', soft: true });
+    const page = (await cart(token)).json();
+    expect(page.items.map((i: { claim_id: number }) => i.claim_id)).toEqual(claims);
+    expect(page.taken).toEqual([]);
+
+    const placed = await place(token, form({ claim_ids: claims }));
+    expect(placed.statusCode).toBe(201);
+    const { rows } = await pool.query(
+      `SELECT COALESCE(SUM(i.quantity), 0)::int AS n
+         FROM pos_online_order_items i JOIN pos_online_orders o ON o.id = i.order_id
+        WHERE o.store_id = $1 AND i.variant_id = $2`,
+      [store.storeId, hat]
+    );
+    expect(rows[0].n).toBe(1);
+    expect(await freeOf(hat)).toBe(0);
+  });
 });

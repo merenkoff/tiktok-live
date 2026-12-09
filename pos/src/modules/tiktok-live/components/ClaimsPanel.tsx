@@ -10,6 +10,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { SizeChips } from './SizeChips';
+import { BuyerMarkPills, BuyerMarks, type MarkBuyer } from './BuyerMarks';
 import {
   buyerName,
   choicesFor,
@@ -54,6 +55,8 @@ interface ClaimsPanelProps {
   busy: ReadonlySet<number>;
   onChoose: (claimId: number, variantId: number) => Promise<string | null>;
   onCancel: (claimId: number) => Promise<string | null>;
+  /** ЕФ8: «лише після оплати» / «заблокувати»; without it the row offers neither. */
+  onMark?: MarkBuyer;
   emptyText: string;
   /** Held by the caller when it opens the list on a tab (the phone's «Ще N чекають на дію»). */
   filter?: ClaimFilter;
@@ -67,6 +70,7 @@ export function ClaimsPanel({
   busy,
   onChoose,
   onCancel,
+  onMark,
   emptyText,
   filter: heldFilter,
   onFilterChange,
@@ -117,6 +121,7 @@ export function ClaimsPanel({
               busy={busy.has(claim.id)}
               onChoose={onChoose}
               onCancel={onCancel}
+              onMark={onMark}
             />
           ))
         )}
@@ -139,6 +144,7 @@ export function ClaimRow({
   onCancel,
   large = false,
   bind,
+  onMark,
 }: {
   claim: LiveClaim;
   frame: LiveFrame | null;
@@ -149,6 +155,7 @@ export function ClaimRow({
   large?: boolean;
   /** The review's «Прив'язати до товару» (ЕФ4), in place of «+ до» the frame. */
   bind?: ReactNode;
+  onMark?: MarkBuyer;
 }) {
   const tone = claimTone(claim);
   const [error, setError] = useState<string | null>(null);
@@ -186,6 +193,7 @@ export function ClaimRow({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className={`font-semibold text-sq-heading ${large ? 'text-[19px]' : ''}`}>{buyerName(claim)}</span>
+            <BuyerMarkPills buyer={claim.buyer} />
             <span className={`text-sq-text ${large ? 'text-[17px] font-medium' : 'text-[15px]'}`}>{claimSubject(claim)}</span>
             <span className={`font-medium ${large ? 'text-[15px]' : 'text-sm'} ${STATUS[tone]}`} data-testid="claim-status">
               {claimStatusText(claim)}
@@ -195,6 +203,7 @@ export function ClaimRow({
           {claim.comment && (
             <p className={`mt-0.5 truncate text-sq-secondary ${large ? 'text-[15px]' : 'text-sm'}`} title={claim.comment}>
               «{claim.comment}»{claim.source === 'manual' && ' · вручну'}
+              {claim.source === 'frame' && ' · на товар у кадрі'}
             </p>
           )}
           {claim.note && <p className="mt-0.5 text-sm text-sq-warning">{claim.note}</p>}
@@ -277,6 +286,12 @@ export function ClaimRow({
                   Скасувати
                 </button>
               )}
+            </div>
+          )}
+          {/* A blocked buyer's rows are all closed — «Розблокувати» stays on them. */}
+          {onMark && claim.buyer && (tone !== 'closed' || claim.buyer.blocked === true) && (
+            <div className="mt-1">
+              <BuyerMarks buyer={claim.buyer} onMark={onMark} large={large} />
             </div>
           )}
           {error && <p className="mt-1.5 text-sm text-sq-danger">{error}</p>}

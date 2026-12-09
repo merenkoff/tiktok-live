@@ -304,6 +304,10 @@ export const POS_MIGRATIONS = [
   // ЕФ7: the broadcast's Telegram bot — a chat tied to a buyer by the same
   // code, and the messages it sends (TechDocs/POS_LIVE_DESK.md §17).
   '145_pos_live_telegram.sql',
+  // ЕФ8: the broadcast's settings — the ways to the cart, «беру» for the
+  // frame, «лише після оплати» (TechDocs/POS_LIVE_DESK.md §18). Re-creates
+  // `pos_stock_reserved` after 139 does.
+  '146_pos_live_settings.sql',
   // A store's Telegram and Viber links in its public profile — the guest menu's
   // row of links and the online store's footer.
   '147_pos_store_messengers.sql',

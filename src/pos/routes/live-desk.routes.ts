@@ -12,7 +12,7 @@
 // and closed to the marketer and to a support visit by their own defaults.
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { ensurePosAuth } from '../core/auth.js';
+import { ensurePosAuth, ensurePosOwner } from '../core/auth.js';
 import {
   addManualClaim,
   cancelClaim,
@@ -20,8 +20,13 @@ import {
   liveDeskAvailable,
   LiveDeskError,
   listBroadcasts,
+  markBuyer,
   readDesk,
+  readLiveSettings,
+  saveLiveSettings,
+  setLiveFrame,
 } from '../live-desk.service.js';
+import { pool } from '../../db.js';
 import { findLiveProducts, liveFrame } from '../live-frame.service.js';
 import { buyerLinks, deskLinks } from '../live-link.service.js';
 import { logger } from '../../logger.js';
@@ -148,6 +153,51 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     if (id === null) return reply.code(404).send({ error: 'Заявку не знайдено.', code: 'claim_not_found' });
     try {
       return await cancelClaim(auth.storeId, id);
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  // ── ЕФ8 ─────────────────────────────────────────────────────────────
+
+  /** The broadcast's settings: the hold, the queue, the ways to the cart, «беру», «лише після оплати». */
+  fastify.get('/live/broadcast-settings', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    const { timezone: _tz, ...settings } = await readLiveSettings(pool, auth.storeId);
+    return settings;
+  });
+
+  fastify.put('/live/broadcast-settings', { bodyLimit: 2048 }, async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const { timezone: _tz, ...settings } = await saveLiveSettings(auth.storeId, request.body);
+      return settings;
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** What the desk has in the frame, so a «беру» without a code can go to it. */
+  fastify.put('/live/frame', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await setLiveFrame(auth.storeId, request.body);
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** «Лише після оплати» and «Заблокувати» for one buyer. */
+  fastify.post('/live/buyers/:id/marks', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    const id = idParam((request.params as { id?: string }).id);
+    if (id === null) return reply.code(404).send({ error: 'Такого покупця немає.', code: 'buyer_not_found' });
+    try {
+      return await markBuyer(auth.storeId, id, request.body);
     } catch (error) {
       return refused(reply, error);
     }

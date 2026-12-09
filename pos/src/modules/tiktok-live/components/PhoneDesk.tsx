@@ -12,6 +12,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ClaimRow, ClaimsPanel, type ChoicesOf } from './ClaimsPanel';
+import type { MarkBuyer } from './BuyerMarks';
 import { ChatPanel } from './ChatPanel';
 import { latestClaims, type ClaimFilter } from '../lib/deskWords';
 import type { LiveBuyerRef, LiveClaim, LiveFrame, SessionLog } from '../types';
@@ -38,6 +39,7 @@ interface PhoneDeskProps {
   busy: ReadonlySet<number>;
   onChoose: (claimId: number, variantId: number) => Promise<string | null>;
   onCancel: (claimId: number) => Promise<string | null>;
+  onMark?: MarkBuyer;
   onAdd: (buyer: LiveBuyerRef, variantId: number, comment?: string) => Promise<string | null>;
   logs: SessionLog[];
   emptyText: string;
@@ -85,6 +87,7 @@ export function PhoneDesk(props: PhoneDeskProps) {
                   busy={props.busy.has(claim.id)}
                   onChoose={props.onChoose}
                   onCancel={props.onCancel}
+                  onMark={props.onMark}
                   large
                 />
               ))}
@@ -119,6 +122,7 @@ export function PhoneDesk(props: PhoneDeskProps) {
             busy={props.busy}
             onChoose={props.onChoose}
             onCancel={props.onCancel}
+            onMark={props.onMark}
             emptyText={props.emptyText}
             filter={filter}
             onFilterChange={setFilter}

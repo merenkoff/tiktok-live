@@ -51,6 +51,11 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /live/claims/:id/variant',
     'POST /live/claims/:id/cancel',
     'POST /live/buyers/links',
+    // ЕФ8: the broadcast's settings (the owner's), the frame, a buyer's marks.
+    'GET /live/broadcast-settings',
+    'PUT /live/broadcast-settings',
+    'PUT /live/frame',
+    'POST /live/buyers/:id/marks',
   ],
   stocktake: ['POST /stock/counts'],
   // The website's orders (track ІМ); the storefront's settings are the owner's.

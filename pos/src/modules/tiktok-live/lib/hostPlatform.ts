@@ -176,7 +176,7 @@ export function testLiveTelegram(): Promise<{ ok: boolean; username: string | nu
 // shell without it still gets the old feed and «Старт / Стоп», with a line that
 // says the desk needs an update, rather than no broadcast screen at all.
 
-type PosRequest = <T>(method: 'get' | 'post', path: string, body?: unknown) => Promise<T>;
+type PosRequest = <T>(method: 'get' | 'post' | 'put', path: string, body?: unknown) => Promise<T>;
 
 /** Does this shell let the module call POS routes? */
 export function hasDeskApi(): boolean {
@@ -184,7 +184,7 @@ export function hasDeskApi(): boolean {
 }
 
 /** `host.api.posRequest`, called as a METHOD — it reads its axios client off `this`. */
-export function deskRequest<T>(method: 'get' | 'post', path: string, body?: unknown): Promise<T> {
+export function deskRequest<T>(method: 'get' | 'post' | 'put', path: string, body?: unknown): Promise<T> {
   if (!hasDeskApi()) return Promise.reject(new HostTooOldError(['api.posRequest']));
   return (host.api as unknown as { posRequest: PosRequest }).posRequest<T>(method, path, body);
 }
