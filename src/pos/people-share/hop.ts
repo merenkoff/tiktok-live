@@ -136,6 +136,23 @@ export function hopCookieHeader(nowS: number): string {
 }
 
 /**
+ * Keep the pair «guest cookie — the transport site's browser id» a trip back
+ * from the transport site brought, for the menu and for a storefront alike.
+ * A later trip may bring another id — the transport site's storage was cleared
+ * in between. The pair follows the id the browser has now; the people base
+ * already holds the earlier one and joins both to one person. The same id
+ * again changes nothing, and the first trip's `created_at` stays.
+ */
+export async function linkGuestWeb(guestId: string, webId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO pos_people_guest_web (guest_id, web_id) VALUES ($1, $2)
+     ON CONFLICT (guest_id) DO UPDATE SET web_id = EXCLUDED.web_id
+       WHERE pos_people_guest_web.web_id <> EXCLUDED.web_id`,
+    [guestId, webId]
+  );
+}
+
+/**
  * Run before the menu page counts its open. Answers a 302 and returns true when
  * the page must not be sent: the trip out, or the clean return. `guestId` is
  * what `guestForMenuOpen` gave — null for a store that does not share.
@@ -158,17 +175,7 @@ export async function hopForMenuOpen(
       // the page opens as it is: no second trip, nothing linked.
       if (!hopTokenValid(cfg.secret, guestId, query._hop, nowS)) return false;
       const webId = typeof query._w === 'string' && WEB_ID_RE.test(query._w) ? query._w : null;
-      if (webId) {
-        // A later trip may bring another id — the transport site's storage was
-        // cleared in between. The pair follows the id the browser has now; the
-        // people base already holds the earlier one and joins both to one person.
-        await pool.query(
-          `INSERT INTO pos_people_guest_web (guest_id, web_id) VALUES ($1, $2)
-           ON CONFLICT (guest_id) DO UPDATE SET web_id = EXCLUDED.web_id
-             WHERE pos_people_guest_web.web_id <> EXCLUDED.web_id`,
-          [guestId, webId]
-        );
-      }
+      if (webId) await linkGuestWeb(guestId, webId);
       reply.code(302).header('Location', withoutHopParams(request.url)).header('Cache-Control', 'no-store').send();
       return true;
     }

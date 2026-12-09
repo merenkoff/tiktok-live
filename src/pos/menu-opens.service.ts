@@ -42,8 +42,12 @@ const HOUR_MS = 60 * 60 * 1000;
  * crawler, a headless browser, a command-line client. Deliberately NOT Viber
  * or any in-app browser — guests open the menu from those. An empty agent
  * counts: a phone always sends one.
+ *
+ * The storefront (`shop/src/guest.ts`) keeps a copy of this list — it has no
+ * code in common with the API — and `pos.people-shop.test.ts` holds the two
+ * word for word, so a crawler is a crawler on both.
  */
-const PREVIEW_AGENT_RE =
+export const PREVIEW_AGENT_RE =
   /\bbot\b|bot\/|[a-z]bot\b|crawler|spider|preview|facebookexternalhit|facebookcatalog|twitterbot|telegrambot|whatsapp|slackbot|discordbot|linkedinbot|pinterestbot|skypeuripreview|google-pagerenderer|headlesschrome|lighthouse|gtmetrix|pagespeed|\bcurl\/|\bwget\/|python-requests|python-urllib|go-http-client|java\/|libwww|httpclient|node-fetch|undici|axios\//i;
 
 export function isPreviewAgent(userAgent: unknown): boolean {

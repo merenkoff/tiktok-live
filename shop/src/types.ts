@@ -32,6 +32,12 @@ export interface Shop {
   categories: ShopCategory[];
   /** The store's primary domain (ІМ6), or null. Absent from an API older than ІМ6. */
   domain?: string | null;
+  /**
+   * The store shares its guests with the people base: the storefront puts the
+   * guest's mark on its visitors (guest.ts). Absent from an API older than the
+   * mark — read as «leave the visitor alone».
+   */
+  guest_mark?: boolean;
 }
 
 /** Whose a store's own domain is (ІМ6, `GET /public/shop-domain/:host`). */

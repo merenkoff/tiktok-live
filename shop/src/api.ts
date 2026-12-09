@@ -7,12 +7,23 @@
 // per store, in memory — the storefront is one replica, and a category added
 // at the till may take that long to appear. Catalogue pages and products are
 // not cached: «є / немає» must be what the shelf says now.
+//
+// The guest's mark (guest.ts) asks three more things of the API — the trip out
+// through the transport site, the way back, a page opened — and none of them is
+// worth making a buyer wait for: each has its own short timeout, never throws,
+// and a store whose answers fail is left alone for a while (`pause`).
 
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
 
 export type Fetch = typeof fetch;
 
 const TIMEOUT_MS = 8_000;
+/** A guest call the page does not wait for: the page opens as before without it. */
+const GUEST_TIMEOUT_MS = 1_500;
+/** A store whose guest calls failed is left alone this long… */
+const GUEST_FAILED_PAUSE_MS = 30_000;
+/** …and one that said «nothing to do» (it no longer shares, the API has no hop page) this long. */
+const GUEST_OFF_PAUSE_MS = 60_000;
 const SHOP_TTL_MS = 30_000;
 /**
  * A host's answer is kept a minute, a «no such domain» too: every page on a
@@ -55,20 +66,47 @@ export interface ApiAnswer {
   body: unknown;
 }
 
+/** The trip the API signed for a guest: the transport site's hop page and the token for the way back. */
+export interface GuestHop {
+  url: string;
+  token: string;
+}
+
+/** A page a guest opened, as the API takes it (`POST …/guest/open`). */
+export interface GuestOpenBody {
+  guest_id: string;
+  page: string;
+  product_id?: number;
+  tag?: string;
+  ua: string;
+}
+
+export interface ApiOptions {
+  /** Test seam: how long a guest call may take. */
+  guestTimeoutMs?: number;
+}
+
 export class StorefrontApi {
   private shops = new Map<string, { at: number; shop: Shop | null }>();
   private domains = new Map<string, { at: number; domain: ShopDomain | null }>();
+  /** Per store: until when its guest calls are not made (see the header). */
+  private guestPaused = new Map<string, number>();
+  private readonly guestTimeoutMs: number;
 
   constructor(
     private readonly base: string,
     private readonly fetchImpl: Fetch = fetch,
-    private readonly now: () => number = Date.now
-  ) {}
+    private readonly now: () => number = Date.now,
+    options: ApiOptions = {}
+  ) {
+    this.guestTimeoutMs = options.guestTimeoutMs ?? GUEST_TIMEOUT_MS;
+  }
 
   /** Test seam: forget the cached shops. */
   forget(): void {
     this.shops.clear();
     this.domains.clear();
+    this.guestPaused.clear();
   }
 
   /**
@@ -116,13 +154,13 @@ export class StorefrontApi {
   }
 
   /** Any request; the answer as it came, or an ApiError for no answer at all. */
-  raw(code: string, path: string, init: RequestInit = {}): Promise<ApiAnswer> {
-    return this.request(this.url(code, path), init);
+  raw(code: string, path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<ApiAnswer> {
+    return this.request(this.url(code, path), init, timeoutMs);
   }
 
-  private async request(url: string, init: RequestInit = {}): Promise<ApiAnswer> {
+  private async request(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<ApiAnswer> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await this.fetchImpl(url, {
         ...init,
@@ -192,5 +230,79 @@ export class StorefrontApi {
   order(code: string, uuid: string): Promise<BuyerOrder | null> {
     if (!UUID_RE.test(uuid)) return Promise.resolve(null);
     return this.json<BuyerOrder>(code, `/orders/${uuid.toLowerCase()}`);
+  }
+
+  // ── the guest's mark (guest.ts) ─────────────────────────────────────────
+
+  private pause(code: string, ms: number): void {
+    this.guestPaused.set(code, this.now() + ms);
+  }
+
+  private isPaused(code: string): boolean {
+    const until = this.guestPaused.get(code);
+    if (until === undefined) return false;
+    if (this.now() < until) return true;
+    this.guestPaused.delete(code);
+    return false;
+  }
+
+  /** One guest call: a POST of JSON, with the short timeout. A failure pauses the store's guest calls. */
+  private async guestCall(code: string, path: string, body: unknown): Promise<ApiAnswer | null> {
+    try {
+      const answer = await this.raw(
+        code,
+        path,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+        this.guestTimeoutMs
+      );
+      if (answer.status >= 500) this.pause(code, GUEST_FAILED_PAUSE_MS);
+      return answer;
+    } catch {
+      this.pause(code, GUEST_FAILED_PAUSE_MS);
+      return null;
+    }
+  }
+
+  /**
+   * The trip out for a guest: the transport site's hop page and the token for
+   * the way back — or null, and the page opens as before. Null for anything
+   * short of a good answer: the store does not share (204) or the API has no
+   * such call (404) — the store is then left alone for a minute —, no answer,
+   * an answer that is not an https address and a token.
+   */
+  async guestHop(code: string, guestId: string, ua: string): Promise<GuestHop | null> {
+    if (this.isPaused(code)) return null;
+    const answer = await this.guestCall(code, '/guest/hop', { guest_id: guestId, ua });
+    if (!answer) return null;
+    if (answer.status === 204 || answer.status === 404) {
+      this.pause(code, GUEST_OFF_PAUSE_MS);
+      return null;
+    }
+    if (answer.status !== 200) return null;
+    const body = answer.body as Partial<GuestHop> | null;
+    if (!body || typeof body.url !== 'string' || typeof body.token !== 'string') return null;
+    try {
+      if (new URL(body.url).protocol !== 'https:') return null;
+    } catch {
+      return null;
+    }
+    return { url: body.url, token: body.token };
+  }
+
+  /**
+   * The browser came back from the transport site: let the API check the token
+   * and keep the pair. True only when it did. Never paused — it is asked once
+   * per trip, and a trip that is back must not lose its pair to an earlier
+   * failure of some other call.
+   */
+  async guestLink(code: string, guestId: string, token: string, webId: string): Promise<boolean> {
+    const answer = await this.guestCall(code, '/guest/link', { guest_id: guestId, token, web_id: webId });
+    return !!answer && answer.status === 200 && (answer.body as { linked?: unknown } | null)?.linked === true;
+  }
+
+  /** A page a guest opened. Not waited for, never throws, says nothing. */
+  async guestOpen(code: string, body: GuestOpenBody): Promise<void> {
+    if (this.isPaused(code)) return;
+    await this.guestCall(code, '/guest/open', body);
   }
 }
