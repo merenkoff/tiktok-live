@@ -20,7 +20,7 @@
 
 import { pool } from '../../db.js';
 import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
-import { thumbUrlOf } from '../uploads.service.js';
+import { imageSetOf, thumbUrlOf, type ImageSet } from '../uploads.service.js';
 import { sortVariantRuns } from '../verticals/variantOrder.js';
 import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
@@ -55,6 +55,12 @@ export interface PublicShopProduct {
   description: string | null;
   image_url: string | null;
   thumb_url: string | null;
+  /**
+   * The photo with its size and the smaller copies a page picks from
+   * (ПШ1-В); null when the server does not know it — the page then loads
+   * `image_url`, as before.
+   */
+  image: ImageSet | null;
   tag_ids: number[];
   price_from_cents: number;
   available: boolean;
@@ -217,6 +223,7 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
         description: row.needs_review ? null : text(row.description)?.slice(0, DESCRIPTION_MAX) ?? null,
         image_url: image,
         thumb_url: image ? thumbUrlOf(image) : null,
+        image: image ? imageSetOf(image) : null,
         tag_ids: tagsByProduct.get(row.product_id) ?? [],
         price_from_cents: row.price_cents,
         available: false,

@@ -16,6 +16,7 @@ import {
   frameOf,
   imageUrl,
   pager,
+  pictureOf,
   priceLine,
   productJsonLd,
   storeJsonLd,
@@ -46,11 +47,37 @@ export function ageTile(name: string): string {
   return n === 0 ? 'до року' : `${n} ${plural(n, 'рік', 'роки', 'років')}`;
 }
 
+/*
+ * How wide a photo is shown (ПШ1-В), from the stylesheets: the page is
+ * `.wrap` — 1120 px at most with 16 px each side, so `100vw − 32px` up to
+ * 1088 px.
+ *
+ * A card (`.ev-grid`): two columns with a 12 px gap on a phone, three from
+ * 700 px, four with a 20 px gap from 1000 px — 257 px at most.
+ */
+const CARD_SIZES =
+  '(min-width: 1120px) 257px, (min-width: 1000px) calc((100vw - 92px) / 4), (min-width: 700px) calc((100vw - 56px) / 3), calc((100vw - 44px) / 2)';
+/**
+ * The product page (`.ev-product`): from 900 px the photo is 1.05 of 2.05 parts
+ * of the page less the 48 px gap — 533 px at most, ≈ 420 px at 900 px.
+ */
+const PRODUCT_SIZES = '(min-width: 1120px) 533px, (min-width: 900px) calc((100vw - 80px) * 0.512), calc(100vw - 32px)';
+
+/** ` class="ev-wide"` for a photo wider than tall: shown whole in the 4:5 frame, not cut (ПШ-Д33). */
+const wideClass = (wide: boolean) => (wide ? raw(' class="ev-wide"') : '');
+
 function card(ctx: PageCtx, product: ShopProduct): Html {
-  const picture = imageUrl(ctx, product.thumb_url ?? product.image_url);
+  const thumb = imageUrl(ctx, product.thumb_url ?? product.image_url);
+  // Copies only: with none, the thumbnail — never the 3–5 MB original (§16.3).
+  const copies = pictureOf(ctx, product.image, 360, { copiesOnly: true });
+  const photo = copies
+    ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${CARD_SIZES}" alt="${product.name}" loading="lazy" width="264" height="330"${wideClass(copies.wide)}>`
+    : thumb
+      ? html`<img src="${thumb}" alt="${product.name}" loading="lazy" width="264" height="330">`
+      : '';
   return html`<li class="ev-card${product.available ? '' : ' out'}">
   <a href="${ctx.root}/p/${product.id}">
-    <span class="ev-pic">${picture ? html`<img src="${picture}" alt="${product.name}" loading="lazy" width="264" height="330">` : ''}${
+    <span class="ev-pic">${photo}${
       product.available ? '' : html`<span class="ev-badge">немає</span>`
     }</span>
     <span class="ev-name">${product.name}</span>
@@ -169,6 +196,7 @@ function deliveryBlock(ctx: PageCtx): Html {
 
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
+  const copies = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
   const only = product.variants.length === 1;
   const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
@@ -189,9 +217,16 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ogType: 'product',
     activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
     jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    preload: copies ? { picture: copies, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="ev-gallery">${image ? html`<img src="${image}" alt="${product.name}" width="640" height="800">` : html`<div class="ev-noimg"></div>`}</div>
+  <div class="ev-gallery">${
+    copies
+      ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
+      : image
+        ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
+        : html`<div class="ev-noimg"></div>`
+  }</div>
   <div class="ev-buy">
     <h1>${product.name}</h1>
     <p class="ev-price-big"><span data-price>${priceLine(product)}</span></p>
