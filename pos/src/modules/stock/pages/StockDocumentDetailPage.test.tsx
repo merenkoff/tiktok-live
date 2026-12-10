@@ -205,6 +205,51 @@ describe('StockDocumentDetailPage — goods sold by weight', () => {
   });
 });
 
+// A store group's transfer (СК6): a «ПМ» half is never reversed alone, and
+// what arrived from another store gets its tags at this store's prices.
+describe('StockDocumentDetailPage — a transfer between stores', () => {
+  const transfer = (type: 'transfer_out' | 'transfer_in', over: Partial<StockDocument> = {}) =>
+    document({ type, doc_number: 'ПМ-000003', note: type === 'transfer_out' ? 'Переміщення в «Кухня»' : 'Переміщення з «Парк»', ...over });
+
+  it('names the half, offers no reversal of it alone, and points to «Переміщення» where the module is', async () => {
+    useAuthStore.setState({
+      auth: makeAuthResponse({ store: { name: 'Парк', module_remotes: { 'store-group': { url: 'https://x/remote-entry.js' } } as never } }),
+      isAuthenticated: true,
+    });
+    getStockDocument.mockResolvedValue(transfer('transfer_out'));
+    renderPage();
+    expect(await screen.findByText(/Переміщення: відправлено/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Скасувати проведення' })).toBeNull();
+    const note = screen.getByTestId('transfer-reverse-note');
+    expect(note).toHaveTextContent('Переміщення скасовується цілком, в обох магазинах.');
+    expect(within(note).getByRole('link', { name: 'До переміщень' })).toHaveAttribute('href', '/admin/stores/transfers');
+    // Sent goods get no tags here.
+    expect(screen.queryByRole('button', { name: 'Друк цінників' })).toBeNull();
+  });
+
+  it('says the same without a link where the module is not connected', async () => {
+    getStockDocument.mockResolvedValue(transfer('transfer_in'));
+    renderPage();
+    const note = await screen.findByTestId('transfer-reverse-note');
+    expect(within(note).queryByRole('link')).toBeNull();
+  });
+
+  it('prints tags for what arrived from another store, but not for a reversal of it', async () => {
+    const user = userEvent.setup();
+    getStockDocument.mockResolvedValue(transfer('transfer_in'));
+    const { unmount } = renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Друк цінників' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Друк цінників' });
+    expect(within(dialog).getByText('Усього цінників: 5')).toBeInTheDocument();
+    unmount();
+
+    getStockDocument.mockResolvedValue(transfer('transfer_in', { reversal_of_id: 11 }));
+    renderPage();
+    await screen.findByText('ПМ-000003');
+    expect(screen.queryByRole('button', { name: 'Друк цінників' })).toBeNull();
+  });
+});
+
 describe('receivedTagSources', () => {
   it('folds lines into products and counts what arrived per variant, skipping stubs', () => {
     const out = receivedTagSources([

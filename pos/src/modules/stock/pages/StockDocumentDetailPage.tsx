@@ -7,7 +7,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api, formatUah, unitPriceLabel, useAuthStore, useVertical, WEIGHED_PRICE_PER } from '@pos/platform';
 import type { StockDocument, StockDocumentLine } from '@pos/platform';
 import { ArrowLeft, FileText, PageHeader, Printer, SectionHead } from '@pos/platform/ui';
-import { STATUS_LABEL, TYPE_GLYPH, TYPE_LABEL, statusChipClass } from '../lib/documents';
+import { STATUS_LABEL, TYPE_GLYPH, TYPE_LABEL, isTransferDocument, statusChipClass } from '../lib/documents';
+import { TRANSFERS_PATH, hasStoreGroupModule } from '../../../lib/myStores';
 import { receivedTagSources } from '../lib/receivedTags';
 import { confirmStubsMessage, summarizeStubs } from '../lib/stubs';
 import { costPer, costUnit, shownCost, signedStockCell, stockCell, type StockUnitRow } from '../lib/stockUnits';
@@ -47,6 +48,7 @@ export function StockDocumentDetailPage() {
   const [busy, setBusy] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const storeName = useAuthStore((s) => s.auth?.store.name ?? '');
+  const groupModule = useAuthStore((s) => hasStoreGroupModule(s.auth?.store.module_remotes));
   const tagSources = useMemo(() => receivedTagSources(doc?.lines ?? []), [doc]);
 
   useEffect(() => {
@@ -111,10 +113,12 @@ export function StockDocumentDetailPage() {
   if (!doc) return <p className="text-sq-secondary text-sm">Завантаження…</p>;
 
   const lines = doc.lines ?? [];
-  // A posted receipt and only that: a draft's stubs have no variant to print,
-  // and a reversal is itself type `receipt` — with `reversal_of_id` set.
+  // A posted receipt, or goods that arrived from another store of the group
+  // (`transfer_in`, СК6) — tagged at THIS store's prices. A draft's stubs have
+  // no variant to print, and a reversal is of the same type with
+  // `reversal_of_id` set.
   const canPrintTags =
-    doc.type === 'receipt' &&
+    (doc.type === 'receipt' || doc.type === 'transfer_in') &&
     doc.status === 'posted' &&
     doc.reversal_of_id == null &&
     tagSources.byVariant.size > 0;
@@ -235,7 +239,18 @@ export function StockDocumentDetailPage() {
             Провести
           </button>
         )}
-        {doc.status === 'posted' && doc.type !== 'inventory' && (
+        {/* A transfer's half is never reversed alone (СК6): the transfer is, from «Переміщення». */}
+        {doc.status === 'posted' && isTransferDocument(doc.type) && (
+          <p className="text-[14px] text-sq-secondary" data-testid="transfer-reverse-note">
+            Переміщення скасовується цілком, в обох магазинах.{' '}
+            {groupModule && (
+              <Link to={TRANSFERS_PATH} className="font-semibold text-sq-blue hover:underline">
+                До переміщень
+              </Link>
+            )}
+          </p>
+        )}
+        {doc.status === 'posted' && doc.type !== 'inventory' && !isTransferDocument(doc.type) && (
           <button
             type="button"
             disabled={busy}
