@@ -34,10 +34,15 @@ export interface ListFilters {
   price_min?: number;
   price_max?: number;
   tag: number[];
+  /** One of the owner's ticks — a home-page shelf's «Усі» opens the list of it. */
+  label?: ShopLabel;
+  /** Only goods with a markdown. */
+  sale: boolean;
   available: boolean;
 }
 
-const MAX_VALUES = 20;
+/** How many values of one kind the API takes (it refuses more with a 400). */
+export const MAX_VALUES = 20;
 const MAX_PRICE = 1_000_000;
 
 function values(raw: unknown): string[] {
@@ -72,14 +77,28 @@ export function readListFilters(query: Record<string, unknown>, defaultSort: Cat
   let priceMax = whole(query.price_max);
   if (priceMin !== undefined && priceMax !== undefined && priceMin > priceMax) [priceMin, priceMax] = [priceMax, priceMin];
   const [availableRaw] = values(query.available).slice(-1);
+  const [labelRaw] = values(query.label).slice(-1);
+  const [saleRaw] = values(query.sale).slice(-1);
   return {
     sort,
     size,
     ...(priceMin !== undefined ? { price_min: priceMin } : {}),
     ...(priceMax !== undefined ? { price_max: priceMax } : {}),
     tag,
+    ...((SHOP_LABELS as readonly string[]).includes(labelRaw ?? '') ? { label: labelRaw as ShopLabel } : {}),
+    sale: saleRaw === '1',
     available: availableRaw === '1',
   };
+}
+
+/**
+ * The filters as the API understood them (`applied`), where it tidies what it
+ * reads: a size «M» is its «m», «98/104» its «98-104» — the values its facets
+ * use, so the chosen chip is ticked and the next «Показати» keeps it. The
+ * categories stay the page's own (the API's list also has the one in the path).
+ */
+export function withApplied(f: ListFilters, applied: { size: string[] } | undefined): ListFilters {
+  return applied ? { ...f, size: [...applied.size] } : f;
 }
 
 /** Whether a buyer narrowed or reordered the list — such a page is not one to index. */
@@ -90,13 +109,22 @@ export function isFiltered(f: ListFilters, defaultSort: CatalogSort): boolean {
     f.price_min !== undefined ||
     f.price_max !== undefined ||
     f.tag.length > 0 ||
+    f.label !== undefined ||
+    f.sale ||
     f.available
   );
 }
 
 /** How many filters are on — what «Фільтри (N)» says. The order is not one of them. */
 export function filterCount(f: ListFilters): number {
-  return f.size.length + f.tag.length + (f.price_min !== undefined || f.price_max !== undefined ? 1 : 0) + (f.available ? 1 : 0);
+  return (
+    f.size.length +
+    f.tag.length +
+    (f.price_min !== undefined || f.price_max !== undefined ? 1 : 0) +
+    (f.label ? 1 : 0) +
+    (f.sale ? 1 : 0) +
+    (f.available ? 1 : 0)
+  );
 }
 
 /**
@@ -111,6 +139,8 @@ export function listParams(f: ListFilters, defaultSort: CatalogSort): URLSearchP
   if (f.price_min !== undefined) out.set('price_min', String(f.price_min));
   if (f.price_max !== undefined) out.set('price_max', String(f.price_max));
   for (const t of f.tag) out.append('tag', String(t));
+  if (f.label) out.set('label', f.label);
+  if (f.sale) out.set('sale', '1');
   if (f.available) out.set('available', '1');
   return out;
 }

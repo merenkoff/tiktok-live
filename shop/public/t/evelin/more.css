@@ -13,7 +13,7 @@
 
 .ev-more{
   --ev-bg:#FEFEFD;--ev-surface:#F3F6FA;--ev-rule:#DCE4EE;
-  --ev-accent:var(--ev-navy);--ev-accent-ink:#fff;--ev-second:var(--ev-navy);
+  --ev-accent:var(--ev-navy);--ev-accent-ink:#fff;--ev-second:var(--ev-navy);--ev-hit:var(--ev-plum);
   --ev-head:"Jost","Mulish",Arial,sans-serif;--ev-body:"Mulish",-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;--ev-script:"Jost",Arial,sans-serif;
   --ev-head-weight:600;--ev-head-tracking:.08em;--ev-head-case:uppercase;--ev-r:8px;--ev-card-r:6px;--ev-btn-r:6px;--ev-gap:22px;
   --ev-stripes:repeating-linear-gradient(90deg,var(--ev-navy) 0 14px,#fff 14px 28px);

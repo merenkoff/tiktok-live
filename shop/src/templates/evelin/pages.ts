@@ -24,7 +24,7 @@ import {
   variantChip,
   type PageCtx,
 } from '../../pages.js';
-import { filterCount, isFiltered, listParams, type CatalogSort } from '../../catalogQuery.js';
+import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters, type ShopLabel } from '../../catalogQuery.js';
 import type { LiveVerifyInfo, Shop, ShopCategory, ShopPage, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
 import { BRAND, channels } from './frame.js';
@@ -85,15 +85,38 @@ function card(ctx: PageCtx, product: ShopProduct): Html {
         : ''
     }${product.available ? '' : html`<span class="ev-badge">немає</span>`}</span>
     <span class="ev-name">${product.name}</span>
-    <span class="ev-price">${priceLine(product)}</span>
+    <span class="ev-price">${listPriceLine(product)}</span>
   </a>
 </li>`;
+}
+
+/**
+ * A card's price in a list: the one the list ordered it by (`list_price` — the
+ * cheapest size in stock, or the one the buyer's size and price filters
+ * found), so «Спочатку дешевші» reads in order and «74, до 400 ₴» never says
+ * «від 120 ₴» of a sold-out 68. An API without it gets the base line.
+ */
+function listPriceLine(product: ShopProduct): Html {
+  const price = product.list_price;
+  if (!price) return priceLine(product);
+  const old = price.compare_at_cents;
+  return html`<span class="price${old ? ' sale' : ''}">${price.from ? 'від ' : ''}${uah(price.cents)}</span>${
+    old ? html` <s class="old">${uah(old)}</s>` : ''
+  }`;
 }
 
 /** The owner's ticks a card shows (ПШ-Д15); «Рекомендуємо» is the home page's shelf, not a badge. */
 const LABEL_WORDS = { new: 'Новинка', hit: 'Хіт' } as const;
 
-/** A home-page shelf is drawn from four goods up — fewer reads as an accident. */
+/** A list of one tick or of the markdowns, as its shelf and its page call it (ПШ-Д15: one word on the till and the site). */
+const LIST_WORDS: Record<ShopLabel | 'sale', string> = {
+  recommended: 'Рекомендуємо',
+  hit: 'Хіти',
+  new: 'Новинки',
+  sale: 'Розпродаж',
+};
+
+/** A home-page shelf is drawn from four goods in stock up — fewer reads as an accident. */
 const SHELF_MIN = 4;
 const SHELF_MAX = 8;
 
@@ -142,20 +165,30 @@ function tiles(ctx: PageCtx, title: string, list: ShopCategory[], label: (c: Sho
 </section>`;
 }
 
-/** A shelf of the home page from a data block; nothing below four goods or on an API that did not filter. */
-function shelf(ctx: PageCtx, title: string, block: unknown): Html | string {
-  const found = (block as ShopPage | null | undefined)?.products ?? [];
+/**
+ * A shelf of the home page from a data block: goods in stock only, nothing
+ * below four or on an API that did not filter, and «Усі N» to the whole list
+ * when there are more than the shelf shows.
+ */
+function shelf(ctx: PageCtx, list: ShopLabel | 'sale', block: unknown): Html | string {
+  const page = block as ShopPage | null | undefined;
+  const found = page?.products ?? [];
   if (found.length < SHELF_MIN) return '';
+  const all = `${ctx.root}/search?${list === 'sale' ? 'sale=1' : `label=${list}`}&available=1`;
   return html`<section class="ev-section ev-shelf">
-  <h2>${title}</h2>
+  <h2>${LIST_WORDS[list]}</h2>
   ${cards(ctx, found.slice(0, SHELF_MAX))}
+  ${page && page.total > SHELF_MAX
+    ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${all}">Усі ${goodsCount(page.total)}</a></p>`
+    : ''}
 </section>`;
 }
 
-/** «Нові надходження» when the API put the newest first, else the plain «Каталог». */
-function catalogTitle(page: ShopPage, first: boolean): string {
-  const name = page.applied?.sort === 'new' ? 'Нові надходження' : 'Каталог';
-  return first ? name : `${name} — сторінка ${page.page}`;
+/** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. */
+function catalogHead(page: ShopPage, first: boolean): Html {
+  return html`<h2>${first ? 'Каталог' : `Каталог — сторінка ${page.page}`}</h2>${
+    page.applied?.sort === 'new' ? html`<p class="ev-found">Спочатку нові надходження, продане — в кінці.</p>` : ''
+  }`;
 }
 
 export function homePage(ctx: PageCtx, page: ShopPage): Html {
@@ -182,14 +215,14 @@ export function homePage(ctx: PageCtx, page: ShopPage): Html {
   </div>
 </section>
 ${liveBlock(ctx)}
-${shelf(ctx, 'Вибране', ctx.blocks.picks)}
+${shelf(ctx, 'recommended', ctx.blocks.picks)}
 ${tiles(ctx, 'За віком', children(shop, AGE_FOLDER), (c) => ageTile(c.name))}
 ${tiles(ctx, 'За розміром', children(shop, SIZE_FOLDER), (c) => c.name, 'см')}
-${shelf(ctx, 'Хіти', ctx.blocks.hits)}
-${shelf(ctx, 'Розпродаж', ctx.blocks.sale)}`
+${shelf(ctx, 'hit', ctx.blocks.hits)}
+${shelf(ctx, 'sale', ctx.blocks.sale)}`
       : ''}
 <section class="ev-section" id="catalog">
-  <h2>${catalogTitle(page, first)}</h2>
+  ${catalogHead(page, first)}
   ${page.products.length ? cards(ctx, page.products) : html`<p class="ev-empty">Товари скоро з’являться.</p>`}
   ${pager(ctx, page, '/')}
 </section>
@@ -296,34 +329,58 @@ function defaultSortOf(ctx: PageCtx): CatalogSort {
 
 /**
  * The filters above a list: the order, the sizes in stock (with the age beside
- * a height), a price from–to and «Лише в наявності» — a GET form that works
- * without a script. Drawn only when the API said what it understood
- * (`applied`); open when a filter is on, folded otherwise.
+ * a height), a price from–to, «Лише зі знижкою», «Лише в наявності» — a GET
+ * form that works without a script. Drawn only when the API said what it
+ * understood (`applied`); open when a filter is on, folded otherwise. Every
+ * filter it counts is on screen and can be taken off: a category or a tick
+ * that came in the address is a ticked chip, not a hidden field.
  */
-function filterForm(ctx: PageCtx, page: ShopPage, path: string, keep: Record<string, string>): Html | string {
-  const listing = ctx.listing;
+function filterForm(
+  ctx: PageCtx,
+  page: ShopPage,
+  path: string,
+  keep: Record<string, string>,
+  listing: ListFilters | null | undefined
+): Html | string {
   if (!listing || !page.applied) return '';
   const def = defaultSortOf(ctx);
   const count = filterCount(listing);
-  const sizes = (page.facets?.sizes ?? []).filter((s) => s.count > 0 || listing.size.includes(s.value));
+  const facetSizes = page.facets?.sizes ?? [];
+  const sizes = [
+    ...facetSizes.filter((s) => s.count > 0 || listing.size.includes(s.value)),
+    // A chosen size the facets do not list (a store too large to count them) still shows, ticked.
+    ...listing.size
+      .filter((v) => !facetSizes.some((s) => s.value === v))
+      .map((v) => ({ value: v, label: v, hint: null as string | null, count: 0 })),
+  ];
+  const categories = listing.tag
+    .map((id) => ctx.shop.categories.find((c) => c.id === id))
+    .filter((c): c is ShopCategory => !!c);
   const price = page.facets?.price ?? null;
+  const showSale = !('sale' in keep) && (listing.sale || (page.facets?.sale ?? 0) > 0);
   const reset = new URLSearchParams(keep).toString();
   const changed = count > 0 || listing.sort !== def;
+  const chip = (name: string, value: string, words: string, checked: boolean, hint?: string | null) =>
+    html`<label class="ev-size"><input type="checkbox" name="${name}" value="${value}"${checked ? raw(' checked') : ''}><span>${words}${
+      hint ? html`<small>${hint}</small>` : ''
+    }</span></label>`;
   return html`<details class="ev-filters"${count ? raw(' open') : ''}>
   <summary>Фільтри${count ? ` (${count})` : ''}</summary>
   <form class="ev-filter-form" method="get" action="${ctx.root}${path}">
     ${Object.entries(keep).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
-    ${listing.tag.map((t) => html`<input type="hidden" name="tag" value="${t}">`)}
     <label class="ev-field">Порядок
       <select name="sort">${SORT_WORDS.map(
         ([value, words]) => html`<option value="${value}"${value === listing.sort ? raw(' selected') : ''}>${words}</option>`
       )}</select>
     </label>
+    ${categories.length || listing.label
+      ? html`<fieldset class="ev-sizes"><legend>Також</legend>${categories.map((c) =>
+          chip('tag', String(c.id), categoryLabel(ctx.shop, c), true)
+        )}${listing.label ? chip('label', listing.label, LIST_WORDS[listing.label], true) : ''}</fieldset>`
+      : ''}
     ${sizes.length
-      ? html`<fieldset class="ev-sizes"><legend>Розмір</legend>${sizes.map(
-          (s) => html`<label class="ev-size"><input type="checkbox" name="size" value="${s.value}"${
-            listing.size.includes(s.value) ? raw(' checked') : ''
-          }><span>${s.label}${s.hint ? html`<small>${s.hint}</small>` : ''}</span></label>`
+      ? html`<fieldset class="ev-sizes"><legend>Розмір</legend>${sizes.map((s) =>
+          chip('size', s.value, s.label, listing.size.includes(s.value), s.hint)
         )}</fieldset>`
       : ''}
     <fieldset class="ev-price-range"><legend>Ціна, ₴</legend>
@@ -331,6 +388,7 @@ function filterForm(ctx: PageCtx, page: ShopPage, path: string, keep: Record<str
       <span aria-hidden="true">—</span>
       <input type="number" name="price_max" inputmode="numeric" min="0" step="1" value="${listing.price_max ?? ''}" placeholder="${price ? `до ${price.max}` : 'до'}" aria-label="Ціна до, ₴">
     </fieldset>
+    ${showSale ? html`<label class="ev-check"><input type="checkbox" name="sale" value="1"${listing.sale ? raw(' checked') : ''}> Лише зі знижкою</label>` : ''}
     <label class="ev-check"><input type="checkbox" name="available" value="1"${listing.available ? raw(' checked') : ''}> Лише в наявності</label>
     <div class="ev-filter-actions">
       <button class="ev-btn" type="submit">Показати</button>
@@ -340,13 +398,24 @@ function filterForm(ctx: PageCtx, page: ShopPage, path: string, keep: Record<str
 </details>`;
 }
 
-function listBody(ctx: PageCtx, page: ShopPage, path: string, keep: Record<string, string>, empty: string): Html {
-  const listing = ctx.listing;
+/**
+ * A list's filters, cards and pager. `keep` is what the page is (its words, or
+ * the tick a shelf's «Усі» opened) — kept by the form, «Скинути» and the pager,
+ * and not a filter to count.
+ */
+function listBody(
+  ctx: PageCtx,
+  page: ShopPage,
+  path: string,
+  keep: Record<string, string>,
+  empty: string,
+  listing: ListFilters | null | undefined = ctx.listing
+): Html {
   const def = defaultSortOf(ctx);
   const params = listing ? listParams(listing, def) : new URLSearchParams();
   for (const [k, v] of Object.entries(keep)) params.set(k, v);
   const filtered = listing ? isFiltered(listing, def) : false;
-  return html`${filterForm(ctx, page, path, keep)}
+  return html`${filterForm(ctx, page, path, keep, listing)}
 ${page.products.length
   ? cards(ctx, page.products)
   : html`<p class="ev-empty">${filtered ? 'Нічого не знайшлося — спробуйте зняти частину фільтрів.' : empty}</p>`}
@@ -378,16 +447,43 @@ ${listBody(ctx, page, path, {}, 'У цій категорії поки поро�
   });
 }
 
+/**
+ * Search — and, with no words, the whole list a home-page shelf's «Усі» opens
+ * (`?label=hit`, `?sale=1`): titled as the shelf is, its tick kept as what the
+ * page is rather than counted as a filter.
+ */
 export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html {
+  const listing = ctx.listing;
+  const list: ShopLabel | 'sale' | null = !q && listing ? (listing.label ?? (listing.sale ? 'sale' : null)) : null;
+  let keep: Record<string, string> = q ? { q } : {};
+  let shown = listing;
+  if (list === 'sale' && listing) {
+    keep = { sale: '1' };
+    shown = { ...listing, sale: false };
+  } else if (list && listing) {
+    keep = { label: list };
+    const { label: _label, ...rest } = listing;
+    shown = rest;
+  }
+  const heading = list ? LIST_WORDS[list] : 'Пошук';
   return frameOf(ctx)(ctx, {
-    title: q ? `«${q}» — пошук — ${ctx.shop.name}` : `Пошук — ${ctx.shop.name}`,
+    title: q ? `«${q}» — пошук — ${ctx.shop.name}` : `${heading} — ${ctx.shop.name}`,
     path: '/search',
     noindex: true,
-    body: html`<h1>Пошук</h1>
+    body: html`<h1>${heading}</h1>
 <form class="search big" action="${ctx.root}/search" method="get" role="search">
   <input type="search" name="q" value="${q}" placeholder="Назва або розмір" aria-label="Пошук товарів">
   <button type="submit" class="ev-btn">Шукати</button>
 </form>
-${page ? html`<p class="ev-found">Знайдено: ${goodsCount(page.total)}</p>${listBody(ctx, page, '/search', { q }, 'Нічого не знайдено.')}` : ''}`,
+${page
+  ? html`<p class="ev-found">${list ? goodsCount(page.total) : `Знайдено: ${goodsCount(page.total)}`}</p>${listBody(
+      ctx,
+      page,
+      '/search',
+      keep,
+      list ? 'Тут поки порожньо.' : 'Нічого не знайдено.',
+      shown
+    )}`
+  : ''}`,
   });
 }

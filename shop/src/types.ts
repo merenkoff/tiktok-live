@@ -76,6 +76,12 @@ export interface ShopProduct {
   image?: ShopImage | null;
   /** The owner's website ticks (ПШ4-А): «Новинка», «Хіт», «Рекомендуємо»; absent from an older API. */
   labels?: Array<'new' | 'hit' | 'recommended'>;
+  /**
+   * In a catalogue answer (ПШ4-А): the price the list shows on the card and
+   * orders by — the cheapest variant in stock that answers the size and price
+   * asked. Absent from a product's own answer and from an older API.
+   */
+  list_price?: { cents: number; compare_at_cents: number | null; from: boolean };
   tag_ids: number[];
   price_from_cents: number;
   available: boolean;

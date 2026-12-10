@@ -17,18 +17,19 @@ export function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct):
 }
 
 /**
- * A home-page shelf (ПШ4-А): goods the owner ticked «Рекомендуємо» or «Хіт», or
- * marked down — null unless the API says it understood the ask (`applied`), so
- * an older API that ignores the filter never fills a shelf with the whole
- * catalogue.
+ * A home-page shelf (ПШ4-А): goods in stock the owner ticked «Рекомендуємо» or
+ * «Хіт», or marked down — null unless the API says it understood the ask
+ * (`applied`), so an older API that ignores the filter never fills a shelf
+ * with the whole catalogue. Sold-out goods stay off a shelf: one of «немає»
+ * cards is not something to recommend.
  */
 export async function shelfOf(
   api: StorefrontApi,
   code: string,
   ask: { label: 'recommended' | 'hit' } | { sale: true }
 ): Promise<ShopPage | null> {
-  const page = await api.catalog(code, { ...ask, sort: 'new' });
-  if (!page?.applied) return null;
+  const page = await api.catalog(code, { ...ask, sort: 'new', available: true });
+  if (!page?.applied?.available) return null;
   if ('label' in ask && page.applied.label !== ask.label) return null;
   if ('sale' in ask && !page.applied.sale) return null;
   return page;

@@ -62,12 +62,16 @@ const ANSWERS = {
   '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: true } },
   // ПШ4-А: what an API that sorts and filters answers the «Evelin» pages.
   '/api/pos/public/shop/evelin/catalog?sort=new': { status: 200, body: listing([TICKED, DRESS], {}) },
-  '/api/pos/public/shop/evelin/catalog?sort=new&label=recommended': {
+  // Shelves ask for goods in stock; «Рекомендуємо» has twelve, so its «Усі 12 товарів» shows.
+  '/api/pos/public/shop/evelin/catalog?sort=new&label=recommended&available=1': {
     status: 200,
-    body: listing(four(TICKED), { label: 'recommended' }),
+    body: { ...listing(four(TICKED), { label: 'recommended', available: true }), total: 12, pages: 1 },
   },
-  '/api/pos/public/shop/evelin/catalog?sort=new&label=hit': { status: 200, body: listing(four(TICKED).slice(0, 3), { label: 'hit' }) },
-  '/api/pos/public/shop/evelin/catalog?sort=new&sale=1': { status: 200, body: listing([], { sale: true }) },
+  '/api/pos/public/shop/evelin/catalog?sort=new&label=hit&available=1': {
+    status: 200,
+    body: listing(four(TICKED).slice(0, 3), { label: 'hit', available: true }),
+  },
+  '/api/pos/public/shop/evelin/catalog?sort=new&sale=1&available=1': { status: 200, body: listing([], { sale: true, available: true }) },
   '/api/pos/public/shop/evelin/catalog?tag=1&sort=price_asc&size=74&available=1': {
     status: 200,
     body: listing([DRESS], { sort: 'price_asc', size: ['74'], tag: [1], available: true }),

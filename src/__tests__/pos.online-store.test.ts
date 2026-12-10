@@ -173,8 +173,11 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
 
     const product = body.products[0];
     expect(Object.keys(product).sort()).toEqual(
-      ['available', 'description', 'id', 'image', 'image_url', 'labels', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
+      ['available', 'description', 'id', 'image', 'image_url', 'labels', 'list_price', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
     );
+    expect(Object.keys(product.list_price).sort()).toEqual(['cents', 'compare_at_cents', 'from']);
+    const own = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${product.id}` });
+    expect(own.json()).not.toHaveProperty('list_price'); // a list's figure, never a product's own answer
     expect(Object.keys(product.variants[0]).sort()).toEqual(
       ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size', 'size_hint'].sort()
     );
