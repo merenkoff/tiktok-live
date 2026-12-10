@@ -1898,7 +1898,14 @@ export type StockDocumentType =
   | 'adjustment'
   | 'inventory'
   /** Assembles a composite from its components. */
-  | 'production';
+  | 'production'
+  /**
+   * The two halves of a store group's stock transfer (СК6): «ПМ» in each
+   * store, born posted, reversed only whole from «Переміщення». Absent from a
+   * server older than migration 149.
+   */
+  | 'transfer_out'
+  | 'transfer_in';
 export type StockDocumentStatus = 'draft' | 'posted' | 'voided' | 'reversed';
 
 export interface StockDocumentLine {
@@ -2043,6 +2050,11 @@ export interface MovementSummaryRow {
    * Absent from a server older than that.
    */
   credit?: number;
+  /**
+   * A store group's transfers (СК6, migration 149): − sent to another store,
+   * + received from one. Absent from a server older than that.
+   */
+  transfer?: number;
   closing: number;
 }
 

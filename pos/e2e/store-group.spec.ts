@@ -303,3 +303,104 @@ test('«Працівники всіх закладів»: a store’s employee a
     { method: 'POST', path: 'merge', body: { staff_ids: [12, 22], pin: '4321', display_name: 'Петро' } },
   ]);
 });
+
+test('«Переміщення»: goods from the café to the kitchen, a line linked to the kitchen’s own, the move', async ({ page }) => {
+  await signIn(page);
+  const sent: Array<{ path: string; body: unknown }> = [];
+  const target = { variant_id: 40, product_id: 400, name: 'Сир', label: 'брусок', unit: 'шт', price_per: 1, on_hand: 2 };
+  const goods = {
+    variant_id: 11,
+    product_id: 110,
+    name: 'Сир',
+    label: 'брусок',
+    unit: 'шт',
+    price_per: 1,
+    sku: null,
+    barcode: null,
+    on_hand: 10,
+    reserved: 0,
+    cost_milli: 5_000_000,
+    target: null,
+  };
+  const line = (linked: boolean) => ({
+    ...goods,
+    quantity: 3,
+    status: linked ? 'ok' : 'choose',
+    matched_by: linked ? 'chosen' : null,
+    target: linked ? target : null,
+    suggested: linked ? null : { ...target, by: 'name' },
+    reason: linked ? null : 'Оберіть: зв’язати з наявним товаром «Кухня» чи створити копію',
+    notes: [],
+  });
+  const summary = {
+    id: 3,
+    status: 'posted',
+    direction: 'out',
+    from: { id: 1, name: 'Кафе в парку' },
+    to: { id: 2, name: 'Кухня' },
+    document: { id: 501, doc_number: 'ПМ-000001' },
+    other_document: { id: 601, doc_number: 'ПМ-000001' },
+    reversal: null,
+    note: null,
+    person_name: 'Олена',
+    created_at: '2026-12-10T10:00:00.000Z',
+    reversed_at: null,
+    reversed_person_name: null,
+    lines: 1,
+    cost_cents: 15_000,
+    unpriced_lines: 0,
+  };
+  let moved = false;
+  await page.route(/\/api\/pos\/store-group\/transfers\?/, (route) =>
+    route.fulfill({
+      json: {
+        stores: [{ id: 2, name: 'Кухня', vertical: 'cafe', same_vertical: true }],
+        items: moved ? [summary] : [],
+        total: moved ? 1 : 0,
+      },
+    })
+  );
+  await page.route(/\/api\/pos\/store-group\/transfers\/goods\?/, (route) => route.fulfill({ json: { items: [goods], more: false } }));
+  await page.route('**/api/pos/store-group/transfers/preview', async (route) => {
+    const body = route.request().postDataJSON() as { links: Record<string, unknown> };
+    sent.push({ path: 'preview', body });
+    const linked = body.links['11'] === 40;
+    await route.fulfill({
+      json: {
+        mode: 'preview',
+        from: { id: 1, name: 'Кафе в парку' },
+        to: { id: 2, name: 'Кухня' },
+        same_vertical: true,
+        lines: [line(linked)],
+        counts: { ok: linked ? 1 : 0, choose: linked ? 0 : 1, refuse: 0 },
+        cost_cents: 15_000,
+        unpriced_lines: 0,
+      },
+    });
+  });
+  await page.route('**/api/pos/store-group/transfers', async (route) => {
+    sent.push({ path: 'apply', body: route.request().postDataJSON() });
+    moved = true;
+    await route.fulfill({ status: 201, json: { ...summary, items: [], replay: false } });
+  });
+
+  // The menu row sits under «Склад».
+  await page.getByRole('link', { name: 'Переміщення' }).click();
+  await page.waitForURL(/\/admin\/stores\/transfers\?to=2$/);
+  await expect(page.getByTestId('goods-11')).toContainText('у «Кухня» такого ще немає');
+  await page.getByTestId('goods-11').getByRole('button', { name: 'Додати' }).click();
+  await page.getByLabel('Скільки: Сир · брусок').fill('3');
+  await page.getByTestId('transfer-preview').click();
+  await expect(page.getByTestId('transfer-line-11')).toContainText('Оберіть, куди');
+  await expect(page.getByTestId('transfer-apply')).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Зв’язати з «Сир · брусок»' }).click();
+  await expect(page.getByTestId('transfer-line-11')).toContainText('обрано вами');
+  await page.getByTestId('transfer-apply').click();
+  await expect(page.getByTestId('transfer-done')).toContainText('Переміщено в «Кухня»: 1 товар');
+  await expect(page.getByTestId('transfer-3')).toContainText('У «Кухня»');
+
+  expect(sent.map((s) => s.path)).toEqual(['preview', 'preview', 'apply']);
+  expect(sent[2].body).toMatchObject({ to_store_id: 2, lines: [{ variant_id: 11, quantity: 3 }], links: { 11: 40 }, note: null });
+  expect(typeof (sent[2].body as { client_uuid?: unknown }).client_uuid).toBe('string');
+});
