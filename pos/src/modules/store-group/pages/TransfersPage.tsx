@@ -72,7 +72,10 @@ const dataOf = (err: unknown): Record<string, unknown> | undefined =>
 
 /** No answer at all — the request may or may not have reached the server. */
 function noAnswer(err: unknown): boolean {
-  return isNetworkError(err) || (!!err && typeof err === 'object' && !(err as { response?: unknown }).response);
+  if (isNetworkError(err) || (!!err && typeof err === 'object' && !(err as { response?: unknown }).response)) return true;
+  // A 5xx is no judgement of the transfer either (a gateway's 502/504 may
+  // come after the server already made it): the key is kept for it too.
+  return (statusOf(err) ?? 0) >= 500;
 }
 
 const OWNER_ONLY = 'Переміщувати товар може лише власник кількох магазинів — і лише там, де це підключено.';
@@ -109,6 +112,14 @@ export function TransfersPage() {
   const [picking, setPicking] = useState<number | null>(null);
   /** The key of the last request that got no answer, and the body it was for. */
   const keyRef = useRef<{ body: string; uuid: string } | null>(null);
+  /**
+   * Bumped by every change of what would be sent: a preview that was asked
+   * for before the change is dropped when it answers, or «Що станеться» would
+   * show one transfer while the button sends another.
+   */
+  const draftSeq = useRef(0);
+  /** Bumped after a move or a reversal: the goods list reads the shelf again. */
+  const [shelfEpoch, setShelfEpoch] = useState(0);
 
   const toId = Number(params.get('to')) || null;
   const to = (stores ?? []).find((s) => s.id === toId) ?? null;
@@ -134,12 +145,14 @@ export function TransfersPage() {
 
   // Another receiver: what each line becomes there is another question.
   useEffect(() => {
+    draftSeq.current += 1;
     setLinks({});
     setPreview(null);
     setPicking(null);
   }, [to?.id]);
 
   function changed() {
+    draftSeq.current += 1;
     setPreview(null);
     setDone(null);
   }
@@ -169,14 +182,18 @@ export function TransfersPage() {
     if (!to || busy) return;
     const request = draftBody(to.id, lines, nextLinks, note);
     if (!request) return;
+    const mine = ++draftSeq.current;
     setBusy(true);
     setError(null);
     setDone(null);
     try {
-      setPreview(await previewTransfer(request));
+      const answer = await previewTransfer(request);
+      if (mine === draftSeq.current) setPreview(answer);
     } catch (err) {
-      setPreview(null);
-      setError(errorText(err));
+      if (mine === draftSeq.current) {
+        setPreview(null);
+        setError(errorText(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -205,11 +222,14 @@ export function TransfersPage() {
       setLinks({});
       setNote('');
       setPreview(null);
+      draftSeq.current += 1;
+      setShelfEpoch((n) => n + 1);
       await reload().catch(() => undefined);
     } catch (err) {
       if (noAnswer(err)) {
         // The key stays: the same press again finds the transfer if it was made.
         setError('Відповіді немає — перевірте «Останні переміщення» нижче, перш ніж переміщувати знову.');
+        setShelfEpoch((n) => n + 1);
         await reload().catch(() => undefined);
       } else {
         keyRef.current = null;
@@ -262,7 +282,7 @@ export function TransfersPage() {
           )}
           {to ? (
             <>
-              <GoodsSearch to={to} chosen={lines} onAdd={addLine} />
+              <GoodsSearch to={to} chosen={lines} epoch={shelfEpoch} onAdd={addLine} />
               {lines.length > 0 && (
                 <ul data-testid="transfer-draft">
                   {lines.map((line) => (
@@ -351,7 +371,13 @@ export function TransfersPage() {
             setItems((was) => [...was, ...answer.items.filter((t) => !was.some((w) => w.id === t.id))]);
             setTotal(answer.total);
           }}
-          onReversed={(t) => setItems((was) => was.map((w) => (w.id === t.id ? t : w)))}
+          onReversed={(t) => {
+            setItems((was) => was.map((w) => (w.id === t.id ? t : w)));
+            // The goods are back on a shelf: what «є» says, and what a preview said, is old.
+            draftSeq.current += 1;
+            setPreview(null);
+            setShelfEpoch((n) => n + 1);
+          }}
         />
       )}
     </div>
@@ -359,7 +385,18 @@ export function TransfersPage() {
 }
 
 /** The sender's goods by name, with what each already is in the receiver. */
-function GoodsSearch({ to, chosen, onAdd }: { to: TransferStore; chosen: readonly DraftLine[]; onAdd: (row: TransferGoodsRow) => void }) {
+function GoodsSearch({
+  to,
+  chosen,
+  epoch,
+  onAdd,
+}: {
+  to: TransferStore;
+  chosen: readonly DraftLine[];
+  /** Changes when the shelf did (a move, a reversal): the list is read again. */
+  epoch: number;
+  onAdd: (row: TransferGoodsRow) => void;
+}) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<TransferGoodsRow[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -379,7 +416,7 @@ function GoodsSearch({ to, chosen, onAdd }: { to: TransferStore; chosen: readonl
         });
     }, query ? 250 : 0);
     return () => clearTimeout(timer);
-  }, [to.id, query]);
+  }, [to.id, query, epoch]);
 
   const taken = useMemo(() => new Set(chosen.map((l) => l.variant_id)), [chosen]);
 

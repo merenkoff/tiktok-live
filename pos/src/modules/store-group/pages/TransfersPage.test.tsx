@@ -221,6 +221,56 @@ describe('TransfersPage', () => {
     expect(keys[2]).not.toBe(keys[1]);
   });
 
+  it('keeps the key after a 5xx too: a gateway’s 502 may come after the server made the transfer', async () => {
+    const keys: unknown[] = [];
+    serve({
+      preview: () => preview(),
+      apply: (body) => {
+        keys.push(body.client_uuid);
+        if (keys.length === 1) throw { response: { status: 502, data: {} } };
+        return { ...transferView(), replay: true };
+      },
+    });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    await addCheese();
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    await screen.findByTestId('transfer-counts');
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Відповіді немає');
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    expect(await screen.findByTestId('transfer-done')).toHaveTextContent('Це переміщення вже було зроблено');
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('drops a preview that answers after the quantity changed, and reads the shelf again after a move', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    let previews = 0;
+    serve({
+      preview: () => {
+        previews += 1;
+        if (previews === 1) return new Promise((resolve) => (release = resolve));
+        return preview();
+      },
+      apply: () => ({ ...transferView(), replay: false }),
+    });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    await addCheese('3');
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    // The answer for «3» is still on its way when the owner types «5».
+    fireEvent.change(screen.getByLabelText('Скільки: Сир · брусок'), { target: { value: '5' } });
+    release(preview());
+    await waitFor(() => expect(screen.getByTestId('transfer-preview')).not.toBeDisabled());
+    // «Що станеться» for 3 pieces must not stand over a button that would send 5.
+    expect(screen.queryByTestId('transfer-result')).toBeNull();
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    await screen.findByTestId('transfer-counts');
+    const goodsReads = () => posRequest.mock.calls.filter((c) => String(c[1]).startsWith('/store-group/transfers/goods?')).length;
+    const before = goodsReads();
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    await screen.findByTestId('transfer-done');
+    await waitFor(() => expect(goodsReads()).toBe(before + 1));
+  });
+
   it('shows the server’s refused lines when a transfer cannot go after all', async () => {
     serve({
       preview: () => preview(),
