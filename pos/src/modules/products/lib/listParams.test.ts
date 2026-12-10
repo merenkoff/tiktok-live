@@ -30,7 +30,7 @@ describe('the list view in the address', () => {
     expect(readListParams(new URLSearchParams('tag=label:hit&q=борщ'))).toEqual({ q: 'борщ', tag: 'label_hit' });
     expect(writeListParams(new URLSearchParams(''), { tag: 'label_new' }).toString()).toBe('tag=label%3Anew');
     expect(readListParams(writeListParams(new URLSearchParams(''), { tag: 'label_hit' })).tag).toBe('label_hit');
-    // «Рекомендуємо», the website's «Вибране» (ПШ4-А).
+    // «Рекомендуємо» — the website's home-page block of the same name (ПШ4-А).
     expect(readListParams(new URLSearchParams('tag=label:recommended')).tag).toBe('label_recommended');
     expect(writeListParams(new URLSearchParams(''), { tag: 'label_recommended' }).get('tag')).toBe('label:recommended');
     // Only the two labels the owner takes off by hand have a view; the others are not a maintenance chore.

@@ -5,7 +5,8 @@
 /**
  * The ticks a shop that sells online sets for its website (track ПШ, ПШ4-А,
  * ПШ-Д15): «Новинка» and «Хіт» as badges on the card, «Рекомендуємо» as the
- * home page's «Вибране». The same three codes the storefront API lets out
+ * home page's block of the same name — one word on the till and the site. The
+ * same three codes the storefront API lets out
  * (`SHOP_LABELS` in `src/pos/online-store/catalog-query.ts`); a café's dish
  * labels («Гостре»…) are not offered there and never reach a website.
  */
