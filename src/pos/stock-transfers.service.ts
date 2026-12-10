@@ -640,6 +640,22 @@ async function resolveLines(
         entry.result.reason = 'Копію не створено';
         continue;
       }
+      // «Створити копію» of goods the receiver already has through the map
+      // answers that very variant, not a new one — and what it is today is
+      // judged as a mapped line's is: another unit, a recipe assembled when it
+      // sells or a remote kitchen's dish receives nothing, whatever was asked.
+      const refusal = targetRefusal(entry.a, b, to.name);
+      if (refusal) {
+        entry.result.status = 'refuse';
+        entry.result.reason = refusal;
+        continue;
+      }
+      if (claimed.has(b.id)) {
+        entry.result.status = 'refuse';
+        entry.result.reason = `«${b.name}» у «${to.name}» уже обрано для іншого рядка`;
+        continue;
+      }
+      claimed.set(b.id, entry.a.id);
       entry.b = b.id;
       entry.result.target = targetOf(b);
       entry.result.notes.push(...(made.notes.get(entry.a.id) ?? []));
@@ -1114,6 +1130,9 @@ export async function listTransfers(
 ): Promise<{ stores: TransferStore[]; items: TransferSummary[]; total: number }> {
   const stores = await personStores(pool, auth);
   const self = stores.find((s) => s.id === auth.storeId);
+  // The group owner's alone (Д15): a co-owner of this store who is not the
+  // group's person reads the other store's goods and prices nowhere.
+  if (!self) throw new TransferError('Магазин не знайдено', 404);
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 30), 1), 100);
   const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
   const rows = await pool.query(
@@ -1145,7 +1164,7 @@ export async function listTransfers(
   return {
     stores: stores
       .filter((s) => s.id !== auth.storeId)
-      .map((s) => ({ id: s.id, name: s.name, vertical: s.vertical, same_vertical: s.vertical === self?.vertical })),
+      .map((s) => ({ id: s.id, name: s.name, vertical: s.vertical, same_vertical: s.vertical === self.vertical })),
     items: rows.rows.map((row) => summaryOf(row, auth.storeId, byTransfer.get(Number(row.id)) ?? [])),
     total,
   };
@@ -1153,6 +1172,8 @@ export async function listTransfers(
 
 /** One transfer the session's store is an end of, with its lines named in each store; null when none. */
 export async function getTransfer(auth: PosAuthContext, transferId: number): Promise<TransferView | null> {
+  // The group owner's alone, like the list: nobody else reads the other end's lines.
+  if (!(await personStores(pool, auth)).some((s) => s.id === auth.storeId)) return null;
   const row = (
     await pool.query(`${SUMMARY_SQL} WHERE t.id = $1 AND (t.from_store_id = $2 OR t.to_store_id = $2)`, [transferId, auth.storeId])
   ).rows[0];
