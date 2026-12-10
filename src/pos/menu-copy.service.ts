@@ -1190,6 +1190,112 @@ async function copyOne(run: Run, plan: Plan): Promise<CopyProductResult> {
   return { ...result, status: 'create', target: { id: created, name: card.name } };
 }
 
+// ── a variant for a stock transfer (СК6) ─────────────────────────────────────
+
+/** What `copyVariantsForTransfer` made in B, for the transfer's preview and B's menu journal. */
+export interface TransferCopyResult {
+  /** A's variant → B's variant it now is. */
+  made: Map<number, number>;
+  /** A's variant → why it could not be made (its own savepoint rolled back; the others stand). */
+  failed: Map<number, string>;
+  /** A's variant → what was done for it, in words. */
+  notes: Map<number, string[]>;
+  /** B's cards as they were before (none for a card made here) and after. */
+  before: ProductView[];
+  after: ProductView[];
+}
+
+/**
+ * A's variants made in B because the owner said «створити копію» for a
+ * transfer's line (TechDocs/POS_STORE_GROUPS.md СК6) — inside the transfer's
+ * own transaction, the caller's client. A size of a card A's card already
+ * became (the map) is added to that card; any other card is copied whole, as
+ * «Меню з іншого закладу» would make it — sellable as A sells it, its other
+ * sizes, recipe, tags and questions with it, stock 0 (the transfer brings the
+ * goods). Never a guess by barcode or name: that is «зв'язати з наявною»,
+ * which the owner chooses apart. Throws in words when a line cannot be made.
+ */
+export async function copyVariantsForTransfer(
+  client: PoolClient,
+  sourceStoreId: number,
+  targetStoreId: number,
+  variantIds: number[]
+): Promise<TransferCopyResult> {
+  const notes = new Map<number, string[]>();
+  const made = new Map<number, number>();
+  const failed = new Map<number, string>();
+  if (variantIds.length === 0) return { made, failed, notes, before: [], after: [] };
+  await lockRecipes(client, targetStoreId);
+  const run = new Run(client, sourceStoreId, targetStoreId, false);
+  await loadMaps(run);
+  for (const variantId of variantIds) {
+    const said: string[] = [];
+    const saved = run.snapshot();
+    await client.query('SAVEPOINT transfer_copy');
+    try {
+      made.set(variantId, await copyVariantInto(run, variantId, said));
+      await client.query('RELEASE SAVEPOINT transfer_copy');
+      notes.set(variantId, said);
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT transfer_copy');
+      run.restore(saved);
+      failed.set(variantId, error instanceof Error ? error.message : String(error));
+    }
+  }
+  await recomputeFlat(client, targetStoreId);
+  const touched = [...run.touched];
+  const after = touched.length ? ((await listProducts(targetStoreId, touched, client)) as ProductView[]) : [];
+  const before = touched.map((id) => run.before.get(id)).filter((c): c is ProductView => c != null);
+  return { made, failed, notes, before, after };
+}
+
+async function copyVariantInto(run: Run, sourceVariantId: number, notes: string[]): Promise<number> {
+  // A sibling size made a moment ago, with its card, is already mapped.
+  const mapped = run.variants.get(sourceVariantId);
+  if (mapped != null && (await liveVariant(run, mapped))) return mapped;
+  const row = (
+    await run.client.query(`SELECT product_id FROM pos_variants WHERE id = $1 AND store_id = $2`, [
+      sourceVariantId,
+      run.sourceStoreId,
+    ])
+  ).rows[0];
+  if (!row) throw new MenuCopyError('Товар того магазину не знайдено', 404);
+  const productId = Number(row.product_id);
+  await readSourceCards(run, [productId]);
+  const card = run.cards.get(productId)!;
+  const variant = variantsOf(card).find((v) => v.id === sourceVariantId);
+  if (!variant || !variant.is_active) throw new MenuCopyError(`«${card.name}»: цього розміру в тому магазині вже немає`);
+  if (await isRemoteDish(run.client, run.sourceStoreId, card.id)) throw new MenuCopyError(REMOTE_REFUSAL);
+
+  const mappedCard = run.products.get(card.id);
+  const target = mappedCard != null ? await targetCard(run, mappedCard) : null;
+  if (
+    target?.is_active &&
+    target.kind === card.kind &&
+    target.stock_mode === card.stock_mode &&
+    !(await isRemoteDish(run.client, run.targetStoreId, target.id))
+  ) {
+    await run.noteBefore(target.id);
+    const [made] = await addVariantsInTx(
+      run.client,
+      run.targetStoreId,
+      target.id,
+      [await newVariantInput(run, variant, null, 0, notes, new Set())],
+      { recompute: false }
+    );
+    await run.variants.set(run.client, run.sourceStoreId, run.targetStoreId, variant.id, made);
+    run.touched.add(target.id);
+    notes.push(`«${target.name}»: додано розмір «${variant.label || variant.unit}»`);
+    return made;
+  }
+  if (activeVariantsOf(card).length === 0) throw new MenuCopyError(`«${card.name}» не має жодного розміру`);
+  await createCard(run, card, { sellable: card.sellable, depth: 0, notes });
+  notes.push(`Картку «${card.name}» скопійовано`);
+  const id = run.variants.get(sourceVariantId);
+  if (id == null) throw new MenuCopyError(`«${card.name}» не скопіювалась`);
+  return id;
+}
+
 function kindWords(card: { kind: string; stock_mode: string }): string {
   if (card.kind !== 'composite') return 'простий товар';
   return card.stock_mode === 'derived' ? 'збирається при продажу' : 'робиться наперед';

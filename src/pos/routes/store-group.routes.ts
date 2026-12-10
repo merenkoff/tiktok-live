@@ -4,7 +4,8 @@
 
 // src/pos/routes/store-group.routes.ts — the owner's side of a store group
 // (TechDocs/POS_STORE_GROUPS.md): the consolidated «Сьогодні» (СК3), the
-// menu from store to store (СК4) and one person in several stores (СК5).
+// menu from store to store (СК4), one person in several stores (СК5) and
+// stock from store to store (СК6).
 //
 // A core group, like `registerDeliveryRoutes`: the `store-group` module
 // arrives through `module_remotes`, so there is no `enabled_modules` entry to
@@ -29,6 +30,17 @@ import {
   setPersonRowActive,
   untiePersonRow,
 } from '../store-group-people.service.js';
+import {
+  applyTransfer,
+  getTransfer,
+  listReceiverGoods,
+  listTransferGoods,
+  listTransfers,
+  previewTransfer,
+  reverseTransfer,
+  TransferError,
+  type TransferInput,
+} from '../stock-transfers.service.js';
 import { badRange } from './analytics.routes.js';
 
 /** The group's owner in a store that connected the module — or the reply already sent. */
@@ -57,6 +69,16 @@ function peopleRefused(reply: FastifyReply, error: unknown): FastifyReply {
   if (refusal) return reply.code(refusal.status).send({ error: refusal.message });
   throw error;
 }
+
+function transferRefused(reply: FastifyReply, error: unknown): FastifyReply {
+  if (error instanceof TransferError) return reply.code(error.status).send({ error: error.message, ...error.extra });
+  throw error;
+}
+
+const optionalInt = (value: unknown): number | undefined => {
+  const n = Number(value);
+  return value !== undefined && value !== '' && Number.isFinite(n) ? n : undefined;
+};
 
 function copyRefused(reply: FastifyReply, error: unknown): FastifyReply {
   if (error instanceof MenuCopyError) return reply.code(error.status).send({ error: error.message });
@@ -198,6 +220,89 @@ export function registerStoreGroupOwnerRoutes(fastify: FastifyInstance): void {
       return await untiePersonRow(auth, personId, storeId);
     } catch (error) {
       return peopleRefused(reply, error);
+    }
+  });
+
+  // ── СК6: stock from this store to another of the group ───────────────────
+  // The session's store is always the sender; a reversal may be made from
+  // either end. Nothing here is open to a support visit (a visit is one
+  // store's): the reads are in `SUPPORT_CLOSED_READS`, the writes in no
+  // `SUPPORT_WRITES`.
+
+  fastify.get('/store-group/transfers', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    const q = request.query as { limit?: string; offset?: string };
+    return listTransfers(auth, { limit: optionalInt(q.limit), offset: optionalInt(q.offset) });
+  });
+
+  fastify.get('/store-group/transfers/goods', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    const q = request.query as { to?: string; q?: string; limit?: string; offset?: string };
+    const to = q.to === undefined || q.to === '' ? null : Number(q.to);
+    if (to !== null && !(Number.isInteger(to) && to > 0)) return reply.code(400).send({ error: 'bad store id' });
+    try {
+      return await listTransferGoods(auth, { to, q: q.q, limit: optionalInt(q.limit), offset: optionalInt(q.offset) });
+    } catch (error) {
+      return transferRefused(reply, error);
+    }
+  });
+
+  fastify.get('/store-group/transfers/stores/:storeId/goods', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    const storeId = storeIdParam(request);
+    if (storeId === null) return reply.code(400).send({ error: 'bad store id' });
+    const q = request.query as { q?: string; unit?: string; limit?: string };
+    try {
+      return await listReceiverGoods(auth, storeId, { q: q.q, unit: q.unit, limit: optionalInt(q.limit) });
+    } catch (error) {
+      return transferRefused(reply, error);
+    }
+  });
+
+  fastify.post('/store-group/transfers/preview', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    try {
+      return await previewTransfer(auth, (request.body ?? {}) as TransferInput);
+    } catch (error) {
+      return transferRefused(reply, error);
+    }
+  });
+
+  fastify.post('/store-group/transfers', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    try {
+      const { transfer, replay } = await applyTransfer(auth, (request.body ?? {}) as TransferInput);
+      return reply.code(replay ? 200 : 201).send({ ...transfer, replay });
+    } catch (error) {
+      return transferRefused(reply, error);
+    }
+  });
+
+  fastify.get('/store-group/transfers/:id', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ error: 'bad id' });
+    const transfer = await getTransfer(auth, id);
+    if (!transfer) return reply.code(404).send({ error: 'Переміщення не знайдено' });
+    return transfer;
+  });
+
+  fastify.post('/store-group/transfers/:id/reverse', async (request, reply) => {
+    const auth = await groupOwner(request, reply);
+    if (!auth) return;
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ error: 'bad id' });
+    try {
+      const { transfer, already } = await reverseTransfer(auth, id, (request.body ?? {}) as { note?: unknown });
+      return { ...transfer, already };
+    } catch (error) {
+      return transferRefused(reply, error);
     }
   });
 }
