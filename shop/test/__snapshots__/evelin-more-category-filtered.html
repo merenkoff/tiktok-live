@@ -52,16 +52,17 @@
   <summary>Фільтри (2)</summary>
   <form class="ev-filter-form" method="get" action="/evelin/c/1">
     
-    
     <label class="ev-field">Порядок
       <select name="sort"><option value="new">Спочатку нові</option><option value="price_asc" selected>Спочатку дешевші</option><option value="price_desc">Спочатку дорожчі</option></select>
     </label>
+    
     <fieldset class="ev-sizes"><legend>Розмір</legend><label class="ev-size"><input type="checkbox" name="size" value="68"><span>68<small>3–6 міс</small></span></label><label class="ev-size"><input type="checkbox" name="size" value="74" checked><span>74<small>6–9 міс</small></span></label><label class="ev-size"><input type="checkbox" name="size" value="m"><span>M</span></label></fieldset>
     <fieldset class="ev-price-range"><legend>Ціна, ₴</legend>
       <input type="number" name="price_min" inputmode="numeric" min="0" step="1" value="" placeholder="від 120" aria-label="Ціна від, ₴">
       <span aria-hidden="true">—</span>
       <input type="number" name="price_max" inputmode="numeric" min="0" step="1" value="" placeholder="до 690" aria-label="Ціна до, ₴">
     </fieldset>
+    
     <label class="ev-check"><input type="checkbox" name="available" value="1" checked> Лише в наявності</label>
     <div class="ev-filter-actions">
       <button class="ev-btn" type="submit">Показати</button>
