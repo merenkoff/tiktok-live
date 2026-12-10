@@ -77,6 +77,8 @@ export interface MovementSummaryRow {
   void: number;
   /** Net of goods given «під запис» and taken back from unpaid lines (073). */
   credit: number;
+  /** Net of a store group's transfers (СК6): − sent to another store, + received from one. */
+  transfer: number;
   closing: number;
 }
 
@@ -251,6 +253,7 @@ export async function movementReport(
               COALESCE(SUM(delta) FILTER (WHERE reason = 'refund'), 0) AS refund,
               COALESCE(SUM(delta) FILTER (WHERE reason = 'void'), 0) AS void,
               COALESCE(SUM(delta) FILTER (WHERE reason = 'credit'), 0) AS credit,
+              COALESCE(SUM(delta) FILTER (WHERE reason = 'transfer'), 0) AS transfer,
               COALESCE(SUM(delta), 0) AS total
        FROM pos_stock_movements
        WHERE store_id = $1
@@ -268,6 +271,7 @@ export async function movementReport(
             COALESCE(p.refund, 0) AS refund,
             COALESCE(p.void, 0) AS void,
             COALESCE(p.credit, 0) AS credit,
+            COALESCE(p.transfer, 0) AS transfer,
             COALESCE(o.qty, 0) + COALESCE(p.total, 0) AS closing
      FROM variants v
      LEFT JOIN opening o ON o.variant_id = v.variant_id
@@ -296,6 +300,7 @@ export async function movementReport(
     refund: Number(row.refund),
     void: Number(row.void),
     credit: Number(row.credit),
+    transfer: Number(row.transfer),
     closing: Number(row.closing),
   }));
 }

@@ -208,6 +208,53 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     expect(left.rows[0]).toEqual({ entries: 0, items: 0, customers: 1 });
   });
 
+  it('comes up again with a store group’s stock transfer (149): its document types and its movement reason', async () => {
+    // The two types live in 038's CHECK and the reason in 006's, both re-added
+    // on every boot: a list there without them fails the first restart after
+    // the first transfer.
+    const stores = await probe.query(
+      `INSERT INTO pos_stores (name, slug) VALUES ('Кухня', 'probe-transfer-a'), ('Парк', 'probe-transfer-b') RETURNING id`
+    );
+    const [from, to] = stores.rows.map((r) => r.id);
+    const staff = await probe.query(
+      `INSERT INTO pos_staff (store_id, display_name, role) VALUES ($1, 'Власник', 'owner'), ($2, 'Власник', 'owner') RETURNING id`,
+      [from, to]
+    );
+    const [staffA, staffB] = staff.rows.map((r) => r.id);
+    const variantOf = async (storeId: unknown) => {
+      const product = await probe.query(`INSERT INTO pos_products (store_id, name) VALUES ($1, 'Борошно') RETURNING id`, [storeId]);
+      const variant = await probe.query(
+        `INSERT INTO pos_variants (store_id, product_id, unit, price_cents) VALUES ($1, $2, 'г', 0) RETURNING id`,
+        [storeId, product.rows[0].id]
+      );
+      return variant.rows[0].id;
+    };
+    const [variantA, variantB] = [await variantOf(from), await variantOf(to)];
+    const docs = await probe.query(
+      `INSERT INTO pos_stock_documents (store_id, type, status, doc_number, created_by)
+       VALUES ($1, 'transfer_out', 'posted', 'ПМ-2026-00001', $3), ($2, 'transfer_in', 'posted', 'ПМ-2026-00001', $4)
+       RETURNING id`,
+      [from, to, staffA, staffB]
+    );
+    const [outId, inId] = docs.rows.map((r) => r.id);
+    await probe.query(
+      `INSERT INTO pos_stock_movements (store_id, variant_id, delta, reason, staff_id, reference_type, reference_id)
+       VALUES ($1, $2, -100, 'transfer', $3, 'stock_document', $4), ($5, $6, 100, 'transfer', $7, 'stock_document', $8)`,
+      [from, variantA, staffA, outId, to, variantB, staffB, inId]
+    );
+    const transfer = await probe.query(
+      `INSERT INTO pos_stock_transfers (from_store_id, to_store_id, out_document_id, in_document_id, client_uuid)
+       VALUES ($1, $2, $3, $4, gen_random_uuid()) RETURNING id`,
+      [from, to, outId, inId]
+    );
+    await probe.query(
+      `INSERT INTO pos_stock_transfer_lines (transfer_id, line_no, from_variant_id, to_variant_id, quantity)
+       VALUES ($1, 1, $2, $3, 100)`,
+      [transfer.rows[0].id, variantA, variantB]
+    );
+    await expect(applyAll(probe)).resolves.toBeUndefined();
+  });
+
   it('switches «Шабля»’s short menu address on once (080), and an owner’s «off» survives the next boot', async () => {
     // The boot before 080: no column yet, and the store has never published its menu.
     await probe.query(`ALTER TABLE pos_stores DROP COLUMN public_menu_slug_enabled`);
