@@ -23,6 +23,7 @@
 // the cart's fresh prices) on to the POS API, so the browser needs no CORS and
 // never learns where the API lives.
 
+import { readListFilters, type CatalogRequest, type ListFilters } from './catalogQuery.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -128,6 +129,27 @@ interface Where {
   rest: string;
   /** Set on an own domain only. */
   host?: string;
+}
+
+/**
+ * A list page's order and filters from its address — only for a template that
+ * reads them (ПШ4-А); the base template's pages ask what they always asked.
+ */
+function listingOf(ctx: PageCtx, query: unknown): ListFilters | null {
+  const catalog = ctx.template.catalog;
+  return catalog ? readListFilters((query ?? {}) as Record<string, unknown>, catalog.defaultSort) : null;
+}
+
+/** The part of a catalogue request a list page's filters make (the category and words are the route's). */
+function listingRequest(listing: ListFilters | null | undefined): CatalogRequest {
+  if (!listing) return {};
+  return {
+    sort: listing.sort,
+    ...(listing.size.length ? { size: listing.size } : {}),
+    ...(listing.price_min !== undefined ? { price_min: listing.price_min } : {}),
+    ...(listing.price_max !== undefined ? { price_max: listing.price_max } : {}),
+    ...(listing.available ? { available: true } : {}),
+  };
 }
 
 export function buildServer(options: BuildOptions): FastifyInstance {
@@ -393,7 +415,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
-        const found = await api.catalog(ctx.shop.code, { page });
+        const order = ctx.template.catalog ? { sort: ctx.template.catalog.defaultSort } : {};
+        const found = await api.catalog(ctx.shop.code, { page, ...order });
         if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
         await readBlocks(ctx, ctx.template.data?.home?.(api, ctx.shop));
         return send(reply, pagesOf(ctx).homePage(ctx, found));
@@ -411,7 +434,12 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!category) return send(reply, pagesOf(ctx).missingPage(ctx, 'Категорію не знайдено'), 404);
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
-        const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
+        ctx.listing = listingOf(ctx, request.query);
+        const found = await api.catalog(ctx.shop.code, {
+          tag: ctx.listing?.tag.length ? [category.id, ...ctx.listing.tag] : category.id,
+          page,
+          ...listingRequest(ctx.listing),
+        });
         if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
         return send(reply, pagesOf(ctx).categoryPage(ctx, category, found));
       } catch (error) {
@@ -426,7 +454,15 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const query = request.query as { q?: string; page?: string };
       const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
       try {
-        const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
+        ctx.listing = listingOf(ctx, request.query);
+        const found = q
+          ? await api.catalog(ctx.shop.code, {
+              q,
+              page: positiveInt(query.page) ?? 1,
+              tag: ctx.listing?.tag,
+              ...listingRequest(ctx.listing),
+            })
+          : null;
         return send(reply, pagesOf(ctx).searchPage(ctx, q, found), 200, 'no-store');
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).searchPage(ctx, q, null), 200, 'no-store');

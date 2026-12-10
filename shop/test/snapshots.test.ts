@@ -10,10 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { buildServer } from '../src/server.js';
 import { StorefrontApi } from '../src/api.js';
 import { DRESS, fakeApi } from './fixtures.js';
+import type { CatalogApplied, ShopProduct } from '../src/types.js';
 
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
 const UUID = '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f';
 const TOKEN = 'Abc_def-0123456789xyzQRS';
+
+/** A product the owner ticked «Новинка» and «Хіт». */
+const TICKED: ShopProduct = { ...DRESS, id: 9, name: 'Боді «Зайчик»', labels: ['new', 'hit'] };
 
 const ANSWERS = {
   '/api/pos/public/shop/evelin/catalog?tag=1': { status: 200, body: { products: [DRESS], page: 1, pages: 1, total: 1 } },
@@ -56,7 +60,46 @@ const ANSWERS = {
     },
   },
   '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: true } },
+  // ПШ4-А: what an API that sorts and filters answers the «Evelin» pages.
+  '/api/pos/public/shop/evelin/catalog?sort=new': { status: 200, body: listing([TICKED, DRESS], {}) },
+  '/api/pos/public/shop/evelin/catalog?sort=new&label=recommended': {
+    status: 200,
+    body: listing(four(TICKED), { label: 'recommended' }),
+  },
+  '/api/pos/public/shop/evelin/catalog?sort=new&label=hit': { status: 200, body: listing(four(TICKED).slice(0, 3), { label: 'hit' }) },
+  '/api/pos/public/shop/evelin/catalog?sort=new&sale=1': { status: 200, body: listing([], { sale: true }) },
+  '/api/pos/public/shop/evelin/catalog?tag=1&sort=price_asc&size=74&available=1': {
+    status: 200,
+    body: listing([DRESS], { sort: 'price_asc', size: ['74'], tag: [1], available: true }),
+  },
 };
+
+
+function four(product: ShopProduct): ShopProduct[] {
+  return [0, 1, 2, 3].map((k) => ({ ...product, id: product.id * 10 + k }));
+}
+
+/** A catalogue answer with what the API understood and its facets (ПШ4-А). */
+function listing(products: ShopProduct[], applied: Partial<CatalogApplied>) {
+  return {
+    products,
+    page: 1,
+    pages: 1,
+    total: products.length,
+    applied: { sort: 'new', size: [], price_min: null, price_max: null, tag: [], label: null, sale: false, available: false, ...applied },
+    facets: {
+      sizes: [
+        { value: '68', label: '68', hint: '3–6 міс', count: 3 },
+        { value: '74', label: '74', hint: '6–9 міс', count: 2 },
+        { value: '80', label: '80', hint: '9–12 міс', count: 0 },
+        { value: 'm', label: 'M', hint: null, count: 1 },
+      ],
+      price: { min: 120, max: 690 },
+      labels: { new: 1, hit: 1, recommended: 4 },
+      sale: 0,
+    },
+  };
+}
 
 function server() {
   const fake = fakeApi(ANSWERS);
@@ -96,13 +139,15 @@ describe('the base template, page by page', () => {
 const LOOK_PAGES: Array<[string, string]> = [
   ['home', '/evelin/'],
   ['product', '/evelin/p/7'],
+  // A category a buyer narrowed (ПШ4-А): the filter form, open, with what they chose.
+  ['category-filtered', '/evelin/c/1?sort=price_asc&size=74&available=1'],
 ];
 
 describe('the «Evelin Kids» looks, page by page', () => {
   for (const look of ['atelier', 'kazka', 'studio', 'more']) {
     for (const [name, path] of LOOK_PAGES) {
       it(`draws ${look} ${name}`, async () => {
-        const res = await server().inject({ url: `${path}?look=${look}` });
+        const res = await server().inject({ url: `${path}${path.includes('?') ? '&' : '?'}look=${look}` });
         expect(res.statusCode).toBe(200);
         const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
         await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${look}-${name}.html`);

@@ -15,3 +15,21 @@ export function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct):
   const tag = product.tag_ids.find((id) => shop.categories.some((c) => c.id === id));
   return tag ? api.catalog(shop.code, { tag }) : Promise.resolve(null);
 }
+
+/**
+ * A home-page shelf (ПШ4-А): goods the owner ticked «Рекомендуємо» or «Хіт», or
+ * marked down — null unless the API says it understood the ask (`applied`), so
+ * an older API that ignores the filter never fills a shelf with the whole
+ * catalogue.
+ */
+export async function shelfOf(
+  api: StorefrontApi,
+  code: string,
+  ask: { label: 'recommended' | 'hit' } | { sale: true }
+): Promise<ShopPage | null> {
+  const page = await api.catalog(code, { ...ask, sort: 'new' });
+  if (!page?.applied) return null;
+  if ('label' in ask && page.applied.label !== ask.label) return null;
+  if ('sale' in ask && !page.applied.sale) return null;
+  return page;
+}
