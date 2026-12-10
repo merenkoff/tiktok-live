@@ -240,7 +240,12 @@ export function StockDocumentDetailPage() {
           </button>
         )}
         {/* A transfer's half is never reversed alone (СК6): the transfer is, from «Переміщення». */}
-        {doc.status === 'posted' && isTransferDocument(doc.type) && (
+        {doc.status === 'posted' && isTransferDocument(doc.type) && doc.reversal_of_id != null && (
+          <p className="text-[14px] text-sq-secondary" data-testid="transfer-reversal-note">
+            Це документ скасування переміщення — його вже скасовано в обох магазинах.
+          </p>
+        )}
+        {doc.status === 'posted' && isTransferDocument(doc.type) && doc.reversal_of_id == null && (
           <p className="text-[14px] text-sq-secondary" data-testid="transfer-reverse-note">
             Переміщення скасовується цілком, в обох магазинах.{' '}
             {groupModule && (

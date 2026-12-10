@@ -118,6 +118,8 @@ export function TransfersPage() {
    * show one transfer while the button sends another.
    */
   const draftSeq = useRef(0);
+  /** Set at once, not on the next render: two clicks in one tick are one move. */
+  const moving = useRef(false);
   /** Bumped after a move or a reversal: the goods list reads the shelf again. */
   const [shelfEpoch, setShelfEpoch] = useState(0);
 
@@ -209,9 +211,13 @@ export function TransfersPage() {
   }
 
   async function move() {
-    if (!body || busy) return;
+    if (!body || busy || moving.current) return;
+    moving.current = true;
     const fingerprint = bodyKey(body);
     if (keyRef.current?.body !== fingerprint) keyRef.current = { body: fingerprint, uuid: newUuid() };
+    // What the form held when the button was pressed: an answer about it is
+    // not shown over a form the owner has changed since.
+    const sent = draftSeq.current;
     setBusy(true);
     setError(null);
     try {
@@ -228,18 +234,25 @@ export function TransfersPage() {
     } catch (err) {
       if (noAnswer(err)) {
         // The key stays: the same press again finds the transfer if it was made.
-        setError('Відповіді немає — перевірте «Останні переміщення» нижче, перш ніж переміщувати знову.');
+        // A 5xx may carry the server's own sentence: it is said, with the same advice.
+        const said = statusOf(err) ? dataOf(err)?.error : null;
+        setError(
+          typeof said === 'string' && said.trim()
+            ? `${said.trim()} Перш ніж переміщувати знову, перевірте «Останні переміщення» нижче.`
+            : 'Відповіді немає — перевірте «Останні переміщення» нижче, перш ніж переміщувати знову.'
+        );
         setShelfEpoch((n) => n + 1);
         await reload().catch(() => undefined);
       } else {
         keyRef.current = null;
         const data = dataOf(err);
-        if (data?.code === 'transfer_refused' && Array.isArray(data.lines) && preview) {
+        if (data?.code === 'transfer_refused' && Array.isArray(data.lines) && preview && sent === draftSeq.current) {
           setPreview({ ...preview, lines: data.lines as TransferLineResult[], counts: data.counts as TransferPreview['counts'] });
         }
         setError(errorText(err));
       }
     } finally {
+      moving.current = false;
       setBusy(false);
     }
   }
@@ -373,6 +386,8 @@ export function TransfersPage() {
           }}
           onReversed={(t) => {
             setItems((was) => was.map((w) => (w.id === t.id ? t : w)));
+            // «Переміщено» is no longer true of a transfer that was just undone.
+            setDone((was) => (was && was.id === t.id ? null : was));
             // The goods are back on a shelf: what «є» says, and what a preview said, is old.
             draftSeq.current += 1;
             setPreview(null);
@@ -399,8 +414,15 @@ function GoodsSearch({
 }) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<TransferGoodsRow[] | null>(null);
+  const [more, setMore] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const seq = useRef(0);
+
+  // Another receiver: the rows say what each is in the OLD one — not shown under the new name.
+  useEffect(() => {
+    setRows(null);
+    setMore(false);
+  }, [to.id]);
 
   useEffect(() => {
     const mine = ++seq.current;
@@ -409,6 +431,7 @@ function GoodsSearch({
         .then((answer) => {
           if (mine !== seq.current) return;
           setRows(answer.items);
+          setMore(answer.more === true);
           setFailed(null);
         })
         .catch((err) => {
@@ -452,6 +475,11 @@ function GoodsSearch({
             );
           })}
         </ul>
+      )}
+      {rows && more && (
+        <p className="text-[13px] text-sq-muted" data-testid="transfer-goods-more">
+          Показано перші {rows.length} — уточніть пошук, щоб знайти інші.
+        </p>
       )}
     </div>
   );
@@ -752,6 +780,7 @@ function HistoryRow({ transfer, onReversed }: { transfer: TransferSummary; onRev
     const next = !open;
     setOpen(next);
     if (next && !view) {
+      setFailed(null);
       fetchTransfer(transfer.id)
         .then(setView)
         .catch((err) => setFailed(errorText(err)));

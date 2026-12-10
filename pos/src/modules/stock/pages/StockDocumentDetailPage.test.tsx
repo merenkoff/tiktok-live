@@ -247,6 +247,11 @@ describe('StockDocumentDetailPage — a transfer between stores', () => {
     renderPage();
     await screen.findByText('ПМ-000003');
     expect(screen.queryByRole('button', { name: 'Друк цінників' })).toBeNull();
+    // The cancellation document does not invite to cancel what it already cancelled.
+    expect(screen.queryByTestId('transfer-reverse-note')).toBeNull();
+    expect(screen.getByTestId('transfer-reversal-note')).toHaveTextContent('Це документ скасування переміщення');
+    expect(screen.queryByRole('link', { name: 'До переміщень' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Скасувати проведення' })).toBeNull();
   });
 });
 
