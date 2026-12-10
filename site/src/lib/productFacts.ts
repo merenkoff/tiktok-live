@@ -1142,6 +1142,18 @@ export const FEATURES = {
     label:
       'Віддалена кухня (dark kitchen): точка — кав\'ярня чи кіоск — питає вашу окрему кухню, коли буде страва, гість погоджується, і один чек точки оплачує і своє, і страви кухні; кухня відповідає одним дотиком (або сервер — сам, до порогу), друкує тікет і бачить замовлення на дошці; точка бачить «Готується → Їде → Привезли»; звіт, скільки замовлень вчасно',
   },
+  // Track СК (TechDocs/POS_STORE_GROUPS.md, СК1–СК6): stores of one owner
+  // joined into a group by the super admin — one password and the cabinet's
+  // switcher, the group's day («Усі магазини»), the menu from store to store,
+  // one PIN in several stores and transfers between them. `available` from the
+  // launch at the first client (СК7; decision Д23: no promise before it). The
+  // label names only what ships: no shared catalogue, no locations inside a
+  // store.
+  ownerStoreGroup: {
+    status: 'available',
+    label:
+      'Кілька магазинів одного власника в одному кабінеті: один пароль і перемикач магазинів, виторг усіх разом і кожного окремо, меню з магазину в магазин, один PIN працівника на касах кількох магазинів і переміщення товару між магазинами; склад, ціни й чеки в кожного магазину свої, об\'єднуємо на запит',
+  },
   // Track МР (TechDocs/POS_MARKETER_ROLE.md): live at «Шабля» since 2026-11-07.
   marketerRole: {
     status: 'available',
@@ -1280,6 +1292,7 @@ export const POS_FEATURE_IDS: FeatureId[] = [
   'dishRunner',
   'waiterTablet',
   'remoteKitchen',
+  'ownerStoreGroup',
   'marketerRole',
   'exciseStamps',
   'openBottles',
@@ -1394,6 +1407,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'offlineDesktop',
       'qrPayment',
       'cashRounding',
+      'ownerStoreGroup',
       'tiktokLive',
       'liveSaleCodes',
     ],
@@ -1426,6 +1440,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'stocktakeOffline',
       'qrPayment',
       'cashRounding',
+      'ownerStoreGroup',
     ],
     illustrations: ['/demo-flowers/rose-freedom.svg', '/demo-flowers/bouquet-compliment.svg', '/demo-flowers/tulip-pink.svg'],
     tint: 'bg-tint-flowers',
@@ -1439,7 +1454,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для кав\'ярні за стійкою',
     tagline: 'Тап — і «як завжди»; модифікатори, дошка кухні, стоп-лист, техкарти з фудкостом і матриця меню.',
     bullets: ['Модифікатори з ціною на кнопці', 'Дошка кухні й бару, стоп-лист', 'Техкарти й фудкост'],
-    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'remoteKitchen', 'ownerStoreGroup', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-cafe/latte.svg', '/demo-cafe/croissant.svg', '/demo-cafe/espresso.svg'],
     tint: 'bg-tint-cafe',
   },
@@ -1452,7 +1467,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для ресторану зі столами',
     tagline: 'План залу, відкриті рахунки, раунди на кухню, передчек і розділення рахунку — з планшета офіціанта.',
     bullets: ['План залу з рахунками столів', 'Раунди на кухню з планшета', 'Розділити рахунок, передчек'],
-    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'remoteKitchen', 'ownerStoreGroup', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-restaurant/borscht.svg', '/demo-restaurant/ribeye.svg', '/demo-restaurant/wine-red.svg'],
     tint: 'bg-tint-restaurant',
   },
@@ -1487,6 +1502,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'gtinLookup',
       'stocktakeOffline',
       'qrPayment',
+      'ownerStoreGroup',
     ],
     illustrations: ['/demo-grocery/cheese.svg', '/demo-grocery/potato.svg', '/demo-grocery/milk.svg'],
     tint: 'bg-tint-grocery',
