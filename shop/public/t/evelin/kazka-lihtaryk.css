@@ -1,0 +1,108 @@
+/* «Чарівний ліхтарик» — variant 4 of «Казкова шафа» (track ПШ): a lantern on a
+   hook under the header is the one door to the channels, and a page says one
+   warm thing about them — a note — where its own question arises. Colour has
+   roles: the page is sky, navy buys, plum and blush are the lantern's voice —
+   so the lit lantern is the loudest thing on a page. Loaded after kazka.css. */
+
+.ev-v-lihtaryk{
+  --ev-bg:#E3EFF7;--ev-surface:#FEFEFD;--ev-sub:#555C76;--ev-rule:#C9DCEA;
+  --ev-accent:var(--ev-navy);--ev-second:var(--ev-navy);--ev-hit:var(--ev-plum);
+  --ev-note:#FBECEB;
+}
+.ev-v-lihtaryk .ev-kicker{color:var(--ev-plum)}
+.ev-v-lihtaryk .ev-accent{color:var(--ev-plum)}
+.ev-v-lihtaryk .ev-btn,.ev-v-lihtaryk .btn{box-shadow:0 6px 0 -2px color-mix(in srgb,var(--ev-navy) 30%,transparent)}
+.ev-v-lihtaryk .ev-btn-quiet,.ev-v-lihtaryk a.ev-btn-quiet{background:var(--ev-surface);box-shadow:inset 0 0 0 1px var(--ev-rule)}
+.ev-v-lihtaryk .ev-btn-lamp,.ev-v-lihtaryk a.ev-btn-lamp{background:var(--ev-plum);color:#FEFEFD;box-shadow:0 6px 0 -2px color-mix(in srgb,var(--ev-plum) 35%,transparent)}
+/* Blush is the lantern's: the tiles and the bands round a wide photo are paper here. */
+.ev-v-lihtaryk .ev-tiles li a{background:var(--ev-surface)}
+.ev-v-lihtaryk .ev-card .ev-pic{background:var(--ev-surface)}
+.ev-v-lihtaryk .ev-hero-art{background:radial-gradient(closest-side,rgba(254,254,253,.9),transparent 72%)}
+.ev-v-lihtaryk .ev-sizehelp{background:var(--ev-surface);box-shadow:inset 0 0 0 1px var(--ev-rule)}
+.ev-v-lihtaryk .ev-filters{box-shadow:inset 0 0 0 1px var(--ev-rule)}
+.ev-v-lihtaryk .ev-field select,.ev-v-lihtaryk .ev-price-range input,.ev-v-lihtaryk .ev-size span{background:var(--ev-surface)}
+.ev-v-lihtaryk .ev-hero-skip{margin:14px 0 0}
+.ev-v-lihtaryk .ev-hero-skip a{font-weight:700}
+@media(max-width:899px){.ev-v-lihtaryk .ev-hero-art{min-height:150px}.ev-v-lihtaryk .ev-hero-art img{max-width:150px}}
+
+/* ── the lantern under the header ── */
+.ev-lamp{position:absolute;z-index:3;top:100%;right:max(16px,env(safe-area-inset-right));margin-top:9px}
+/* The hook it hangs on. */
+.ev-lamp::before{content:"";position:absolute;right:24px;top:-10px;width:2px;height:12px;border-radius:1px;background:var(--ev-wood)}
+.ev-lamp>summary{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 15px 0 8px;border-radius:999px;background:var(--ev-surface);color:var(--ev-text);font-size:14px;font-weight:700;white-space:nowrap;list-style:none;cursor:pointer;box-shadow:0 8px 18px -10px rgba(24,30,53,.55),inset 0 0 0 1px var(--ev-rule);-webkit-tap-highlight-color:transparent}
+.ev-lamp>summary::-webkit-details-marker{display:none}
+.ev-lamp-sign{display:inline-flex;color:var(--ev-plum)}
+.ev-lamp-word{display:inline-block;overflow:hidden}
+.ev-lamp-more,.ev-lamp-close{display:none}
+.ev-lamp[open] .ev-lamp-word{display:none}
+.ev-lamp[open] .ev-lamp-close{display:inline}
+/* Lit: a broadcast is on. */
+.ev-lamp.is-on>summary{background:var(--ev-plum);color:#FEFEFD;box-shadow:0 8px 18px -8px rgba(145,44,98,.7),0 0 0 5px rgba(243,189,188,.55)}
+.ev-lamp.is-on .ev-lamp-sign{color:#FEFEFD}
+.ev-lamp.is-on .ev-flame,.ev-note-on .ev-flame{fill:#E5484D}
+/* A tap anywhere outside closes it: the button lies, unseen, over the whole screen. */
+.ev-lamp[open]>summary::before{content:"";position:fixed;inset:0;z-index:-1;cursor:default}
+.ev-lamp-panel{position:absolute;right:0;top:54px;width:min(344px,calc(100vw - 32px));max-height:calc(100vh - 170px);max-height:calc(100dvh - 170px);overflow-y:auto;padding:18px 16px 12px;border-radius:22px;background:var(--ev-surface);box-shadow:0 18px 44px rgba(24,30,53,.25)}
+.ev-lamp-panel .ev-kicker{margin:0}
+.ev-lamp-air{margin:8px 0 2px;padding:14px;border-radius:16px;background:var(--ev-plum);color:#FEFEFD}
+.ev-lamp-air p{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.ev-v-lihtaryk .ev-lamp-air .ev-btn{background:#FEFEFD;color:var(--ev-plum);box-shadow:none}
+.ev-v-lihtaryk .ev-lamp-air a.ev-btn-quiet{background:transparent;color:#FEFEFD;box-shadow:inset 0 0 0 1px rgba(254,254,253,.6)}
+.ev-lamp-air .ev-btn{min-height:44px;padding:0 18px}
+.ev-row-call{flex:none;margin-left:auto;font-size:13px;font-weight:700;color:var(--ev-navy)}
+.ev-lamp-mine{color:var(--ev-plum)}
+.ev-lamp-mine .ev-lantern{width:24px;height:24px}
+.ev-lamp-contacts{display:flex;flex-direction:column;gap:2px;margin:10px 0 0;padding-top:10px;border-top:1px solid var(--ev-rule);font-size:13px;color:var(--ev-sub)}
+/* It hangs over the page's first line: that line keeps clear of it. */
+@media(max-width:899px){
+.ev-v-lihtaryk:not(.ev-k-checkout):not(.ev-k-live) .crumbs{min-height:44px;padding-right:128px;align-items:center}
+.ev-v-lihtaryk.ev-on-air:not(.ev-k-checkout):not(.ev-k-live) .crumbs{padding-right:158px}
+.ev-v-lihtaryk:not(.ev-k-checkout):not(.ev-k-live):not(.ev-k-home) .ev-main>h1:first-child,.ev-v-lihtaryk .thanks>h1{padding-right:128px}
+.ev-v-lihtaryk.ev-on-air:not(.ev-k-checkout):not(.ev-k-live):not(.ev-k-home) .ev-main>h1:first-child,.ev-v-lihtaryk.ev-on-air .thanks>h1{padding-right:158px}
+.ev-v-lihtaryk.ev-k-home .ev-hero{padding-top:44px}
+}
+/* Where the browser can tell how far the page has scrolled, the quiet lantern folds to its sign. Never while lit. */
+@supports (animation-timeline:scroll()){
+@media(max-width:899px){
+.ev-lamp:not(.is-on):not([open]) .ev-lamp-word{max-width:90px;animation:ev-lamp-fold linear both;animation-timeline:scroll(root block);animation-range:200px 290px}
+.ev-lamp:not(.is-on):not([open])>summary{animation:ev-lamp-tuck linear both;animation-timeline:scroll(root block);animation-range:200px 290px}
+@keyframes ev-lamp-fold{to{max-width:0;opacity:0}}
+@keyframes ev-lamp-tuck{to{padding-right:8px;gap:0}}
+}
+}
+/* A field in use wants the screen: the lantern steps aside. */
+.ev-v-lihtaryk:has(.ev-main input:focus-visible,.ev-main textarea:focus-visible,.ev-main select:focus-visible) .ev-lamp{display:none}
+@media(min-width:900px){
+/* A wide header has a second row with room at its end: the lantern sits there and covers nothing. */
+.ev-lamp{top:auto;bottom:1px;margin:0;right:max(16px,calc(50vw - 574px))}
+.ev-lamp::before{display:none}
+.ev-lamp>summary{min-height:40px;box-shadow:inset 0 0 0 1px var(--ev-rule)}
+.ev-lamp-more{display:inline}
+.ev-lamp-panel{top:48px}
+}
+
+/* ── the channels on the home page's first screen: one row, the sign, the name, one word ── */
+.ev-where{margin-top:22px}
+.ev-where .ev-kicker{margin:0 0 8px}
+.ev-where-tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;max-width:440px}
+.ev a.ev-where-tile{display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;padding:10px 2px 9px;border-radius:16px;background:var(--ev-surface);color:var(--ev-text);line-height:1.2;text-align:center;text-decoration:none;box-shadow:inset 0 0 0 1px var(--ev-rule)}
+.ev-where-tile .ev-sign{width:40px;height:40px;margin-bottom:2px;background:var(--ev-bg);color:var(--ev-plum);box-shadow:none}
+.ev-where-tile .ev-dot{position:absolute;right:-1px;top:-1px;width:11px;height:11px;box-shadow:0 0 0 2px var(--ev-surface);animation:none}
+.ev-where-tile strong{font-size:12.5px}
+.ev-where-tile small{font-size:12px;color:var(--ev-sub)}
+.ev a.ev-where-tile.is-on{box-shadow:inset 0 0 0 2px var(--ev-plum)}
+.ev-where-tile.is-on small{color:var(--ev-plum);font-weight:700}
+
+/* ── a note: the lantern, one sentence, one way on ── */
+.ev-v-lihtaryk .ev-note-lamp{flex-direction:row;align-items:flex-start;gap:12px;padding:16px 18px 16px 14px;background:var(--ev-note) radial-gradient(circle at 30px 30px,rgba(243,189,188,.7),transparent 58px)}
+.ev-note-sign{flex:none;display:inline-flex;color:var(--ev-plum)}
+.ev-note-sign .ev-lantern{width:34px;height:34px}
+.ev-note-body{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1}
+.ev a.ev-note-link{display:inline-flex;align-items:center;min-height:44px;color:var(--ev-plum);font-weight:700}
+.ev-note-stay .ev-kicker{margin:0}
+.ev-note-stay .ev-rows{margin-top:2px}
+.ev-v-lihtaryk .ev-note-stay a.ev-row{border-top-color:rgba(145,44,98,.18)}
+.ev-v-lihtaryk .ev-note-stay .ev-channel-sign{background:var(--ev-surface);color:var(--ev-plum)}
+.ev-v-lihtaryk .ev-note-stay .ev-row-call{color:var(--ev-plum)}
+.ev-buy .ev-note{margin-top:18px}
+.ev-foot-love{margin:0 auto 18px;font-family:var(--ev-script);font-size:22px;color:var(--ev-plum)}

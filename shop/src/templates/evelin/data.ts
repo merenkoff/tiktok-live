@@ -1,14 +1,10 @@
-// What the «Evelin» pages read besides their own data (track ПШ3): the
-// broadcast's «on air» for the home page, and the goods of the product's first
-// category for «Схожі речі». Both are the storefront API's public reads.
+// What the «Evelin» pages read besides their own data (track ПШ3): the home
+// page's shelves and the goods of the product's first category for «Схожі
+// речі» — the storefront API's public reads. Whether a broadcast is on is the
+// frame's own read, before every page (`looks.ts`, `api.liveNow`).
 
 import type { StorefrontApi } from '../../api.js';
-import type { LiveVerifyInfo, Shop, ShopPage, ShopProduct } from '../../types.js';
-
-/** Whether the shop is on air now; null for a shop without the broadcast. */
-export function liveSafe(api: StorefrontApi, code: string): Promise<LiveVerifyInfo | null> {
-  return api.liveVerifyInfo(code);
-}
+import type { Shop, ShopPage, ShopProduct } from '../../types.js';
 
 /** The first page of the product's first category, or null when it has none. */
 export function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct): Promise<ShopPage | null> {

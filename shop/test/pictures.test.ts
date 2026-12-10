@@ -156,14 +156,14 @@ describe('a page without copies', () => {
   });
 
   it('an «Evelin» card draws its thumbnail and the product page the photo itself', async () => {
-    const home = await server(OLD).inject({ url: '/evelin/?look=atelier' });
+    const home = await server(OLD).inject({ url: '/evelin/?look=kazka' });
     expect(home.statusCode).toBe(200);
     expect(home.body).toContain(
       '<span class="ev-pic"><img src="https://api.example.test/pos-uploads/dress.t.webp" alt="Сукня" loading="lazy" width="264" height="330"></span>'
     );
     expect(home.body).not.toContain('srcset');
 
-    const product = await server(OLD).inject({ url: '/evelin/p/7?look=atelier' });
+    const product = await server(OLD).inject({ url: '/evelin/p/7?look=kazka' });
     expect(product.statusCode).toBe(200);
     expect(product.body).toContain(
       '<div class="ev-gallery"><img src="https://api.example.test/pos-uploads/dress.jpg" alt="Сукня" width="640" height="800"></div>'
@@ -174,7 +174,7 @@ describe('a page without copies', () => {
 
   it('an «Evelin» card whose copies are not made yet keeps its thumbnail, never the 3–5 MB original', async () => {
     const waiting: ShopProduct = { ...OLD, image: { url: '/pos-uploads/dress.jpg', width: 3024, height: 4032, sizes: [{ url: '/pos-uploads/dress.jpg', width: 3024 }] } };
-    const home = await server(waiting).inject({ url: '/evelin/?look=atelier' });
+    const home = await server(waiting).inject({ url: '/evelin/?look=kazka' });
     expect(home.body).toContain(
       '<span class="ev-pic"><img src="https://api.example.test/pos-uploads/dress.t.webp" alt="Сукня" loading="lazy" width="264" height="330"></span>'
     );

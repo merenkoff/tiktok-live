@@ -32,6 +32,12 @@ export interface PageCtx {
   template: StoreTemplate;
   /** The look being previewed (`?look=`), or null: the page then says so and stays out of search. */
   look: string | null;
+  /**
+   * The state a previewed look is shown in (`?demo=<word>`, kept like the look
+   * itself) — «as if a broadcast were on» — so whoever chooses a design sees
+   * both states without waiting for one. Always null outside a preview.
+   */
+  demo?: string | null;
   /** The fingerprinted address of a file under `public/` (`../assets.ts`). */
   asset: (path: string) => string;
   /** What the template's `data` read for this page (track ПШ3), by block; a failed block is absent. */
@@ -52,6 +58,8 @@ export interface LayoutOpts {
   body: Html;
   /** The current category, to mark it in the menu. */
   activeTag?: number;
+  /** What page this is, for a template's frame that draws its chrome by page: `home`, `list`, `product`… */
+  kind?: string;
   /** The page's main photo, fetched before the stylesheets ask for it (ПШ1-В). */
   preload?: { picture: Picture; sizes: string } | null;
 }
