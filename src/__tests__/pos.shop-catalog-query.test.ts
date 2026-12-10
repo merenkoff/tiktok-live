@@ -183,6 +183,31 @@ describe('pickCatalogPage', () => {
     expect(all.sale).toBe(1);
   });
 
+  it('gives each card the price it is ordered by: the cheapest in stock, or the one that answers the size and price asked', () => {
+    const plain = page({});
+    expect(plain.prices.get(1)).toEqual({ cents: 25000, compare_at_cents: null, from: false });
+    expect(plain.prices.get(2)).toEqual({ cents: 90000, compare_at_cents: null, from: false }); // sold out: its own price
+    expect(plain.prices.get(3)).toEqual({ cents: 45000, compare_at_cents: 60000, from: false });
+    expect(plain.prices.get(4)).toEqual({ cents: 32000, compare_at_cents: null, from: true }); // 320 and 360
+    // «M» only: the card says the M's price, not «від 320».
+    expect(page({ size: 'M' }).prices.get(4)).toEqual({ cents: 36000, compare_at_cents: null, from: false });
+
+    // «Сукня»: 68 at 120 and 74 at 400; «Боді»: 74 at 300. Size 74, cheapest first:
+    // the dress is 400 there, so the bodysuit leads and the dress's card says 400.
+    const rows = [row(50, BODY, '68', 120, 1), row(50, BODY, '74', 400, 1), row(51, BODY, '74', 300, 1)];
+    const q = (query: Record<string, unknown>) =>
+      pickCatalogPage(itemsOf(rows, new Map()), parseCatalogQuery(query), TREE, { variantCount: rows.length });
+    expect(q({ sort: 'price_asc' }).ids).toEqual([50, 51]);
+    const sized = q({ sort: 'price_asc', size: '74' });
+    expect(sized.ids).toEqual([51, 50]);
+    expect(sized.prices.get(50)).toEqual({ cents: 40000, compare_at_cents: null, from: false });
+    expect(sized.facets!.price).toEqual({ min: 300, max: 400 });
+    // A cheap size sold out never sets the price of a card that has one in stock.
+    const soldCheap = [row(60, BODY, '68', 120, 0), row(60, BODY, '74', 350, 1)];
+    const one = pickCatalogPage(itemsOf(soldCheap, new Map()), parseCatalogQuery({}), TREE, { variantCount: 2 });
+    expect(one.prices.get(60)).toEqual({ cents: 35000, compare_at_cents: null, from: false });
+  });
+
   it('cuts pages of 48 and has no facets for a store too large to count them', () => {
     const many = Array.from({ length: 50 }, (_, k) => row(100 + k, BODY, '74', 100, 1));
     const big = pickCatalogPage(itemsOf(many, new Map()), parseCatalogQuery({ page: '2' }), TREE, { variantCount: 20_001 });

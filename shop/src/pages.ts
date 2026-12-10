@@ -8,6 +8,7 @@
 // is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
+import type { ListFilters } from './catalogQuery.js';
 import type { StoreTemplate } from './templates/types.js';
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
@@ -35,6 +36,8 @@ export interface PageCtx {
   asset: (path: string) => string;
   /** What the template's `data` read for this page (track ПШ3), by block; a failed block is absent. */
   blocks: Record<string, unknown>;
+  /** A list page's order and filters from its address — only where the template reads them (ПШ4-А). */
+  listing?: ListFilters | null;
 }
 
 export interface LayoutOpts {
@@ -290,10 +293,16 @@ function grid(ctx: PageCtx, page: ShopPage, emptyText: string): Html {
   return html`<ul class="grid">${page.products.map((p) => productCard(ctx, p))}</ul>`;
 }
 
-export function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string, string> = {}): Html {
+export function pager(
+  ctx: PageCtx,
+  page: ShopPage,
+  path: string,
+  extra: Record<string, string> | URLSearchParams = {}
+): Html {
   if (page.pages <= 1) return raw('');
   const link = (n: number) => {
     const params = new URLSearchParams(extra);
+    params.delete('page');
     if (n > 1) params.set('page', String(n));
     const qs = params.toString();
     return `${ctx.root}${path}${qs ? `?${qs}` : ''}`;

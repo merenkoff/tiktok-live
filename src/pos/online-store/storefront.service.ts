@@ -39,6 +39,7 @@ import {
   type CatalogApplied,
   type CatalogFacets,
   type CatalogRow,
+  type ListPrice,
   type ShopLabel,
 } from './catalog-query.js';
 
@@ -80,6 +81,12 @@ export interface PublicShopProduct {
   price_from_cents: number;
   available: boolean;
   variants: PublicShopVariant[];
+  /**
+   * In a catalogue answer only (ПШ4-А): the price the list shows on the card and
+   * orders by — the cheapest variant in stock that answers the size and price
+   * asked (catalog-query.ts `ListPrice`). Absent from a product's own answer.
+   */
+  list_price?: ListPrice;
 }
 
 export interface PublicShopCategory {
@@ -390,7 +397,13 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
   // In the page's own order; a product whose every size was hidden between the two reads drops out.
   const byId = new Map(products.map((p) => [p.id, p]));
   return {
-    products: pick.ids.map((id) => byId.get(id)).filter((p): p is PublicShopProduct => !!p),
+    products: pick.ids
+      .map((id) => {
+        const product = byId.get(id);
+        const price = pick.prices.get(id);
+        return product && price ? { ...product, list_price: price } : product;
+      })
+      .filter((p): p is PublicShopProduct => !!p),
     page: q.page,
     pages: pick.pages,
     total: pick.total,

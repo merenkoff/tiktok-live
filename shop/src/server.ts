@@ -23,6 +23,7 @@
 // the cart's fresh prices) on to the POS API, so the browser needs no CORS and
 // never learns where the API lives.
 
+import { MAX_VALUES, readListFilters, withApplied, type CatalogRequest, type ListFilters } from './catalogQuery.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -128,6 +129,57 @@ interface Where {
   rest: string;
   /** Set on an own domain only. */
   host?: string;
+}
+
+/**
+ * A list page's order and filters from its address — only for a template that
+ * reads them (ПШ4-А); the base template's pages ask what they always asked.
+ */
+function listingOf(ctx: PageCtx, query: unknown): ListFilters | null {
+  const catalog = ctx.template.catalog;
+  return catalog ? readListFilters((query ?? {}) as Record<string, unknown>, catalog.defaultSort) : null;
+}
+
+/** The part of a catalogue request a list page's filters make (the category and words are the route's). */
+function listingRequest(listing: ListFilters | null | undefined): CatalogRequest {
+  if (!listing) return {};
+  return {
+    sort: listing.sort,
+    ...(listing.size.length ? { size: listing.size } : {}),
+    ...(listing.price_min !== undefined ? { price_min: listing.price_min } : {}),
+    ...(listing.price_max !== undefined ? { price_max: listing.price_max } : {}),
+    ...(listing.label ? { label: listing.label } : {}),
+    ...(listing.sale ? { sale: true } : {}),
+    ...(listing.available ? { available: true } : {}),
+  };
+}
+
+/** The top folder a category sits under (itself at the top); undefined for one the store does not have. */
+function topOf(shop: Shop, id: number): number | undefined {
+  const byId = new Map(shop.categories.map((c) => [c.id, c]));
+  let at = byId.get(id);
+  const seen = new Set<number>();
+  while (at && at.parent_id !== null && !seen.has(at.id)) {
+    seen.add(at.id);
+    const up = byId.get(at.parent_id);
+    if (!up) break;
+    at = up;
+  }
+  return at?.id;
+}
+
+/**
+ * The extra categories a list page passes on: only the store's own (another
+ * finds nothing), and on a category page only those from ANOTHER top folder —
+ * the API takes any category within one folder, so «Сукні» with «Боді» beside
+ * it would widen the page past its title, not narrow it — and one fewer than
+ * the API takes, the page's own category being the first.
+ */
+function extraTags(shop: Shop, tags: number[], category?: number): number[] {
+  const own = category === undefined ? undefined : topOf(shop, category);
+  return tags
+    .filter((t) => t !== category && topOf(shop, t) !== undefined && (own === undefined || topOf(shop, t) !== own))
+    .slice(0, category === undefined ? MAX_VALUES : MAX_VALUES - 1);
 }
 
 export function buildServer(options: BuildOptions): FastifyInstance {
@@ -393,9 +445,11 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
-        const found = await api.catalog(ctx.shop.code, { page });
+        const order = ctx.template.catalog ? { sort: ctx.template.catalog.defaultSort } : {};
+        const found = await api.catalog(ctx.shop.code, { page, ...order });
         if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
-        await readBlocks(ctx, ctx.template.data?.home?.(api, ctx.shop));
+        // A home page's blocks (shelves, the broadcast) are its first page's: page 2 on reads none.
+        if (page === 1) await readBlocks(ctx, ctx.template.data?.home?.(api, ctx.shop));
         return send(reply, pagesOf(ctx).homePage(ctx, found));
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
@@ -411,8 +465,15 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!category) return send(reply, pagesOf(ctx).missingPage(ctx, 'Категорію не знайдено'), 404);
       const page = positiveInt((request.query as { page?: string }).page) ?? 1;
       try {
-        const found = await api.catalog(ctx.shop.code, { tag: category.id, page });
+        const listing = listingOf(ctx, request.query);
+        if (listing) listing.tag = extraTags(ctx.shop, listing.tag, category.id);
+        const found = await api.catalog(ctx.shop.code, {
+          tag: listing?.tag.length ? [category.id, ...listing.tag] : category.id,
+          page,
+          ...listingRequest(listing),
+        });
         if (!found) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+        ctx.listing = listing && withApplied(listing, found.applied);
         return send(reply, pagesOf(ctx).categoryPage(ctx, category, found));
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
@@ -426,7 +487,19 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const query = request.query as { q?: string; page?: string };
       const q = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
       try {
-        const found = q ? await api.catalog(ctx.shop.code, { q, page: positiveInt(query.page) ?? 1 }) : null;
+        const listing = listingOf(ctx, request.query);
+        if (listing) listing.tag = extraTags(ctx.shop, listing.tag);
+        // Words, or — for a template that reads filters — a shelf's «Усі»: the owner's tick or the markdowns.
+        const asks = q || listing?.label || listing?.sale;
+        const found = asks
+          ? await api.catalog(ctx.shop.code, {
+              ...(q ? { q } : {}),
+              page: positiveInt(query.page) ?? 1,
+              tag: listing?.tag,
+              ...listingRequest(listing),
+            })
+          : null;
+        ctx.listing = listing && withApplied(listing, found?.applied);
         return send(reply, pagesOf(ctx).searchPage(ctx, q, found), 200, 'no-store');
       } catch (error) {
         if (error instanceof ApiError && error.status === 400) return send(reply, pagesOf(ctx).searchPage(ctx, q, null), 200, 'no-store');

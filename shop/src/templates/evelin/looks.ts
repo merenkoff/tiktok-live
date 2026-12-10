@@ -4,9 +4,9 @@
 // `<body>`. When the owner chooses one (ПШ-Д31) it becomes `REGISTRY.byStore.evelin`
 // and the others leave the code.
 
-import { liveSafe, similarOf } from './data.js';
+import { liveSafe, shelfOf, similarOf } from './data.js';
 import { evelinLayout } from './frame.js';
-import { homePage, productPage } from './pages.js';
+import { categoryPage, homePage, productPage, searchPage } from './pages.js';
 import type { StoreTemplate } from '../types.js';
 
 const SHARED = 't/evelin/evelin.css';
@@ -20,10 +20,17 @@ function look(key: string, title: string, fonts: string[]): StoreTemplate {
     fonts,
     layout: evelinLayout(key),
     data: {
-      home: (api, shop) => ({ live: liveSafe(api, shop.code) }),
+      home: (api, shop) => ({
+        live: liveSafe(api, shop.code),
+        picks: shelfOf(api, shop.code, { label: 'recommended' }),
+        hits: shelfOf(api, shop.code, { label: 'hit' }),
+        sale: shelfOf(api, shop.code, { sale: true }),
+      }),
       product: (api, shop, product) => ({ similar: similarOf(api, shop, product) }),
     },
-    pages: { homePage, productPage },
+    // Newest first, sold-out last (ПШ-Д35); the list pages read the buyer's filters.
+    catalog: { defaultSort: 'new' },
+    pages: { homePage, productPage, categoryPage, searchPage },
   };
 }
 

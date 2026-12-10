@@ -9,6 +9,7 @@
 // not cached: «є / немає» must be what the shelf says now.
 
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
+import { catalogParams, type CatalogRequest } from './catalogQuery.js';
 
 export type Fetch = typeof fetch;
 
@@ -161,12 +162,8 @@ export class StorefrontApi {
     return shop;
   }
 
-  catalog(code: string, query: { tag?: number; q?: string; page?: number }): Promise<ShopPage | null> {
-    const params = new URLSearchParams();
-    if (query.tag) params.set('tag', String(query.tag));
-    if (query.q) params.set('q', query.q);
-    if (query.page && query.page > 1) params.set('page', String(query.page));
-    const qs = params.toString();
+  catalog(code: string, query: CatalogRequest): Promise<ShopPage | null> {
+    const qs = catalogParams(query).toString();
     return this.json<ShopPage>(code, `/catalog${qs ? `?${qs}` : ''}`);
   }
 
