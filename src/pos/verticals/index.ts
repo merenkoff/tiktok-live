@@ -70,6 +70,7 @@ export function publicConfigOf(def: VerticalDefinition): VerticalPublicConfig {
     productKinds: [...def.productKinds],
     dishFacts: def.kitchen,
     autoBarcode: def.autoBarcode,
+    exciseGoods: def.exciseGoods === true,
     staffRoles: [...(def.staffRoles ?? [])],
   };
 }

@@ -11,6 +11,7 @@ import {
   centsToInput,
   createDirty,
   detailsOf,
+  detailsPatch,
   diffProduct,
   draftOf,
   emptyDraft,
@@ -338,5 +339,31 @@ describe('createDirty — a new card with anything on it', () => {
     expect(createDirty({ ...blank, tagIds: [1] }, false)).toBe(true);
     expect(createDirty({ ...blank, imageUrl: '/pos-uploads/a.jpg' }, false)).toBe(true);
     expect(createDirty(blank, true)).toBe(true);
+  });
+});
+
+describe('detailsPatch — what an edit sends about the card itself', () => {
+  it('leaves out the labels and the allergens the card did not change', () => {
+    const before = { ...emptyDraft(), name: 'Сукня', menuLabels: ['new'], allergens: ['milk'] };
+    const patch = detailsPatch(before, { ...before, description: 'Льон' });
+    expect(patch).toMatchObject({ name: 'Сукня', description: 'Льон' });
+    expect(patch).not.toHaveProperty('menu_labels');
+    expect(patch).not.toHaveProperty('allergens');
+  });
+
+  it('sends a set the card changed, whole — an emptied one too', () => {
+    const before = { ...emptyDraft(), name: 'Сукня', menuLabels: ['new'], allergens: ['milk'] };
+    expect(detailsPatch(before, { ...before, menuLabels: ['new', 'recommended'] })).toMatchObject({
+      menu_labels: ['new', 'recommended'],
+    });
+    const cleared = detailsPatch(before, { ...before, menuLabels: [], allergens: [] });
+    expect(cleared.menu_labels).toEqual([]);
+    expect(cleared.allergens).toEqual([]);
+  });
+
+  it('is everything else detailsOf sends', () => {
+    const d = { ...emptyDraft(), name: 'Сукня' };
+    const { menu_labels: _l, allergens: _a, ...rest } = detailsOf(d);
+    expect(detailsPatch(d, d)).toEqual(rest);
   });
 });
