@@ -127,6 +127,48 @@ export function OnlineHiddenField({ checked, onChange }: { checked: boolean; onC
 }
 
 /**
+ * The website's ticks «Новинка», «Хіт», «Рекомендуємо» (track ПШ, ПШ4-А,
+ * ПШ-Д15) — the same word «Рекомендуємо» on the card, in the list's row and
+ * over the storefront's block. Asked for goods the site shows; a product
+ * taken off the site (or no longer sold at the till) that still carries a tick
+ * keeps the chips, with a line saying nobody sees them, so the tick the
+ * list's row leads to can always be taken off here.
+ */
+export function SiteLabelsField({
+  value,
+  onPatch,
+}: {
+  value: Pick<ProductDraft, 'sellable' | 'onlineHidden' | 'menuLabels'>;
+  onPatch: (patch: { menuLabels: string[] }) => void;
+}) {
+  const onSite = value.sellable && !value.onlineHidden;
+  const ticked = value.menuLabels.some((code) => SITE_LABEL_CODES.includes(code));
+  if (!onSite && !ticked) return null;
+  return (
+    <MenuLabelPicker
+      value={value.menuLabels}
+      onChange={(menuLabels) => onPatch({ menuLabels })}
+      codes={SITE_LABEL_CODES}
+      title="Позначки"
+      hint={
+        onSite ? (
+          <>
+            «Новинка» і «Хіт» — значки на картці товару, «Рекомендуємо» — добірка на головній, коли так позначено
+            щонайменше 4 товари. Ставите й знімаєте їх ви самі.
+          </>
+        ) : (
+          <span className="text-amber-700" data-testid="site-labels-unseen">
+            {value.sellable
+              ? 'Товар не показується на сайті, тож цих позначок ніхто не бачить. Зніміть їх або поверніть товар на сайт.'
+              : 'Товар не продається на касі, тож на сайті його немає і цих позначок ніхто не бачить. Зніміть їх.'}
+          </span>
+        )
+      }
+    />
+  );
+}
+
+/**
  * «Каса» — which register (which ФОП) the product is sold through (track ДК,
  * TechDocs/POS_DUAL_REGISTER.md §4.2). Only in a store with a register 2.
  */
@@ -275,8 +317,9 @@ export function ProductSide({
   /** Offer «Не показувати на сайті» — where the store runs the online store. */
   askOnlineHidden?: boolean;
   /**
-   * Offer the website's ticks «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А) — a store
-   * that sells online and is not a kitchen (a café ticks its six on the dish).
+   * Offer the website's ticks «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А) in «На
+   * сайті» — a store that sells online and is not a kitchen (a café ticks its
+   * six on the dish). Only with `askOnlineHidden`, which draws that section.
    */
   askSiteLabels?: boolean;
   /** Offer «На головному екрані каси» — where the till's catalog has a home screen. */
@@ -333,23 +376,6 @@ export function ProductSide({
         {askMenuHidden && (
           <MenuHiddenField checked={value.menuHidden} onChange={(menuHidden) => onPatch({ menuHidden })} />
         )}
-        {askOnlineHidden && (
-          <OnlineHiddenField checked={value.onlineHidden} onChange={(onlineHidden) => onPatch({ onlineHidden })} />
-        )}
-        {askSiteLabels && value.sellable && !value.onlineHidden && (
-          <MenuLabelPicker
-            value={value.menuLabels}
-            onChange={(menuLabels) => onPatch({ menuLabels })}
-            codes={SITE_LABEL_CODES}
-            title="Позначки на сайті"
-            hint={
-              <>
-                «Новинка» і «Хіт» покупець бачить на картці товару, «Рекомендуємо» — у добірці «Вибране» на головній.
-                Ставите й знімаєте їх ви самі.
-              </>
-            }
-          />
-        )}
         {registers.length > 1 && (
           <RegisterField
             value={value.fiscalRegister}
@@ -359,6 +385,14 @@ export function ProductSide({
         )}
         {askExcise && <ExciseFields value={value} onPatch={onPatch} fiscalOn={fiscalOn} />}
       </section>
+
+      {askOnlineHidden && (
+        <section className="space-y-3" data-testid="product-site">
+          <SectionHead title="На сайті" />
+          <OnlineHiddenField checked={value.onlineHidden} onChange={(onlineHidden) => onPatch({ onlineHidden })} />
+          {askSiteLabels && <SiteLabelsField value={value} onPatch={onPatch} />}
+        </section>
+      )}
 
       <section className="space-y-3">
         <SectionHead title="Мітки" count={value.tagIds.length || undefined} />

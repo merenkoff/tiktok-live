@@ -38,6 +38,7 @@ import { VariantSheet } from '../components/VariantSheet';
 import { SaleCodesSection } from '../components/SaleCodesSection';
 import { VariantsSection } from '../components/VariantsSection';
 import { productFormScope } from '../components/productFormScope';
+import { SITE_LABEL_CODES } from '../components/siteLabels';
 import { flattenTags } from '../components/tagLabels';
 import { colourVocabulary, supportsMatrix } from '../lib/variantMatrix';
 import { listTechCards, type TechCardRow } from '../data/techCardsApi';
@@ -48,6 +49,7 @@ import { isWeighedUnit } from '../lib/weighedUnit';
 import {
   createDirty,
   detailsOf,
+  detailsPatch,
   diffProduct,
   draftOf,
   emptyDraft,
@@ -313,7 +315,7 @@ function ProductCard({ id }: { id: string | undefined }) {
    */
   async function saveShapeAndVariants(current: ProductDraft, before: ProductDraft): Promise<void> {
     const d = diffProduct(before, current);
-    const details = detailsOf(current);
+    const details = detailsPatch(before, current);
     const changed = d.variants;
 
     if (!d.shape) {
@@ -541,11 +543,25 @@ function ProductCard({ id }: { id: string | undefined }) {
     () => (menuOnly ? recipeWords(products.find((p) => p.id === productId)) : []),
     [menuOnly, products, productId]
   );
+  // A shop that sells online ticks «Новинка», «Хіт», «Рекомендуємо» for its
+  // website in the side column's «На сайті» (ПШ4-А) — the café's six stay on
+  // the dish, with its facts.
+  const askSiteLabels = sellsOnline && !scope.askDishFacts;
+  // Those three are the website's ticks there, not a dish's facts: a card that
+  // carries only them must not grow the guest-menu block (composition,
+  // allergens, the six labels) in the main column.
+  const dishLabels = askSiteLabels
+    ? (snapshot?.menuLabels ?? []).filter((code) => !SITE_LABEL_CODES.includes(code))
+    : (snapshot?.menuLabels ?? []);
   const showDishFacts =
     scope.askDishFacts ||
     !!snapshot?.composition ||
     (snapshot?.allergens.length ?? 0) > 0 ||
-    (snapshot?.menuLabels.length ?? 0) > 0;
+    dishLabels.length > 0;
+  // «Підакцизний» where the vertical sells beer, alcohol or tobacco (a bar, a
+  // grocery), never on a children's shirt — but a card that already IS excise
+  // keeps its fields: hiding existing data is not cleaning up.
+  const askExcise = !menuOnly && (vertical.exciseGoods !== false || snapshot?.fiscalExcise === true);
   const backTo = `/admin/products${listSearch}`;
   const titleRef = useRef<string>('');
   if (snapshot) titleRef.current = snapshot.name;
@@ -725,10 +741,10 @@ function ProductCard({ id }: { id: string | undefined }) {
                 variants={draft.variants}
                 askMenuHidden={scope.askDishFacts}
                 askOnlineHidden={sellsOnline}
-                askSiteLabels={sellsOnline && !scope.askDishFacts}
+                askSiteLabels={askSiteLabels}
                 askTillHome={offersTillHome(vertical.id)}
                 registers={registers}
-                askExcise={!menuOnly}
+                askExcise={askExcise}
                 fiscalOn={fiscal?.enabled === true}
                 corkage={mode === 'edit' && corkageId === productId}
               />

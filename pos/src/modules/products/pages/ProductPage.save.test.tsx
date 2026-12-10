@@ -173,6 +173,10 @@ describe('what a save writes', () => {
 
     await waitFor(() => expect(updateProduct).toHaveBeenCalledTimes(1));
     expect(updateProduct.mock.calls[0]![1]).toMatchObject({ name: 'Костюмчик Зайчик Люкс' });
+    // The two sets the card did not touch stay off the wire: a tab opened before
+    // someone else ticked «Рекомендуємо» cannot write the old set back.
+    expect(updateProduct.mock.calls[0]![1]).not.toHaveProperty('menu_labels');
+    expect(updateProduct.mock.calls[0]![1]).not.toHaveProperty('allergens');
     expect(updateVariant).not.toHaveBeenCalled();
   });
 
