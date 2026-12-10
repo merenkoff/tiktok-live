@@ -19,6 +19,7 @@
 // the order's reserve is then exactly its lines.
 
 import { pool } from '../../db.js';
+import { logger } from '../../logger.js';
 import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
 import { imageSetOf, thumbUrlOf, type ImageSet } from '../uploads.service.js';
 import { sortVariantRuns } from '../verticals/variantOrder.js';
@@ -27,10 +28,22 @@ import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import { primaryDomainOf } from '../store-domains.service.js';
 import type { ShopStore } from './settings.service.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+import {
+  appliedOf,
+  CatalogQueryError,
+  itemsOf,
+  parseCatalogQuery,
+  pickCatalogPage,
+  shopLabelsOf,
+  tagTree,
+  type CatalogApplied,
+  type CatalogFacets,
+  type CatalogRow,
+  type ShopLabel,
+} from './catalog-query.js';
 
 export { FREE_QTY_SQL, SHOP_VISIBLE_SQL };
 
-const PAGE_SIZE = 48;
 const DESCRIPTION_MAX = 2000;
 
 export interface PublicShopVariant {
@@ -61,6 +74,8 @@ export interface PublicShopProduct {
    * `image_url`, as before.
    */
   image: ImageSet | null;
+  /** The owner's site ticks — «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А); never a café's dish labels. */
+  labels: ShopLabel[];
   tag_ids: number[];
   price_from_cents: number;
   available: boolean;
@@ -105,6 +120,10 @@ export interface PublicShopPage {
   page: number;
   pages: number;
   total: number;
+  /** What the server understood of the request (ПШ4-А) — a storefront draws its filters only when it sees it. */
+  applied: CatalogApplied;
+  /** What each filter would still find; null for a store too large to count it on every request. */
+  facets: CatalogFacets | null;
 }
 
 function text(value: unknown): string | null {
@@ -200,6 +219,7 @@ interface VariantRow {
   description: string | null;
   needs_review: boolean;
   image_url: string | null;
+  menu_labels: unknown;
   variant_id: number;
   label: string;
   attributes: unknown;
@@ -224,6 +244,7 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
         image_url: image,
         thumb_url: image ? thumbUrlOf(image) : null,
         image: image ? imageSetOf(image) : null,
+        labels: shopLabelsOf(row.menu_labels),
         tag_ids: tagsByProduct.get(row.product_id) ?? [],
         price_from_cents: row.price_cents,
         available: false,
@@ -253,7 +274,7 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
 async function readVariants(storeId: number, productIds: number[]): Promise<VariantRow[]> {
   if (productIds.length === 0) return [];
   const result = await pool.query(
-    `SELECT p.id AS product_id, p.name AS product_name, p.description, p.needs_review, p.image_url,
+    `SELECT p.id AS product_id, p.name AS product_name, p.description, p.needs_review, p.image_url, p.menu_labels,
             v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_products p
@@ -270,6 +291,7 @@ async function readVariants(storeId: number, productIds: number[]): Promise<Vari
     description: row.description ?? null,
     needs_review: row.needs_review === true,
     image_url: row.image_url ?? null,
+    menu_labels: row.menu_labels,
     variant_id: Number(row.variant_id),
     label: String(row.label ?? ''),
     attributes: row.attributes,
@@ -295,63 +317,85 @@ async function readTags(productIds: number[]): Promise<Map<number, number[]>> {
 
 export class ShopQueryError extends Error {}
 
-/** One page of the catalogue, filtered by a category (and everything under it) and words. */
-export async function listShopCatalog(
-  store: ShopStore,
-  query: { tag?: unknown; q?: unknown; page?: unknown }
-): Promise<PublicShopPage> {
-  const params: unknown[] = [store.id];
-  const where: string[] = [`p.store_id = $1`, SHOP_VISIBLE_SQL];
-
-  if (query.tag !== undefined && query.tag !== '') {
-    const tag = Number(query.tag);
-    if (!Number.isInteger(tag) || tag <= 0) throw new ShopQueryError('Некоректна категорія');
-    params.push(tag);
-    where.push(`p.id IN (
-      SELECT pt.product_id FROM pos_product_tags pt
-      WHERE pt.tag_id IN (
-        WITH RECURSIVE sub AS (
-          SELECT id FROM pos_tags WHERE id = $${params.length} AND store_id = $1
-          UNION
-          SELECT t.id FROM pos_tags t JOIN sub ON t.parent_id = sub.id
-        ) SELECT id FROM sub))`);
+/**
+ * One page of the catalogue: words in SQL, everything else — categories, sizes
+ * in stock, price, the owner's ticks, markdowns, the order and the facets — in
+ * memory over the store's visible goods (catalog-query.ts, ПШ4-А). A request
+ * with none of the new parameters gets today's goods in today's order.
+ */
+export async function listShopCatalog(store: ShopStore, query: Record<string, unknown>): Promise<PublicShopPage> {
+  let q;
+  try {
+    q = parseCatalogQuery(query);
+  } catch (error) {
+    if (error instanceof CatalogQueryError) throw new ShopQueryError(error.message);
+    throw error;
   }
 
+  const params: unknown[] = [store.id];
+  const words: string[] = [];
   for (const token of searchTokens(typeof query.q === 'string' ? query.q : '')) {
     params.push(`%${escapeLike(foldSeparators(token.text))}%`);
     const n = params.length;
-    where.push(`(translate(LOWER(p.name), '–—/', '---') LIKE $${n}
+    words.push(`(translate(LOWER(p.name), '–—/', '---') LIKE $${n}
                  OR translate(LOWER(v.label), '–—/', '---') LIKE $${n})`);
   }
 
-  let page = 1;
-  if (query.page !== undefined && query.page !== '') {
-    page = Number(query.page);
-    if (!Number.isInteger(page) || page < 1 || page > 1000) throw new ShopQueryError('Некоректна сторінка');
+  const [goods, tagRows, storeTags] = await Promise.all([
+    pool.query(
+      `SELECT p.id AS product_id, p.created_at, p.menu_labels,
+              v.attributes->>'size' AS size, v.price_cents, v.compare_at_cents,
+              ${FREE_QTY_SQL}::int AS free
+       FROM pos_products p
+       JOIN pos_variants v ON v.product_id = p.id
+       LEFT JOIN pos_stock s ON s.variant_id = v.id
+       LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
+       WHERE p.store_id = $1 AND ${SHOP_VISIBLE_SQL}${words.length ? ` AND ${words.join(' AND ')}` : ''}
+       ORDER BY p.name, p.id, v.id`,
+      params
+    ),
+    pool.query(
+      `SELECT pt.product_id, pt.tag_id
+       FROM pos_product_tags pt JOIN pos_products p ON p.id = pt.product_id
+       WHERE p.store_id = $1`,
+      [store.id]
+    ),
+    pool.query(`SELECT id, parent_id FROM pos_tags WHERE store_id = $1`, [store.id]),
+  ]);
+
+  const tagsByProduct = new Map<number, number[]>();
+  for (const row of tagRows.rows) {
+    const id = Number(row.product_id);
+    tagsByProduct.set(id, [...(tagsByProduct.get(id) ?? []), Number(row.tag_id)]);
+  }
+  const rows: CatalogRow[] = goods.rows.map((row) => ({
+    product_id: Number(row.product_id),
+    created_at: row.created_at,
+    menu_labels: row.menu_labels,
+    size: typeof row.size === 'string' && row.size.trim() ? row.size.trim() : null,
+    price_cents: Number(row.price_cents),
+    compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+    free: Number(row.free),
+  }));
+  const tree = tagTree(
+    storeTags.rows.map((t) => ({ id: Number(t.id), parent_id: t.parent_id == null ? null : Number(t.parent_id) }))
+  );
+  const pick = pickCatalogPage(itemsOf(rows, tagsByProduct), q, tree, { variantCount: rows.length });
+  if (pick.facets === null) {
+    logger.warn('Storefront catalogue: too many variants to count facets', { storeId: store.id, variants: rows.length });
   }
 
-  const ids = await pool.query(
-    `SELECT p.id, p.name, COUNT(*) OVER() AS total
-     FROM pos_products p
-     WHERE EXISTS (
-       SELECT 1 FROM pos_variants v WHERE v.product_id = p.id AND ${where.slice(1).join(' AND ')}
-     ) AND p.store_id = $1
-     ORDER BY p.name, p.id
-     LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
-    params
-  );
-  const productIds = ids.rows.map((row) => Number(row.id));
-  const total = Number(ids.rows[0]?.total ?? 0);
-  const [rows, tags] = await Promise.all([readVariants(store.id, productIds), readTags(productIds)]);
-  const products = projectProducts(rows, tags);
-  // In the page's own order (the variants' query sorts by name too, but a
-  // product whose every size was hidden between the two reads drops out).
+  const [pageRows, tags] = await Promise.all([readVariants(store.id, pick.ids), readTags(pick.ids)]);
+  const products = projectProducts(pageRows, tags);
+  // In the page's own order; a product whose every size was hidden between the two reads drops out.
   const byId = new Map(products.map((p) => [p.id, p]));
   return {
-    products: productIds.map((id) => byId.get(id)).filter((p): p is PublicShopProduct => !!p),
-    page,
-    pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
-    total,
+    products: pick.ids.map((id) => byId.get(id)).filter((p): p is PublicShopProduct => !!p),
+    page: q.page,
+    pages: pick.pages,
+    total: pick.total,
+    applied: appliedOf(q),
+    facets: pick.facets,
   };
 }
 
