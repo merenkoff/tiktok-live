@@ -16,6 +16,7 @@ import type { PosTag, TagStation, Product } from '@pos/platform';
 import {
   Boxes,
   Camera,
+  Heart,
   ClipboardList,
   FileText,
   Home,
@@ -58,9 +59,14 @@ import { useMenuOnly } from '../lib/menuOnly';
 import { hasGap, menuProducts, pruneTags } from '../lib/menuGaps';
 import { ukPlural } from '../../../lib/plural';
 
-/** Whether a card carries a guest-menu label (an older payload has none). */
+/** Whether a card carries a label — a guest menu's or a website's (an older payload has none). */
 function hasLabel(p: Product, code: string): boolean {
   return (p.menu_labels ?? []).includes(code);
+}
+
+/** Whether the website shows the card: sold at the till and not taken off the site. */
+function onSite(p: Product): boolean {
+  return p.sellable !== false && !p.online_hidden;
 }
 
 export function ProductsPage() {
@@ -147,6 +153,19 @@ export function ProductsPage() {
   const listed = useMemo(() => (menuOnly ? menuProducts(products) : products), [menuOnly, products]);
   const shownTags = useMemo(() => (menuOnly ? pruneTags(tags, listed) : tags), [menuOnly, tags, listed]);
 
+  // Only a kitchen has a guest menu: its «Без опису» / «Без складу для гостя»
+  // rows are no boutique's to-do list, online or not.
+  const kitchen = vertical.dishFacts !== false;
+  const sellsOnline = useAuthStore((s) =>
+    Object.prototype.hasOwnProperty.call(s.auth?.store.module_remotes ?? {}, 'online-store')
+  );
+  // A shop's «Новинки», «Хіти», «Рекомендуємо» are what its WEBSITE shows, so
+  // «Рекомендуємо 4» means four on the site (its block is drawn from four). A
+  // tick on a product taken off the site is not counted here — its card says
+  // nobody sees it and lets it be taken off.
+  const siteShop = sellsOnline && !kitchen;
+  const labelled = (p: Product, code: string) => hasLabel(p, code) && (!siteShop || onSite(p));
+
   // The archive is the one view that shows archived cards; every other view
   // hides them, exactly as before.
   const inArchive = filterTag === 'archived';
@@ -167,8 +186,9 @@ export function ProductsPage() {
     if (filterTag === 'no_composition') return hasGap(p, 'composition');
     // The two guest-menu labels the owner takes off by hand (F13): a card
     // labelled «Новинка» or «Хіт» stays so until someone opens it.
-    if (filterTag === 'label_new') return hasLabel(p, 'new');
-    if (filterTag === 'label_hit') return hasLabel(p, 'hit');
+    if (filterTag === 'label_new') return labelled(p, 'new');
+    if (filterTag === 'label_hit') return labelled(p, 'hit');
+    if (filterTag === 'label_recommended') return labelled(p, 'recommended');
     if (filterTag === 'till_home') return p.till_home === true;
     if (filterTag === 'all') return true;
     return p.tag_ids?.includes(filterTag);
@@ -184,13 +204,17 @@ export function ProductsPage() {
   const noDescriptionCount = live.filter((p) => hasGap(p, 'description')).length;
   const noCompositionCount = live.filter((p) => hasGap(p, 'composition')).length;
   const archivedCount = listed.filter((p) => !p.is_active).length;
-  const newCount = live.filter((p) => hasLabel(p, 'new')).length;
-  const hitCount = live.filter((p) => hasLabel(p, 'hit')).length;
+  const newCount = live.filter((p) => labelled(p, 'new')).length;
+  const hitCount = live.filter((p) => labelled(p, 'hit')).length;
+  const recommendedCount = live.filter((p) => labelled(p, 'recommended')).length;
   // The till's home screen (migration 112) — only where the till draws one.
   const showTillHome = !menuOnly && offersTillHome(vertical.id);
   const tillHomeCount = live.filter((p) => p.till_home === true).length;
-  // Only a kitchen has a guest menu to label dishes on; a boutique's list keeps its four rows.
-  const showLabelRows = vertical.dishFacts !== false;
+  // A café ticks «Новинка» and «Хіт» on its dishes (F13); a shop that sells
+  // online ticks them, and «Рекомендуємо», for its website (ПШ4-А). A boutique
+  // that does not sell online keeps its four rows.
+  const showLabelRows = kitchen || sellsOnline;
+  const showRecommendedRow = siteShop;
 
   async function onCreateTag(e: FormEvent) {
     e.preventDefault();
@@ -411,7 +435,7 @@ export function ProductsPage() {
             />
             {/* What the guest still misses — the marketer's to-do list, and the owner's
                 in a kitchen vertical, counted over the dishes only. */}
-            {(menuOnly || showLabelRows) && (
+            {(menuOnly || kitchen) && (
               <>
                 <FilterRow
                   active={filterTag === 'no_description'}
@@ -449,6 +473,16 @@ export function ProductsPage() {
                   count={hitCount}
                   testId="filter-label-hit"
                 />
+                {showRecommendedRow && (
+                  <FilterRow
+                    active={filterTag === 'label_recommended'}
+                    onClick={() => setFilterTag('label_recommended')}
+                    icon={<Heart size={20} className="text-sq-secondary" />}
+                    label="Рекомендуємо"
+                    count={recommendedCount}
+                    testId="filter-label-recommended"
+                  />
+                )}
               </>
             )}
             {showTillHome && (

@@ -19,7 +19,8 @@ const FIELDS: Record<string, { label: string; kind: Kind }> = {
   description: { label: 'Опис', kind: 'text' },
   composition: { label: 'Склад', kind: 'text' },
   allergens: { label: 'Алергени', kind: 'allergens' },
-  menu_labels: { label: 'Позначки в QR-меню', kind: 'labels' },
+  // A café's six on its QR menu, or a shop's three for its website (ПШ4-А).
+  menu_labels: { label: 'Позначки', kind: 'labels' },
   kcal: { label: 'Калорійність, ккал', kind: 'number' },
   strength_tenths: { label: 'Міцність', kind: 'tenths' },
   prep_minutes: { label: 'Готується, хв', kind: 'number' },

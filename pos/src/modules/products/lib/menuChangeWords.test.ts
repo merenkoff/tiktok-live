@@ -14,7 +14,9 @@ describe('menu change words', () => {
 
   it('names allergens, labels, booleans, the strength and lists the way the card does', () => {
     expect(describeChange({ field: 'allergens', from: [], to: ['milk', 'gluten'] })).toBe('Алергени: — → Молоко, Глютен');
-    expect(describeChange({ field: 'menu_labels', from: ['hit'], to: [] })).toBe('Позначки в QR-меню: Хіт → —');
+    expect(describeChange({ field: 'menu_labels', from: ['hit'], to: [] })).toBe('Позначки: Хіт → —');
+    // A shop's website ticks (ПШ4-А) read the same, without naming a QR menu it has none of.
+    expect(describeChange({ field: 'menu_labels', from: [], to: ['recommended'] })).toBe('Позначки: — → Рекомендуємо');
     expect(describeChange({ field: 'menu_hidden', from: false, to: true })).toBe('Не показувати в QR-меню: ні → так');
     expect(describeChange({ field: 'till_home', from: false, to: true })).toBe('На головному екрані каси: ні → так');
     expect(describeChange({ field: 'strength_tenths', from: null, to: 45 })).toBe('Міцність: — → 4,5 %');
