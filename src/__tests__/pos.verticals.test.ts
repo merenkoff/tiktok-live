@@ -85,6 +85,7 @@ describe('vertical registry', () => {
       productKinds: ['simple', 'composite'],
       dishFacts: false,
       autoBarcode: false,
+      exciseGoods: false,
       staffRoles: [],
     });
     expect('labelOf' in config).toBe(false);
@@ -108,6 +109,16 @@ describe('vertical registry', () => {
     expect(publicConfigOf(cafeVertical).autoBarcode).toBe(false);
     // A grocery's weighed cheese has no maker's code, and its price tag needs one.
     expect(publicConfigOf(groceryVertical).autoBarcode).toBe(true);
+  });
+
+  it('says where the product card asks «Підакцизний»: a bar and a grocery, never a boutique or a florist', () => {
+    // ПШ4-А (2026-12-10): a children's clothing shop was asked about beer and
+    // tobacco on every card. The server still accepts an excise product
+    // anywhere — this is only the question.
+    expect(publicConfigOf(cafeVertical).exciseGoods).toBe(true);
+    expect(publicConfigOf(groceryVertical).exciseGoods).toBe(true);
+    expect(publicConfigOf(clothingVertical).exciseGoods).toBe(false);
+    expect(publicConfigOf(flowersVertical).exciseGoods).toBe(false);
   });
 
   it('sends a copy of the shapes, not the definition\'s own array', () => {
