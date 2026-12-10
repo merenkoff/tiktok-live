@@ -350,11 +350,15 @@ describe('where a store stands with its tariff (pure)', () => {
 
   it('keeps the tariffs’ prices, the extras’ prices and «Роздача»’s devices equal to what the site prints', () => {
     const facts = fs.readFileSync(path.resolve(__dirname, '../../site/src/lib/productFacts.ts'), 'utf8');
-    // The site's add-ons — id, price, period — against the price list migration 127 seeds.
-    const site = [...facts.matchAll(/id: '(\w+)',\s*name: [^\n]+\n\s*price: (\d+),\s*period: '(month|once)'/g)].map((m) => [m[1], Number(m[2]) * 100, m[3]]);
-    expect(site.map(([id]) => id)).toEqual(['tables', 'debts', 'pass']);
-    const seed = fs.readFileSync(path.resolve(__dirname, '../../migrations/127_pos_store_billing.sql'), 'utf8');
-    const seeded = [...seed.matchAll(/\('(\w+)', (\d+), '(month|once)'\)/g)].map((m) => [m[1], Number(m[2]), m[3]]);
+    // The site's add-ons — id, price, period — against the price list the
+    // migrations seed: 127's first three, then 150's two of track СК (СК7).
+    // An id may carry a hyphen (`store-group`), so the patterns take one.
+    const site = [...facts.matchAll(/id: '([\w-]+)',\s*name: [^\n]+\n\s*price: (\d+),\s*period: '(month|once)'/g)].map((m) => [m[1], Number(m[2]) * 100, m[3]]);
+    expect(site.map(([id]) => id)).toEqual(['tables', 'debts', 'pass', 'store-group', 'remote-kitchen']);
+    const seeded = ['127_pos_store_billing.sql', '150_pos_billing_group_prices.sql'].flatMap((file) => {
+      const seed = fs.readFileSync(path.resolve(__dirname, `../../migrations/${file}`), 'utf8');
+      return [...seed.matchAll(/\('([\w-]+)', (\d+), '(month|once)'\)/g)].map((m) => [m[1], Number(m[2]), m[3]]);
+    });
     expect(seeded).toEqual(site);
     expect(ADDON_EXTRA_DEVICES).toEqual({ pass: Number(/const PASS_EXTRA_DEVICES = (\d+);/.exec(facts)?.[1]) });
     const base = Number(/const BASE_PLAN_PRICE = (\d+);/.exec(facts)?.[1]);

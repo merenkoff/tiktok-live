@@ -435,6 +435,7 @@ export function VerticalPage({ page }: { page: VerticalPageData }) {
             <section className="max-w-4xl mx-auto px-6 py-20">
               <PricingCard
                 addon={fact.id === 'restaurant' ? 'tables' : fact.id === 'grocery' ? 'debts' : undefined}
+                group={fact.id === 'cafe' || fact.id === 'restaurant'}
                 futureIncluded={!ownRoadmap}
               />
             </section>

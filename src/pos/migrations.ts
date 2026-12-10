@@ -318,6 +318,9 @@ export const POS_MIGRATIONS = [
   // whole (track СК, СК6, TechDocs/POS_STORE_GROUPS.md). The document types
   // and the movement reason are widened in 038 and 006, where they live.
   '149_pos_stock_transfers.sql',
+  // The two extras the site prices since СК7 — «Мережа магазинів» and
+  // «Віддалена кухня» — join the operator's price list ONCE (track СК, Д24).
+  '150_pos_billing_group_prices.sql',
 ] as const;
 
 export function readMigration(file: string): string {

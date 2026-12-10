@@ -1,5 +1,6 @@
 import type { VerticalContent } from './types';
 import { PRODUCT, PRICING } from '../../lib/productFacts';
+import { latestDay } from '../../lib/formatDate';
 import flowersRegister from '../../assets/screenshots/flowers-register.png';
 import flowersBench from '../../assets/screenshots/flowers-bench.png';
 import flowersShowcase from '../../assets/screenshots/flowers-showcase.png';
@@ -208,5 +209,6 @@ export const kvity: VerticalContent = {
       blurb: 'Крафт і стрічка як товари штуками, ціна метра з ціни рулону, пакування окремим рядком або в складі букета на столі флориста — і що показують «Техкарти» й «Сьогодні».',
     },
   ],
-  updatedAt: '2026-11-03',
+  // A landing that prints our prices is updated no earlier than the day they last changed.
+  updatedAt: latestDay('2026-11-03', PRICING.pos.changedAt),
 };
