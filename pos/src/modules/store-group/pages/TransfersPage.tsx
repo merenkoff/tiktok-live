@@ -75,12 +75,12 @@ function noAnswer(err: unknown): boolean {
   return isNetworkError(err) || (!!err && typeof err === 'object' && !(err as { response?: unknown }).response);
 }
 
+const OWNER_ONLY = 'Переміщувати товар може лише власник кількох магазинів — і лише там, де це підключено.';
+
 function errorText(err: unknown): string {
   if (isNetworkError(err)) return 'Немає зв’язку з сервером — спробуйте ще раз.';
   const text = dataOf(err)?.error;
-  if (statusOf(err) === 404 && text === 'Not found') {
-    return 'Переміщувати товар може лише власник кількох магазинів — і лише там, де це підключено.';
-  }
+  if (statusOf(err) === 404 && text === 'Not found') return OWNER_ONLY;
   if (typeof text === 'string' && text.trim()) return text;
   return 'Не вдалося. Спробуйте ще раз.';
 }
@@ -121,7 +121,8 @@ export function TransfersPage() {
   }, []);
 
   useEffect(() => {
-    reload().catch((err) => setError(errorText(err)));
+    // A 404 on the list is the gate itself: no module, or not the group's owner (Д15).
+    reload().catch((err) => setError(statusOf(err) === 404 ? OWNER_ONLY : errorText(err)));
   }, [reload]);
 
   // One receiver at a time: the only one there is, or the one in the address.

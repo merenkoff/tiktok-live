@@ -311,4 +311,11 @@ describe('TransfersPage', () => {
     expect(await screen.findByTestId('transfers-no-store')).toHaveTextContent('Немає іншого магазину');
     expect(screen.getByText('Переміщень ще не було.')).toBeInTheDocument();
   });
+
+  it('says who may move goods when the list itself is refused — a co-owner who is not the group’s owner (Д15)', async () => {
+    posRequest.mockRejectedValue({ response: { status: 404, data: { error: 'Магазин не знайдено' } } });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Переміщувати товар може лише власник кількох магазинів');
+    expect(screen.queryByText('Нове переміщення')).toBeNull();
+  });
 });
