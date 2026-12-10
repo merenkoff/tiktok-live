@@ -146,6 +146,15 @@ export interface VerticalDefinition {
    */
   autoBarcode: boolean;
   /**
+   * Whether this kind of store sells excise goods — beer, alcohol, tobacco —
+   * so the product card asks «Підакцизний», the УКТ ЗЕД and the stamp per unit
+   * (track ДК, TechDocs/POS_DUAL_REGISTER.md §4.3). A bar and a grocery do; a
+   * children's clothing shop or a florist is never asked. Only the question:
+   * the server accepts an excise product in any vertical, and a card that
+   * already IS excise keeps its fields on screen. Absent = not asked.
+   */
+  exciseGoods?: boolean;
+  /**
    * The staff roles this kind of store offers besides the seller (track МР,
    * TechDocs/POS_MARKETER_ROLE.md): `marketer` keeps a café's menu, halls and QR
    * menu. The vertical carries it because a boutique has no guest menu for a
@@ -203,6 +212,12 @@ export interface VerticalPublicConfig {
    * `VerticalDefinition.autoBarcode`.
    */
   autoBarcode: boolean;
+  /**
+   * The product card asks whether a product is excise goods — see
+   * `VerticalDefinition.exciseGoods`. Optional on the client: an older
+   * backend sends none, and none means «ask», as before.
+   */
+  exciseGoods: boolean;
   /**
    * The staff roles the owner may give besides «Продавець» — see
    * `VerticalDefinition.staffRoles`. Optional on the client: an older backend
