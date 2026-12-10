@@ -60,6 +60,8 @@ export const cafeVertical: VerticalDefinition = {
   // exactly that gap.
   kitchen: true,
   autoBarcode: false,
+  // A bar pours beer and spirits: the card asks «Підакцизний» (track ДК).
+  exciseGoods: true,
   // Someone keeps the guest menu, the halls and the QR stickers without seeing
   // the takings (track МР, TechDocs/POS_MARKETER_ROLE.md).
   staffRoles: ['marketer'],

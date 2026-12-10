@@ -25,6 +25,7 @@ export type TagFilter =
   | 'till_home'
   | 'label_new'
   | 'label_hit'
+  | 'label_recommended'
   | number;
 
 export interface ListParams {
@@ -43,6 +44,7 @@ const ARCHIVED = 'archived';
 const TILL_HOME = 'home';
 const LABEL_NEW = 'label:new';
 const LABEL_HIT = 'label:hit';
+const LABEL_RECOMMENDED = 'label:recommended';
 
 export function readListParams(sp: URLSearchParams): ListParams {
   const q = sp.get(Q) ?? '';
@@ -56,6 +58,7 @@ export function readListParams(sp: URLSearchParams): ListParams {
   else if (raw === TILL_HOME) tag = 'till_home';
   else if (raw === LABEL_NEW) tag = 'label_new';
   else if (raw === LABEL_HIT) tag = 'label_hit';
+  else if (raw === LABEL_RECOMMENDED) tag = 'label_recommended';
   else if (raw && /^\d+$/.test(raw)) tag = Number(raw);
   return { q, tag };
 }
@@ -83,5 +86,6 @@ function tagParam(tag: Exclude<TagFilter, 'all'>): string {
   if (tag === 'till_home') return TILL_HOME;
   if (tag === 'label_new') return LABEL_NEW;
   if (tag === 'label_hit') return LABEL_HIT;
+  if (tag === 'label_recommended') return LABEL_RECOMMENDED;
   return String(tag);
 }

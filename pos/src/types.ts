@@ -156,6 +156,13 @@ export interface VerticalPublicConfig {
    * means the form shows the old empty field.
    */
   autoBarcode?: boolean;
+  /**
+   * The product card asks «Підакцизний» — a bar and a grocery sell beer,
+   * alcohol and tobacco; a boutique and a florist do not (ПШ4-А). Absent (an
+   * older backend or cached auth) reads as «yes», as before; a card that
+   * already is excise keeps its fields whatever this says.
+   */
+  exciseGoods?: boolean;
 }
 
 /** One answer to «чому списуємо»: the stored code and what the owner reads. */

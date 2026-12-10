@@ -77,4 +77,6 @@ export const groceryVertical: VerticalDefinition = {
   // weighed cheese, the local tomatoes — gets one of the shop's own `29…`
   // codes for its price tag, and a scanned tag opens the weight pad.
   autoBarcode: true,
+  // A shop sells beer, alcohol and cigarettes: the card asks «Підакцизний».
+  exciseGoods: true,
 };
