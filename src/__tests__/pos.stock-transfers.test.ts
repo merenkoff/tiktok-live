@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { hashPassword } from '../pos/core/crypto.js';
 import * as rk from '../pos/remote-kitchen.service.js';
 import {
   applyPosMigrations,
@@ -25,6 +26,7 @@ import {
   dropTestStore,
   dropTestStoreGroup,
   hasDb,
+  issueToken,
   type TestStore,
 } from './helpers/pos-fixtures.js';
 
@@ -430,8 +432,49 @@ describe.skipIf(!hasDb)('stock from store to store (СК6)', () => {
     expect(await stockOf(v.cheese)).toBe(4_700);
   });
 
+  it('does not let «створити копію» slip past what the receiver’s linked goods refuse', async () => {
+    // The cheese is already B's cheese (the map). In B it is since counted in
+    // another unit: no word of the owner's may pour grams into millilitres.
+    await pool.query(`UPDATE pos_variants SET unit = 'мл' WHERE id = $1`, [v.cheeseB]);
+    try {
+      const before = await stockOf(v.cheeseB);
+      for (const links of [{}, { [v.cheese]: 'new' }]) {
+        const preview = await call(ownerA, 'POST', '/store-group/transfers/preview', {
+          to_store_id: b.storeId,
+          lines: [{ variant_id: v.cheese, quantity: 100 }],
+          links,
+        });
+        expect(preview.statusCode, preview.body).toBe(200);
+        expect(lineOf(preview.json().lines, v.cheese), JSON.stringify(links)).toMatchObject({ status: 'refuse' });
+        expect(lineOf(preview.json().lines, v.cheese).reason).toContain('рахується в «мл»');
+      }
+      const res = await send({
+        to_store_id: b.storeId,
+        client_uuid: randomUUID(),
+        lines: [{ variant_id: v.cheese, quantity: 100 }],
+        links: { [v.cheese]: 'new' },
+      });
+      expect(res.statusCode, res.body).toBe(409);
+      expect(await stockOf(v.cheeseB)).toBe(before);
+    } finally {
+      await pool.query(`UPDATE pos_variants SET unit = 'г' WHERE id = $1`, [v.cheeseB]);
+    }
+  });
+
   it('is the group owner’s alone, between stores of the group, and not after a store leaves it', async () => {
     expect((await call(a.sellerToken, 'GET', '/store-group/transfers')).statusCode).toBe(403);
+    // A co-owner of the receiver who is not the group's person: the transfers
+    // name the other store's goods and purchase prices, so none of it is theirs.
+    const coOwner = await pool.query(
+      `INSERT INTO pos_staff (store_id, role, display_name, login, password_hash)
+       VALUES ($1, 'owner', 'Співвласник', $2, $3) RETURNING id`,
+      [b.storeId, `co-${randomUUID()}@test.local`, await hashPassword('co-owner-pw-1')]
+    );
+    const co = await issueToken(b.storeId, Number(coOwner.rows[0].id));
+    expect((await call(co, 'GET', '/store-group/transfers')).statusCode).toBe(404);
+    expect((await call(co, 'GET', `/store-group/transfers/${first}`)).statusCode).toBe(404);
+    expect((await call(co, 'GET', '/store-group/transfers/goods')).statusCode).toBe(404);
+    expect((await call(co, 'POST', `/store-group/transfers/${first}/reverse`, {})).statusCode).toBe(404);
     const outside = await call(ownerA, 'POST', '/store-group/transfers/preview', {
       to_store_id: outsider.storeId,
       lines: [{ variant_id: v.juice, quantity: 1 }],

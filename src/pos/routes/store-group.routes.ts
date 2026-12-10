@@ -233,7 +233,11 @@ export function registerStoreGroupOwnerRoutes(fastify: FastifyInstance): void {
     const auth = await groupOwner(request, reply);
     if (!auth) return;
     const q = request.query as { limit?: string; offset?: string };
-    return listTransfers(auth, { limit: optionalInt(q.limit), offset: optionalInt(q.offset) });
+    try {
+      return await listTransfers(auth, { limit: optionalInt(q.limit), offset: optionalInt(q.offset) });
+    } catch (error) {
+      return transferRefused(reply, error);
+    }
   });
 
   fastify.get('/store-group/transfers/goods', async (request, reply) => {
