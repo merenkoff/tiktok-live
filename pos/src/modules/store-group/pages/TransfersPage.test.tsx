@@ -271,6 +271,78 @@ describe('TransfersPage', () => {
     await waitFor(() => expect(goodsReads()).toBe(before + 1));
   });
 
+  it('says the server’s own sentence on a 5xx, sends one move for two clicks in a row, and tells when the goods list is cut', async () => {
+    let applies = 0;
+    serve({
+      goods: { items: [goodsRow()], more: true },
+      preview: () => preview(),
+      apply: () => {
+        applies += 1;
+        if (applies === 1) throw { response: { status: 500, data: { error: 'Збій бази даних.' } } };
+        return { ...transferView(), replay: false };
+      },
+    });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    expect(await screen.findByTestId('transfer-goods-more')).toHaveTextContent('Показано перші 1 — уточніть пошук');
+    await addCheese();
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    await screen.findByTestId('transfer-counts');
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Збій бази даних. Перш ніж переміщувати знову, перевірте «Останні переміщення»');
+    const button = screen.getByTestId('transfer-apply');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByTestId('transfer-done')).toHaveTextContent('Переміщено в «Кухня»');
+    expect(applies).toBe(2);
+  });
+
+  it('does not put a refused move’s lines over a draft changed while it was on its way', async () => {
+    let refuse: (reason: unknown) => void = () => undefined;
+    serve({
+      preview: () => preview(),
+      apply: () => new Promise((_resolve, reject) => (refuse = reject)),
+    });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    await addCheese('3');
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    await screen.findByTestId('transfer-counts');
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    fireEvent.change(screen.getByLabelText('Скільки: Сир · брусок'), { target: { value: '5' } });
+    refuse({
+      response: {
+        status: 409,
+        data: {
+          error: '«Сир · брусок»: Цей товар в архіві',
+          code: 'transfer_refused',
+          lines: [transferLine({ status: 'refuse', reason: 'Цей товар в архіві' })],
+          counts: { ok: 0, choose: 0, refuse: 1 },
+        },
+      },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Цей товар в архіві');
+    expect(screen.queryByTestId('transfer-result')).toBeNull();
+  });
+
+  it('takes «Переміщено» away once that very transfer is undone below', async () => {
+    serve({
+      list: { ...ONE_STORE, items: [transferSummary()], total: 1 },
+      preview: () => preview(),
+      apply: () => ({ ...transferView(), replay: false }),
+      reverse: () => ({ ...transferView({ status: 'reversed' }), already: false }),
+    });
+    renderWithProviders(<TransfersPage />, { route: '/admin/stores/transfers' });
+    await addCheese();
+    fireEvent.click(screen.getByTestId('transfer-preview'));
+    await screen.findByTestId('transfer-counts');
+    fireEvent.click(screen.getByTestId('transfer-apply'));
+    await screen.findByTestId('transfer-done');
+    const row = screen.getByTestId('transfer-3');
+    fireEvent.click(within(row).getByRole('button', { name: 'Скасувати' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Скасувати переміщення' }));
+    await waitFor(() => expect(screen.getByTestId('transfer-3')).toHaveTextContent('скасовано'));
+    expect(screen.queryByTestId('transfer-done')).toBeNull();
+  });
+
   it('shows the server’s refused lines when a transfer cannot go after all', async () => {
     serve({
       preview: () => preview(),
