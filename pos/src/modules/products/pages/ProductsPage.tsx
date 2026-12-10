@@ -16,6 +16,7 @@ import type { PosTag, TagStation, Product } from '@pos/platform';
 import {
   Boxes,
   Camera,
+  Heart,
   ClipboardList,
   FileText,
   Home,
@@ -169,6 +170,7 @@ export function ProductsPage() {
     // labelled «Новинка» or «Хіт» stays so until someone opens it.
     if (filterTag === 'label_new') return hasLabel(p, 'new');
     if (filterTag === 'label_hit') return hasLabel(p, 'hit');
+    if (filterTag === 'label_recommended') return hasLabel(p, 'recommended');
     if (filterTag === 'till_home') return p.till_home === true;
     if (filterTag === 'all') return true;
     return p.tag_ids?.includes(filterTag);
@@ -186,11 +188,19 @@ export function ProductsPage() {
   const archivedCount = listed.filter((p) => !p.is_active).length;
   const newCount = live.filter((p) => hasLabel(p, 'new')).length;
   const hitCount = live.filter((p) => hasLabel(p, 'hit')).length;
+  const recommendedCount = live.filter((p) => hasLabel(p, 'recommended')).length;
   // The till's home screen (migration 112) — only where the till draws one.
   const showTillHome = !menuOnly && offersTillHome(vertical.id);
   const tillHomeCount = live.filter((p) => p.till_home === true).length;
   // Only a kitchen has a guest menu to label dishes on; a boutique's list keeps its four rows.
-  const showLabelRows = vertical.dishFacts !== false;
+  // A café ticks «Новинка» and «Хіт» on its dishes (F13); a shop that sells
+  // online ticks them for its website, with «Рекомендуємо» for the home page's
+  // «Вибране» (ПШ4-А) — the rows are where a forgotten tick is found again.
+  const sellsOnline = useAuthStore((s) =>
+    Object.prototype.hasOwnProperty.call(s.auth?.store.module_remotes ?? {}, 'online-store')
+  );
+  const showLabelRows = vertical.dishFacts !== false || sellsOnline;
+  const showRecommendedRow = sellsOnline && vertical.dishFacts === false;
 
   async function onCreateTag(e: FormEvent) {
     e.preventDefault();
@@ -449,6 +459,16 @@ export function ProductsPage() {
                   count={hitCount}
                   testId="filter-label-hit"
                 />
+                {showRecommendedRow && (
+                  <FilterRow
+                    active={filterTag === 'label_recommended'}
+                    onClick={() => setFilterTag('label_recommended')}
+                    icon={<Heart size={20} className="text-sq-secondary" />}
+                    label="Рекомендуємо"
+                    count={recommendedCount}
+                    testId="filter-label-recommended"
+                  />
+                )}
               </>
             )}
             {showTillHome && (

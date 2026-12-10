@@ -725,6 +725,7 @@ function ProductCard({ id }: { id: string | undefined }) {
                 variants={draft.variants}
                 askMenuHidden={scope.askDishFacts}
                 askOnlineHidden={sellsOnline}
+                askSiteLabels={sellsOnline && !scope.askDishFacts}
                 askTillHome={offersTillHome(vertical.id)}
                 registers={registers}
                 askExcise={!menuOnly}

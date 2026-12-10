@@ -4,6 +4,8 @@
 
 import type { ModifierGroup, PosTag, Product } from '@pos/platform';
 import { SectionHead } from '@pos/platform/ui';
+import { MenuLabelPicker } from './MenuLabelPicker';
+import { SITE_LABEL_CODES } from './siteLabels';
 import { ProductModifiers } from './ProductModifiers';
 import type { ComponentOption } from './componentOptions';
 import { TagDot } from './TagDot';
@@ -21,6 +23,7 @@ type Fields = Pick<
   | 'sellable'
   | 'menuHidden'
   | 'onlineHidden'
+  | 'menuLabels'
   | 'tillHome'
   | 'fiscalRegister'
   | 'fiscalExcise'
@@ -256,6 +259,7 @@ export function ProductSide({
   variants,
   askMenuHidden = false,
   askOnlineHidden = false,
+  askSiteLabels = false,
   askTillHome = false,
   registers = [],
   askExcise = false,
@@ -270,6 +274,11 @@ export function ProductSide({
   askMenuHidden?: boolean;
   /** Offer «Не показувати на сайті» — where the store runs the online store. */
   askOnlineHidden?: boolean;
+  /**
+   * Offer the website's ticks «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А) — a store
+   * that sells online and is not a kitchen (a café ticks its six on the dish).
+   */
+  askSiteLabels?: boolean;
   /** Offer «На головному екрані каси» — where the till's catalog has a home screen. */
   askTillHome?: boolean;
   /** The store's registers; empty (one register) asks nothing. */
@@ -326,6 +335,20 @@ export function ProductSide({
         )}
         {askOnlineHidden && (
           <OnlineHiddenField checked={value.onlineHidden} onChange={(onlineHidden) => onPatch({ onlineHidden })} />
+        )}
+        {askSiteLabels && value.sellable && !value.onlineHidden && (
+          <MenuLabelPicker
+            value={value.menuLabels}
+            onChange={(menuLabels) => onPatch({ menuLabels })}
+            codes={SITE_LABEL_CODES}
+            title="Позначки на сайті"
+            hint={
+              <>
+                «Новинка» і «Хіт» покупець бачить на картці товару, «Рекомендуємо» — у добірці «Вибране» на головній.
+                Ставите й знімаєте їх ви самі.
+              </>
+            }
+          />
         )}
         {registers.length > 1 && (
           <RegisterField
