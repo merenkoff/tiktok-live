@@ -301,12 +301,32 @@ impl Link {
             }
         }
         let bytes = frame(request).map_err(Lost::NotSent)?;
+        self.drop_stale();
         self.stream
             .write_all(&bytes)
             .map_err(|e| Lost::Sent(format!("Зв'язок з терміналом обірвався: {e}")))?;
         let answer = read_answer(self, method, ANSWER_DEADLINE).map_err(Lost::Sent)?;
         self.last_answer = Some(Instant::now());
         Ok(answer)
+    }
+}
+
+impl Link {
+    /// The terminal speaks only when asked, so whatever is already waiting on
+    /// the socket before a request (a late answer, the rest of a cut frame)
+    /// is stale and must not pass for the answer to this one.
+    fn drop_stale(&mut self) {
+        self.reader = FrameReader::default();
+        if self.stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = self.stream.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+        }
+        let _ = self.stream.set_nonblocking(false);
     }
 }
 
@@ -641,6 +661,10 @@ fn read_answer(link: &mut Link, method: &str, limit: Duration) -> Result<Value, 
         }
         match link.stream.read(&mut chunk) {
             Ok(0) => return Err("Термінал закрив з'єднання".to_string()),
+            // One read may hold several frames (glued) or part of one (cut):
+            // the reader keeps the cut tail for the next read. Frames before
+            // the answer are stale, and nothing after it can answer a request
+            // not yet sent, so both are dropped.
             Ok(n) => {
                 for message in link.reader.push(&chunk[..n]) {
                     if answers(&message, method) {
@@ -802,17 +826,6 @@ mod tests {
     }
 
     // ---- A terminal on the loopback that answers like the description. ----
-
-    fn next(s: &mut TcpStream, r: &mut FrameReader) -> Value {
-        let mut b = [0u8; 256];
-        loop {
-            let n = s.read(&mut b).unwrap();
-            assert!(n > 0, "the till hung up");
-            if let Some(v) = r.push(&b[..n]).into_iter().next() {
-                return v;
-            }
-        }
-    }
 
     fn send(s: &mut TcpStream, v: Value) {
         s.write_all(&frame(&v).unwrap()).unwrap();
@@ -1230,6 +1243,127 @@ mod tests {
                 }
             )
             .sent
+        );
+    }
+
+    /// A terminal that answers each request with raw byte pieces, written
+    /// with a pause between them, so the till's reads see them cut or glued.
+    fn raw_terminal(mut pieces: impl FnMut(&Value) -> Vec<Vec<u8>> + Send + 'static) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.set_nodelay(true);
+            let mut r = FrameReader::default();
+            loop {
+                let mut b = [0u8; 512];
+                let n = match s.read(&mut b) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => n,
+                };
+                for req in r.push(&b[..n]) {
+                    for piece in pieces(&req) {
+                        if s.write_all(&piece).is_err() {
+                            return;
+                        }
+                        let _ = s.flush();
+                        thread::sleep(Duration::from_millis(40));
+                    }
+                }
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn an_answer_cut_across_several_reads_is_joined() {
+        let addr = raw_terminal(|req| {
+            let mut answer = ok("GetStatus");
+            answer["status"] = json!("S02");
+            assert_eq!(req["method"], "GetStatus");
+            let bytes = frame(&answer).unwrap();
+            // Inside the start, inside the length, mid-JSON, the LRC alone.
+            vec![
+                bytes[..2].to_vec(),
+                bytes[2..4].to_vec(),
+                bytes[4..20].to_vec(),
+                bytes[20..bytes.len() - 1].to_vec(),
+                bytes[bytes.len() - 1..].to_vec(),
+            ]
+        });
+        let mut link = quick().connect(addr).unwrap();
+        let got = link
+            .ask(
+                &json!({ "method": "GetStatus" }),
+                "GetStatus",
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert_eq!(got["status"], "S02");
+    }
+
+    #[test]
+    fn frames_glued_in_one_read_give_the_answer_and_nothing_stale_later() {
+        let mut turn = 0;
+        let addr = raw_terminal(move |req| {
+            turn += 1;
+            let method = req["method"].as_str().unwrap().to_string();
+            let mut stale = ok("GetStatus");
+            stale["status"] = json!("S01");
+            let mut fresh = ok("GetStatus");
+            fresh["status"] = json!("S00");
+            if turn == 1 {
+                // A stale status, the answer, and a stray status after it —
+                // all in one write — then another stray and half a frame
+                // arriving a moment later, before the next request.
+                let mut glued = frame(&stale).unwrap();
+                glued.extend(frame(&ok(&method)).unwrap());
+                glued.extend(frame(&stale).unwrap());
+                let mut late = frame(&stale).unwrap();
+                let half = frame(&stale).unwrap();
+                late.extend(&half[..half.len() / 2]);
+                vec![glued, late]
+            } else {
+                vec![frame(&fresh).unwrap()]
+            }
+        });
+        let mut link = quick().connect(addr).unwrap();
+        let got = link
+            .ask(
+                &json!({ "method": "PingDevice" }),
+                "PingDevice",
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert_eq!(got["method"], "PingDevice");
+        // The strays after the ping's answer must not pass for the answer to
+        // the next GetStatus, which waits the protocol's pause as the till does.
+        let got = link
+            .ask(
+                &json!({ "method": "GetStatus" }),
+                "GetStatus",
+                Duration::from_millis(200),
+            )
+            .unwrap();
+        assert_eq!(got["status"], "S00");
+    }
+
+    #[test]
+    fn two_whole_answers_and_a_cut_third_in_one_read_split_right() {
+        let a = frame(&json!({ "method": "GetStatus", "status": "S04" })).unwrap();
+        let b = frame(&json!({ "method": "GetLastResult", "params": {} })).unwrap();
+        let c = frame(&json!({ "method": "PingDevice" })).unwrap();
+        let mut glued = a.clone();
+        glued.extend(&b);
+        glued.extend(&c[..c.len() - 3]);
+        let mut r = FrameReader::default();
+        let got = r.push(&glued);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0]["status"], "S04");
+        assert_eq!(got[1]["method"], "GetLastResult");
+        assert_eq!(
+            r.push(&c[c.len() - 3..]),
+            vec![json!({ "method": "PingDevice" })]
         );
     }
 }
