@@ -90,21 +90,38 @@ export async function getCachedTags(): Promise<PosTag[]> {
   return (await getMeta<PosTag[]>('tagsTree')) ?? [];
 }
 
+async function fetchSnapshot() {
+  const [items, tags, customers] = await Promise.all([
+    // Everything, the ingredients included: the till's stock count has to
+    // find the milk, and `filterCatalog` is what keeps it off the sell screen.
+    api.getCatalog({ snapshot: true, include_unsellable: true }),
+    api.getTags(),
+    api.listCustomers(undefined, true),
+  ]);
+  return { items, tags, customers };
+}
+
 export async function refreshSnapshot(): Promise<void> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     // The store this snapshot is fetched for. A sign-in to another store that
     // lands while it is in flight must not find this store's goods filed under
-    // its own (СК8): such a snapshot is dropped, and the new store fetches its own.
-    const storeId = api.loadAuth()?.store.id ?? null;
-    const [items, tags, customers] = await Promise.all([
-      // Everything, the ingredients included: the till's stock count has to
-      // find the milk, and `filterCatalog` is what keeps it off the sell screen.
-      api.getCatalog({ snapshot: true, include_unsellable: true }),
-      api.getTags(),
-      api.listCustomers(undefined, true),
-    ]);
+    // its own (СК8): such a snapshot is dropped. The new store's own call got
+    // THIS promise back (one fetch at a time), so the fetch is made again for
+    // it here — or its tables, emptied by `adoptStore`, would stay empty until
+    // the next sync pass.
+    let storeId = api.loadAuth()?.store.id ?? null;
+    let fetched = await fetchSnapshot();
+    for (let again = 0; again < 2; again++) {
+      const now = api.loadAuth()?.store.id ?? null;
+      if (now === storeId) break;
+      // Signed out meanwhile: nothing to fetch for.
+      if (now === null) return;
+      storeId = now;
+      fetched = await fetchSnapshot();
+    }
     if ((api.loadAuth()?.store.id ?? null) !== storeId) return;
+    const { items, tags, customers } = fetched;
     await db.transaction('rw', db.catalog, db.customers, db.meta, async () => {
       await db.catalog.clear();
       if (items.length) await db.catalog.bulkPut(items);

@@ -108,6 +108,19 @@ describe('tillStore — read from the till’s own tables', () => {
     expect(await tillStore()).toMatchObject({ id: 7, unsent: 2, rejected: 1 });
   });
 
+  it('does not count a customer the server refused: no screen removes one, so it must not hold the till', async () => {
+    await setMeta('storeId', 7);
+    await db.outbox.bulkPut([
+      queued({ type: 'customer', status: 'dead', storeId: 7 }),
+      queued({ type: 'customer', status: 'error', storeId: 7 }),
+    ]);
+    const till = await tillStore();
+    expect(till).toMatchObject({ id: 7, unsent: 1, rejected: 0 });
+    await db.outbox.clear();
+    await db.outbox.put(queued({ type: 'customer', status: 'dead', storeId: 7 }));
+    expect(switchRefusal(await tillStore(), 9)).toBeNull();
+  });
+
   it('counts every module’s own queue as unsent', async () => {
     await setMeta('storeId', 7);
     registerOfflineModule('debts', { pendingCount: async () => 2, sync: async () => undefined });
@@ -141,6 +154,16 @@ describe('adoptStore — the till moves to another store', () => {
     expect(await getMeta('tagsTree')).toBeUndefined();
     expect(await getMeta('lastSyncAt')).toBeUndefined();
     expect((await loadLease()).codes).toEqual([]);
+  });
+
+  it('drops the old store’s refused customers from the queue, and nothing else', async () => {
+    await db.outbox.clear();
+    const refused = queued({ type: 'customer', status: 'dead', storeId: 7 });
+    await db.outbox.put(refused);
+    await adoptStore(7);
+    expect(await db.outbox.count()).toBe(1);
+    await adoptStore(9);
+    expect(await db.outbox.count()).toBe(0);
   });
 
   it('keeps everything when it is the same store', async () => {

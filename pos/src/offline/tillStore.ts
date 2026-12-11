@@ -32,7 +32,7 @@ export interface TillStore {
   name: string | null;
   /** Rows still to send: the shell's queue and every module's own. */
   unsent: number;
-  /** Receipts the server refused for good: the cashier removes them in «Чеки». */
+  /** Receipts the server refused for good: the cashier removes them in «Чеки». Refused customers are not counted. */
   rejected: number;
 }
 
@@ -58,7 +58,10 @@ export async function tillStore(): Promise<TillStore> {
   const unsent =
     rows.filter((row) => row.status !== 'dead').length +
     Object.values(modules).reduce((sum, n) => sum + n, 0);
-  const rejected = rows.filter((row) => row.status === 'dead').length;
+  // Only a receipt can be removed by the cashier («Чеки»). A customer the
+  // server refused has no such button: it must not hold the till in its store
+  // for ever, and `adoptStore` drops it with the store's other customers.
+  const rejected = rows.filter((row) => row.status === 'dead' && row.type === 'sale').length;
   const name =
     id === null ? null : ((await db.staffUnlock.filter((row) => row.storeId === id).first())?.storeName ?? null);
   return { id, name, unsent, rejected };
@@ -139,9 +142,14 @@ export async function adoptStore(storeId: number): Promise<void> {
   const current = await getMeta<number>('storeId');
   if (current === storeId) return;
   if (typeof current === 'number') {
-    await db.transaction('rw', [db.catalog, db.customers, db.sales, db.meta], async () => {
+    await db.transaction('rw', [db.catalog, db.customers, db.sales, db.meta, db.outbox], async () => {
       await db.catalog.clear();
       await db.customers.clear();
+      // What is left of the old store's queue here is only customers the
+      // server refused for good (`switchRefusal` let nothing else through):
+      // they go with that store's customers, or this store's session would
+      // carry them as its own for ever.
+      await db.outbox.filter((row) => row.status === 'dead' && row.type === 'customer').delete();
       await db.sales.clear();
       await db.meta.delete('tagsTree');
       await db.meta.delete('lastSyncAt');

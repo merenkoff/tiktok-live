@@ -76,8 +76,6 @@ import { reportModuleEvent } from '../modules/telemetry';
 // Where this tab keeps its login: `localStorage`, or — in a support visit —
 // the tab's own `sessionStorage` (a dependency-free leaf, so no cycle).
 import { sessionKeyStore } from '../lib/sessionKeys';
-// The shell's offline mode (a dependency-free leaf in the same chunk): the
-// desktop till does not say its store — its offline tables know none (СК8).
 import { STORE_SWITCHED_EVENT } from '../lib/storeSwitched';
 
 const TOKEN_KEY = 'pos_token';
