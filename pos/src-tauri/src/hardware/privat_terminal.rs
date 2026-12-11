@@ -45,6 +45,8 @@ const AFTER_HANDSHAKE: Duration = Duration::from_millis(1000);
 const QUICK_DEADLINE: Duration = Duration::from_secs(10);
 /// A purchase waits for the customer's card, PIN and the bank's host.
 const PURCHASE_DEADLINE: Duration = Duration::from_secs(180);
+/// What `read_answer` says when the time ran out with the link still up.
+const NO_ANSWER: &str = "Термінал не відповів вчасно";
 /// A frame longer than this is not the terminal (a receipt is a few KB).
 const MAX_FRAME: usize = 256 * 1024;
 /// 100 000 ₴ — far above a shop's receipt, far below anything absurd.
@@ -270,6 +272,7 @@ pub struct Terminal {
     link: Mutex<Option<Link>>,
     interrupt: Mutex<Option<TcpStream>>,
     handshake_pause: Duration,
+    purchase_deadline: Duration,
 }
 
 impl Terminal {
@@ -278,6 +281,7 @@ impl Terminal {
             link: Mutex::new(None),
             interrupt: Mutex::new(None),
             handshake_pause,
+            purchase_deadline: PURCHASE_DEADLINE,
         }
     }
 
@@ -347,7 +351,7 @@ impl Terminal {
         };
         let msg_type = (method == "ServiceMessage").then_some("identify");
         let deadline = match op {
-            TerminalOp::Purchase { .. } => PURCHASE_DEADLINE,
+            TerminalOp::Purchase { .. } => self.purchase_deadline,
             _ => QUICK_DEADLINE,
         };
         let mut guard = match self.link.try_lock() {
@@ -378,6 +382,22 @@ impl Terminal {
                 error: None,
             },
             Err(e) => {
+                // The till stops waiting, so the terminal must too: left alone
+                // it would still take a card for a sale the till has given up
+                // on. Ask it to stop and hear the purchase's own last word —
+                // «1001» (stopped), or an approval that crossed the request.
+                if matches!(op, TerminalOp::Purchase { .. }) && e == NO_ANSWER {
+                    let stop = json!({ "method": "ServiceMessage", "step": 0, "params": { "msgType": "interrupt" } });
+                    if link.stream.write_all(&frame(&stop, false)).is_ok() {
+                        if let Ok(answer) = read_answer(link, method, msg_type, QUICK_DEADLINE) {
+                            return TerminalReply {
+                                sent: true,
+                                response: Some(answer),
+                                error: None,
+                            };
+                        }
+                    }
+                }
                 self.drop_link(&mut guard);
                 TerminalReply::lost(e)
             }
@@ -409,7 +429,7 @@ fn read_answer(
     let mut chunk = [0u8; 4096];
     loop {
         if Instant::now() >= deadline {
-            return Err("Термінал не відповів вчасно".to_string());
+            return Err(NO_ANSWER.to_string());
         }
         match link.stream.read(&mut chunk) {
             Ok(0) => return Err("Термінал закрив з'єднання".to_string()),
@@ -726,6 +746,29 @@ mod tests {
         assert!(!t.run(addr, &TerminalOp::Ping).sent);
         t.interrupt().unwrap();
         let reply = buyer.join().unwrap();
+        assert_eq!(reply.response.unwrap()["params"]["responseCode"], "1001");
+    }
+
+    #[test]
+    fn a_purchase_nobody_answered_in_time_is_stopped_on_the_terminal() {
+        let addr = fake_terminal(|s, r| {
+            next(s, r);
+            send(s, pong());
+            let (purchase, _) = next(s, r);
+            assert_eq!(purchase["method"], "Purchase");
+            // No card comes. The till gives up and says so:
+            let (stop, _) = next(s, r);
+            assert_eq!(stop["params"]["msgType"], "interrupt");
+            send(
+                s,
+                json!({ "method": "Purchase", "step": 0, "params": { "responseCode": "1001" }, "error": true }),
+            );
+            thread::sleep(Duration::from_millis(50));
+        });
+        let mut t = Terminal::new(Duration::ZERO);
+        t.purchase_deadline = Duration::from_millis(400);
+        let reply = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert!(reply.sent);
         assert_eq!(reply.response.unwrap()["params"]["responseCode"], "1001");
     }
 

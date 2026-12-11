@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CreditCard } from '@pos/platform/ui';
 import type { HardwareCardProps } from '@host/modules/types';
 import {
@@ -31,13 +31,27 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [checking, setChecking] = useState(false);
 
+  const [saving, setSaving] = useState(false);
+  // Set by the first keystroke: what was read from the device must not land over typing.
+  const touched = useRef(false);
+
   useEffect(() => {
-    void loadPrivatSettings().then((s) => {
-      setSaved(s);
-      setEnabled(s.enabled);
-      setHost(s.host);
-      setPort(String(s.port));
-    });
+    let gone = false;
+    loadPrivatSettings()
+      .then((s) => {
+        if (gone) return;
+        setSaved(s);
+        if (touched.current) return;
+        setEnabled(s.enabled);
+        setHost(s.host);
+        setPort(String(s.port));
+      })
+      .catch(() => {
+        if (!gone) setStatus({ ok: false, text: 'Не вдалося прочитати збережені налаштування термінала' });
+      });
+    return () => {
+      gone = true;
+    };
   }, []);
 
   const portNumber = Number(port);
@@ -48,9 +62,17 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
   const canSave = dirty && portOk && (!enabled || !privatHostProblem(host));
 
   async function save() {
-    await savePrivatSettings(draft);
-    setSaved(draft);
-    setStatus({ ok: true, text: draft.enabled ? 'Збережено — оплата карткою піде на термінал' : 'Збережено — термінал вимкнено' });
+    setSaving(true);
+    try {
+      await savePrivatSettings(draft);
+      setSaved(draft);
+      setStatus({ ok: true, text: draft.enabled ? 'Збережено — оплата карткою піде на термінал' : 'Збережено — термінал вимкнено' });
+    } catch {
+      // Nothing was kept: say so, or the cashier believes the terminal is on.
+      setStatus({ ok: false, text: 'Не вдалося зберегти — спробуйте ще раз' });
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function check() {
@@ -85,6 +107,7 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
           className={CHECKBOX}
           checked={enabled}
           onChange={(e) => {
+            touched.current = true;
             setEnabled(e.target.checked);
             setStatus(null);
           }}
@@ -102,6 +125,7 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
             placeholder="192.168.1.50"
             value={host}
             onChange={(e) => {
+              touched.current = true;
               setHost(e.target.value);
               setStatus(null);
             }}
@@ -115,6 +139,7 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
             inputMode="numeric"
             value={port}
             onChange={(e) => {
+              touched.current = true;
               setPort(e.target.value.replace(/\D/g, '').slice(0, 5));
               setStatus(null);
             }}
@@ -132,7 +157,7 @@ export default function PrivatTerminalCard({ className }: HardwareCardProps) {
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!canSave}
+          disabled={!canSave || saving}
           className="pos-btn-primary min-h-11 px-4 rounded-sq text-[15px]"
           data-testid="privat-terminal-save"
         >
