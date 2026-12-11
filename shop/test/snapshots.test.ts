@@ -9,8 +9,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildServer } from '../src/server.js';
 import { StorefrontApi } from '../src/api.js';
-import { DRESS, fakeApi } from './fixtures.js';
-import type { CatalogApplied, ShopProduct } from '../src/types.js';
+import { DRESS, SHOP, fakeApi } from './fixtures.js';
+import { EVELIN_LOOKS } from '../src/templates/evelin/looks.js';
+import type { CatalogApplied, Shop, ShopProduct } from '../src/types.js';
 
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
 const UUID = '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f';
@@ -138,20 +139,41 @@ describe('the base template, page by page', () => {
   }
 });
 
-// The looks of «Evelin Kids» being chosen between (track ПШ3), by `?look=`.
-// Their files are fingerprinted too; read back to plain names.
-const LOOK_PAGES: Array<[string, string]> = [
-  ['home', '/evelin/'],
-  ['product', '/evelin/p/7'],
+// The variants of «Казкова шафа» the owner chooses between (track ПШ), by
+// `?look=`. Their files are fingerprinted too; read back to plain names. The
+// shop here has every channel filled in, as the real one does — the variants
+// are about where the channels are and how a page says a broadcast is on.
+const WITH_CHANNELS: Shop = {
+  ...SHOP,
+  tiktok: 'evelin.kids',
+  telegram: 'https://t.me/evelin_kids',
+  viber: 'https://invite.viber.com/?g2=AQBexample',
+};
+
+/** The store as a variant draws it: on air (the fixture's answer) or not. */
+function lookServer(live: boolean) {
+  const fake = fakeApi({
+    ...ANSWERS,
+    '/api/pos/public/shop/evelin': { status: 200, body: WITH_CHANNELS },
+    '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live } },
+  });
+  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+}
+
+const LOOK_PAGES: Array<[string, string, boolean]> = [
+  ['home', '/evelin/', false],
+  // A broadcast is on: what every page of the variant then says.
+  ['home-on-air', '/evelin/', true],
+  ['product', '/evelin/p/7', false],
   // A category a buyer narrowed (ПШ4-А): the filter form, open, with what they chose.
-  ['category-filtered', '/evelin/c/1?sort=price_asc&size=74&available=1'],
+  ['category-filtered', '/evelin/c/1?sort=price_asc&size=74&available=1', false],
 ];
 
-describe('the «Evelin Kids» looks, page by page', () => {
-  for (const look of ['atelier', 'kazka', 'studio', 'more']) {
-    for (const [name, path] of LOOK_PAGES) {
+describe('the variants of «Казкова шафа», page by page', () => {
+  for (const look of Object.keys(EVELIN_LOOKS)) {
+    for (const [name, path, live] of LOOK_PAGES) {
       it(`draws ${look} ${name}`, async () => {
-        const res = await server().inject({ url: `${path}${path.includes('?') ? '&' : '?'}look=${look}` });
+        const res = await lookServer(live).inject({ url: `${path}${path.includes('?') ? '&' : '?'}look=${look}` });
         expect(res.statusCode).toBe(200);
         const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
         await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${look}-${name}.html`);

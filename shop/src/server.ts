@@ -71,6 +71,14 @@ const BASE_PAGES: PageSet = {
 /** The cookie that keeps a previewed look (`?look=<id>`) for a day; `?look=off` drops it. */
 const LOOK_COOKIE = 'shop_look';
 const LOOK_COOKIE_RE = new RegExp(`(?:^|;\\s*)${LOOK_COOKIE}=([a-z0-9-]{1,24})(?:;|$)`);
+/**
+ * The state a previewed look is shown in (`?demo=<word>` — «as if a broadcast
+ * were on»), kept for a day beside the look; `?demo=off` drops it. Read only
+ * while a look is being previewed: a buyer's page never has one.
+ */
+const DEMO_COOKIE = 'shop_demo';
+const DEMO_RE = /^[a-z]{1,12}$/;
+const DEMO_COOKIE_RE = new RegExp(`(?:^|;\\s*)${DEMO_COOKIE}=([a-z]{1,12})(?:;|$)`);
 /** How long a store's sitemap is kept: each one walks up to 40 catalogue pages. */
 const SITEMAP_TTL_MS = 60 * 60_000;
 /** Products the cart may ask about at once — an order takes at most 30 lines. */
@@ -349,7 +357,31 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     return kept && lookOf(registry, code, kept) ? kept : null;
   }
 
-  /** A page: resolve the store (following its primary domain) and what it draws with, then draw. */
+  /**
+   * The state a preview is shown in: `?demo=<word>` sets a day's cookie,
+   * `?demo=off` (and leaving the preview, `?look=off`) drops it, else the
+   * cookie. Null outside a preview, whatever the address or the cookie says.
+   */
+  function demoFor(request: FastifyRequest, reply: FastifyReply, look: string | null): string | null {
+    const query = request.query as { demo?: unknown; look?: unknown };
+    const kept = DEMO_COOKIE_RE.exec(String(request.headers.cookie ?? ''))?.[1] ?? null;
+    const secure = config.publicBase.startsWith('https:') ? '; Secure' : '';
+    if (query.demo === 'off' || query.look === 'off') {
+      if (kept) reply.header('Set-Cookie', `${DEMO_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly${secure}`);
+      return null;
+    }
+    if (!look) return null;
+    if (typeof query.demo === 'string' && DEMO_RE.test(query.demo)) {
+      reply.header('Set-Cookie', `${DEMO_COOKIE}=${query.demo}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly${secure}`);
+      return query.demo;
+    }
+    return kept;
+  }
+
+  /**
+   * A page: resolve the store (following its primary domain) and what it draws
+   * with, read what its frame needs on every page (`data.frame`), then draw.
+   */
   async function storeOf(request: FastifyRequest, reply: FastifyReply, asked?: Asked): Promise<PageCtx | null> {
     const at = await where(request, reply, true, asked);
     if (!at) return null;
@@ -357,7 +389,10 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     const template = templateFor(registry, at.shop.code, look);
     drawnWith.set(reply, template);
     if (look) previewing.add(reply);
-    return ctxOf(at, template, look);
+    const ctx = ctxOf(at, template, look);
+    ctx.demo = demoFor(request, reply, look);
+    await readBlocks(ctx, template.data?.frame?.(api, at.shop));
+    return ctx;
   }
 
   /**

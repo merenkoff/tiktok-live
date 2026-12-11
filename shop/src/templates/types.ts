@@ -48,6 +48,8 @@ export interface TemplateCsp {
 export type Blocks = Record<string, Promise<unknown>>;
 
 export interface TemplateData {
+  /** For the frame — read before EVERY page of the store is drawn, so keep it to one cheap, memoised read. */
+  frame?: (api: StorefrontApi, shop: Shop) => Blocks;
   home?: (api: StorefrontApi, shop: Shop) => Blocks;
   product?: (api: StorefrontApi, shop: Shop, product: ShopProduct) => Blocks;
 }

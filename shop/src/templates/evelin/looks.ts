@@ -1,27 +1,37 @@
-// «Evelin Kids» — the looks offered for choosing (track ПШ, phase ПШ3, decision
-// ПШ-Д30), each previewed by `?look=<key>` on the store's own site. One markup
-// (`frame.ts`, `pages.ts`); a look is its stylesheet, its fonts and the class on
-// `<body>`. When the owner chooses one (ПШ-Д31) it becomes `REGISTRY.byStore.evelin`
-// and the others leave the code.
+// «Evelin Kids» — the looks offered for choosing, each previewed by
+// `?look=<id>` on the store's own site (track ПШ). The owner chose «Казкова
+// шафа» (ПШ-Д30, 2026-12-10); what is offered now are four VARIANTS of it
+// (`variants.ts`) that differ in UX, not in the art direction. One markup
+// (`frame.ts`, `pages.ts`), one base stylesheet of the look (`kazka.css`); a
+// variant adds its own places, its order of the home page and, when it has one,
+// its stylesheet. When the owner chooses one (ПШ-Д31) it becomes
+// `REGISTRY.byStore.evelin` and the others leave the code.
 
-import { liveSafe, shelfOf, similarOf } from './data.js';
+import { shelfOf, similarOf } from './data.js';
 import { evelinLayout } from './frame.js';
-import { categoryPage, homePage, productPage, searchPage } from './pages.js';
+import { evelinPages } from './pages.js';
 import type { StoreTemplate } from '../types.js';
+import type { Variant } from './variant.js';
+import { VARIANTS } from './variants.js';
 
-const SHARED = 't/evelin/evelin.css';
+const FOLDER = 't/evelin';
+/** The look's faces: Lora for headings, Nunito for text (Bad Script, the handwritten accent, loads when met). */
+const FONTS = [`${FOLDER}/fonts/lora/lora-cyrillic-600-normal.woff2`, `${FOLDER}/fonts/nunito/nunito-cyrillic-400-normal.woff2`];
 
-function look(key: string, title: string, fonts: string[]): StoreTemplate {
+const names = () => VARIANTS.map((v) => ({ id: v.id, title: v.title }));
+
+function look(variant: Variant): StoreTemplate {
   return {
-    id: `evelin-${key}`,
-    title,
-    styles: [SHARED, `t/evelin/${key}.css`],
+    id: `evelin-${variant.id}`,
+    title: variant.title,
+    styles: [`${FOLDER}/evelin.css`, `${FOLDER}/kazka.css`, ...(variant.style ? [`${FOLDER}/${variant.style}`] : [])],
     scripts: [],
-    fonts,
-    layout: evelinLayout(key),
+    fonts: FONTS,
+    layout: evelinLayout(variant, names),
     data: {
+      // Every page's frame says whether a broadcast is on (kept a quarter of a minute by the API client).
+      frame: (api, shop) => ({ live: api.liveNow(shop.code) }),
       home: (api, shop) => ({
-        live: liveSafe(api, shop.code),
         picks: shelfOf(api, shop.code, { label: 'recommended' }),
         hits: shelfOf(api, shop.code, { label: 'hit' }),
         sale: shelfOf(api, shop.code, { sale: true }),
@@ -30,25 +40,8 @@ function look(key: string, title: string, fonts: string[]): StoreTemplate {
     },
     // Newest first, sold-out last (ПШ-Д35); the list pages read the buyer's filters.
     catalog: { defaultSort: 'new' },
-    pages: { homePage, productPage, categoryPage, searchPage },
+    pages: evelinPages(variant),
   };
 }
 
-export const EVELIN_LOOKS: Record<string, StoreTemplate> = {
-  atelier: look('atelier', 'Ательє', [
-    't/evelin/fonts/cormorant-garamond/cormorant-garamond-cyrillic-600-normal.woff2',
-    't/evelin/fonts/manrope/manrope-cyrillic-400-normal.woff2',
-  ]),
-  kazka: look('kazka', 'Казкова шафа', [
-    't/evelin/fonts/lora/lora-cyrillic-600-normal.woff2',
-    't/evelin/fonts/nunito/nunito-cyrillic-400-normal.woff2',
-  ]),
-  studio: look('studio', 'Студія ефіру', [
-    't/evelin/fonts/unbounded/unbounded-cyrillic-600-normal.woff2',
-    't/evelin/fonts/onest/onest-cyrillic-400-normal.woff2',
-  ]),
-  more: look('more', 'Морська класика', [
-    't/evelin/fonts/jost/jost-cyrillic-600-normal.woff2',
-    't/evelin/fonts/mulish/mulish-cyrillic-400-normal.woff2',
-  ]),
-};
+export const EVELIN_LOOKS: Record<string, StoreTemplate> = Object.fromEntries(VARIANTS.map((v) => [v.id, look(v)]));

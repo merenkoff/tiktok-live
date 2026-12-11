@@ -145,10 +145,10 @@ describe('what the storefront asks the API', () => {
 
   it('on the «Evelin» look, the buyer’s filters and the newest first; shelves ask for goods in stock', async () => {
     const { server, calls } = app();
-    await server.inject({ url: '/evelin/c/1?size=74&price_max=400&available=1&look=atelier' });
+    await server.inject({ url: '/evelin/c/1?size=74&price_max=400&available=1&look=kazka' });
     expect(catalogCalls(calls)).toContain(`${API}/catalog?tag=1&sort=new&size=74&price_max=400&available=1`);
     calls.length = 0;
-    await server.inject({ url: '/evelin/?look=atelier' });
+    await server.inject({ url: '/evelin/?look=kazka' });
     const asked = catalogCalls(calls);
     expect(asked).toContain(`${API}/catalog?sort=new`);
     expect(asked).toContain(`${API}/catalog?sort=new&label=recommended&available=1`);
@@ -158,14 +158,14 @@ describe('what the storefront asks the API', () => {
 
   it('reads no shelves past the home page’s first page', async () => {
     const { server, calls } = app();
-    await server.inject({ url: '/evelin/?page=2&look=atelier' });
+    await server.inject({ url: '/evelin/?page=2&look=kazka' });
     expect(catalogCalls(calls)).toEqual([`${API}/catalog?page=2&sort=new`]);
   });
 
   it('passes on only categories of another folder — one beside the page’s own would widen it — and never more than the API takes', async () => {
     const { server, calls } = app({ [API]: { status: 200, body: SHOP_TWO_FOLDERS } });
     // «Сукні» (2): «Дівчаткам» (1) is its own folder, 999 is not the store's — only «1 рік» (4) narrows.
-    await server.inject({ url: '/evelin/c/2?tag=4&tag=1&tag=999&look=atelier' });
+    await server.inject({ url: '/evelin/c/2?tag=4&tag=1&tag=999&look=kazka' });
     expect(catalogCalls(calls)).toEqual([`${API}/catalog?tag=2&tag=4&sort=new`]);
   });
 
@@ -174,7 +174,7 @@ describe('what the storefront asks the API', () => {
     const ages = Array.from({ length: 25 }, (_, k) => ({ id: 100 + k, parent_id: 3, name: `${k + 1} рік` }));
     const { server, calls } = app({ [API]: { status: 200, body: { ...SHOP_TWO_FOLDERS, categories: [...SHOP_TWO_FOLDERS.categories, ...ages] } } });
     const asked = ages.map((c) => `tag=${c.id}`).join('&');
-    await server.inject({ url: `/evelin/c/1?${asked}&look=atelier` });
+    await server.inject({ url: `/evelin/c/1?${asked}&look=kazka` });
     const [call] = catalogCalls(calls);
     const tags = new URLSearchParams(call!.split('?')[1]).getAll('tag');
     expect(tags).toHaveLength(20);
@@ -183,17 +183,17 @@ describe('what the storefront asks the API', () => {
 
   it('opens a shelf’s «Усі» as the list of its tick, with no words asked', async () => {
     const { server, calls } = app();
-    await server.inject({ url: '/evelin/search?label=hit&available=1&look=atelier' });
-    await server.inject({ url: '/evelin/search?sale=1&look=atelier' });
+    await server.inject({ url: '/evelin/search?label=hit&available=1&look=kazka' });
+    await server.inject({ url: '/evelin/search?sale=1&look=kazka' });
     expect(catalogCalls(calls)).toEqual([`${API}/catalog?sort=new&label=hit&available=1`, `${API}/catalog?sort=new&sale=1`]);
   });
 
   it('draws no filters and no shelves on an API that does not say what it understood', async () => {
     const { server } = app();
-    const page = await server.inject({ url: '/evelin/c/1?size=74&look=atelier' });
+    const page = await server.inject({ url: '/evelin/c/1?size=74&look=kazka' });
     expect(page.statusCode).toBe(200);
     expect(page.body).not.toContain('ev-filters');
-    const home = await server.inject({ url: '/evelin/?look=atelier' });
+    const home = await server.inject({ url: '/evelin/?look=kazka' });
     expect(home.body).not.toContain('ev-shelf');
     expect(home.body).toContain('<h2>Каталог</h2>');
   });
@@ -207,7 +207,7 @@ describe('what a list page draws', () => {
         body: listing([DRESS], { sort: 'price_asc', size: ['74'], tag: [1], available: true }, { pages: 3, total: 100 }),
       },
     });
-    const res = await server.inject({ url: '/evelin/c/1?sort=price_asc&size=74&available=1&look=atelier' });
+    const res = await server.inject({ url: '/evelin/c/1?sort=price_asc&size=74&available=1&look=kazka' });
     expect(res.body).toContain('href="/evelin/c/1?sort=price_asc&amp;size=74&amp;available=1&amp;page=2"');
   });
 
@@ -218,7 +218,7 @@ describe('what a list page draws', () => {
         body: listing([DRESS], { size: ['m', '200'], tag: [1] }),
       },
     });
-    const res = await server.inject({ url: '/evelin/c/1?size=M&size=200&look=atelier' });
+    const res = await server.inject({ url: '/evelin/c/1?size=M&size=200&look=kazka' });
     expect(res.body).toContain('<input type="checkbox" name="size" value="m" checked><span>M</span>');
     expect(res.body).toContain('<input type="checkbox" name="size" value="200" checked><span>200</span>');
     expect(res.body).toContain('<summary>Фільтри (2)</summary>');
@@ -232,7 +232,7 @@ describe('what a list page draws', () => {
         body: listing([DRESS], { tag: [2, 4], label: 'new' }),
       },
     });
-    const res = await server.inject({ url: '/evelin/c/2?tag=4&label=new&look=atelier' });
+    const res = await server.inject({ url: '/evelin/c/2?tag=4&label=new&look=kazka' });
     expect(res.body).toContain('<input type="checkbox" name="tag" value="4" checked><span>1 рік</span>');
     expect(res.body).toContain('<input type="checkbox" name="label" value="new" checked><span>Новинки</span>');
     expect(res.body).not.toContain('type="hidden" name="tag"');
@@ -246,7 +246,7 @@ describe('what a list page draws', () => {
         body: listing([DRESS], { label: 'hit', available: true }, { pages: 2, total: 60 }),
       },
     });
-    const res = await server.inject({ url: '/evelin/search?label=hit&available=1&look=atelier' });
+    const res = await server.inject({ url: '/evelin/search?label=hit&available=1&look=kazka' });
     expect(res.body).toContain('<h1>Хіти</h1>');
     expect(res.body).toContain('<input type="hidden" name="label" value="hit">');
     expect(res.body).toContain('<summary>Фільтри (1)</summary>'); // «in stock» only
@@ -261,7 +261,7 @@ describe('what a list page draws', () => {
         body: listing([DRESS], { size: ['74'] }, { pages: 2, total: 60 }),
       },
     });
-    const res = await server.inject({ url: `/evelin/search?q=${encodeURIComponent('боді')}&size=74&look=atelier` });
+    const res = await server.inject({ url: `/evelin/search?q=${encodeURIComponent('боді')}&size=74&look=kazka` });
     expect(res.body).toContain('<input type="hidden" name="q" value="боді">');
     expect(res.body).toContain(`href="/evelin/search?size=74&amp;q=${encodeURIComponent('боді')}&amp;page=2"`);
   });
@@ -271,7 +271,7 @@ describe('what a list page draws', () => {
     const { server } = app({
       [`${API}/catalog?tag=1&sort=price_asc&size=74`]: { status: 200, body: listing([sized], { sort: 'price_asc', size: ['74'], tag: [1] }) },
     });
-    const res = await server.inject({ url: '/evelin/c/1?sort=price_asc&size=74&look=atelier' });
+    const res = await server.inject({ url: '/evelin/c/1?sort=price_asc&size=74&look=kazka' });
     expect(res.body).toContain('<span class="ev-price"><span class="price">400 ₴</span></span>');
     expect(res.body).not.toContain('120 ₴</span>');
   });

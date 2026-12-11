@@ -23,6 +23,12 @@ const SHOP_TTL_MS = 30_000;
 const DOMAIN_TTL_MS = 60_000;
 /** Hosts kept at most — a crawler sending made-up Host headers must not grow the map for ever. */
 const DOMAIN_CACHE_MAX = 500;
+/**
+ * «A broadcast is on» is kept this long for a frame that says so on every page
+ * (`liveNow`): as long as a page itself may be kept (`max-age=15`), so a page
+ * view costs no request of its own and the news is never older than the page.
+ */
+const LIVE_TTL_MS = 15_000;
 /** A store code as the POS writes it — anything else is a 404 before any request. */
 export const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 /**
@@ -59,6 +65,7 @@ export interface ApiAnswer {
 export class StorefrontApi {
   private shops = new Map<string, { at: number; shop: Shop | null }>();
   private domains = new Map<string, { at: number; domain: ShopDomain | null }>();
+  private lives = new Map<string, { at: number; info: Promise<LiveVerifyInfo | null> }>();
 
   constructor(
     private readonly base: string,
@@ -70,6 +77,7 @@ export class StorefrontApi {
   forget(): void {
     this.shops.clear();
     this.domains.clear();
+    this.lives.clear();
   }
 
   /**
@@ -184,6 +192,23 @@ export class StorefrontApi {
    */
   liveVerifyInfo(code: string): Promise<LiveVerifyInfo | null> {
     return this.json<LiveVerifyInfo>(code, '/live-verify');
+  }
+
+  /**
+   * The same answer for a template's frame, which asks on every page (track
+   * ПШ): kept a quarter of a minute per store, the request shared by the pages
+   * drawn meanwhile. A failed read is forgotten at once, so the next page asks
+   * again. The reserve page itself never reads this — it must know now.
+   */
+  liveNow(code: string): Promise<LiveVerifyInfo | null> {
+    const kept = this.lives.get(code);
+    if (kept && this.now() - kept.at < LIVE_TTL_MS) return kept.info;
+    const info = this.liveVerifyInfo(code);
+    this.lives.set(code, { at: this.now(), info });
+    info.catch(() => {
+      if (this.lives.get(code)?.info === info) this.lives.delete(code);
+    });
+    return info;
   }
 
   order(code: string, uuid: string): Promise<BuyerOrder | null> {
