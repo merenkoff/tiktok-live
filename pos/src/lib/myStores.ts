@@ -66,3 +66,14 @@ export const STORE_GROUP_MODULE_ID = 'store-group';
 
 /** Where the module draws the group's day in the cabinet. */
 export const ALL_STORES_PATH = '/admin/stores';
+
+/** «Переміщення» — stock from this store to another of the group (СК6), drawn by the same module. */
+export const TRANSFERS_PATH = `${ALL_STORES_PATH}/transfers`;
+
+/**
+ * Has this store connected the group's module (an own key of its
+ * `module_remotes`, as the server checks)? Where «Переміщення» lives.
+ */
+export function hasStoreGroupModule(remotes: Record<string, unknown> | null | undefined): boolean {
+  return !!remotes && Object.prototype.hasOwnProperty.call(remotes, STORE_GROUP_MODULE_ID);
+}

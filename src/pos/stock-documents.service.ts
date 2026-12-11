@@ -90,7 +90,18 @@ const DOC_PREFIX: Record<StockDocumentType, string> = {
   adjustment: 'КР',
   inventory: 'ІН',
   production: 'ВР',
+  // A store group's transfer (СК6, Д17): «ПМ» in both stores, one counter per
+  // store for both halves — two counters under one prefix would number two
+  // documents of one store alike.
+  transfer_out: 'ПМ',
+  transfer_in: 'ПМ',
 };
+
+/** The two halves of a store group's transfer — made and reversed only by `stock-transfers.service.ts`. */
+export const TRANSFER_TYPES: ReadonlySet<StockDocumentType> = new Set(['transfer_out', 'transfer_in']);
+
+/** What the generic reverse and the generic create say to a transfer's half. */
+export const TRANSFER_WHOLE = 'Скасуйте переміщення цілком — у розділі «Переміщення»';
 
 // `production` is absent on purpose: it is the one type that moves two sets of
 // variants at once (components out, the assembled composite in), so it carries
@@ -102,6 +113,8 @@ const TYPE_TO_REASON: Record<
   receipt: 'receipt',
   writeoff: 'writeoff',
   inventory: 'inventory',
+  transfer_out: 'transfer',
+  transfer_in: 'transfer',
 };
 
 type DbClient = { query: typeof pool.query };
@@ -168,13 +181,13 @@ function mapLine(row: Record<string, unknown>): StockDocumentLine {
   };
 }
 
-async function nextDocNumber(
+export async function nextDocNumber(
   client: DbClient,
   storeId: number,
   type: StockDocumentType
 ): Promise<string> {
   const year = new Date().getFullYear();
-  const counterKey = `${type}_${year}`;
+  const counterKey = `${TRANSFER_TYPES.has(type) ? 'transfer' : type}_${year}`;
   await client.query(
     `INSERT INTO pos_store_counters (store_id, counter_key, next_value)
      VALUES ($1, $2, 1)
@@ -286,6 +299,8 @@ export async function createDocument(params: {
   reasonCode?: string | null;
   note?: string | null;
 }): Promise<StockDocument> {
+  // A transfer is born posted, in two stores at once, by its own service.
+  if (TRANSFER_TYPES.has(params.type)) throw new Error('Переміщення робиться в розділі «Переміщення»');
   if (params.type === 'writeoff' || params.type === 'adjustment') {
     if (!params.reasonCode) throw new Error('reason_code required');
     if (params.reasonCode === 'other' && !params.note?.trim()) {
@@ -1295,6 +1310,9 @@ export async function reverseDocument(params: {
     if (original.type === 'inventory') {
       throw new Error('Inventory cannot be reversed; create a new inventory count');
     }
+    // One half of a transfer reversed alone would leave the goods in neither
+    // store — or in both.
+    if (TRANSFER_TYPES.has(original.type as StockDocumentType)) throw new Error(TRANSFER_WHOLE);
 
     const lines = await client.query(
       `SELECT * FROM pos_stock_document_lines WHERE document_id = $1 ORDER BY variant_id ASC`,

@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@pos/platform';
 import type { MovementSummaryRow } from '@pos/platform';
 import { BarChart3, PageHeader, useDragScroll } from '@pos/platform/ui';
-import { stockCell } from '../lib/stockUnits';
+import { signedStockCell, stockCell } from '../lib/stockUnits';
 
 function startOfDayIso(d: Date): string {
   const x = new Date(d);
@@ -33,6 +33,8 @@ export function StockMovementPage() {
   // Goods given «під запис» (073) get their own column only where there are
   // any: a shop that never gives credit should not read an empty one.
   const showCredit = rows.some((row) => (row.credit ?? 0) !== 0);
+  // A store group's transfers (СК6) the same way: only a store that moved goods to or from another.
+  const showTransfer = rows.some((row) => (row.transfer ?? 0) !== 0);
 
   async function load() {
     setError(null);
@@ -98,6 +100,7 @@ export function StockMovementPage() {
               <th className="text-right">Корекції</th>
               <th className="text-right">Інвент.</th>
               {showCredit && <th className="text-right">Під запис</th>}
+              {showTransfer && <th className="text-right">Переміщення</th>}
               <th className="text-right">Кінцевий</th>
             </tr>
           </thead>
@@ -120,12 +123,15 @@ export function StockMovementPage() {
                 {showCredit && (
                   <td className="text-right tabular-nums">{row.credit ? stockCell(row.credit, row) : '—'}</td>
                 )}
+                {showTransfer && (
+                  <td className="text-right tabular-nums">{row.transfer ? signedStockCell(row.transfer, row) : '—'}</td>
+                )}
                 <td className="text-right tabular-nums font-semibold text-sq-heading">{stockCell(row.closing, row)}</td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={showCredit ? 9 : 8} className="py-10">
+                <td colSpan={8 + (showCredit ? 1 : 0) + (showTransfer ? 1 : 0)} className="py-10">
                   <div className="flex flex-col items-center gap-2">
                     <BarChart3 size={48} />
                     <p className="text-[15px] text-sq-secondary">Немає руху за вибраний період</p>

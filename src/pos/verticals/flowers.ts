@@ -73,4 +73,6 @@ export const flowersVertical: VerticalDefinition = {
   maxCompositionDepth: 1,
   kitchen: false,
   autoBarcode: false,
+  // Stems and ribbon are not excise goods: the card does not ask.
+  exciseGoods: false,
 };

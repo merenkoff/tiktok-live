@@ -397,6 +397,22 @@ export function detailsOf(d: ProductDraft) {
   };
 }
 
+/**
+ * What an EDIT sends: `detailsOf` without the two sets the card did not
+ * change. The server reads an absent `menu_labels` / `allergens` as «leave»,
+ * so a tab opened before someone else ticked «Рекомендуємо» (or an allergen)
+ * cannot write the old set back by saving a new description. A create sends
+ * `detailsOf` whole.
+ */
+export function detailsPatch(before: ProductDraft, current: ProductDraft) {
+  const { menu_labels, allergens, ...rest } = detailsOf(current);
+  return {
+    ...rest,
+    ...(sameStrings(before.menuLabels, current.menuLabels) ? {} : { menu_labels }),
+    ...(sameStrings(before.allergens, current.allergens) ? {} : { allergens }),
+  };
+}
+
 function sameStrings(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
 }

@@ -40,6 +40,7 @@ import type {
   SaleListItem,
   ShowcaseResult,
   StaffMember,
+  StaffPinAnswer,
   SalesSummary,
   CustomerChild,
   Supplier,
@@ -75,9 +76,6 @@ import { reportModuleEvent } from '../modules/telemetry';
 // Where this tab keeps its login: `localStorage`, or — in a support visit —
 // the tab's own `sessionStorage` (a dependency-free leaf, so no cycle).
 import { sessionKeyStore } from '../lib/sessionKeys';
-// The shell's offline mode (a dependency-free leaf in the same chunk): the
-// desktop till does not say its store — its offline tables know none (СК8).
-import { isOfflinePosEnabled } from '../offline/enabled';
 import { STORE_SWITCHED_EVENT } from '../lib/storeSwitched';
 
 const TOKEN_KEY = 'pos_token';
@@ -103,9 +101,28 @@ export function isUnauthorized(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401;
 }
 
-function isStoreSwitched(error: unknown): boolean {
+/**
+ * A 409 that says the session is another store's than the request named
+ * (`X-POS-Store`, СК2). On the web it means another tab moved the device; on
+ * the desktop it means the till's queue belongs to another store than its
+ * session (СК8) — never the row's fault, so the sync stops rather than drop it.
+ */
+export function isStoreSwitched(error: unknown): boolean {
   if (!axios.isAxiosError(error) || error.response?.status !== 409) return false;
   return (error.response.data as { code?: unknown } | undefined)?.code === 'store_switched';
+}
+
+/**
+ * The store a queued request belongs to (СК8): the desktop's outbox replays a
+ * row with the store it was rung in, and the server refuses it (409
+ * `store_switched`) when the session is another store's.
+ */
+export interface StoreScoped {
+  store?: number | null;
+}
+
+function storeHeaders(opts?: StoreScoped): { headers: Record<string, string> } | undefined {
+  return opts?.store != null ? { headers: { 'X-POS-Store': String(opts.store) } } : undefined;
 }
 
 class PosApi {
@@ -123,7 +140,8 @@ class PosApi {
    * from the stored login when the page loads and changed only by THIS tab's
    * own sign-in or switch (`saveAuth`), never by another tab writing the shared
    * `localStorage`: the token every tab sends is the device's, and a tab still
-   * showing store A must not read or write store B with it.
+   * showing store A must not read or write store B with it. The desktop till
+   * says it too (СК8), and its queue replay names each row's own store instead.
    */
   private tabStoreId: number | null = null;
 
@@ -143,11 +161,14 @@ class PosApi {
       config.headers['X-POS-API-Version'] = String(POS_API_CLIENT_VERSION);
       if (this.deviceId) config.headers['X-POS-Device-ID'] = this.deviceId;
       const token = sessionKeyStore().getItem(TOKEN_KEY);
-      if (token && !token.startsWith('offline:')) {
+      // A request that carries its own token (closing a session this device
+      // refused to keep, СК8) goes as it is.
+      if (token && !token.startsWith('offline:') && config.headers.Authorization == null) {
         config.headers.Authorization = `Bearer ${token}`;
-        // The web cabinet and the tablet say which store they started with;
-        // the server refuses the request when the session is in another (СК2).
-        if (this.tabStoreId != null && !isOfflinePosEnabled()) {
+        // Every shell says which store it started with; the server refuses the
+        // request when the session is in another (СК2). A request that names
+        // its own store — the desktop's queue replaying a row — keeps it (СК8).
+        if (this.tabStoreId != null && config.headers['X-POS-Store'] == null) {
           config.headers['X-POS-Store'] = String(this.tabStoreId);
         }
       }
@@ -236,25 +257,56 @@ class PosApi {
 
   // Явний таймаут для входу: досить часу навіть на повільному мобільному
   // інтернеті, але якщо каса справді офлайн — useAuth впаде в локальний вхід.
-  async loginOwner(login: string, password: string, store_slug?: string): Promise<AuthResponse> {
+  //
+  // `accept` looks at the server's answer before anything of it is kept: the
+  // desktop till refuses a store other than the one its queue belongs to
+  // (СК8). A refused answer is never saved, and its session is closed on the
+  // server too — this device will never use it.
+  async loginOwner(
+    login: string,
+    password: string,
+    store_slug?: string,
+    accept?: (auth: AuthResponse) => Promise<void>
+  ): Promise<AuthResponse> {
     const slug = store_slug?.trim();
     const { data } = await this.client.post<AuthResponse>(
       '/auth/owner/login',
       slug ? { login, password, store_slug: slug } : { login, password },
       { timeout: 12000 }
     );
+    await this.acceptOrClose(data, accept);
     this.saveAuth(data);
     return data;
   }
 
-  async loginPin(store_slug: string, pin: string): Promise<AuthResponse> {
+  async loginPin(
+    store_slug: string,
+    pin: string,
+    accept?: (auth: AuthResponse) => Promise<void>
+  ): Promise<AuthResponse> {
     const { data } = await this.client.post<AuthResponse>(
       '/auth/staff/pin',
       { store_slug, pin },
       { timeout: 12000 }
     );
+    await this.acceptOrClose(data, accept);
     this.saveAuth(data);
     return data;
+  }
+
+  private async acceptOrClose(
+    auth: AuthResponse,
+    accept?: (auth: AuthResponse) => Promise<void>
+  ): Promise<void> {
+    if (!accept) return;
+    try {
+      await accept(auth);
+    } catch (error) {
+      await this.client
+        .post('/auth/logout', null, { headers: { Authorization: `Bearer ${auth.token}` }, timeout: 5000 })
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   async logout(): Promise<void> {
@@ -632,8 +684,8 @@ class PosApi {
     age_confirmed?: boolean;
     /** Rung on a phone: print the receipt on the till's computer if it is on (Т2). */
     print_on_till?: boolean;
-  }): Promise<SaleDetail> {
-    const { data } = await this.client.post<SaleDetail>('/sales/complete', payload);
+  }, opts?: StoreScoped): Promise<SaleDetail> {
+    const { data } = await this.client.post<SaleDetail>('/sales/complete', payload, storeHeaders(opts));
     return data;
   }
 
@@ -788,8 +840,8 @@ class PosApi {
     /** Owner only: the server answers 403 to a cashier who sets one. */
     discount_percent?: number | null;
     client_uuid?: string | null;
-  }): Promise<PosCustomer> {
-    const { data } = await this.client.post<PosCustomer>('/customers', payload);
+  }, opts?: StoreScoped): Promise<PosCustomer> {
+    const { data } = await this.client.post<PosCustomer>('/customers', payload, storeHeaders(opts));
     return data;
   }
 
@@ -803,9 +855,10 @@ class PosApi {
       /** Owner only: the server answers 403 to a cashier who changes it. */
       discount_percent?: number | null;
       client_uuid?: string | null;
-    }
+    },
+    opts?: StoreScoped
   ): Promise<PosCustomer> {
-    const { data } = await this.client.patch<PosCustomer>(`/customers/${id}`, payload);
+    const { data } = await this.client.patch<PosCustomer>(`/customers/${id}`, payload, storeHeaders(opts));
     return data;
   }
 
@@ -885,8 +938,10 @@ class PosApi {
     return data as { id: number };
   }
 
-  async setStaffPin(id: number, pin: string) {
-    await this.client.post(`/staff/${id}/pin`, { pin });
+  /** A new PIN; for a person of a store group it is theirs in every store, which the answer names (СК5). */
+  async setStaffPin(id: number, pin: string): Promise<StaffPinAnswer> {
+    const { data } = await this.client.post<Partial<StaffPinAnswer>>(`/staff/${id}/pin`, { pin });
+    return { shared_stores: data?.shared_stores ?? null };
   }
 
   async setStaffActive(id: number, is_active: boolean) {

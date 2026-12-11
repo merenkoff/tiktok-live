@@ -192,6 +192,13 @@ export interface OutboxRow {
   deadReason?: 'rejected' | 'sale_voided' | 'attempts_exhausted' | 'blocked_by_customer';
   /** True only when the server definitely created nothing — governs stock on discard. */
   nothingWritten?: boolean;
+  /**
+   * The store the row was rung in (СК8, TechDocs/POS_STORE_GROUPS.md). The
+   * replay names it in `X-POS-Store`, so a session of another store is refused
+   * rather than given the row. Absent on rows an older build queued: those are
+   * the store of the till's snapshot.
+   */
+  storeId?: number;
 }
 
 export interface CachedCustomer extends PosCustomer {

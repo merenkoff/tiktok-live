@@ -27,7 +27,9 @@ export type StockReason =
   | 'writeoff'
   | 'inventory'
   /** Goods given «під запис», and taken back from an unpaid line (073). */
-  | 'credit';
+  | 'credit'
+  /** A store group's stock transfer (149, СК6): out of one store (−) and into another (+). */
+  | 'transfer';
 
 export type StockDocumentType =
   | 'receipt'
@@ -35,7 +37,10 @@ export type StockDocumentType =
   | 'adjustment'
   | 'inventory'
   /** Assembles a composite from its components — see composites.service.ts. */
-  | 'production';
+  | 'production'
+  /** The two halves of a store group's stock transfer (149, СК6) — always born posted, reversed together. */
+  | 'transfer_out'
+  | 'transfer_in';
 
 export type StockDocumentStatus = 'draft' | 'posted' | 'voided' | 'reversed';
 
