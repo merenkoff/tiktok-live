@@ -12,6 +12,7 @@
 
 import type { StorefrontApi } from '../api.js';
 import type * as base from '../pages.js';
+import type { CatalogSort } from '../catalogQuery.js';
 import type { Shop, ShopProduct } from '../types.js';
 
 /** The pages a template may draw itself; one it leaves out is the base one. */
@@ -47,6 +48,8 @@ export interface TemplateCsp {
 export type Blocks = Record<string, Promise<unknown>>;
 
 export interface TemplateData {
+  /** For the frame — read before EVERY page of the store is drawn, so keep it to one cheap, memoised read. */
+  frame?: (api: StorefrontApi, shop: Shop) => Blocks;
   home?: (api: StorefrontApi, shop: Shop) => Blocks;
   product?: (api: StorefrontApi, shop: Shop, product: ShopProduct) => Blocks;
 }
@@ -66,6 +69,12 @@ export interface StoreTemplate {
   /** Fonts under `public/` to preload: `t/evelin/fonts/serif.woff2`. */
   fonts: string[];
   csp?: TemplateCsp;
+  /**
+   * Its list pages read a buyer's order and filters from the address (ПШ4-А) and
+   * ask the API for them, in `defaultSort` when none is named. Without it the
+   * catalogue is asked exactly what the base pages always asked.
+   */
+  catalog?: { defaultSort: CatalogSort };
   pages: Partial<PageSet>;
 }
 

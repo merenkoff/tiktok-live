@@ -236,7 +236,7 @@ export const PRICING = {
      * The day a price here last changed: an article or a landing that prints
      * our prices says it was updated no earlier than this (`latestDay`).
      */
-    changedAt: '2026-12-10',
+    changedAt: '2026-12-11',
     billing: 'Помісячно, без передплати за рік.',
     label: `Безкоштовно на період запуску, далі від ${BASE_PLAN_PRICE} грн/міс за магазин`,
     detail: `Зараз каса безкоштовна — на період запуску, без обмежень за кількістю продажів. Далі — ${BASE_PLAN_PRICE} грн/міс за магазин (до 4 кас) з фіскалізацією через Checkbox або Cashalot чи ${OWN_PRRO_PLAN_PRICE} грн/міс із власним ПРРО, коли він вийде; столи для ресторану — ще ${TABLES_ADDON.price} грн/міс, роздача для офіціантів — ще ${PASS_ADDON.price} грн/міс і з нею ще до ${PASS_EXTRA_DEVICES} кас або планшетів, кілька магазинів в одному кабінеті (тариф «${STORE_GROUP_ADDON.name}») — ще ${STORE_GROUP_ADDON.price} грн/міс за кожен магазин групи, віддалена кухня — ${REMOTE_KITCHEN_ADDON.price} грн/міс за точку, а продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}. Оплата помісячно, без передплати за рік, і ціна закріплюється за тими, хто підключився на період запуску.`,

@@ -97,6 +97,8 @@ interface Variant {
   /** Its size as the owner wrote it — what a size off the ladder is shown as. */
   label: string | null;
   price: number;
+  /** The price before a markdown, only when it is higher. */
+  compareAt: number | null;
   sale: boolean;
   inStock: boolean;
 }
@@ -110,8 +112,21 @@ interface Item {
   tags: number[];
   variants: Variant[];
   available: boolean;
-  /** The cheapest variant in stock, else the cheapest at all. */
-  priceKey: number;
+}
+
+/**
+ * The price a list shows on a card and orders by (ПШ4-А): the cheapest variant
+ * that answers the size and price asked, in stock — else, with no such ask, the
+ * cheapest in stock, else the cheapest at all. One rule for the card and the
+ * order, so «Спочатку дешевші» reads in order and «74, до 400 ₴» never shows
+ * a card «від 120 ₴» that is size 68's.
+ */
+export interface ListPrice {
+  cents: number;
+  /** The old price of that cheapest variant (all of them at that price agreeing), else null. */
+  compare_at_cents: number | null;
+  /** Whether the variants the price is taken from cost differently — the card says «від». */
+  from: boolean;
 }
 
 // ── query ────────────────────────────────────────────────────────────────────
@@ -253,7 +268,6 @@ export function itemsOf(rows: readonly CatalogRow[], tagsByProduct: Map<number, 
         tags: tagsByProduct.get(row.product_id) ?? [],
         variants: [],
         available: false,
-        priceKey: Number.POSITIVE_INFINITY,
       };
       byId.set(row.product_id, item);
       out.push(item);
@@ -263,14 +277,11 @@ export function itemsOf(rows: readonly CatalogRow[], tagsByProduct: Map<number, 
       sizes: sizeValues(row.size),
       label: row.size?.trim() || null,
       price: row.price_cents,
+      compareAt: row.compare_at_cents !== null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
       sale: row.compare_at_cents !== null && row.compare_at_cents > row.price_cents,
       inStock,
     });
     item.available ||= inStock;
-  }
-  for (const item of out) {
-    const pool = item.available ? item.variants.filter((v) => v.inStock) : item.variants;
-    item.priceKey = Math.min(...pool.map((v) => v.price));
   }
   return out;
 }
@@ -315,6 +326,24 @@ export function tagTree(tags: ReadonlyArray<{ id: number; parent_id: number | nu
 type Dimension = 'size' | 'price' | 'label' | 'sale';
 
 /**
+ * The variants in stock that answer the query's size and price (but `skip`);
+ * null when the query asks neither — then any variant will do.
+ */
+function fitting(item: Item, q: CatalogQuery, skip?: Dimension): Variant[] | null {
+  const wanted = skip === 'size' ? [] : q.sizes;
+  const low = skip === 'price' ? null : q.priceMin === null ? null : q.priceMin * 100;
+  const high = skip === 'price' ? null : q.priceMax === null ? null : q.priceMax * 100;
+  if (!wanted.length && low === null && high === null) return null;
+  return item.variants.filter(
+    (v) =>
+      v.inStock &&
+      (!wanted.length || v.sizes.some((s) => wanted.includes(s))) &&
+      (low === null || v.price >= low) &&
+      (high === null || v.price <= high)
+  );
+}
+
+/**
  * Whether an item passes every filter of the query but `skip` — the one a
  * facet counts for, so a chosen size never hides the other sizes.
  */
@@ -325,21 +354,29 @@ function passes(item: Item, q: CatalogQuery, groups: Array<Set<number>>, skip?: 
   }
   if (skip !== 'label' && q.label && !item.labels.includes(q.label)) return false;
   if (skip !== 'sale' && q.sale && !item.variants.some((v) => v.sale)) return false;
-  const wanted = skip === 'size' ? [] : q.sizes;
-  const low = skip === 'price' ? null : q.priceMin === null ? null : q.priceMin * 100;
-  const high = skip === 'price' ? null : q.priceMax === null ? null : q.priceMax * 100;
-  if (wanted.length || low !== null || high !== null) {
-    // One variant in stock must answer the size and the price together.
-    const fits = item.variants.some(
-      (v) =>
-        v.inStock &&
-        (!wanted.length || v.sizes.some((s) => wanted.includes(s))) &&
-        (low === null || v.price >= low) &&
-        (high === null || v.price <= high)
-    );
-    if (!fits) return false;
-  }
-  return true;
+  // One variant in stock must answer the size and the price together.
+  const fits = fitting(item, q, skip);
+  return fits === null || fits.length > 0;
+}
+
+/** The variants an item's list price is read from (see `ListPrice`). */
+function priced(item: Item, q: CatalogQuery, skip?: Dimension): Variant[] {
+  const fits = fitting(item, q, skip);
+  if (fits?.length) return fits;
+  return item.available ? item.variants.filter((v) => v.inStock) : item.variants;
+}
+
+/** What a card of this item shows under this query, and what the list orders it by. */
+function listPriceOf(item: Item, q: CatalogQuery, skip?: Dimension): ListPrice {
+  const pool = priced(item, q, skip);
+  const cents = Math.min(...pool.map((v) => v.price));
+  const cheapest = pool.filter((v) => v.price === cents);
+  const old = cheapest[0]?.compareAt ?? null;
+  return {
+    cents,
+    compare_at_cents: old !== null && cheapest.every((v) => v.compareAt === old) ? old : null,
+    from: new Set(pool.map((v) => v.price)).size > 1,
+  };
 }
 
 /**
@@ -361,12 +398,12 @@ function tagGroups(q: CatalogQuery, tree: TagTree): Array<Set<number>> {
 
 // ── order ────────────────────────────────────────────────────────────────────
 
-function compare(sort: CatalogSort): (a: Item, b: Item) => number {
+function compare(sort: CatalogSort, price: (item: Item) => number): (a: Item, b: Item) => number {
   if (sort === 'name') return (a, b) => a.nameRank - b.nameRank;
   const stock = (a: Item, b: Item) => Number(b.available) - Number(a.available);
   if (sort === 'new') return (a, b) => stock(a, b) || b.createdAt - a.createdAt || b.id - a.id;
   const sign = sort === 'price_asc' ? 1 : -1;
-  return (a, b) => stock(a, b) || sign * (a.priceKey - b.priceKey) || a.nameRank - b.nameRank;
+  return (a, b) => stock(a, b) || sign * (price(a) - price(b)) || a.nameRank - b.nameRank;
 }
 
 // ── facets ───────────────────────────────────────────────────────────────────
@@ -393,8 +430,10 @@ function facetsOf(items: readonly Item[], q: CatalogQuery, groups: Array<Set<num
       for (const size of found) sizeCounts.set(size, (sizeCounts.get(size) ?? 0) + 1);
     }
     if (passes(item, q, groups, 'price')) {
-      min = Math.min(min, item.priceKey);
-      max = Math.max(max, item.priceKey);
+      // What its card would say with the price filter off — the chosen sizes still count.
+      const { cents } = listPriceOf(item, q, 'price');
+      min = Math.min(min, cents);
+      max = Math.max(max, cents);
     }
     if (passes(item, q, groups, 'label')) for (const l of item.labels) labels[l] += 1;
     if (passes(item, q, groups, 'sale') && item.variants.some((v) => v.sale)) sale += 1;
@@ -420,6 +459,8 @@ function facetsOf(items: readonly Item[], q: CatalogQuery, groups: Array<Set<num
 export interface CatalogPick {
   /** The page's products, in order. */
   ids: number[];
+  /** Each page product's list price, by id. */
+  prices: Map<number, ListPrice>;
   total: number;
   pages: number;
   facets: CatalogFacets | null;
@@ -433,10 +474,18 @@ export function pickCatalogPage(
   opts: { variantCount: number }
 ): CatalogPick {
   const groups = tagGroups(q, tree);
-  const found = items.filter((item) => passes(item, q, groups)).sort(compare(q.sort));
+  const prices = new Map<number, ListPrice>();
+  const priceOf = (item: Item) => {
+    let price = prices.get(item.id);
+    if (!price) prices.set(item.id, (price = listPriceOf(item, q)));
+    return price;
+  };
+  const found = items.filter((item) => passes(item, q, groups)).sort(compare(q.sort, (item) => priceOf(item).cents));
   const start = (q.page - 1) * PAGE_SIZE;
+  const shown = found.slice(start, start + PAGE_SIZE);
   return {
-    ids: found.slice(start, start + PAGE_SIZE).map((item) => item.id),
+    ids: shown.map((item) => item.id),
+    prices: new Map(shown.map((item) => [item.id, priceOf(item)])),
     total: found.length,
     pages: Math.max(1, Math.ceil(found.length / PAGE_SIZE)),
     facets: opts.variantCount > FACET_VARIANT_LIMIT ? null : facetsOf(items, q, groups),
