@@ -15,6 +15,8 @@ function loginErrorMessage(error: unknown, mode: 'owner' | 'pin'): string {
   if (error instanceof OfflineAuthError) return error.message;
   // A marketer at the till or on the tablet (track МР): the sentence says where to go.
   if (error instanceof Error && error.name === 'MarketerShellError') return error.message;
+  // The till's queue belongs to another store (СК8): the sentence says whose and what to do.
+  if (error instanceof Error && error.name === 'TillStoreError') return error.message;
   if (axios.isAxiosError(error)) {
     if (!error.response) {
       if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
