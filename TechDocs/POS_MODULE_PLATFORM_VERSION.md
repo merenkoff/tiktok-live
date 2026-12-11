@@ -304,3 +304,12 @@ lucide, на цьому хості працює як і був — жоден й
 Зміна сенсу: модуль термінала, зібраний під 27, на хості 26 не має ні гнізд, ні команди, тож мусить чекати хоста 27.
 Модулі, зібрані під 26, вантажаться як були.
 
+### 28 (2026-12-11) — термінал Ingenico (B-POS Light)
+
+Барель експортує `bposTerminal` / `bposTerminalInterrupt` (обгортки команд Tauri `bpos_terminal` /
+`bpos_terminal_interrupt`) і типи `BposTerminalOp`, `BposTerminalReply`, `BposFields`
+([POS_CARD_TERMINAL_UKRSIBBANK.md](POS_CARD_TERMINAL_UKRSIBBANK.md)). Гнізда ті самі, що в 27.
+
+Лише додавання: модулі, зібрані під 27, вантажаться як були. `ukrsib-terminal`, зібраний під 28, на хості 27 не має
+команди, тож мусить чекати хоста 28.
+

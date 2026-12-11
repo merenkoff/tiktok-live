@@ -2,6 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
+pub mod bpos_terminal;
 mod catalog;
 pub mod encoding;
 pub mod kitchen_ticket;

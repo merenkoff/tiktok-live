@@ -209,7 +209,15 @@ export const POS_API_CLIENT_VERSION = 2;
 //     `printLabel`) and the types `CardTerminal` / `TerminalOutcome` /
 //     `TerminalLastOperation` / `PrivatTerminal*`. A 26 host neither draws the
 //     slots nor has the commands, so it must not load a terminal module.
-export const PLATFORM_VERSION = 27;
+// 28 (2026-12-11): Ingenico's «B-POS Light» protocol for the card terminal
+//     slot (TechDocs/POS_CARD_TERMINAL_UKRSIBBANK.md) — UKRSIBBANK publishes
+//     it, and other acquirers' Ingenico terminals may run it too. The barrel
+//     exports `bposTerminal` / `bposTerminalInterrupt` (the Tauri commands
+//     `bpos_terminal` / `bpos_terminal_interrupt`) and the types
+//     `BposTerminalOp` / `BposTerminalReply` / `BposFields`. Additive: a
+//     module built for 27 loads here unchanged; the `ukrsib-terminal` module,
+//     built for 28, must not load on a 27 host, which has no such command.
+export const PLATFORM_VERSION = 28;
 
 /**
  * Build version of this bundle — the host web/cashier build, or a module-remote
