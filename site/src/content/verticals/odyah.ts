@@ -1,5 +1,6 @@
 import type { VerticalContent } from './types';
 import { PRODUCT, PRICING } from '../../lib/productFacts';
+import { latestDay } from '../../lib/formatDate';
 import clothingRegister from '../../assets/screenshots/clothing-register.png';
 import clothingProducts from '../../assets/screenshots/clothing-products.png';
 import clothingPriceTags from '../../assets/screenshots/clothing-price-tags.png';
@@ -272,5 +273,6 @@ export const odyah: VerticalContent = {
         'Що має право покупець і що мусить зробити магазин із ПРРО: строк, умови, перелік того, що не повертають, видатковий чек, акт про видачу коштів і чому обмін — це два чеки.',
     },
   ],
-  updatedAt: '2026-11-03',
+  // A landing that prints our prices is updated no earlier than the day they last changed.
+  updatedAt: latestDay('2026-11-03', PRICING.pos.changedAt),
 };

@@ -1,7 +1,18 @@
 import { Reveal, StaggerGroup, StaggerItem } from './Reveal';
 import { SectionHeading } from './SectionHeading';
 import { ArrowRight, ChevronRight, Coins, Lock, MessageCircle, Sparkles } from './glyphs';
-import { PRICING, COMPETITOR_FACTS, DEBTS_ADDON, PASS_ADDON, addonPriceText, posAddon, priceLockNote, type PosAddon } from '../lib/productFacts';
+import {
+  PRICING,
+  COMPETITOR_FACTS,
+  DEBTS_ADDON,
+  PASS_ADDON,
+  REMOTE_KITCHEN_ADDON,
+  STORE_GROUP_ADDON,
+  addonPriceText,
+  posAddon,
+  priceLockNote,
+  type PosAddon,
+} from '../lib/productFacts';
 import { CTA } from '../lib/ctaIds';
 
 const { pos } = PRICING;
@@ -26,6 +37,32 @@ export function checkboxComparison(): string {
   );
 }
 
+/** «3 400»: grouped by hand, because a locale's separator differs between Node and a browser and would break hydration. */
+const uah = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+/**
+ * Two cafés, or a café and its kitchen, against Poster — built from the dated
+ * facts (`COMPETITOR_FACTS.posterchain`, track СК) so the sentence cannot drift
+ * from its source. Poster's Business is the tariff with modifiers; ПРРО is left
+ * out on both sides (Poster prices it per till, we leave it to Checkbox or
+ * Cashalot), and what Poster's pages do not say — transfers, the size of the
+ * discount — is not said.
+ */
+export function posterLocationsComparison(): string {
+  const p = COMPETITOR_FACTS.posterchain;
+  const business = p.posPlans.find((plan) => plan.modifiers)!;
+  const ours = 2 * (BASE.price + STORE_GROUP_ADDON.price);
+  return (
+    `У ${p.name} кожен додатковий заклад оплачується за тарифом акаунта, і тариф один на всі заклади: два заклади на ${business.id}, ` +
+    `з якого є модифікатори, — 2 × ${uah(business.monthlyUah)} = ${uah(2 * business.monthlyUah)} грн/міс ` +
+    `(${uah(2 * business.annualUah)} з оплатою за рік), знижки — з ${p.discountFromLocation}-го закладу; ` +
+    `модуль для мережі зі спільним меню й базою гостей — ще ${p.connectUah} грн/міс за акаунт, ПРРО — ${p.prroUah} грн/міс за касу. ` +
+    `У нас два заклади групи — 2 × (${BASE.price} + ${STORE_GROUP_ADDON.price}) = ${ours} грн/міс, а якщо один із них — ваша окрема кухня, ` +
+    `«${REMOTE_KITCHEN_ADDON.name}» додає ${REMOTE_KITCHEN_ADDON.price} за точку: ${ours + REMOTE_KITCHEN_ADDON.price} грн/міс разом; ` +
+    `підписку Checkbox чи Cashalot магазин оплачує окремо. Ціни ${p.name} — станом на ${uaDate(p.checkedAt)}, за сторінкою цін і довідкою про кілька закладів.`
+  );
+}
+
 const PERKS = [
   {
     icon: Lock,
@@ -35,7 +72,7 @@ const PERKS = [
   {
     icon: Sparkles,
     t: 'Усі нові функції — у вашому тарифі',
-    d: 'Те, що ми додамо до каси далі — лояльність, доставка, чайові, власний ПРРО, — входить у вашу ціну без доплат. Окремо оплачуються лише доповнення нижче: столи для ресторану й продаж під запис. Для тих, хто прийде пізніше, частина функцій буде у старших тарифах.',
+    d: 'Те, що ми додамо до каси далі — лояльність, доставка, чайові, власний ПРРО, — входить у вашу ціну без доплат. Окремо оплачуються лише доповнення нижче: столи й роздача для ресторану, продаж під запис, кілька магазинів в одному кабінеті й віддалена кухня. Для тих, хто прийде пізніше, частина функцій буде у старших тарифах.',
   },
   {
     icon: MessageCircle,
@@ -105,7 +142,7 @@ export function PricingSection() {
         <Reveal className="mt-16">
           <h3 className="text-2xl font-bold text-ink-strong text-center">Тарифи після запуску</h3>
         </Reveal>
-        {/* Three plans and the three add-ons — six cards: two by two on a tablet, three and three on a desktop. */}
+        {/* Three plans and the five add-ons — eight cards: two by two on a tablet, three a row on a desktop. */}
         <div className="mt-8 grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {pos.plans.map((plan) => (
             <Reveal key={plan.id}>
@@ -185,10 +222,13 @@ export function PricingSection() {
  */
 export function PricingCard({
   addon,
+  group = false,
   futureIncluded = true,
 }: {
   /** The add-on this landing names next to the price: the restaurant's tables, the grocery's «Борги». */
   addon?: PosAddon['id'];
+  /** The café and the restaurant also name the price of several places and of the remote kitchen (track СК, Д24). */
+  group?: boolean;
   futureIncluded?: boolean;
 }) {
   return (
@@ -220,6 +260,8 @@ export function PricingCard({
             . Помісячно, без
             передплати.
             {addon === 'debts' && ` Продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}.`}
+            {group &&
+              ` Кілька закладів в одному кабінеті — ще ${STORE_GROUP_ADDON.price} грн/міс за кожен, віддалена кухня — ${REMOTE_KITCHEN_ADDON.price} грн/міс за точку.`}
             {futureIncluded && ' Усе, що ми додамо далі, входить у вашу ціну.'}
           </p>
         </div>

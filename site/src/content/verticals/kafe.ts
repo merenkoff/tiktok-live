@@ -1,5 +1,7 @@
 import type { VerticalContent } from './types';
-import { COMPETITOR_FACTS, PRODUCT, PRICING } from '../../lib/productFacts';
+import { COMPETITOR_FACTS, PRODUCT, PRICING, REMOTE_KITCHEN_ADDON, STORE_GROUP_ADDON } from '../../lib/productFacts';
+import { latestDay } from '../../lib/formatDate';
+import { posterLocationsComparison } from '../../components/PricingSection';
 import cafeRegister from '../../assets/screenshots/cafe-register.png';
 import cafeModifiers from '../../assets/screenshots/cafe-modifiers.png';
 import cafeKitchen from '../../assets/screenshots/cafe-kitchen.png';
@@ -299,6 +301,10 @@ export const kafe: VerticalContent = {
       a: PRICING.pos.detail,
     },
     {
+      q: `Скільки коштує ${PRODUCT.pos.name} для кількох кав'ярень чи кав'ярні з окремою кухнею?`,
+      a: `Після періоду запуску кожен заклад платить свій тариф — від ${PRICING.pos.plans[0].price} грн/міс, — а щоб вести кілька закладів з одного кабінету, ще ${STORE_GROUP_ADDON.price} грн/міс за кожен заклад групи; віддалена кухня — ${REMOTE_KITCHEN_ADDON.price} грн/міс за точку, кухня отримує модуль у парі без доплати. ${posterLocationsComparison()}`,
+    },
+    {
       q: 'Чи може кав\'ярня продавати страви, які готує наша окрема кухня (dark kitchen)?',
       a: 'Так — модулем «Віддалена кухня». Каса кав\'ярні питає кухню, коли буде страва; кухня відповідає одним дотиком, або сервер відповідає сам, якщо час не довший за поріг, який ви обрали. Гість погоджується — і один чек кав\'ярні оплачує і її страви, і страви кухні. Кухня бачить оплачене замовлення на дошці, друкує тікет і списує свої продукти, а кав\'ярня — де воно: «Готується → Їде → Привезли». Обидва заклади — ваші, кожен зі своїм складом; зв\'язуємо їх ми, а каси на комп\'ютерах мають бути версії 2.10.0 або новішої.',
     },
@@ -344,5 +350,6 @@ export const kafe: VerticalContent = {
       blurb: `QR-меню за ${COMPETITOR_FACTS.restoapp.priceUah} грн/міс окремою підпискою проти QR-меню, яке входить у ціну каси, — і як прибрати цінники поверх паперового меню.`,
     },
   ],
-  updatedAt: '2026-11-12',
+  // A landing that prints our prices is updated no earlier than the day they last changed.
+  updatedAt: latestDay('2026-11-12', PRICING.pos.changedAt),
 };

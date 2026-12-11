@@ -1,5 +1,6 @@
 import type { VerticalContent } from './types';
-import { COMPETITOR_FACTS, PASS_ADDON, PRODUCT, PRICING, TABLES_ADDON } from '../../lib/productFacts';
+import { COMPETITOR_FACTS, PASS_ADDON, PRODUCT, PRICING, REMOTE_KITCHEN_ADDON, STORE_GROUP_ADDON, TABLES_ADDON } from '../../lib/productFacts';
+import { posterLocationsComparison } from '../../components/PricingSection';
 import { latestDay } from '../../lib/formatDate';
 import {
   Bell,
@@ -488,6 +489,10 @@ export const restoran: VerticalContent = {
     {
       q: `Скільки коштує ${PRODUCT.pos.name} для ресторану?`,
       a: `${PRICING.pos.detail} Модуль «${tables.name}» — ще ${tables.price} грн/міс. Модуль «${pass.name}» — ще ${pass.price} грн/міс, і з ним у тарифі ще до ${pass.devices} кас або планшетів.`,
+    },
+    {
+      q: `Скільки коштує ${PRODUCT.pos.name} для кількох закладів чи ресторану з окремою кухнею?`,
+      a: `Після періоду запуску кожен заклад платить свій тариф — від ${PRICING.pos.plans[0].price} грн/міс, — а щоб вести кілька закладів з одного кабінету, ще ${STORE_GROUP_ADDON.price} грн/міс за кожен заклад групи; віддалена кухня — ${REMOTE_KITCHEN_ADDON.price} грн/міс за точку, кухня отримує модуль у парі без доплати. ${posterLocationsComparison()}`,
     },
     {
       q: 'Чи можна дати людині змінювати меню, але не показувати їй виторг?',
