@@ -205,3 +205,50 @@ describe('local login — the till sections the owner closed (TechDocs/POS_STAFF
     expect((await localPinLogin('demo-grocery', '1234', null)).staff.blocked_sections).toEqual([]);
   });
 });
+
+// A till holds ONE store's goods and queue (СК8, TechDocs/POS_STORE_GROUPS.md):
+// without a network it opens no other store, even one it has signed in to before.
+describe('local login — only the store whose goods the till holds (СК8)', () => {
+  beforeEach(async () => {
+    await Promise.all([db.staffUnlock.clear(), db.meta.clear(), db.outbox.clear()]);
+  });
+
+  function storeAuth(id: number, slug: string, name: string, role: 'owner' | 'seller' = 'seller') {
+    return makeAuthResponse({
+      staff: { id: id * 10, display_name: 'Оля', role },
+      store: { id, slug, name },
+    });
+  }
+
+  it('refuses a PIN of another store the till once knew, and says whose the till is', async () => {
+    await saveStaffUnlock({ auth: storeAuth(7, 'park', 'Парк'), secret: '1234', kind: 'pin' });
+    await saveStaffUnlock({ auth: storeAuth(9, 'kitchen', 'Кухня'), secret: '1234', kind: 'pin' });
+    await db.meta.put({ key: 'storeId', value: 7 });
+
+    await expect(localPinLogin('kitchen', '1234', null)).rejects.toMatchObject({
+      name: 'OfflineAuthError',
+      code: 'other_store',
+      message:
+        'Без інтернету ця каса працює лише з магазином «Парк»: на ній його товари й чеки. Увійдіть у «Парк» або дочекайтеся інтернету.',
+    });
+    expect((await localPinLogin('park', '1234', null)).store.id).toBe(7);
+  });
+
+  it('opens the till’s own store for the owner of several, whose password is one', async () => {
+    // A group's owner: the same login and password for both stores (СК1).
+    for (const [id, slug, name] of [[9, 'kitchen', 'Кухня'], [7, 'park', 'Парк']] as const) {
+      await saveStaffUnlock({ auth: storeAuth(id, slug, name, 'owner'), secret: 'owner-pass', kind: 'password', loginHint: 'owner@park.shop' });
+    }
+    await db.meta.put({ key: 'storeId', value: 7 });
+
+    expect((await localOwnerLogin('owner@park.shop', 'owner-pass', null)).store.id).toBe(7);
+    await expect(localOwnerLogin('owner@park.shop', 'owner-pass', null, 'kitchen')).rejects.toMatchObject({
+      code: 'other_store',
+    });
+  });
+
+  it('opens any store on a till that holds none yet', async () => {
+    await saveStaffUnlock({ auth: storeAuth(9, 'kitchen', 'Кухня'), secret: '1234', kind: 'pin' });
+    expect((await localPinLogin('kitchen', '1234', null)).store.id).toBe(9);
+  });
+});

@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { api, isNetworkError, isUnauthorized } from '../services/api';
 import type { AuthResponse, PosRole } from '../types';
-import { isOfflineReadsEnabled } from '../offline/enabled';
+import { isOfflinePosEnabled, isOfflineReadsEnabled } from '../offline/enabled';
 import { OfflineAuthError } from '../offline/errors';
 import { getAppliedRemotes, sameRemoteMap } from '../modules/appliedRemotes';
 import { isSupportTab } from '../lib/sessionKeys';
@@ -79,6 +79,31 @@ export class MarketerShellError extends Error {
   }
 }
 
+/**
+ * The desktop till refused a sign-in to another store than the one its queue
+ * belongs to (СК8, TechDocs/POS_STORE_GROUPS.md). The sentence says whose the
+ * queue is and what to do. Matched by `name` in `LoginPage`.
+ */
+export class TillStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TillStoreError';
+  }
+}
+
+/**
+ * Looks at the server's answer before the till keeps it: a sign-in to another
+ * store waits while anything of the till's own store is unsent or refused, or
+ * that store's receipts would be replayed into the other one. Only the
+ * desktop queues; the web and the tablet sign in anywhere.
+ */
+async function acceptTillStore(auth: AuthResponse): Promise<void> {
+  if (!isOfflinePosEnabled()) return;
+  const { switchRefusal, tillStore } = await import('../offline');
+  const refusal = switchRefusal(await tillStore(), auth.store.id);
+  if (refusal) throw new TillStoreError(refusal);
+}
+
 async function afterOnlineLogin(
   auth: AuthResponse,
   secret: string,
@@ -88,6 +113,8 @@ async function afterOnlineLogin(
   persistStoreSlug(auth.store.slug);
   if (!isOfflineReadsEnabled()) return;
   const offline = await import('../offline');
+  // A till that moved to another store starts it on empty tables (СК8).
+  await offline.adoptStore(auth.store.id);
   await offline.saveStaffUnlock({ auth, secret, kind, loginHint });
   void offline.cacheQrImage(auth.store.qr_payment?.static_image_url);
   void offline
@@ -138,7 +165,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     // статус Windows NCSI, а не фактичний зв'язок). Завжди пробуємо мережу,
     // у локальний кеш падаємо лише на реальній мережевій помилці.
     try {
-      const auth = await api.loginOwner(login, password, storeSlug);
+      const auth = await api.loginOwner(login, password, storeSlug, acceptTillStore);
       await afterOnlineLogin(auth, password, 'password', login);
       set({ auth, isAuthenticated: true, moduleRemotesStale: remotesChanged(auth) });
     } catch (error) {
@@ -161,7 +188,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
     // Див. коментар у loginOwner: navigator.onLine у Tauri/WebView2 ненадійний.
     try {
-      const auth = await api.loginPin(storeSlug, pin);
+      const auth = await api.loginPin(storeSlug, pin, acceptTillStore);
       // Offline reads are on exactly in the desktop and the tablet shells.
       if (auth.staff.role === 'marketer' && isOfflineReadsEnabled()) {
         await api.logout().catch(() => undefined);
@@ -208,8 +235,11 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
     const offlineToken = cached.offlineSession || cached.token.startsWith('offline:');
     if (isOfflineReadsEnabled() && offlineToken) {
-      const { hasUnlockForAuth } = await import('../offline');
-      const ok = await hasUnlockForAuth(cached);
+      const { hasUnlockForAuth, offlineRefusal, tillStore } = await import('../offline');
+      // A session another build signed in to offline for a store this till
+      // does not hold is not restored (СК8): the sign-in form says why.
+      const ok =
+        (await hasUnlockForAuth(cached)) && offlineRefusal(await tillStore(), cached.store.id) === null;
       set({
         bootstrapped: true,
         auth: ok ? cached : null,

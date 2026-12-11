@@ -758,6 +758,8 @@ export interface StaffPerson {
   id: number;
   is_active: boolean;
   stores: Array<{ id: number; name: string }>;
+  /** Whether any of the person's rows, on or off, is a marketer's — their PIN is six digits then. */
+  marketer: boolean;
 }
 
 /**
@@ -769,6 +771,7 @@ export async function listStaff(storeId: number) {
   const result = await pool.query(
     `SELECT st.id, st.store_id, st.role, st.display_name, st.login, st.is_active, st.created_at,
             st.blocked_sections, st.person_id, p.is_active AS person_active,
+            EXISTS (SELECT 1 FROM pos_staff m WHERE m.person_id = st.person_id AND m.role = 'marketer') AS person_marketer,
             (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
      FROM pos_staff st
      LEFT JOIN pos_people p ON p.id = st.person_id
@@ -795,6 +798,7 @@ export async function listStaff(storeId: number) {
             id: Number(row.person_id),
             is_active: Boolean(row.person_active),
             stores: stores.get(Number(row.person_id)) ?? [],
+            marketer: Boolean(row.person_marketer),
           } satisfies StaffPerson),
   }));
 }

@@ -158,6 +158,14 @@ export function classifyPurchase(reply: PrivatReply, askedCents: number): Termin
     return { kind: 'declined', message };
   }
   const took = amountCents(p.amount);
+  // A partial approval that does not say how much it took is not «paid»: the
+  // till would file the whole sum. Send the cashier to the terminal's last operation.
+  if (took == null && code !== '0000') {
+    return {
+      kind: 'unknown',
+      message: 'термінал схвалив лише частину суми й не назвав її',
+    };
+  }
   if (took != null && took !== askedCents) {
     return {
       kind: 'mismatch',
@@ -218,11 +226,38 @@ export async function checkPrivatTerminal(settings: PrivatTerminalSettings): Pro
   }
 }
 
+/** What tells one receipt of the terminal from another: its invoice number and RRN. */
+function receiptKey(reply: PrivatReply): string | null {
+  const p = reply.response?.method === 'GetReceiptInfo' ? reply.response.params : null;
+  if (!reply.sent || !p) return null;
+  const key = [text(p.terminalId), text(p.invoiceNumber), text(p.rrn)].join(':');
+  return key === '::' ? null : key;
+}
+
+/**
+ * The terminal's last receipt as it stood right before the latest Purchase was
+ * sent, per terminal address — module-wide, because the payment screen asks for
+ * a fresh `CardTerminal` every time it opens. `null`: the terminal could not
+ * say (an empty journal, no answer), and nothing is claimed.
+ */
+const receiptBefore = new Map<string, string | null>();
+const addressOf = (settings: PrivatTerminalSettings) => `${settings.host}:${settings.port}`;
+
 export function privatCardTerminal(settings: PrivatTerminalSettings): CardTerminal {
   return {
     title: 'Термінал ПриватБанку',
     async purchase(amount) {
       try {
+        // Remember what the terminal's last receipt is NOW: if the answer to this
+        // purchase is lost, a «last operation» that is still this one is the
+        // previous customer's — even for the same sum — and not this payment.
+        // Not sent at all (no terminal there, or it is busy): the purchase would
+        // meet the same wall, so say it now. A command that refuses outright
+        // (a bad address) throws, and the catch below says «unreachable».
+        const pre = await call(settings, { op: 'last_receipt', invoice: null });
+        if (!pre.sent) return classifyPurchase(pre, amount);
+        const before = receiptKey(pre);
+        receiptBefore.set(addressOf(settings), before);
         return classifyPurchase(await call(settings, { op: 'purchase', amount_cents: amount }), amount);
       } catch (e) {
         // The command refused before anything left (a bad address).
@@ -238,7 +273,12 @@ export function privatCardTerminal(settings: PrivatTerminalSettings): CardTermin
     },
     async lastOperation() {
       try {
-        return readLastOperation(await call(settings, { op: 'last_receipt', invoice: null }));
+        const reply = await call(settings, { op: 'last_receipt', invoice: null });
+        const last = readLastOperation(reply);
+        if ('error' in last) return last;
+        const before = receiptBefore.get(addressOf(settings));
+        const key = receiptKey(reply);
+        return before && key ? { ...last, beforeThisAttempt: key === before } : last;
       } catch (e) {
         return { error: typeof e === 'string' ? e : String(e) };
       }

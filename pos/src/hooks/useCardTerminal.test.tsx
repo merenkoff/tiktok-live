@@ -32,7 +32,7 @@ afterEach(() => {
 describe('useCardTerminal', () => {
   it('gives null with no module, so the cashier confirms the card by hand', () => {
     const { result } = renderHook(() => useCardTerminal(true));
-    expect(result.current).toBeNull();
+    expect(result.current).toEqual({ terminal: null, resolving: false });
   });
 
   it('takes the first module that has a terminal set up, skipping one that throws', async () => {
@@ -44,7 +44,10 @@ describe('useCardTerminal', () => {
     ];
     slots.current = stable;
     const { result } = renderHook(() => useCardTerminal(true));
-    await waitFor(() => expect(result.current?.title).toBe('Термінал ПриватБанку'));
+    // Until the modules answer, the payment screen is told to wait — not to offer «confirm by hand».
+    expect(result.current).toEqual({ terminal: null, resolving: true });
+    await waitFor(() => expect(result.current.terminal?.title).toBe('Термінал ПриватБанку'));
+    expect(result.current.resolving).toBe(false);
     const event = getModuleEventLog().filter((e) => e.type === 'module_slot_error').at(-1);
     expect(event).toMatchObject({ slot: 'checkout.cardTerminal', moduleId: 'broken' });
   });
@@ -53,8 +56,17 @@ describe('useCardTerminal', () => {
     const provide = vi.fn(async () => terminal('x'));
     slots.current = [{ moduleId: 'privat-terminal', value: provide }];
     const { result } = renderHook(() => useCardTerminal(false));
-    expect(result.current).toBeNull();
+    expect(result.current).toEqual({ terminal: null, resolving: false });
     expect(provide).not.toHaveBeenCalled();
+  });
+});
+
+describe('useCardTerminal with no terminal set up', () => {
+  it('stops waiting once every module said it has none', async () => {
+    slots.current = [{ moduleId: 'privat-terminal', value: async () => null }];
+    const { result } = renderHook(() => useCardTerminal(true));
+    expect(result.current.resolving).toBe(true);
+    await waitFor(() => expect(result.current).toEqual({ terminal: null, resolving: false }));
   });
 });
 

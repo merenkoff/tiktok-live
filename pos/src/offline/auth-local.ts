@@ -7,6 +7,7 @@ import { DEFAULT_ENABLED_MODULE_IDS } from '../modules/constants';
 import { DEFAULT_VERTICAL } from '../lib/vertical';
 import { db, type StaffUnlockRow } from './db';
 import { OfflineAuthError } from './errors';
+import { offlineRefusal, tillStore } from './tillStore';
 
 const DEFAULT_MODULES: string[] = [...DEFAULT_ENABLED_MODULE_IDS];
 
@@ -251,6 +252,10 @@ export async function localPinLogin(
   if (pinRows.length === 0) {
     throw new OfflineAuthError('Перший вхід на цій касі потребує інтернету', 'no_cache');
   }
+  // Every row of one code is one store: the till holds another store's goods
+  // and queue, and without a network it cannot change that (СК8).
+  const refusal = offlineRefusal(await tillStore(), pinRows[0].storeId);
+  if (refusal) throw new OfflineAuthError(refusal, 'other_store');
   for (const row of pinRows) {
     if (await verifyRow(row, pin)) return sessionFromUnlock(row, liveAuth);
   }
@@ -274,7 +279,16 @@ export async function localOwnerLogin(
   if (candidates.length === 0) {
     throw new OfflineAuthError('Перший вхід на цій касі потребує інтернету', 'no_cache');
   }
-  for (const row of candidates) {
+  // Without a network the till opens only the store whose goods it holds
+  // (СК8). The owner of several stores of a group has one password for all of
+  // them, so without a code any of their rows would verify: the till's own
+  // store is the one meant, and another store's is refused in words.
+  const till = await tillStore();
+  const own = till.id === null ? candidates : candidates.filter((r) => r.storeId === till.id);
+  if (own.length === 0) {
+    throw new OfflineAuthError(offlineRefusal(till, candidates[0].storeId) ?? '', 'other_store');
+  }
+  for (const row of own) {
     if (await verifyRow(row, password)) return sessionFromUnlock(row, liveAuth);
   }
   throw new OfflineAuthError('Невірний логін, пароль або PIN.', 'mismatch');

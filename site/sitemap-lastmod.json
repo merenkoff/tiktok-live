@@ -8,52 +8,52 @@
     "hash": "26f36f5d51cdb295"
   },
   "/pos": {
-    "lastmod": "2026-12-01",
-    "hash": "be566d14ffe5ea9c"
+    "lastmod": "2026-12-11",
+    "hash": "70e9069d94e8bc45"
   },
   "/pos/odyah": {
-    "lastmod": "2026-12-09",
-    "hash": "d6b89f92f4c54861"
+    "lastmod": "2026-12-11",
+    "hash": "26d628cb511c122a"
   },
   "/pos/kvity": {
-    "lastmod": "2026-12-01",
-    "hash": "3dfa6a911096acfa"
+    "lastmod": "2026-12-11",
+    "hash": "7d8cf79373096e28"
   },
   "/pos/kafe": {
-    "lastmod": "2026-12-01",
-    "hash": "37fbc86b8737657a"
+    "lastmod": "2026-12-11",
+    "hash": "3169501d537fb64d"
   },
   "/pos/restoran": {
-    "lastmod": "2026-12-01",
-    "hash": "ef346e50d5c21c95"
+    "lastmod": "2026-12-11",
+    "hash": "b6a30c26233e7841"
   },
   "/pos/produkty": {
-    "lastmod": "2026-11-13",
-    "hash": "fcf3c9eed796f9da"
+    "lastmod": "2026-12-11",
+    "hash": "e17cd88fe4424669"
   },
   "/yaku-kasu-obraty": {
-    "lastmod": "2026-12-09",
-    "hash": "2ae5b8b18a738446"
+    "lastmod": "2026-12-11",
+    "hash": "f5f6f3b3767a67e5"
   },
   "/dovidka": {
-    "lastmod": "2026-12-09",
-    "hash": "08a036fcb23a33b2"
+    "lastmod": "2026-12-11",
+    "hash": "727b073fe2f20363"
   },
   "/about": {
     "lastmod": "2026-12-09",
     "hash": "721e835ca1cc65cd"
   },
   "/dovidka/vlasnyk-pochatok": {
-    "lastmod": "2026-12-09",
-    "hash": "e8654d32aabfaaf4"
+    "lastmod": "2026-12-11",
+    "hash": "5f43bef3922f4da6"
   },
   "/dovidka/kasyr": {
-    "lastmod": "2026-12-09",
-    "hash": "158e15a1bea9e55b"
+    "lastmod": "2026-12-10",
+    "hash": "df7c6bd9312baac9"
   },
   "/dovidka/restoran-ta-kafe": {
-    "lastmod": "2026-12-09",
-    "hash": "7df980ea88541ac8"
+    "lastmod": "2026-12-10",
+    "hash": "037ad503856ad794"
   },
   "/dovidka/kvitkovyi-magazyn": {
     "lastmod": "2026-12-09",
@@ -64,8 +64,8 @@
     "hash": "07f58b282d2f37a4"
   },
   "/dovidka/checkbox-chy-cashalot-prro-dlya-kasy": {
-    "lastmod": "2026-12-01",
-    "hash": "4d63409da17f4993"
+    "lastmod": "2026-12-11",
+    "hash": "d7f81935788c4f9e"
   },
   "/dovidka/oblik-pakuvannya-u-kvitkovomu-magazyni": {
     "lastmod": "2026-10-26",
@@ -76,8 +76,8 @@
     "hash": "f5f264f5a644dbda"
   },
   "/dovidka/torgsoft-arm20-skynum-dlya-magazynu-odyagu": {
-    "lastmod": "2026-12-09",
-    "hash": "c97292a93d0658a7"
+    "lastmod": "2026-12-10",
+    "hash": "006d8e0b87241c6f"
   },
   "/dovidka/povernennya-i-obmin-odyagu-14-dniv": {
     "lastmod": "2026-11-03",
@@ -116,8 +116,8 @@
     "hash": "50a6cf18f0076f3f"
   },
   "/dovidka/torgsoft-posbox-poster-dlya-produktovogo-magazynu": {
-    "lastmod": "2026-12-01",
-    "hash": "cb07162ee1c1fb33"
+    "lastmod": "2026-12-11",
+    "hash": "014a5c1ee31ab138"
   },
   "/dovidka/vagovyi-tovar-cherez-prro": {
     "lastmod": "2026-11-03",
@@ -132,24 +132,24 @@
     "hash": "767d7fc90bedf62d"
   },
   "/dovidka/poster-qr-chy-liveshop-dlya-restoranu": {
-    "lastmod": "2026-12-01",
-    "hash": "fac434bec0286de4"
+    "lastmod": "2026-12-11",
+    "hash": "738c4c58a0da3d67"
   },
   "/dovidka/restoapp-chy-liveshop-dlya-restoranu": {
-    "lastmod": "2026-12-01",
-    "hash": "d05c558681f45f91"
+    "lastmod": "2026-12-11",
+    "hash": "2dc4048fa4f08ab3"
   },
   "/dovidka/expirenza-chy-liveshop-dlya-restoranu": {
-    "lastmod": "2026-12-01",
-    "hash": "d0061aca4c1cde60"
+    "lastmod": "2026-12-11",
+    "hash": "29a41b386d13e421"
   },
   "/dovidka/choiceqr-chy-liveshop-dlya-restoranu": {
-    "lastmod": "2026-12-01",
-    "hash": "48a59daaf6959a62"
+    "lastmod": "2026-12-11",
+    "hash": "a8b03cec4f2e3e9d"
   },
   "/dovidka/kavapp-chy-liveshop-dlya-kavyarni": {
-    "lastmod": "2026-12-01",
-    "hash": "bcbd675cee6061a8"
+    "lastmod": "2026-12-11",
+    "hash": "c25665b5b85b93fe"
   },
   "/dovidka/yak-obraty-programu-dlya-kavyarni": {
     "lastmod": "2026-10-25",

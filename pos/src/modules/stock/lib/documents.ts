@@ -7,7 +7,7 @@
 // a write-off with the same glyph — a different picture in each place would
 // read as three different things.
 
-import { AlertTriangle, ClipboardCheck, Puzzle, Truck, Wrench, type Glyph } from '@pos/platform/ui';
+import { AlertTriangle, ClipboardCheck, Puzzle, Repeat, Truck, Wrench, type Glyph } from '@pos/platform/ui';
 
 export const TYPE_LABEL: Record<string, string> = {
   receipt: 'Прихід',
@@ -15,6 +15,9 @@ export const TYPE_LABEL: Record<string, string> = {
   adjustment: 'Корекція',
   inventory: 'Інвентаризація',
   production: 'Виробництво',
+  // A store group's transfer (СК6): «ПМ» in each store, which way said here.
+  transfer_out: 'Переміщення: відправлено',
+  transfer_in: 'Переміщення: отримано',
 };
 
 export const TYPE_GLYPH: Record<string, Glyph> = {
@@ -23,7 +26,18 @@ export const TYPE_GLYPH: Record<string, Glyph> = {
   adjustment: Wrench,
   inventory: ClipboardCheck,
   production: Puzzle,
+  transfer_out: Repeat,
+  transfer_in: Repeat,
 };
+
+/**
+ * The halves of a store group's transfer (СК6). Neither is ever a draft, and
+ * neither is reversed alone — the server refuses that; the transfer is
+ * reversed whole from «Переміщення».
+ */
+export function isTransferDocument(type: string): boolean {
+  return type === 'transfer_out' || type === 'transfer_in';
+}
 
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Чернетка',

@@ -110,6 +110,16 @@ describe('classifyPurchase', () => {
     ).toBe('declined');
   });
 
+  it('never files a partial approval that does not say how much it took', () => {
+    const { amount: _amount, ...rest } = APPROVED.params;
+    for (const responseCode of ['0010', '10']) {
+      const out = classifyPurchase(reply({ ...APPROVED, params: { ...rest, responseCode } }), 22_050);
+      expect(out.kind).toBe('unknown');
+    }
+    // A full approval without the sum is still the sum asked.
+    expect(classifyPurchase(reply({ ...APPROVED, params: { ...rest, responseCode: '0000' } }), 22_050).kind).toBe('approved');
+  });
+
   it('refuses a partial approval of another sum', () => {
     const partial = { ...APPROVED, params: { ...APPROVED.params, amount: '100.00', responseCode: '0010' } };
     const out = classifyPurchase(reply(partial), 22_050);
@@ -187,7 +197,46 @@ describe('helpers', () => {
 });
 
 describe('privatCardTerminal', () => {
+  const receipt = (invoiceNumber: string, amount = '220.50') => ({
+    method: 'GetReceiptInfo',
+    error: false,
+    params: { responseCode: '0000', txnType: '1', amount, terminalId: 'T1', invoiceNumber, rrn: `r${invoiceNumber}` },
+  });
+
+  it('after a lost answer, says whether the last operation was already there before this attempt', async () => {
+    const terminal = privatCardTerminal({ enabled: true, host: '192.168.1.77', port: 2000 });
+    // The previous customer paid the same sum: receipt 41 is the last one before this purchase.
+    invoke.mockResolvedValueOnce(reply(receipt('41')));
+    invoke.mockResolvedValueOnce({ sent: true, response: null, error: 'Термінал не відповів вчасно' });
+    expect((await terminal.purchase(22_050)).kind).toBe('unknown');
+    // Still receipt 41: that is NOT this payment, whatever its sum.
+    invoke.mockResolvedValueOnce(reply(receipt('41')));
+    expect(await terminal.lastOperation()).toMatchObject({ approvedPurchase: true, amountCents: 22_050, beforeThisAttempt: true });
+    // A new receipt 42: this attempt's own.
+    invoke.mockResolvedValueOnce(reply(receipt('42')));
+    expect(await terminal.lastOperation()).toMatchObject({ approvedPurchase: true, beforeThisAttempt: false });
+  });
+
+  it('claims nothing about «before» when the terminal could not name its last receipt', async () => {
+    const terminal = privatCardTerminal({ enabled: true, host: '192.168.1.78', port: 2000 });
+    invoke.mockResolvedValueOnce(reply({ method: 'GetReceiptInfo', error: true, params: { responseCode: '1000' } }));
+    invoke.mockResolvedValueOnce({ sent: true, response: null, error: 'x' });
+    await terminal.purchase(22_050);
+    invoke.mockResolvedValueOnce(reply(receipt('42')));
+    const last = await terminal.lastOperation();
+    expect(last).not.toHaveProperty('beforeThisAttempt');
+  });
+
+  it('does not send the purchase when the terminal is not there', async () => {
+    invoke.mockResolvedValueOnce({ sent: false, response: null, error: 'Термінал не відповідає' });
+    const calls = invoke.mock.calls.length;
+    const out = await privatCardTerminal({ enabled: true, host: '192.168.1.79', port: 2000 }).purchase(100);
+    expect(out).toEqual({ kind: 'unreachable', message: 'Термінал не відповідає' });
+    expect(invoke.mock.calls.length).toBe(calls + 1);
+  });
+
   it('sends the purchase through the one Rust command and reads its answer', async () => {
+    invoke.mockResolvedValueOnce(reply(receipt('40')));
     invoke.mockResolvedValueOnce(reply(APPROVED));
     const terminal = privatCardTerminal({ enabled: true, host: '192.168.1.50', port: 2000 });
     const out = await terminal.purchase(22_050);

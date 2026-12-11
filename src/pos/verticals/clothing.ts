@@ -49,4 +49,6 @@ export const clothingVertical: VerticalDefinition = {
   maxCompositionDepth: 1,
   kitchen: false,
   autoBarcode: true,
+  // A shirt is never excise goods: the card does not ask (ПШ4-А, 2026-12-10).
+  exciseGoods: false,
 };

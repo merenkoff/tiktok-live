@@ -173,8 +173,11 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
 
     const product = body.products[0];
     expect(Object.keys(product).sort()).toEqual(
-      ['available', 'description', 'id', 'image', 'image_url', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
+      ['available', 'description', 'id', 'image', 'image_url', 'labels', 'list_price', 'name', 'price_from_cents', 'tag_ids', 'thumb_url', 'variants'].sort()
     );
+    expect(Object.keys(product.list_price).sort()).toEqual(['cents', 'compare_at_cents', 'from']);
+    const own = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${product.id}` });
+    expect(own.json()).not.toHaveProperty('list_price'); // a list's figure, never a product's own answer
     expect(Object.keys(product.variants[0]).sort()).toEqual(
       ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size', 'size_hint'].sort()
     );
@@ -221,6 +224,60 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
           rm(path.join(POS_UPLOADS_DIR, f), { force: true })
         )
       );
+    }
+  });
+
+  it('sorts newest first with sold-out last, filters by a size in stock, a tick and a price, and counts facets (ПШ4-А)', async () => {
+    // Words keep the test to its own goods on the file's shared store.
+    const mark = 'Каталогтест';
+    const made: number[] = [];
+    const seed = async (name: string, size: string, price: number, quantity: number, labels: string[], ageDays: number) => {
+      const item = await seedProduct(store.storeId, { name: `${mark} ${name}`, priceCents: price * 100, quantity, attributes: { size, color: 'біла' } });
+      await pool.query(
+        `UPDATE pos_products SET menu_labels = $2::text[], created_at = NOW() - make_interval(days => $3) WHERE id = $1`,
+        [item.productId, labels, ageDays]
+      );
+      made.push(item.productId);
+      return item.productId;
+    };
+    try {
+      const body = await seed('Боді', '74', 250, 2, [], 10);
+      const overall = await seed('Комбінезон', '98-104', 900, 0, [], 5);
+      const dress = await seed('Сукня', '6–9 міс', 450, 1, ['hit', 'spicy'], 1);
+
+      const old = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/catalog?q=${encodeURIComponent(mark)}` });
+      expect(old.statusCode).toBe(200);
+      // No new parameter: today's order by name, and the answer says what it understood.
+      expect(old.json().products.map((p: { id: number }) => p.id)).toEqual([body, overall, dress]);
+      expect(old.json().applied).toMatchObject({ sort: 'name', size: [], label: null });
+
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/pos/public/shop/${store.slug}/catalog?q=${encodeURIComponent(mark)}&sort=new`,
+      });
+      const page = res.json();
+      expect(page.products.map((p: { id: number }) => p.id)).toEqual([dress, body, overall]);
+      expect(page.products[0].labels).toEqual(['hit']); // the café's «spicy» never leaves
+      expect(page.facets.sizes.map((f: { value: string; count: number }) => [f.value, f.count])).toEqual([['74', 2]]);
+      expect(page.facets.sizes[0].hint).toBe('6–9 міс');
+      expect(page.facets.price).toEqual({ min: 250, max: 900 });
+      expect(page.facets.labels).toEqual({ new: 0, hit: 1, recommended: 0 });
+
+      const sized = await app.inject({
+        method: 'GET',
+        url: `/api/pos/public/shop/${store.slug}/catalog?q=${encodeURIComponent(mark)}&sort=new&size=74&price_max=300`,
+      });
+      expect(sized.json().products.map((p: { id: number }) => p.id)).toEqual([body]);
+      expect(sized.json().applied).toMatchObject({ sort: 'new', size: ['74'], price_max: 300 });
+
+      const ticked = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/catalog?q=${encodeURIComponent(mark)}&label=hit` });
+      expect(ticked.json().products.map((p: { id: number }) => p.id)).toEqual([dress]);
+
+      const bad = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/catalog?sort=popular` });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error).toBe('Некоректне сортування');
+    } finally {
+      await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = ANY($1::bigint[])`, [made]);
     }
   });
 

@@ -60,4 +60,22 @@ describe('StockMovementPage', () => {
     expect(await screen.findByText('Молоко')).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Під запис' })).not.toBeInTheDocument();
   });
+
+  it('shows a store group’s transfers with their sign: sent out minus, received plus (СК6)', async () => {
+    stockMovementSummary.mockResolvedValue([
+      row({ transfer: -4, closing: 11 }),
+      row({ variant_id: 2, product_name: 'Молоко', transfer: 6, closing: 21 }),
+    ]);
+    renderWithProviders(<StockMovementPage />);
+    expect(await screen.findByRole('columnheader', { name: 'Переміщення' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '-4' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '+6' })).toBeInTheDocument();
+  });
+
+  it('leaves the transfer column out in a store that moved nothing between stores', async () => {
+    stockMovementSummary.mockResolvedValue([row({ transfer: 0 }), row({ variant_id: 2, product_name: 'Молоко' })]);
+    renderWithProviders(<StockMovementPage />);
+    expect(await screen.findByText('Молоко')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Переміщення' })).not.toBeInTheDocument();
+  });
 });

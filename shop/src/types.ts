@@ -74,10 +74,38 @@ export interface ShopProduct {
   thumb_url: string | null;
   /** Absent from an API older than ПШ1-В; null for a photo the server does not hold. */
   image?: ShopImage | null;
+  /** The owner's website ticks (ПШ4-А): «Новинка», «Хіт», «Рекомендуємо»; absent from an older API. */
+  labels?: Array<'new' | 'hit' | 'recommended'>;
+  /**
+   * In a catalogue answer (ПШ4-А): the price the list shows on the card and
+   * orders by — the cheapest variant in stock that answers the size and price
+   * asked. Absent from a product's own answer and from an older API.
+   */
+  list_price?: { cents: number; compare_at_cents: number | null; from: boolean };
   tag_ids: number[];
   price_from_cents: number;
   available: boolean;
   variants: ShopVariant[];
+}
+
+/** What the API understood of a catalogue request (ПШ4-А); absent from an older API. */
+export interface CatalogApplied {
+  sort: 'name' | 'new' | 'price_asc' | 'price_desc';
+  size: string[];
+  price_min: number | null;
+  price_max: number | null;
+  tag: number[];
+  label: 'new' | 'hit' | 'recommended' | null;
+  sale: boolean;
+  available: boolean;
+}
+
+/** What each filter would still find — products, not pieces. */
+export interface CatalogFacets {
+  sizes: Array<{ value: string; label: string; hint: string | null; count: number }>;
+  price: { min: number; max: number } | null;
+  labels: { new: number; hit: number; recommended: number };
+  sale: number;
 }
 
 export interface ShopPage {
@@ -85,6 +113,8 @@ export interface ShopPage {
   page: number;
   pages: number;
   total: number;
+  applied?: CatalogApplied;
+  facets?: CatalogFacets | null;
 }
 
 export interface BuyerOrder {

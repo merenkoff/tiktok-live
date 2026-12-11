@@ -45,6 +45,8 @@ const AFTER_HANDSHAKE: Duration = Duration::from_millis(1000);
 const QUICK_DEADLINE: Duration = Duration::from_secs(10);
 /// A purchase waits for the customer's card, PIN and the bank's host.
 const PURCHASE_DEADLINE: Duration = Duration::from_secs(180);
+/// What `read_answer` says when the time ran out with the link still up.
+const NO_ANSWER: &str = "Термінал не відповів вчасно";
 /// A frame longer than this is not the terminal (a receipt is a few KB).
 const MAX_FRAME: usize = 256 * 1024;
 /// 100 000 ₴ — far above a shop's receipt, far below anything absurd.
@@ -242,6 +244,27 @@ struct Link {
     reader: FrameReader,
 }
 
+impl Link {
+    /// The terminal speaks only when asked, so whatever already waits on a
+    /// kept link before a request — a late answer to the last operation, the
+    /// rest or the start of a cut frame — is stale. Left there, a half frame
+    /// glues onto the next answer and spoils it, and a whole one could pass
+    /// for the answer to this request. Read it off and forget it.
+    fn drop_stale(&mut self) {
+        self.reader = FrameReader::default();
+        if self.stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = self.stream.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+        }
+        let _ = self.stream.set_nonblocking(false);
+    }
+}
+
 /// One terminal link per till: the operation lock and, beside it, a clone of
 /// the socket for the interrupt — which must reach the terminal WHILE a
 /// purchase holds the lock.
@@ -249,6 +272,7 @@ pub struct Terminal {
     link: Mutex<Option<Link>>,
     interrupt: Mutex<Option<TcpStream>>,
     handshake_pause: Duration,
+    purchase_deadline: Duration,
 }
 
 impl Terminal {
@@ -257,6 +281,7 @@ impl Terminal {
             link: Mutex::new(None),
             interrupt: Mutex::new(None),
             handshake_pause,
+            purchase_deadline: PURCHASE_DEADLINE,
         }
     }
 
@@ -293,6 +318,7 @@ impl Terminal {
     ) -> Result<&'a mut Link, String> {
         let alive = match slot.as_mut() {
             Some(link) if link.addr == addr => {
+                link.drop_stale();
                 let ping = json!({ "method": "PingDevice", "step": 0 });
                 link.stream.write_all(&frame(&ping, false)).is_ok()
                     && read_answer(link, "PingDevice", None, QUICK_DEADLINE).is_ok()
@@ -325,7 +351,7 @@ impl Terminal {
         };
         let msg_type = (method == "ServiceMessage").then_some("identify");
         let deadline = match op {
-            TerminalOp::Purchase { .. } => PURCHASE_DEADLINE,
+            TerminalOp::Purchase { .. } => self.purchase_deadline,
             _ => QUICK_DEADLINE,
         };
         let mut guard = match self.link.try_lock() {
@@ -342,6 +368,7 @@ impl Terminal {
                 return TerminalReply::not_sent(e);
             }
         };
+        link.drop_stale();
         if let Err(e) = link.stream.write_all(&frame(&request, false)) {
             // A write that failed outright on a link a ping just proved is a
             // connection lost under us; the bytes may have left. Say so.
@@ -355,6 +382,22 @@ impl Terminal {
                 error: None,
             },
             Err(e) => {
+                // The till stops waiting, so the terminal must too: left alone
+                // it would still take a card for a sale the till has given up
+                // on. Ask it to stop and hear the purchase's own last word —
+                // «1001» (stopped), or an approval that crossed the request.
+                if matches!(op, TerminalOp::Purchase { .. }) && e == NO_ANSWER {
+                    let stop = json!({ "method": "ServiceMessage", "step": 0, "params": { "msgType": "interrupt" } });
+                    if link.stream.write_all(&frame(&stop, false)).is_ok() {
+                        if let Ok(answer) = read_answer(link, method, msg_type, QUICK_DEADLINE) {
+                            return TerminalReply {
+                                sent: true,
+                                response: Some(answer),
+                                error: None,
+                            };
+                        }
+                    }
+                }
                 self.drop_link(&mut guard);
                 TerminalReply::lost(e)
             }
@@ -386,7 +429,7 @@ fn read_answer(
     let mut chunk = [0u8; 4096];
     loop {
         if Instant::now() >= deadline {
-            return Err("Термінал не відповів вчасно".to_string());
+            return Err(NO_ANSWER.to_string());
         }
         match link.stream.read(&mut chunk) {
             Ok(0) => return Err("Термінал закрив з'єднання".to_string()),
@@ -704,5 +747,138 @@ mod tests {
         t.interrupt().unwrap();
         let reply = buyer.join().unwrap();
         assert_eq!(reply.response.unwrap()["params"]["responseCode"], "1001");
+    }
+
+    #[test]
+    fn a_purchase_nobody_answered_in_time_is_stopped_on_the_terminal() {
+        let addr = fake_terminal(|s, r| {
+            next(s, r);
+            send(s, pong());
+            let (purchase, _) = next(s, r);
+            assert_eq!(purchase["method"], "Purchase");
+            // No card comes. The till gives up and says so:
+            let (stop, _) = next(s, r);
+            assert_eq!(stop["params"]["msgType"], "interrupt");
+            send(
+                s,
+                json!({ "method": "Purchase", "step": 0, "params": { "responseCode": "1001" }, "error": true }),
+            );
+            thread::sleep(Duration::from_millis(50));
+        });
+        let mut t = Terminal::new(Duration::ZERO);
+        t.purchase_deadline = Duration::from_millis(400);
+        let reply = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert!(reply.sent);
+        assert_eq!(reply.response.unwrap()["params"]["responseCode"], "1001");
+    }
+
+    fn purchase_answer(rrn: &str) -> Value {
+        json!({ "method": "Purchase", "step": 0, "params": { "responseCode": "0000", "amount": "1.00", "rrn": rrn }, "error": false })
+    }
+
+    #[test]
+    fn a_frame_cut_into_many_reads_is_put_back_together() {
+        let addr = fake_terminal(|s, r| {
+            next(s, r);
+            // The handshake answer cut right before its 0x00.
+            let pong = frame(&pong(), false);
+            s.write_all(&pong[..pong.len() - 1]).unwrap();
+            thread::sleep(Duration::from_millis(30));
+            s.write_all(&pong[pong.len() - 1..]).unwrap();
+            next(s, r);
+            // A status and the answer, each sent a few bytes at a time.
+            let mut wire = frame(
+                &json!({ "method": "ServiceMessage", "params": { "msgType": "getLastStatMsgCode", "LastStatMsgCode": "3" } }),
+                false,
+            );
+            wire.extend(frame(&purchase_answer("CUT"), false));
+            for piece in wire.chunks(7) {
+                s.write_all(piece).unwrap();
+                s.flush().unwrap();
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let reply =
+            Terminal::new(Duration::ZERO).run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert!(reply.sent, "{reply:?}");
+        assert_eq!(reply.response.unwrap()["params"]["rrn"], "CUT");
+    }
+
+    #[test]
+    fn frames_glued_in_one_read_give_the_answer_and_leave_nothing_for_the_next_one() {
+        let addr = fake_terminal(|s, r| {
+            next(s, r);
+            send(s, pong());
+            // The purchase; then a status, the answer and the start of a
+            // stray frame, in one write.
+            next(s, r);
+            let mut glued = frame(
+                &json!({ "method": "ServiceMessage", "params": { "msgType": "getLastStatMsgCode", "LastStatMsgCode": "9" } }),
+                false,
+            );
+            glued.extend(frame(&purchase_answer("FIRST"), false));
+            let stray = frame(&purchase_answer("STRAY"), false);
+            glued.extend(&stray[..stray.len() / 2]);
+            s.write_all(&glued).unwrap();
+            // The next operation on the same link: a ping, then the purchase.
+            let (ping, _) = next(s, r);
+            assert_eq!(ping["method"], "PingDevice");
+            send(s, pong());
+            next(s, r);
+            send(s, purchase_answer("SECOND"));
+        });
+        let t = Terminal::new(Duration::ZERO);
+        let first = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert_eq!(first.response.unwrap()["params"]["rrn"], "FIRST");
+        let started = Instant::now();
+        let second = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert_eq!(
+            second.response.unwrap()["params"]["rrn"],
+            "SECOND",
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the stray half must not stall the link"
+        );
+    }
+
+    #[test]
+    fn a_late_frame_from_the_last_operation_never_answers_the_next() {
+        let (late_sent, late_seen) = mpsc::channel::<()>();
+        let addr = fake_terminal(move |s, r| {
+            next(s, r);
+            send(s, pong());
+            next(s, r); // first purchase
+            send(s, purchase_answer("FIRST"));
+            // Late: a second copy of that answer and half of another frame,
+            // left on the kept link before the till's next request.
+            thread::sleep(Duration::from_millis(50));
+            let mut late = frame(&purchase_answer("LATE"), false);
+            let half = frame(&purchase_answer("HALF"), false);
+            late.extend(&half[..half.len() / 2]);
+            s.write_all(&late).unwrap();
+            late_sent.send(()).unwrap();
+            let (ping, _) = next(s, r);
+            assert_eq!(ping["method"], "PingDevice");
+            send(s, pong());
+            let (buy, _) = next(s, r);
+            assert_eq!(buy["method"], "Purchase");
+            send(s, purchase_answer("SECOND"));
+        });
+        let t = Terminal::new(Duration::ZERO);
+        let first = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert_eq!(first.response.unwrap()["params"]["rrn"], "FIRST");
+        late_seen.recv().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let second = t.run(addr, &TerminalOp::Purchase { amount_cents: 100 });
+        assert!(second.sent, "{second:?}");
+        assert_eq!(second.response.unwrap()["params"]["rrn"], "SECOND");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the late half must not stall the link"
+        );
     }
 }

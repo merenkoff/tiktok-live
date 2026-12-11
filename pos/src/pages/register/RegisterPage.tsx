@@ -40,7 +40,7 @@ import { usePrintOnTill } from '../../hooks/usePrintOnTill';
 import { getMeta } from '../../offline/db';
 import { printKitchenTickets } from '../../offline/kitchenTickets';
 import type { ExchangeResult, PaymentMethod, SaleDetail, SalePaymentInput } from '../../types';
-import { CheckoutModal, type CheckoutSplit } from '../../components/CheckoutModal';
+import { CheckoutModal, type CheckoutSplit, type TerminalHold } from '../../components/CheckoutModal';
 import { useCardTerminal } from '../../hooks/useCardTerminal';
 import { ReceiptSharePanel } from './ReceiptSharePanel';
 import { ExchangeCheckout } from '../../components/cashier/ExchangeCheckout';
@@ -197,7 +197,16 @@ export function RegisterPage() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   // A bank terminal a module put in `checkout.cardTerminal` and this computer set up
   // on «Обладнання» (platform 27, TechDocs/POS_MODULE_SLOTS.md «Платіжний термінал»).
-  const cardTerminal = useCardTerminal(checkoutOpen);
+  const { terminal: cardTerminal, resolving: cardTerminalResolving } = useCardTerminal(checkoutOpen);
+  // A card sum the terminal approved (or may have taken) for THIS cart. Kept here and not on
+  // the payment screen, which closes while the sale is unfinished — for an excise stamp, a new
+  // bottle, a refused receipt — so that the card is never asked for the same money twice.
+  const [terminalHold, setTerminalHold] = useState<TerminalHold | null>(null);
+  const cartIsEmpty = lines.length === 0;
+  useEffect(() => {
+    // The sale went through, or the cart was emptied: the next customer's cart starts clean.
+    if (cartIsEmpty) setTerminalHold(null);
+  }, [cartIsEmpty]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   // Putting this cart aside, and the shelf of carts any till can take back.
   // See TechDocs/POS_FLORIST_BENCH.md §9.
@@ -1776,6 +1785,9 @@ export function RegisterPage() {
           onConfirm={(payments, opts) => void pay(payments, { cashRounding: opts.cashRounding })}
           split={checkoutSplit}
           cardTerminal={checkoutSplit ? null : cardTerminal}
+          cardTerminalResolving={!checkoutSplit && cardTerminalResolving}
+          terminalHold={terminalHold}
+          onTerminalHold={setTerminalHold}
         />
       )}
 

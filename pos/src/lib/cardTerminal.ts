@@ -39,6 +39,12 @@ export interface TerminalLastOperation {
   /** «Оплата 220,00 ₴ · 14:03 · Visa 4731…9838 · схвалено» — for the cashier to recognise it. */
   summary: string;
   providerRef: string | null;
+  /**
+   * True when the module knows this operation was already the terminal's last
+   * one BEFORE the attempt the till lost the answer to — so it is somebody
+   * else's payment, even for the same sum. Absent: the module could not tell.
+   */
+  beforeThisAttempt?: boolean;
 }
 
 export interface CardTerminal {

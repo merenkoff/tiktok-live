@@ -3,9 +3,11 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // The store a tab started with (`X-POS-Store`, TechDocs/POS_STORE_GROUPS.md
-// СК2): said by the web and the tablet, never by the desktop till; changed only
-// by this tab's own sign-in or switch; a 409 `store_switched` fires the event
-// the banner listens for.
+// СК2): said by the web, the tablet and — since СК8 — the desktop till, whose
+// queue replay names each row's own store instead; changed only by this tab's
+// own sign-in or switch; a 409 `store_switched` fires the event the banner
+// listens for. A sign-in whose answer the till refuses is never kept, and its
+// session is closed on the server (СК8).
 
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -98,12 +100,50 @@ describe('X-POS-Store', () => {
     }
   });
 
+  it('names the store a request was made for, when it says one (the desktop’s queue)', async () => {
+    api.saveAuth(makeAuthResponse({ token: 'jwt-a', store: { id: 7 } }));
+    const seen: Array<string | null> = [];
+    server.use(
+      http.post(`${posApiBase()}/customers`, ({ request }) => {
+        seen.push(request.headers.get('X-POS-Store'));
+        return HttpResponse.json({ id: 1, name: 'Іра', phone: '380' });
+      })
+    );
+    await api.createCustomer({ name: 'Іра', phone: '380' }, { store: 9 });
+    await api.createCustomer({ name: 'Іра', phone: '380' });
+    expect(seen).toEqual(['9', '7']);
+  });
+
+  it('keeps nothing of a sign-in the till refuses, and closes its session on the server', async () => {
+    api.saveAuth(makeAuthResponse({ token: 'jwt-a', store: { id: 7 } }));
+    const closed: Array<string | null> = [];
+    server.use(
+      http.post(`${posApiBase()}/auth/staff/pin`, () =>
+        HttpResponse.json(makeAuthResponse({ token: 'jwt-kitchen', store: { id: 9, slug: 'kitchen' } }))
+      ),
+      http.post(`${posApiBase()}/auth/logout`, ({ request }) => {
+        closed.push(request.headers.get('Authorization'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    const refuse = vi.fn(async () => {
+      throw new Error('черга іншого магазину');
+    });
+
+    await expect(api.loginPin('kitchen', '1234', refuse)).rejects.toThrow('черга іншого магазину');
+
+    expect(refuse).toHaveBeenCalledWith(expect.objectContaining({ token: 'jwt-kitchen' }));
+    expect(closed).toEqual(['Bearer jwt-kitchen']);
+    expect(localStorage.getItem('pos_token')).toBe('jwt-a');
+    expect(api.storeOfTab()).toBe(7);
+  });
+
   // Last: the shell's mode cannot be switched back within the file.
-  it('is not sent by the desktop till, whose offline tables know no store', async () => {
+  it('is sent by the desktop till too (СК8)', async () => {
     enableOfflinePos();
     api.saveAuth(makeAuthResponse({ token: 'jwt-a', store: { id: 7 } }));
     const seen = captureStoreHeader();
     await api.me();
-    expect(seen).toEqual([null]);
+    expect(seen).toEqual(['7']);
   });
 });

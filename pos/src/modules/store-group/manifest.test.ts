@@ -39,13 +39,15 @@ describe('store-group manifest', () => {
     expect(storeGroupModule.routes.map((r) => [r.path, r.mount ?? 'root', r.roles])).toEqual([
       ['stores', 'admin', ['owner']],
       ['stores/menu', 'admin', ['owner']],
+      ['stores/people', 'admin', ['owner']],
+      ['stores/transfers', 'admin', ['owner']],
     ]);
     expect(storeGroupModule.analytics?.Panels).toBeDefined();
     expect(storeGroupModule.till).toBeUndefined();
     expect(storeGroupModule.offline).toBeUndefined();
     for (const item of storeGroupModule.nav) {
       expect(item.location).toBe('admin-sidebar');
-      expect(['/admin/stores', '/admin/stores/menu']).toContain(item.to);
+      expect(['/admin/stores', '/admin/stores/menu', '/admin/stores/people', '/admin/stores/transfers']).toContain(item.to);
       expect(Object.keys(NAV_ICONS)).toContain(item.icon);
     }
   });
@@ -63,6 +65,21 @@ describe('store-group manifest', () => {
     expect(shown()).toEqual([]);
     signIn(null);
     expect(shown()).toEqual([]);
+  });
+
+  it('draws «Працівники всіх …» in the group’s words, and not for a store alone (СК5)', () => {
+    const peopleRows = () =>
+      storeGroupModule.nav
+        .filter((item) => item.to === '/admin/stores/people' && item.visible?.({ shell: 'web', role: 'owner' }))
+        .map((i) => [i.label, i.group, i.icon]);
+    signIn([store(1, 'cafe'), store(2, 'cafe')]);
+    expect(peopleRows()).toEqual([['Працівники всіх закладів', 'system', 'Users']]);
+    signIn([store(1, 'cafe'), store(2, 'clothing')]);
+    expect(peopleRows()).toEqual([['Працівники всіх магазинів', 'system', 'Users']]);
+    signIn([store(1, 'cafe')]);
+    expect(peopleRows()).toEqual([]);
+    signIn(null);
+    expect(peopleRows()).toEqual([]);
   });
 
   it('offers the menu of another store only where one of the same type of business is in the group (Д20)', () => {
@@ -83,5 +100,20 @@ describe('store-group manifest', () => {
     expect(copyRows()).toEqual(['Меню з іншого магазину']);
     signInHere('clothing', [store(1, 'clothing'), store(3, 'cafe')]);
     expect(copyRows()).toEqual([]);
+  });
+
+  it('draws «Переміщення» beside «Склад» whenever there is another store, of any type (СК6)', () => {
+    const rows = () =>
+      storeGroupModule.nav
+        .filter((item) => item.to === '/admin/stores/transfers' && item.visible?.({ shell: 'web', role: 'owner' }))
+        .map((i) => [i.label, i.group, i.icon, i.order]);
+    signIn([store(1, 'cafe'), store(2, 'cafe')]);
+    expect(rows()).toEqual([['Переміщення', 'catalog', 'Repeat', 31]]);
+    signIn([store(1, 'cafe'), store(2, 'clothing')]);
+    expect(rows()).toEqual([['Переміщення', 'catalog', 'Repeat', 31]]);
+    signIn([store(1, 'cafe')]);
+    expect(rows()).toEqual([]);
+    signIn(null);
+    expect(rows()).toEqual([]);
   });
 });
