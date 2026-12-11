@@ -122,6 +122,32 @@ describe('resolveModuleSlots', () => {
     expect(resolveModuleSlots('till.Banner', ctx({ vertical: 'clothing' }), MODULES)).toEqual([]);
   });
 
+  // `checkout.cardTerminal` and `hardware.Card` (platform 27): a bank's
+  // terminal module, one bank a module. A cashier-only module never reaches
+  // the web or the tablet, and with none the payment screen stays as it was.
+  it('reads a card terminal and a hardware card from a bank module, on the desktop only', () => {
+    const provider = async () => null;
+    const Card = () => null;
+    const privat = remote('privat-terminal', {
+      shells: ['cashier'],
+      checkout: { cardTerminal: provider },
+      hardware: { Card },
+    });
+    const desk = ctx({ shell: 'cashier', role: 'cashier' });
+    expect(resolveModuleSlots('checkout.cardTerminal', desk, [...MODULES, privat])).toEqual([
+      { moduleId: 'privat-terminal', value: provider },
+    ]);
+    expect(resolveModuleSlots('hardware.Card', desk, [...MODULES, privat])).toEqual([
+      { moduleId: 'privat-terminal', value: Card },
+    ]);
+    // A terminal module adds no checkout button of its own.
+    expect(resolveModuleSlots('checkout.Action', desk, [privat])).toEqual([]);
+    expect(resolveModuleSlots('checkout.cardTerminal', ctx({ shell: 'web' }), [privat])).toEqual([]);
+    expect(resolveModuleSlots('checkout.cardTerminal', ctx({ shell: 'tablet' }), [privat])).toEqual([]);
+    expect(resolveModuleSlots('checkout.cardTerminal', desk, MODULES)).toEqual([]);
+    expect(resolveModuleSlots('hardware.Card', desk, MODULES)).toEqual([]);
+  });
+
   it('gives a store with no such modules nothing at all', () => {
     expect(resolveModuleSlots('checkout.Action', ctx({ vertical: 'clothing' }), MODULES)).toEqual([]);
     expect(resolveModuleSlots('customer.Panel', ctx({ vertical: 'clothing' }), MODULES)).toEqual([]);

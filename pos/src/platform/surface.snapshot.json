@@ -1,5 +1,5 @@
 {
-  "platformVersion": 26,
+  "platformVersion": 27,
   "exports": {
     "platform": [
       "CASH_ROUNDING_STEPS",
@@ -85,6 +85,8 @@
       "printPrecheck",
       "printReceipt",
       "printSlip",
+      "privatTerminal",
+      "privatTerminalInterrupt",
       "quantityToBase",
       "quickCashAmounts",
       "refundLineAmount",

@@ -9,22 +9,23 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 const meta = new Map<string, unknown>();
-vi.mock('../offline/db', () => ({
+vi.mock('@pos/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pos/platform')>()),
   getMeta: async (key: string) => meta.get(key),
   setMeta: async (key: string, value: unknown) => void meta.set(key, value),
 }));
 
-import { PrivatTerminalSection } from './PrivatTerminalSection';
+import PrivatTerminalCard from './PrivatTerminalCard';
 import { PRIVAT_TERMINAL_META_KEY } from '../lib/privatTerminal';
 
-describe('PrivatTerminalSection', () => {
+describe('PrivatTerminalCard', () => {
   beforeEach(() => {
     meta.clear();
     invoke.mockReset();
   });
 
   it('saves the terminal on this computer only with a local address', async () => {
-    render(<PrivatTerminalSection className="" />);
+    render(<PrivatTerminalCard className="" />);
     fireEvent.click(screen.getByTestId('privat-terminal-enabled'));
     fireEvent.change(screen.getByTestId('privat-terminal-host'), { target: { value: '8.8.8.8' } });
     expect(screen.getByTestId('privat-terminal-host-problem')).toHaveTextContent('локальній мережі');
@@ -45,7 +46,7 @@ describe('PrivatTerminalSection', () => {
       response: { method: 'ServiceMessage', params: { msgType: 'identify', vendor: 'PAX', model: 'A920' } },
       error: null,
     });
-    render(<PrivatTerminalSection className="" />);
+    render(<PrivatTerminalCard className="" />);
     await waitFor(() => expect(screen.getByTestId('privat-terminal-host')).toHaveValue('192.168.1.50'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('privat-terminal-check'));
@@ -61,7 +62,7 @@ describe('PrivatTerminalSection', () => {
   it('says when the terminal does not answer', async () => {
     meta.set(PRIVAT_TERMINAL_META_KEY, { enabled: true, host: '192.168.1.50', port: 2000 });
     invoke.mockResolvedValueOnce({ sent: false, response: null, error: 'Термінал не відповідає за адресою' });
-    render(<PrivatTerminalSection className="" />);
+    render(<PrivatTerminalCard className="" />);
     await waitFor(() => expect(screen.getByTestId('privat-terminal-host')).toHaveValue('192.168.1.50'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('privat-terminal-check'));

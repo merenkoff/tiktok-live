@@ -197,7 +197,19 @@ export const POS_API_CLIENT_VERSION = 2;
 //     original at once; and `printLabel` with its `LabelJob` — a price label
 //     sent to the receipt printer as the head's own dots, with no print
 //     dialog (`TechDocs/POS_CLOTHING.md` «L2b»).
-export const PLATFORM_VERSION = 26;
+// 27 (2026-12-11): bank card terminals as online modules, one bank a module
+//     (TechDocs/POS_MODULE_SLOTS.md «Платіжний термінал»,
+//     TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md). Two new slots:
+//     `checkout.cardTerminal` — a module's `CardTerminal` the payment screen
+//     sends «Картка» and the card part of «Змішана» to, the host drawing the
+//     wait, the cancel and the lost answer — and `hardware.Card`, a module's
+//     own card on the desktop's «Обладнання». `@pos/platform` exports
+//     `privatTerminal` / `privatTerminalInterrupt` (the Tauri commands
+//     `privat_terminal` / `privat_terminal_interrupt`, host-owned like
+//     `printLabel`) and the types `CardTerminal` / `TerminalOutcome` /
+//     `TerminalLastOperation` / `PrivatTerminal*`. A 26 host neither draws the
+//     slots nor has the commands, so it must not load a terminal module.
+export const PLATFORM_VERSION = 27;
 
 /**
  * Build version of this bundle — the host web/cashier build, or a module-remote

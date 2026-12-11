@@ -42,9 +42,11 @@ import type { PosRole } from '../types';
 import { allModules, type AnyModuleDescriptor } from './registry';
 import { runsInShell } from './shells';
 import type {
+  CardTerminalProvider,
   ModuleAnalyticsSlot,
   ModuleCheckoutSlot,
   ModuleCustomerSlot,
+  ModuleHardwareSlot,
   ModuleId,
   ModuleSettingsSlot,
   ModuleStation,
@@ -54,12 +56,14 @@ import { VERTICAL_MODULE_PREFIX, verticalModuleId } from './verticals';
 import { sectionClosedFor, useBlockedSections } from './staffSections';
 
 interface SlotValues {
-  'checkout.Action': ModuleCheckoutSlot['Action'];
+  'checkout.Action': NonNullable<ModuleCheckoutSlot['Action']>;
   'customer.Panel': ModuleCustomerSlot['Panel'];
   'settings.Card': ModuleSettingsSlot['Card'];
   'analytics.Panels': ModuleAnalyticsSlot['Panels'];
   'hardware.stations': ModuleStation[];
   'till.Banner': ModuleTillSlot['Banner'];
+  'checkout.cardTerminal': CardTerminalProvider;
+  'hardware.Card': NonNullable<ModuleHardwareSlot['Card']>;
 }
 
 export type ModuleSlotName = keyof SlotValues;
@@ -71,6 +75,8 @@ const PICKERS: { [K in ModuleSlotName]: (m: AnyModuleDescriptor) => SlotValues[K
   'analytics.Panels': (m) => m.analytics?.Panels,
   'hardware.stations': (m) => (m.hardware?.stations?.length ? m.hardware.stations : undefined),
   'till.Banner': (m) => m.till?.Banner,
+  'checkout.cardTerminal': (m) => m.checkout?.cardTerminal,
+  'hardware.Card': (m) => m.hardware?.Card,
 };
 
 export interface ModuleSlotContext {

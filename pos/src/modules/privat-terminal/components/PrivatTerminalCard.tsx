@@ -3,7 +3,8 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { useEffect, useState } from 'react';
-import { CreditCard } from '../platform/glyphs';
+import { CreditCard } from '@pos/platform/ui';
+import type { HardwareCardProps } from '@host/modules/types';
 import {
   EMPTY_PRIVAT_SETTINGS,
   PRIVAT_DEFAULT_PORT,
@@ -17,11 +18,12 @@ import {
 const CHECKBOX = 'w-5 h-5 shrink-0 accent-[rgb(var(--sq-blue-rgb))]';
 
 /**
- * «Платіжний термінал ПриватБанку» on «Обладнання» (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md):
- * the Android terminal's address on this computer's network. Once it is on,
- * «Картка» on the payment screen sends the sum to the terminal.
+ * «Платіжний термінал ПриватБанку» on «Обладнання» — the host's `hardware.Card`
+ * slot (platform 27, TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md): the Android
+ * terminal's address on this computer's network. Once it is on, «Картка» on
+ * the payment screen sends the sum to the terminal.
  */
-export function PrivatTerminalSection({ className }: { className: string }) {
+export default function PrivatTerminalCard({ className }: HardwareCardProps) {
   const [saved, setSaved] = useState<PrivatTerminalSettings>(EMPTY_PRIVAT_SETTINGS);
   const [enabled, setEnabled] = useState(false);
   const [host, setHost] = useState('');

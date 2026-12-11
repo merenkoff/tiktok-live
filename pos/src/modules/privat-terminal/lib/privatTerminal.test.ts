@@ -8,14 +8,25 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
+// The platform's wrapper is the one road to the Rust command; mocking `invoke`
+// under it checks the exact command and arguments that reach the shell.
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const meta = new Map<string, unknown>();
+vi.mock('@pos/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pos/platform')>()),
+  getMeta: async (key: string) => meta.get(key),
+  setMeta: async (key: string, value: unknown) => void meta.set(key, value),
+}));
 
 import {
   amountCents,
   classifyPurchase,
   normalizePrivatSettings,
+  PRIVAT_TERMINAL_META_KEY,
   privatCardTerminal,
+  privatTerminalProvider,
   privatHostProblem,
   providerRefOf,
   readLastOperation,
@@ -192,5 +203,25 @@ describe('privatCardTerminal', () => {
     invoke.mockRejectedValueOnce('Термінал має бути в локальній мережі');
     const out = await privatCardTerminal({ enabled: true, host: '8.8.8.8', port: 2000 }).purchase(100);
     expect(out).toEqual({ kind: 'unreachable', message: 'Термінал має бути в локальній мережі' });
+  });
+});
+
+describe('privatTerminalProvider', () => {
+  it('answers a terminal only when this computer has one switched on at a local address', async () => {
+    meta.clear();
+    await expect(privatTerminalProvider()).resolves.toBeNull();
+    meta.set(PRIVAT_TERMINAL_META_KEY, { enabled: false, host: '192.168.1.50', port: 2000 });
+    await expect(privatTerminalProvider()).resolves.toBeNull();
+    meta.set(PRIVAT_TERMINAL_META_KEY, { enabled: true, host: '8.8.8.8', port: 2000 });
+    await expect(privatTerminalProvider()).resolves.toBeNull();
+    meta.set(PRIVAT_TERMINAL_META_KEY, { enabled: true, host: '192.168.1.50', port: 2000 });
+    const terminal = await privatTerminalProvider();
+    expect(terminal?.title).toBe('Термінал ПриватБанку');
+  });
+
+  it('interrupts through the platform command', async () => {
+    invoke.mockResolvedValueOnce(undefined);
+    await privatCardTerminal({ enabled: true, host: '192.168.1.50', port: 2000 }).cancel();
+    expect(invoke).toHaveBeenCalledWith('privat_terminal_interrupt');
   });
 });

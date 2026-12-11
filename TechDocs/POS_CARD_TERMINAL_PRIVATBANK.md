@@ -19,8 +19,9 @@
 
 - **Rust** — `pos/src-tauri/src/hardware/privat_terminal.rs`, команди `privat_terminal(host, port, op)` і `privat_terminal_interrupt()`. Тримає одне з'єднання на касу, перед кожною операцією перевіряє його `PingDevice` (новий — з handshake), одна операція за раз (друга — відмова «Термінал ще виконує попередню операцію», нічого не надіслано), переривання йде клоном сокета, поки `Purchase` чекає картку. Відповідь: `{ sent, response, error }` — `sent: false` означає, що запит до термінала не дійшов і нічого не списано; `sent: true` без `response` — запит пішов, а відповідь загубилась, гроші МОГЛИ списатися. Ліміти: `Purchase` чекає до 180 с, решта до 10 с.
 - **Межа довіри.** Команди не під ACL (`POS_MODULE_TAURI_CAPABILITIES.md`), тому: адреса — лише IP-літерал у локальній мережі (приватні, link-local, loopback); операції — закритий enum `TerminalOp` (`ping`, `identify`, `purchase` до 100 000 ₴, `last_receipt` з номером лише цифрами); повернень і скасувань (`Refund`, `Withdrawal`) з каси немає взагалі.
-- **TS** — `pos/src/lib/cardTerminal.ts` (тип `CardTerminal` для екрана оплати), `pos/src/lib/privatTerminal.ts` (налаштування в Dexie `meta` під ключем `cardTerminalPrivat` — на комп'ютер, а не на магазин; читання відповідей: `classifyPurchase`, `readLastOperation`), `pos/src/hooks/useCardTerminal.ts`.
-- **«Обладнання»** — картка «Платіжний термінал ПриватБанку» (`PrivatTerminalSection`): увімкнути, IP, порт, «Перевірити зв'язок» (`identify` → «PAX A920»).
+- **Платформа** — `pos/src/lib/privatTerminalCommand.ts`, у `@pos/platform` як `privatTerminal(host, port, op)` і `privatTerminalInterrupt()` (обгортки команд); `pos/src/lib/cardTerminal.ts` — тип `CardTerminal`, контракт гнізда `checkout.cardTerminal` (платформа 27, [POS_MODULE_SLOTS.md](POS_MODULE_SLOTS.md) «Платіжний термінал»); `pos/src/hooks/useCardTerminal.ts` бере термінал з гнізда й ловить збої модуля.
+- **Модуль `privat-terminal`** — `pos/src/modules/privat-terminal/` (онлайн-модуль, лише шел `cashier`, без сторінки): `lib/privatTerminal.ts` (налаштування в Dexie `meta` під ключем `cardTerminalPrivat` — на комп'ютер, а не на магазин; читання відповідей: `classifyPurchase`, `readLastOperation`; `privatTerminalProvider` для гнізда), `components/PrivatTerminalCard.tsx` (гніздо `hardware.Card`). Вмикається магазину записом у `pos_stores.module_remotes`; без нього каса працює як раніше — картка підтверджується вручну.
+- **«Обладнання»** — картка «Платіжний термінал ПриватБанку» з модуля: увімкнути, IP, порт, «Перевірити зв'язок» (`identify` → «PAX A920»).
 - **Екран оплати** (`CheckoutModal`, проп `cardTerminal`, передає лише `RegisterPage` у шелі `cashier`):
   - «Картка» → «Оплатити на терміналі · сума»; поки термінал чекає — «Скасувати на терміналі», закрити екран і змінити спосіб оплати не можна;
   - схвалено → продаж іде з `payments[].provider_ref = "privatbank:<terminalId>:<invoiceNumber>:<rrn>"` (існуюче поле `pos_payments.provider_ref`, без міграції);
@@ -38,4 +39,4 @@
 - USB/COM-підключення (115200 8N1) — потрібне для не-Android терміналів; Android-термінали працюють по Wi-Fi.
 - Опитування `getLastStatMsgCode` для показу стадії («введіть PIN») — не потрібне для оплати.
 
-Потрапляє на каси лише з наступним POS Release (нова Rust-команда).
+Порядок викатки: спершу POS Release (нова Rust-команда й платформа 27), потім Module Release `privat-terminal`, потім запис у `module_remotes` магазину. Модуль на касі старішої версії не вантажиться.

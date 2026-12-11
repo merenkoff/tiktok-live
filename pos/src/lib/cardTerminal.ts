@@ -3,9 +3,12 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 /**
- * A bank card terminal the till sends the sum to (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md).
- * The payment screen knows only this shape; the first and so far only one is
- * PrivatBank's (`privatTerminal.ts`), reached from the desktop till.
+ * A bank card terminal the till sends the sum to — the contract of the
+ * `checkout.cardTerminal` slot (platform 27, TechDocs/POS_MODULE_SLOTS.md
+ * «Платіжний термінал»). The payment screen knows only this shape; each bank is
+ * an online module that fills it. The first is PrivatBank's (`privat-terminal`,
+ * TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md). Exported from `@pos/platform` as
+ * types only.
  */
 
 /** What one attempt to take a card payment ended with. */

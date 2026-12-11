@@ -5,15 +5,28 @@
 /**
  * PrivatBank's card terminal on the desktop till — an Android smart terminal
  * (PAX, Newland, Castles) in «Касове суміщення» mode, reached over Wi-Fi/LAN by
- * the bank's JSON protocol (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md). The
- * network lives in Rust (`src-tauri/src/hardware/privat_terminal.rs`); this
- * file keeps the setting and reads the terminal's answers into the till's words.
+ * the bank's JSON protocol (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md).
+ *
+ * The network is the desktop shell's (`src-tauri/src/hardware/privat_terminal.rs`,
+ * reached through `privatTerminal` from `@pos/platform`), so it ships only with
+ * a POS Release. This module keeps the setting, reads the terminal's answers
+ * into the till's words and hands the payment screen a `CardTerminal` through
+ * the host's `checkout.cardTerminal` slot.
  */
 
-import { invoke } from '@tauri-apps/api/core';
-import { getMeta, setMeta } from '../offline/db';
-import { formatUah } from './money';
-import type { CardTerminal, TerminalLastOperation, TerminalOutcome } from './cardTerminal';
+import {
+  formatUah,
+  getMeta,
+  privatTerminal,
+  privatTerminalInterrupt,
+  setMeta,
+  type CardTerminal,
+  type PrivatTerminalMessage,
+  type PrivatTerminalOp,
+  type PrivatTerminalReply,
+  type TerminalLastOperation,
+  type TerminalOutcome,
+} from '@pos/platform';
 
 export const PRIVAT_TERMINAL_META_KEY = 'cardTerminalPrivat';
 export const PRIVAT_DEFAULT_PORT = 2000;
@@ -60,30 +73,12 @@ export function privatHostProblem(host: string): string | null {
   return local ? null : 'Термінал має бути в локальній мережі (192.168.…, 10.…, 172.16–31.…)';
 }
 
-/** What the Rust command answers. */
-export interface PrivatReply {
-  sent: boolean;
-  response: PrivatMessage | null;
-  error: string | null;
-}
+/** What the Rust command answers (`@pos/platform`'s `PrivatTerminalReply`). */
+export type PrivatReply = PrivatTerminalReply;
+export type PrivatMessage = PrivatTerminalMessage;
 
-export interface PrivatMessage {
-  method?: string;
-  params?: Record<string, unknown>;
-  error?: boolean;
-  errorDescription?: string;
-  /** The bank's own description misspells it in places. */
-  errorDecsription?: string;
-}
-
-type Op =
-  | { op: 'ping' }
-  | { op: 'identify' }
-  | { op: 'purchase'; amount_cents: number }
-  | { op: 'last_receipt'; invoice?: string | null };
-
-function call(settings: PrivatTerminalSettings, op: Op): Promise<PrivatReply> {
-  return invoke<PrivatReply>('privat_terminal', { host: settings.host, port: settings.port, op });
+function call(settings: PrivatTerminalSettings, op: PrivatTerminalOp): Promise<PrivatReply> {
+  return privatTerminal(settings.host, settings.port, op);
 }
 
 function text(v: unknown): string {
@@ -236,7 +231,7 @@ export function privatCardTerminal(settings: PrivatTerminalSettings): CardTermin
     },
     async cancel() {
       try {
-        await invoke('privat_terminal_interrupt');
+        await privatTerminalInterrupt();
       } catch {
         // Nothing in flight — the purchase answer says what happened anyway.
       }
@@ -249,4 +244,14 @@ export function privatCardTerminal(settings: PrivatTerminalSettings): CardTermin
       }
     },
   };
+}
+
+/**
+ * The `checkout.cardTerminal` provider: the terminal set up on THIS computer's
+ * «Обладнання», or null — switched off, no address, or an address Rust would
+ * refuse. Asked each time the payment screen opens.
+ */
+export async function privatTerminalProvider(): Promise<CardTerminal | null> {
+  const settings = await loadPrivatSettings();
+  return settings.enabled && !privatHostProblem(settings.host) ? privatCardTerminal(settings) : null;
 }
