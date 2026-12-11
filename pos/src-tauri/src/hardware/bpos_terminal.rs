@@ -357,9 +357,15 @@ impl Session {
             self.write(&packet).map_err(SendError::Lost)?;
             let deadline = Instant::now() + ACK_WAIT;
             while Instant::now() < deadline {
+                // One read can hold the ACK and the answer behind it: every
+                // event of the read is handled before returning, or the
+                // answer is lost and the terminal waits for its own ACK.
+                let mut acked = false;
                 for event in self.read_events().map_err(SendError::Lost)? {
                     match event {
-                        Event::Ack => return Ok(()),
+                        Event::Ack => acked = true,
+                        // A late NAK after the ACK changes nothing.
+                        Event::Nak if acked => {}
                         Event::Nak => {
                             naks += 1;
                             if naks >= MAX_NAKS {
@@ -370,14 +376,20 @@ impl Session {
                             }
                             continue 'attempt;
                         }
-                        // The answer outran the ACK: keep it, the ACK is implied.
+                        // The answer came with the ACK or outran it (the ACK
+                        // is then implied): keep it for `answer`.
                         Event::Packet(p) => {
                             let _ = self.write(&[ACK]);
                             self.pending.push(p);
-                            return Ok(());
+                            acked = true;
                         }
                         Event::Corrupt => {
                             let _ = self.write(&[NAK]);
+                        }
+                        Event::Eot if acked => {
+                            return Err(SendError::Lost(
+                                "Термінал перервав обмін (EOT)".to_string(),
+                            ))
                         }
                         Event::Eot => {
                             return Err(SendError::Refused(
@@ -385,6 +397,9 @@ impl Session {
                             ))
                         }
                     }
+                }
+                if acked {
+                    return Ok(());
                 }
             }
             return Err(SendError::Lost(
@@ -730,6 +745,27 @@ mod tests {
         assert_eq!(reply.response.unwrap()["AUTH"], "123456");
         assert_eq!(reply.confirmation.unwrap()["RC"], "0000");
         assert!(reply.error.is_none());
+    }
+
+    #[test]
+    fn an_answer_in_the_same_read_as_the_ack_is_kept() {
+        let addr = fake_terminal(|t| {
+            // Read the request without ACKing it, then send ACK and the
+            // answer in one write — one read on the till's side.
+            loop {
+                let mut b = [0u8; 1];
+                t.s.read_exact(&mut b).unwrap();
+                if t.r.push(&b).iter().any(|e| matches!(e, Event::Packet(_))) {
+                    break;
+                }
+            }
+            let mut bytes = vec![ACK];
+            bytes.extend(encode("RESP=ACQ;RC=0;MID=BANK;TID=12123123;").unwrap());
+            t.s.write_all(&bytes).unwrap();
+            assert_eq!(t.control(), Event::Ack);
+        });
+        let reply = Terminal::new().run(addr, &BposOp::Acquirers);
+        assert_eq!(reply.response.unwrap()["TID"], "12123123");
     }
 
     #[test]
