@@ -31,8 +31,19 @@
 .ev-kazka .ev-tiles li:nth-child(odd) a{background:var(--ev-blush-soft)}
 .ev-kazka .ev-tiles li:nth-child(even) a{background:var(--ev-sky-soft)}
 .ev-kazka .ev-pic{box-shadow:0 10px 24px -14px rgba(24,30,53,.35)}
+/* A photo wider than tall is shown whole: the bands above and below it take the tiles' two tints, not a blank white. */
+.ev-kazka .ev-card:nth-child(odd) .ev-pic{background:var(--ev-blush-soft)}
+.ev-kazka .ev-card:nth-child(even) .ev-pic{background:var(--ev-sky-soft)}
+/* Names come from the till as typed; on the site each begins with a capital. */
+.ev-kazka .ev-name::first-letter,.ev-kazka .ev-buy h1::first-letter{text-transform:uppercase}
+/* The first variant: the sign of a broadcast in the header appears once the ribbon above has scrolled away (where the browser can tell). */
+@supports (animation-timeline:scroll()){
+.ev-v-shafa .ev-air-pill{animation:ev-pill-in linear both;animation-timeline:scroll(root block);animation-range:30px 130px}
+@keyframes ev-pill-in{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}
+}
+/* Its home page closes with the channels, so the footer does not list them again. */
+.ev-v-shafa.ev-k-home .ev-foot-links{display:none}
 .ev-kazka .ev-name{font-weight:700}
-.ev-kazka .ev-live{background:var(--ev-sky-soft)}
 .ev-kazka .ev-trust ul{border:0;background:var(--ev-surface);border-radius:var(--ev-r);padding:18px 20px;justify-content:flex-start;gap:12px 26px}
 .ev-kazka .ev-trust li{position:relative;padding-left:28px}
 .ev-kazka .ev-trust li::before{content:"";position:absolute;left:0;top:2px;width:20px;height:20px;background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4.5c1.2 0 2 .9 2 2 0 .9-.6 1.5-1.4 1.9L12 9l7.6 6.3c.9.8.4 2.2-.8 2.2H5.2c-1.2 0-1.7-1.4-.8-2.2L12 9' fill='none' stroke='%23C98550' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
