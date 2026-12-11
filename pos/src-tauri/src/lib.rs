@@ -47,6 +47,8 @@ pub fn run() {
             hardware::encoding::print_encoding_test,
             hardware::privat_terminal::privat_terminal,
             hardware::privat_terminal::privat_terminal_interrupt,
+            hardware::ssi_terminal::ssi_terminal,
+            hardware::ssi_terminal::ssi_terminal_interrupt,
             update::check_for_update,
             update::install_update,
             module_remotes::sync_module_remote,
