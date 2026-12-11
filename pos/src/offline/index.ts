@@ -36,3 +36,4 @@ export {
 } from './auth-local';
 export { refreshSnapshot } from './repository';
 export { cacheQrImage } from './photos';
+export { adoptStore, offlineRefusal, switchRefusal, tillStore, type TillStore } from './tillStore';

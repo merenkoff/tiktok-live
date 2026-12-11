@@ -107,6 +107,11 @@ export function classifySyncError(error: unknown, type: OutboxType): SyncVerdict
         ? data.error
         : null;
 
+  // The session is another store's than the row (СК8): the row is not wrong,
+  // the session is. It waits for a sign-in to its own store.
+  if (status === 409 && data?.code === 'store_switched') {
+    return { terminal: false, message: `${label}: черга іншого магазину — увійдіть у свій магазин` };
+  }
   if (status === 409 && data?.error === 'sale_voided_not_fiscalised') {
     return {
       terminal: true,

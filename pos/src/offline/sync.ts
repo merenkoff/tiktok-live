@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { api, isNetworkError, isUnauthorized } from '../services/api';
+import { api, isNetworkError, isStoreSwitched, isUnauthorized, type StoreScoped } from '../services/api';
 import {
   classifySyncError,
   isDue,
@@ -20,6 +20,7 @@ class CustomerNotSyncedError extends Error {
 import {
   db,
   getDeviceId,
+  getMeta,
   type OutboxCustomerPayload,
   type OutboxSalePayload,
   type OutboxRow,
@@ -35,6 +36,7 @@ import { refreshLease } from './lease';
 import { syncPrinterProfiles } from './printerProfilesSync';
 import { useOfflineStatus } from './status';
 import { syncOfflineModules } from './moduleHooks';
+import { queueOfOtherStore, rowStore, tillStore } from './tillStore';
 
 let started = false;
 let running = false;
@@ -51,6 +53,20 @@ async function markAttempt(row: OutboxRow, verdict: SyncVerdict): Promise<void> 
   await db.outbox.update(row.id, nextRowState(row, verdict));
 }
 
+/**
+ * The store the row is replayed for (СК8): the server refuses it with 409
+ * `store_switched` when the session is another store's, and the row waits.
+ */
+async function storeOf(row: OutboxRow): Promise<StoreScoped> {
+  const snapshot = await getMeta<number>('storeId');
+  return { store: rowStore(row, typeof snapshot === 'number' ? snapshot : null) };
+}
+
+/** The drain stops — this session cannot send the queue — and says whose it is. */
+async function stopForOtherStore(): Promise<void> {
+  useOfflineStatus.getState().setLastError(queueOfOtherStore(await tillStore()));
+}
+
 async function syncCustomer(row: OutboxRow): Promise<void> {
   const payload = row.payload as OutboxCustomerPayload;
   const body = {
@@ -60,10 +76,11 @@ async function syncCustomer(row: OutboxRow): Promise<void> {
     children_birthdays: payload.children_birthdays,
     client_uuid: payload.client_uuid,
   };
+  const store = await storeOf(row);
   const saved =
     payload.server_id && payload.server_id > 0
-      ? await api.updateCustomer(payload.server_id, body)
-      : await api.createCustomer(body);
+      ? await api.updateCustomer(payload.server_id, body, store)
+      : await api.createCustomer(body, store);
   await replaceLocalCustomer(payload.local_id, saved);
   await db.outbox.delete(row.id);
 }
@@ -87,6 +104,7 @@ async function syncSale(row: OutboxRow): Promise<void> {
     }
   }
   const customerId = await resolveSaleCustomerId(payload);
+  const store = await storeOf(row);
   const sale = await api.completeSale({
     items: payload.items,
     payments: payload.payments,
@@ -113,7 +131,7 @@ async function syncSale(row: OutboxRow): Promise<void> {
     ...(payload.age_confirmed ? { age_confirmed: true } : {}),
     // Kitchen dishes the kitchen agreed to by phone (РК5): its order is filed now.
     ...(payload.remote_phone ? { remote_phone: payload.remote_phone } : {}),
-  });
+  }, store);
   // Record client_uuid -> server id so the receipts screen can address this
   // sale on the server once it exists there.
   await putLocalSale(sale, payload.client_uuid, sale.id);
@@ -140,6 +158,12 @@ export async function runSync(): Promise<void> {
           useOfflineStatus.getState().setLastError('Сесію завершено — увійдіть знову');
           return;
         }
+        // The session is another store's than the row (СК8): no row of the
+        // queue can go with it, and none of them is at fault.
+        if (isStoreSwitched(error)) {
+          await stopForOtherStore();
+          return;
+        }
         const verdict = classifySyncError(error, 'customer');
         await markAttempt(row, verdict);
         useOfflineStatus.getState().setLastError(verdict.message);
@@ -155,6 +179,10 @@ export async function runSync(): Promise<void> {
       } catch (error) {
         if (isUnauthorized(error)) {
           useOfflineStatus.getState().setLastError('Сесію завершено — увійдіть знову');
+          return;
+        }
+        if (isStoreSwitched(error)) {
+          await stopForOtherStore();
           return;
         }
         // A sale waiting on its customer is not this row's fault — burning an
