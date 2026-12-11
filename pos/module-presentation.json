@@ -116,5 +116,14 @@
     "verticals": [],
     "requires": [],
     "description": "ПРРО через Cashalot: ключі, таблиця податків, зміна."
+  },
+  "privat-terminal": {
+    "title": "Термінал ПриватБанку",
+    "routePath": "/privat-terminal",
+    "nav": [{ "label": "Термінал ПриватБанку", "location": "cashier-primary", "order": 92, "icon": "CreditCard", "match": "/privat-terminal" }],
+    "icon": "CreditCard",
+    "verticals": [],
+    "requires": [],
+    "description": "Каса сама надсилає суму оплати карткою на Android-термінал ПриватБанку й чекає відповідь банку. Лише десктопна каса."
   }
 }

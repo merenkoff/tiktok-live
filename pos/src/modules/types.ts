@@ -12,6 +12,7 @@ import type { PosShell } from '../shell';
 import type { PosCustomer, PosRole } from '../types';
 import type { CartDiscount, CartLine } from '../hooks/useCart';
 import type { ModuleOfflineHooks } from '../offline/moduleHooks';
+import type { CardTerminal } from '../lib/cardTerminal';
 
 export type { ModuleOfflineHooks };
 
@@ -219,8 +220,25 @@ export interface CheckoutActionProps {
  * button, and the till sells exactly as it did.
  */
 export interface ModuleCheckoutSlot {
-  Action: ComponentType<CheckoutActionProps> | LazyExoticComponent<ComponentType<CheckoutActionProps>>;
+  Action?: ComponentType<CheckoutActionProps> | LazyExoticComponent<ComponentType<CheckoutActionProps>>;
+  /**
+   * A bank card terminal the payment screen sends the card sum to (platform
+   * 27, TechDocs/POS_MODULE_SLOTS.md «Платіжний термінал»). Called each time
+   * `CheckoutModal` opens on «Картка» or «Змішана»; answers the terminal set up
+   * on THIS computer, or null when there is none (not set up, switched off).
+   * The host takes the first module that answers one and draws the whole
+   * exchange itself — the button, the wait, «Скасувати на терміналі», the lost
+   * answer and its «Перевірити останню операцію» — so the rule that a payment
+   * the bank approved is filed once and never charged twice lives in one place
+   * for every bank. Data, not a component, like `hardware.stations`. No
+   * fallback: no module, null, or a module that throws — the screen is the one
+   * it always was, with the cashier confirming the card by hand.
+   */
+  cardTerminal?: CardTerminalProvider;
 }
+
+/** See `ModuleCheckoutSlot.cardTerminal`. */
+export type CardTerminalProvider = () => Promise<CardTerminal | null>;
 
 export interface CustomerPanelProps {
   customerId: number;
@@ -252,8 +270,20 @@ export interface ModuleStation {
   hint: string;
 }
 
+export interface HardwareCardProps {
+  /** The host's card frame, so the module's card looks like the ones beside it. */
+  className: string;
+}
+
 export interface ModuleHardwareSlot {
   stations?: ModuleStation[];
+  /**
+   * A card of the module's own on the desktop till's «Обладнання» (platform
+   * 27): a device the host has no form for — a bank terminal's address and
+   * «Перевірити зв'язок». The card keeps its own setting (per computer, in the
+   * device's `meta`) and saves it itself, like `settings.Card`. No fallback.
+   */
+  Card?: ComponentType<HardwareCardProps> | LazyExoticComponent<ComponentType<HardwareCardProps>>;
 }
 
 /**
@@ -317,11 +347,11 @@ export interface ModuleDescriptor {
    * always was.
    */
   settings?: ModuleSettingsSlot;
-  /** A feature module's way to finish the cart on the till (Г2). */
+  /** A feature module's way to finish the cart on the till (Г2), or its bank terminal (27). */
   checkout?: ModuleCheckoutSlot;
   /** A feature module's strip about one customer, in the cart and on the card (Г2). */
   customer?: ModuleCustomerSlot;
-  /** A feature module's station printers on the desktop till's «Обладнання» (Г2). */
+  /** A feature module's station printers (Г2) and its own card (27) on the desktop till's «Обладнання». */
   hardware?: ModuleHardwareSlot;
   /** A feature module's strip over every till screen (platform 25). */
   till?: ModuleTillSlot;

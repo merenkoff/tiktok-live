@@ -8,6 +8,7 @@ pub mod kitchen_ticket;
 pub mod label;
 pub mod precheck;
 pub mod os_printers;
+pub mod privat_terminal;
 pub mod receipt;
 pub mod slip;
 

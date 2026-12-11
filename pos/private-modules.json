@@ -12,7 +12,8 @@
     "pass",
     "remote-kitchen",
     "online-store",
-    "store-group"
+    "store-group",
+    "privat-terminal"
   ],
   "libraries": ["fiscal-core"]
 }

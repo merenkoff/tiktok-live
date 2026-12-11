@@ -49,6 +49,7 @@ import { useUpdateStore } from '../hooks/useUpdateCheck';
 import { getMeta, setMeta } from '../offline/db';
 import { useAuthStore, useVertical } from '@pos/platform';
 import { useModuleSlots } from '../modules/featureSlots';
+import { ModuleSlots } from '../modules/ModuleSlots';
 import type { ModuleStation } from '../modules/types';
 
 const RECEIPT_PRINTER_META_KEY = 'receiptPrinterName';
@@ -438,6 +439,7 @@ export function HardwarePage() {
   // Printers a feature module prints its own papers to (phase Г2) — the debt
   // journal's slip first. Nothing at all when no loaded module declares one.
   const moduleStations = useModuleSlots('hardware.stations');
+  const moduleCards = useModuleSlots('hardware.Card');
   const [devices, setDevices] = useState<HardwareDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -743,6 +745,9 @@ export function HardwarePage() {
           </>
         )}
       </section>
+
+      {/* Devices a module owns, each with its own form — a bank terminal (platform 27). */}
+      <ModuleSlots slots={moduleCards} slot="hardware.Card" props={{ className: CARD }} />
 
       {cafe && (
         <>

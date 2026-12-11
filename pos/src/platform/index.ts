@@ -35,6 +35,7 @@ export * from './offline';
 export * from './pack';
 export * from './priceTag';
 export * from './tag-colors';
+export * from './terminal';
 export * from './types';
 export * from './urls';
 export * from './version';
