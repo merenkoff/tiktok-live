@@ -277,6 +277,9 @@ export function readLastOperation(reply: SsiTerminalReply): TerminalLastOperatio
     amountCents: amount,
     summary,
     providerRef: ok && purchase ? providerRefOf(p) : null,
+    // Found by this purchase's own uid: it is this attempt, not the customer
+    // before. Without a uid (the till restarted) the module cannot tell.
+    ...(byUid ? { beforeThisAttempt: false } : {}),
   };
 }
 

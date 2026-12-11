@@ -177,6 +177,10 @@ export const SUPPORT_CLOSED_READS: ReadonlySet<string> = new Set([
   'GET /store-group/menu/sources',
   'GET /store-group/menu/sources/:storeId/products',
   'GET /store-group/people',
+  'GET /store-group/transfers',
+  'GET /store-group/transfers/goods',
+  'GET /store-group/transfers/stores/:storeId/goods',
+  'GET /store-group/transfers/:id',
 ]);
 
 /** `METHOD /path` of the route a request matched — `routeUrl` as Fastify registered it. */

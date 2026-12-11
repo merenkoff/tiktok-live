@@ -173,7 +173,12 @@ describe('classifyPurchase', () => {
 describe('readLastOperation', () => {
   it('by the till’s own uid: the approved purchase it may file', () => {
     const got = readLastOperation(reply({ ...RESULT, method: 'GeResultByUid' }));
-    expect(got).toMatchObject({ approvedPurchase: true, amountCents: 22050, providerRef: 'ssi:T0001:17:634512345678' });
+    expect(got).toMatchObject({
+      approvedPurchase: true,
+      amountCents: 22050,
+      providerRef: 'ssi:T0001:17:634512345678',
+      beforeThisAttempt: false,
+    });
     expect('summary' in got && got.summary).toContain('схвалено');
   });
 
@@ -184,7 +189,10 @@ describe('readLastOperation', () => {
   });
 
   it('without a uid: the terminal’s last operation, a purchase only by its name', () => {
-    expect(readLastOperation(reply(RESULT, true, null, null))).toMatchObject({ approvedPurchase: true });
+    const last = readLastOperation(reply(RESULT, true, null, null));
+    expect(last).toMatchObject({ approvedPurchase: true });
+    // Whose it is the module cannot tell without the uid: it claims nothing.
+    expect('beforeThisAttempt' in last).toBe(false);
     expect(readLastOperation(reply(withParams({ originalTrnName: 'Refund' }), true, null, null))).toMatchObject({
       approvedPurchase: false,
       providerRef: null,

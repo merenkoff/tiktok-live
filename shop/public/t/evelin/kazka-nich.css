@@ -1,0 +1,151 @@
+/* «Зоряна колискова» — variant 3 of «Казкова шафа» (track ПШ): a night sky
+   around lamp-lit paper. The sky holds what is about the community and the
+   broadcast — the header, the home page's opening, the bar at the foot of a
+   phone's screen, the sheets it opens, the footer; goods and ordering stay on
+   the look's own paper, so the base pages read as they did. Plum is never put
+   on the night (2.2:1): there the light is blush. Loaded after kazka.css. */
+
+.ev-v-nich{
+  --ev-night:#181E35;--ev-dusk:#3C2242;--ev-night-ink:#FBF6F3;--ev-night-sub:#C5CAE0;
+  --ev-glow:#F3BDBC;--ev-night-link:#81BCE3;--ev-star:#C98550;--ev-live:#FF6B6B;
+  --ev-bar:calc(60px + max(6px,env(safe-area-inset-bottom)));
+}
+body.ev.ev-v-nich{background:var(--ev-night) radial-gradient(1.5px 1.5px at 8% 12%,rgba(251,246,243,.8) 50%,transparent 51%),radial-gradient(1px 1px at 22% 44%,rgba(251,246,243,.6) 50%,transparent 51%),radial-gradient(1.5px 1.5px at 91% 20%,rgba(251,246,243,.75) 50%,transparent 51%),radial-gradient(1px 1px at 96% 62%,rgba(251,246,243,.55) 50%,transparent 51%),radial-gradient(1px 1px at 4% 78%,rgba(251,246,243,.55) 50%,transparent 51%);background-color:var(--ev-night);background-attachment:fixed}
+.ev-v-nich :focus-visible{outline:2px solid var(--ev-night-link);outline-offset:2px}
+
+/* ── the paper between the skies ── */
+.ev-v-nich .ev-main{padding-top:8px;border-radius:24px 24px 0 0;background:var(--ev-bg)}
+.ev-v-nich.ev-k-home .ev-main{border-radius:0}
+.ev-v-nich .ev-section>h2::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 4c1 7 4 10 12 12-8 2-11 5-12 12-1-7-4-10-12-12 8-2 11-5 12-12z' fill='%23F3BDBC' stroke='%23C98550' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.ev-v-nich .ev-by-sizes .ev-tiles{flex-wrap:wrap;overflow:visible}
+.ev-v-nich .ev-by-sizes .ev-tiles a{min-width:64px;height:58px;padding:0 10px}
+.ev-trustline{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;color:var(--ev-sub)}
+.ev-trustline li{position:relative;padding-left:14px}
+.ev-trustline li::before{content:"";position:absolute;left:0;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--ev-star)}
+
+/* ── the header: night ── */
+.ev-v-nich .ev-top{background:var(--ev-night);border-bottom:0;color:var(--ev-night-ink)}
+.ev-v-nich .ev-top-row>*>a,.ev-v-nich .ev-top .ev-icon,.ev-v-nich .ev-menu>summary,.ev-v-nich .ev-cats a{color:var(--ev-night-ink)}
+.ev-v-nich .ev-cats{border-top-color:rgba(197,202,224,.18)}
+.ev-v-nich .ev-cats a[aria-current]{color:var(--ev-glow)}
+.ev-v-nich .ev-icon:hover,.ev-v-nich .ev-menu[open]>summary{background:rgba(251,246,243,.12)}
+.ev-v-nich .ev-cart .cart-count{background:var(--ev-glow);color:var(--ev-night)}
+.ev-v-nich .ev-menu-panel a{color:var(--ev-text)}
+.ev-top-air{display:none}
+
+/* ── a phone: the header is the wordmark alone and scrolls away; the bar below is what stays ── */
+@media(max-width:899px){
+.ev-v-nich:not(.ev-k-checkout) .ev-top{position:static}
+.ev-v-nich:not(.ev-k-checkout) .ev-top-row{display:flex;justify-content:center;min-height:58px}
+.ev-v-nich:not(.ev-k-checkout) .ev-lead,.ev-v-nich:not(.ev-k-checkout) .ev-actions{display:none}
+.ev-v-nich:not(.ev-k-checkout) .ev-foot{padding-bottom:calc(var(--ev-bar) + 30px)}
+.ev-v-nich:not(.ev-k-checkout) .look-bar{position:static}
+
+.ev-v-nich .ev-bar{position:fixed;z-index:40;left:0;right:0;bottom:0;display:grid;grid-template-columns:72px 1fr 1fr 1fr 72px;align-items:start;height:var(--ev-bar);background:var(--ev-night);box-shadow:0 -1px 0 rgba(197,202,224,.16)}
+.ev-v-nich .ev-bar .ev-tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:60px;color:var(--ev-night-sub);font-size:11px;line-height:1;text-decoration:none;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ev-v-nich .ev-bar summary.ev-tab::-webkit-details-marker{display:none}
+.ev-v-nich .ev-bar .ev-tab svg{width:24px;height:24px}
+.ev-v-nich .ev-bar .ev-tab[aria-current],.ev-v-nich .ev-tab-sheet[open]>summary{color:var(--ev-night-ink)}
+/* An open sheet dims the page above the bar; a tap there lands on the tab and closes it. */
+.ev-v-nich .ev-tab-sheet[open]>summary::before{content:"";position:fixed;z-index:-1;left:0;right:0;top:0;bottom:var(--ev-bar);background:rgba(24,30,53,.55);cursor:default}
+.ev-v-nich .ev-sheet{position:fixed;z-index:1;left:0;right:0;bottom:var(--ev-bar);max-height:min(76vh,580px);overflow-y:auto;padding:22px 18px 18px;border-radius:24px 24px 0 0;background:var(--ev-dusk);color:var(--ev-night-ink);box-shadow:0 -12px 40px rgba(0,0,0,.35)}
+.ev-v-nich .ev-tab-cart .cart-count{position:absolute;top:7px;left:calc(50% + 5px);min-width:18px;height:18px;padding:0 5px;line-height:18px;font-size:11px;background:var(--ev-glow);color:var(--ev-night)}
+/* The moon rises a little above the bar. */
+.ev-v-nich .ev-tab-air>summary{height:70px;margin-top:-10px;justify-content:flex-end;padding-bottom:9px;gap:5px}
+.ev-v-nich .ev-bar .ev-moon-tab{box-shadow:inset -10px -3px 0 0 var(--ev-night-ink),0 0 0 7px var(--ev-night)}
+.ev-v-nich .ev-bar .ev-tab-air.is-on .ev-moon-tab{box-shadow:0 0 0 7px var(--ev-night),0 0 0 10px rgba(243,189,188,.4)}
+
+/* Where a page has its own bar — «Додати в кошик» — the two are one: it lies over the three middle tabs while the sizes are on screen and rides away with them. */
+.ev-v-nich .ev-addbar{z-index:45;margin:0 56px;padding:10px 8px calc(4px + max(6px,env(safe-area-inset-bottom)));border-radius:22px;background:var(--ev-night);backdrop-filter:none}
+.ev-v-nich .ev-addbar .btn.big{min-height:50px}
+.ev-v-nich .ev-addbar:has([disabled]){position:static;margin:0;padding:10px 0;background:none}
+/* On that page the moon does not rise above the bar, so nothing of it shows over the button. */
+.ev-v-nich.ev-k-product .ev-tab-air>summary{height:60px;margin-top:0;justify-content:center;padding-bottom:0;gap:3px}
+.ev-v-nich.ev-k-product .ev-bar .ev-moon-tab{width:26px;height:26px;box-shadow:inset -7px -2px 0 0 var(--ev-night-ink)}
+.ev-v-nich.ev-k-product .ev-bar .ev-tab-air.is-on .ev-moon-tab{box-shadow:0 0 0 3px rgba(243,189,188,.4)}
+.ev-v-nich.ev-k-product .ev-tab-air.is-on>summary::after{top:8px;left:calc(50% + 6px)}
+.ev a.ev-strip{display:flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:0 16px 10px;color:var(--ev-night-ink);font-size:15px;font-weight:700;text-decoration:none}
+.ev-strip u{color:var(--ev-glow)}
+}
+.ev-bar,.ev-strip{display:none}
+
+/* The moon: a crescent while no broadcast is on, full and glowing while one is. */
+.ev-moon-tab{display:block;width:36px;height:36px;border-radius:50%;background:var(--ev-night);box-shadow:inset -10px -3px 0 0 var(--ev-night-ink)}
+.is-on>summary .ev-moon-tab{background:radial-gradient(circle at 35% 30%,#FFFDF8,var(--ev-glow) 85%);box-shadow:0 0 0 3px rgba(243,189,188,.4);animation:ev-breathe 2.4s ease-in-out 3}
+.ev-v-nich .ev-tab-air.is-on>summary,.ev-v-nich .ev-top-air.is-on>summary{color:var(--ev-glow);font-weight:700}
+.ev-v-nich .ev-tab-air.is-on>summary::after{content:"";position:absolute;top:9px;left:calc(50% + 9px);width:10px;height:10px;border-radius:50%;background:var(--ev-live);box-shadow:0 0 0 2px var(--ev-night)}
+@keyframes ev-breathe{50%{box-shadow:0 0 0 7px var(--ev-night),0 0 0 16px rgba(243,189,188,.18)}}
+@media(prefers-reduced-motion:reduce){.is-on>summary .ev-moon-tab{animation:none}}
+
+/* ── what is written on the night: sheets, the header's card, notes ── */
+.ev-v-nich .ev-sheet .ev-sheet-title,.ev-v-nich .ev-top-card .ev-sheet-title,.ev-v-nich .ev-note-night .ev-sheet-title{color:var(--ev-night-ink)}
+.ev-v-nich .ev-sheet .ev-sheet-text,.ev-v-nich .ev-top-card .ev-sheet-text{color:var(--ev-night-sub)}
+.ev-v-nich .ev-sheet .ev-btn,.ev-v-nich .ev-top-card .ev-btn,.ev-v-nich .ev-btn-glow,.ev-v-nich a.ev-btn-glow{background:var(--ev-glow);color:var(--ev-night);box-shadow:0 6px 0 -2px rgba(243,189,188,.3)}
+.ev-v-nich .ev-sheet a.ev-btn-quiet,.ev-v-nich .ev-top-card a.ev-btn-quiet,.ev-v-nich .ev-sky a.ev-btn-quiet,.ev-v-nich .ev-note-night a.ev-btn-quiet{background:transparent;color:var(--ev-night-ink);box-shadow:inset 0 0 0 1px rgba(251,246,243,.45)}
+.ev-v-nich .ev-sheet a.ev-row,.ev-v-nich .ev-top-card a.ev-row,.ev-v-nich .ev-note-night a.ev-row{border-top-color:rgba(197,202,224,.2);color:var(--ev-night-ink)}
+.ev-v-nich .ev-sheet .ev-row>svg,.ev-v-nich .ev-top-card .ev-row>svg,.ev-v-nich .ev-note-night .ev-row>svg{color:var(--ev-night-sub)}
+.ev-v-nich .ev-sheet .ev-channel-sign,.ev-v-nich .ev-top-card .ev-channel-sign,.ev-v-nich .ev-note-night .ev-channel-sign{background:var(--ev-night);color:var(--ev-glow)}
+.ev-v-nich .ev-sheet .ev-channel-text small,.ev-v-nich .ev-top-card .ev-channel-text small,.ev-v-nich .ev-note-night .ev-channel-text small{color:var(--ev-night-sub)}
+.ev-sheet-hint{margin:14px 0 0;font-family:var(--ev-script);font-size:19px;color:var(--ev-glow)}
+.ev-sheet-contacts{display:flex;flex-direction:column;gap:4px;margin:14px 0 0;font-size:14px;color:var(--ev-night-sub)}
+.ev-v-nich .ev-sheet-contacts a{color:var(--ev-night-link)}
+.ev-v-nich .ev-note-night{background:var(--ev-night);color:var(--ev-night-ink)}
+/* The catalogue's sheet is paper: it is about goods. */
+.ev-v-nich .ev-sheet.ev-sheet-paper{background:var(--ev-bg);color:var(--ev-text)}
+.ev-v-nich .ev-sheet-paper .ev-sheet-title{color:var(--ev-text)}
+.ev-v-nich .ev-sheet-paper a.ev-row{border-top-color:var(--ev-rule);color:var(--ev-text)}
+.ev-v-nich .ev-sheet-paper .ev-row>svg{color:var(--ev-sub)}
+.ev-sheet-cap{margin:12px 0 6px;font-size:13px;color:var(--ev-sub)}
+.ev .ev-sheet-cap a{color:inherit}
+.ev-sheet-chips{list-style:none;margin:0 0 4px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.ev .ev-sheet-chips a{display:inline-flex;align-items:center;justify-content:center;min-width:52px;min-height:44px;padding:0 12px;border-radius:14px;background:var(--ev-surface);color:var(--ev-text);font-family:var(--ev-head);text-decoration:none;box-shadow:inset 0 0 0 1px var(--ev-rule)}
+
+/* ── the home page opens in the sky ── */
+.ev-sky{padding:2px 0 26px;color:var(--ev-night-ink);background:linear-gradient(180deg,var(--ev-night) 0%,var(--ev-dusk) 100%)}
+.ev-sky-in{display:grid;gap:6px}
+.ev-v-nich .ev-sky .ev-kicker{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:22px;color:var(--ev-glow)}
+.ev-v-nich .ev-sky h1,.ev-v-nich .ev-sky h2{color:var(--ev-night-ink)}
+.ev-sky h1,.ev-sky-title{margin:0 0 12px;font-size:clamp(32px,8.2vw,60px);line-height:1.06}
+.ev-v-nich .ev-sky .ev-accent{color:var(--ev-glow)}
+.ev-v-nich .ev-sky .ev-lede{margin:0 0 18px;max-width:36ch;color:var(--ev-night-sub)}
+.ev-v-nich .ev-sky h1.ev-sky-brand{margin:18px 0 0;font:400 16px/1.4 var(--ev-body);color:var(--ev-night-sub)}
+.ev-sky-art{position:relative;display:flex;justify-content:center;align-items:flex-end;height:178px;margin-top:10px}
+.ev-moon{position:absolute;left:50%;bottom:0;width:178px;height:178px;margin-left:-89px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFFDF8,var(--ev-glow) 88%);box-shadow:0 0 0 14px rgba(243,189,188,.09),0 0 0 32px rgba(243,189,188,.05)}
+.ev-sky:not(.is-on) .ev-moon{box-shadow:inset -34px -10px 0 0 rgba(24,30,53,.28),0 0 0 14px rgba(243,189,188,.07)}
+.ev-sky-art img{position:relative;width:auto;height:158px}
+.ev-sky-art .ev-dress{transform:rotate(-6deg) translateX(10%)}
+.ev-sky-art .ev-romper{transform:rotate(5deg) translateX(-8%)}
+.ev-stars{margin-top:16px}
+.ev-stars p{margin:0 0 10px;font-family:var(--ev-script);font-size:20px;color:var(--ev-glow)}
+.ev-stars ul{position:relative;list-style:none;margin:0;padding:0;display:flex;justify-content:space-between;max-width:380px}
+/* The constellation: a dashed line through the four signs. */
+.ev-stars ul::before{content:"";position:absolute;left:36px;right:36px;top:27px;border-top:1.5px dashed rgba(197,202,224,.45)}
+.ev a.ev-star{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:72px;color:var(--ev-night-ink);font-size:13px;line-height:1.2;text-decoration:none}
+.ev-star .ev-sign{width:56px;height:56px;background:var(--ev-night);color:var(--ev-glow);box-shadow:inset 0 0 0 1.5px var(--ev-glow)}
+.ev-star.is-on .ev-sign{background:var(--ev-glow);color:var(--ev-night)}
+.ev-star.is-on span:last-child{color:var(--ev-glow);font-weight:700}
+/* The cloud's edge: where the paper meets the sky on the home page. */
+.ev-v-nich.ev-k-home .ev-sky+.ev-main{position:relative;padding-top:14px}
+.ev-v-nich.ev-k-home .ev-sky+.ev-main::before{content:"";position:absolute;left:0;right:0;top:-17px;height:18px;background:radial-gradient(circle at 20px 20px,var(--ev-bg) 19.5px,transparent 20px) 0 0/40px 18px repeat-x}
+
+/* ── the footer: night ── */
+.ev-v-nich .ev-foot{background:var(--ev-night);border-top:0;color:var(--ev-night-ink)}
+.ev-v-nich .ev-foot-col a,.ev-v-nich .ev-foot-col span{color:var(--ev-night-ink)}
+.ev-v-nich .ev-foot-brand p,.ev-v-nich .ev-credit,.ev-v-nich .ev-credit a{color:var(--ev-night-sub)}
+.ev-v-nich .ev-foot-links svg{color:var(--ev-glow)}
+
+/* ── a wide screen: no bar; the broadcast and the channels open from the header ── */
+@media(min-width:900px){
+.ev-top-air{display:block;position:relative;margin-right:8px}
+.ev-top-air>summary{display:inline-flex;align-items:center;gap:9px;min-height:40px;padding:0 15px 0 8px;border-radius:999px;color:var(--ev-night-ink);font-size:14px;font-weight:700;list-style:none;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(251,246,243,.35)}
+.ev-top-air>summary::-webkit-details-marker{display:none}
+.ev-top-air .ev-moon-tab{width:24px;height:24px;box-shadow:inset -7px -2px 0 0 var(--ev-night-ink)}
+.ev-top-air[open]>summary::before{content:"";position:fixed;inset:0;z-index:1;cursor:default}
+.ev-top-card{position:absolute;z-index:2;right:0;top:50px;width:380px;padding:22px 20px 16px;border-radius:22px;background:var(--ev-dusk);color:var(--ev-night-ink);box-shadow:0 18px 44px rgba(0,0,0,.4)}
+.ev-sky{padding:26px 0 44px}
+.ev-sky-in{grid-template-columns:1.1fr 1fr;column-gap:40px;align-items:center}
+.ev-sky-art{grid-row:1/3;grid-column:2;height:340px;margin:0}
+.ev-moon{width:330px;height:330px;margin-left:-165px}
+.ev-sky-art img{height:300px}
+.ev-stars{grid-column:1}
+}

@@ -5,7 +5,8 @@
 export class OfflineAuthError extends Error {
   constructor(
     message: string,
-    readonly code: 'no_cache' | 'mismatch'
+    /** `other_store`: the till holds another store's goods and queue (СК8). */
+    readonly code: 'no_cache' | 'mismatch' | 'other_store'
   ) {
     super(message);
     this.name = 'OfflineAuthError';

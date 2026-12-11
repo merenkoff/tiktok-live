@@ -9,10 +9,14 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 const meta = new Map<string, unknown>();
+let failSave = false;
 vi.mock('@pos/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@pos/platform')>()),
   getMeta: async (key: string) => meta.get(key),
-  setMeta: async (key: string, value: unknown) => void meta.set(key, value),
+  setMeta: async (key: string, value: unknown) => {
+    if (failSave) throw new Error('quota');
+    meta.set(key, value);
+  },
 }));
 
 import SsiTerminalCard from './SsiTerminalCard';
@@ -21,7 +25,20 @@ import { SSI_TERMINAL_META_KEY } from '../lib/ssiTerminal';
 describe('SsiTerminalCard', () => {
   beforeEach(() => {
     meta.clear();
+    failSave = false;
     invoke.mockReset();
+  });
+
+  it('says so when the settings could not be kept', async () => {
+    failSave = true;
+    render(<SsiTerminalCard className="" />);
+    fireEvent.click(screen.getByTestId('ssi-terminal-enabled'));
+    fireEvent.change(screen.getByTestId('ssi-terminal-host'), { target: { value: '192.168.1.60' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ssi-terminal-save'));
+    });
+    expect(meta.has(SSI_TERMINAL_META_KEY)).toBe(false);
+    expect(screen.getByTestId('ssi-terminal-status')).toHaveTextContent('Не вдалося зберегти');
   });
 
   it('saves the terminal on this computer only with a local address and a clean merchant id', async () => {

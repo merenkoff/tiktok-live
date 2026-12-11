@@ -61,7 +61,7 @@ export interface PosPlan {
  * single payment (decision Д6, 2026-10-25: «Борги» — 400 грн один раз).
  */
 export interface PosAddon {
-  id: 'tables' | 'debts' | 'pass';
+  id: 'tables' | 'debts' | 'pass' | 'store-group' | 'remote-kitchen';
   name: string;
   /** UAH — a month for `month`, the whole price for `once`. */
   price: number;
@@ -95,7 +95,12 @@ const PASS_EXTRA_DEVICES = 4;
  * prices from here instead of typing them a second time. Tables are 150 грн a
  * month since 2026-10-25 (50 before — the owner's word that day); «Роздача»,
  * the waiters' dish runner, 100 грн a month since 2026-12-01, with four more
- * devices in the plan.
+ * devices in the plan. «Мережа магазинів» (a month per store of a group) and
+ * «Віддалена кухня» (a month per point; the kitchen of the pair pays nothing
+ * for it) are the owner's decision Д24 of 2026-11-30, published with track
+ * СК's launch (TechDocs/POS_STORE_GROUPS.md §8а). Each id is the module the
+ * super admin's ledger prices (`pos_billing_addon_prices`, seeded by
+ * migrations 127 and 150 — a test holds the two lists equal).
  */
 const POS_ADDONS = [
   {
@@ -123,6 +128,22 @@ const POS_ADDONS = [
     forWhom: 'Для ресторану з офіціантами — поверх «Столів».',
     devices: PASS_EXTRA_DEVICES,
   },
+  {
+    id: 'store-group',
+    name: 'Мережа магазинів',
+    price: 100,
+    period: 'month',
+    note: 'За кожен магазин групи — від двох магазинів одного власника: один пароль і перемикач магазинів, виторг усіх разом, меню з магазину в магазин, один PIN працівника на касах кількох магазинів і переміщення товару між ними.',
+    forWhom: 'Для власника кількох магазинів чи закладів.',
+  },
+  {
+    id: 'remote-kitchen',
+    name: 'Віддалена кухня',
+    price: 300,
+    period: 'month',
+    note: 'За точку — кав\'ярню чи кіоск, — що продає страви вашої окремої кухні (dark kitchen): точка питає кухню, коли буде страва, і продає її своїм чеком. Кухня отримує модуль у парі без доплати.',
+    forWhom: 'Для власника точки й окремої кухні.',
+  },
 ] satisfies PosAddon[];
 
 /** One add-on by id — the copy that names an add-on's price reads it from here, never a typed figure. */
@@ -140,6 +161,12 @@ export const DEBTS_ADDON = posAddon('debts');
 
 /** «Роздача» — the waiters' dish runner over «Столи», with more devices in the plan. */
 export const PASS_ADDON = posAddon('pass');
+
+/** «Мережа магазинів» — a month per store of an owner's group (decision Д24, track СК). */
+export const STORE_GROUP_ADDON = posAddon('store-group');
+
+/** «Віддалена кухня» — a month per point that sells a kitchen's dishes (decision Д24). */
+export const REMOTE_KITCHEN_ADDON = posAddon('remote-kitchen');
 
 /** The footnote behind the «*» on a locked price: what is actually fixed is its euro equivalent. */
 export function priceLockNote(plan: PosPlan): string | null {
@@ -209,10 +236,10 @@ export const PRICING = {
      * The day a price here last changed: an article or a landing that prints
      * our prices says it was updated no earlier than this (`latestDay`).
      */
-    changedAt: '2026-12-01',
+    changedAt: '2026-12-11',
     billing: 'Помісячно, без передплати за рік.',
     label: `Безкоштовно на період запуску, далі від ${BASE_PLAN_PRICE} грн/міс за магазин`,
-    detail: `Зараз каса безкоштовна — на період запуску, без обмежень за кількістю продажів. Далі — ${BASE_PLAN_PRICE} грн/міс за магазин (до 4 кас) з фіскалізацією через Checkbox або Cashalot чи ${OWN_PRRO_PLAN_PRICE} грн/міс із власним ПРРО, коли він вийде; столи для ресторану — ще ${TABLES_ADDON.price} грн/міс, роздача для офіціантів — ще ${PASS_ADDON.price} грн/міс і з нею ще до ${PASS_EXTRA_DEVICES} кас або планшетів, а продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}. Оплата помісячно, без передплати за рік, і ціна закріплюється за тими, хто підключився на період запуску.`,
+    detail: `Зараз каса безкоштовна — на період запуску, без обмежень за кількістю продажів. Далі — ${BASE_PLAN_PRICE} грн/міс за магазин (до 4 кас) з фіскалізацією через Checkbox або Cashalot чи ${OWN_PRRO_PLAN_PRICE} грн/міс із власним ПРРО, коли він вийде; столи для ресторану — ще ${TABLES_ADDON.price} грн/міс, роздача для офіціантів — ще ${PASS_ADDON.price} грн/міс і з нею ще до ${PASS_EXTRA_DEVICES} кас або планшетів, кілька магазинів в одному кабінеті (тариф «${STORE_GROUP_ADDON.name}») — ще ${STORE_GROUP_ADDON.price} грн/міс за кожен магазин групи, віддалена кухня — ${REMOTE_KITCHEN_ADDON.price} грн/міс за точку, а продаж під запис (модуль «Борги») — ${addonPriceText(DEBTS_ADDON)}. Оплата помісячно, без передплати за рік, і ціна закріплюється за тими, хто підключився на період запуску.`,
   },
   live: {
     trialMonths: 6,
@@ -529,6 +556,50 @@ export const COMPETITOR_FACTS = {
     kitchenScreenUah: 280,
     /** Poster Site, «Сайт для замовлень» — delivery and pickup. */
     siteUah: 760,
+  },
+  /**
+   * Poster for several locations — read on `checkedAt` for track СК's prices
+   * (TechDocs/POS_STORE_GROUPS.md §8а): the pricing page, the knowledge-base
+   * article on paying for several locations and the franchise page. Its own
+   * record, so the Poster QR article keeps the day ITS pages were read. The
+   * tariffs are the same figures `posterqr.posPlans` holds, read again that
+   * day. Not stated on these pages, so never claimed: on which tariff stock
+   * transfers between locations come, and the size of the discount from the
+   * fifth location.
+   */
+  posterchain: {
+    name: 'Poster',
+    checkedAt: '2026-12-10',
+    sources: {
+      pricing: 'https://joinposter.com/ua/pricing',
+      locations: 'https://knowledge-base.joinposter.com/uk-ua/how-to-prepay-poster-if-you-have-several-locations',
+      franchise: 'https://joinposter.com/ua/business/franchise',
+    },
+    /**
+     * «Кожен додатковий заклад оплачується відповідно до вартості тарифу
+     * акаунта» (pricing); «Додатковий заклад коштує так само як тариф вашого
+     * акаунта», «В усіх закладах в одному акаунті буде однаковий тариф»
+     * (knowledge base).
+     */
+    perLocationAtAccountTariff: true,
+    /** «Починаючи з 5-го закладу діють знижки» — no figure printed. */
+    discountFromLocation: 5,
+    /**
+     * Poster Connect, «Модуль для управління мережею закладів чи франшизою»:
+     * «Спільне меню та база гостей — 200 ₴/міс за акаунт» (pricing); «Кожний
+     * під’єднаний акаунт коштує 200 ₴/міс» (franchise) — the same figure on
+     * both since 2026-12-10 (on 2026-11-30 they read as two different sums).
+     */
+    connectUah: 200,
+    /** The tariffs, UAH a month: billed monthly, and a month when paid for a year; modifiers from Business. */
+    posPlans: [
+      { id: 'Starter', monthlyUah: 600, annualUah: 540, modifiers: false },
+      { id: 'Mini', monthlyUah: 1200, annualUah: 1080, modifiers: false },
+      { id: 'Business', monthlyUah: 1700, annualUah: 1530, modifiers: true },
+      { id: 'Pro', monthlyUah: 2400, annualUah: 2160, modifiers: true },
+    ],
+    /** «Ціна за одну касу з ПРРО — 200 ₴/міс». */
+    prroUah: 200,
   },
   /**
    * Торгсофт — read on `checkedAt`: the home page (its feature list, where
@@ -1142,6 +1213,18 @@ export const FEATURES = {
     label:
       'Віддалена кухня (dark kitchen): точка — кав\'ярня чи кіоск — питає вашу окрему кухню, коли буде страва, гість погоджується, і один чек точки оплачує і своє, і страви кухні; кухня відповідає одним дотиком (або сервер — сам, до порогу), друкує тікет і бачить замовлення на дошці; точка бачить «Готується → Їде → Привезли»; звіт, скільки замовлень вчасно',
   },
+  // Track СК (TechDocs/POS_STORE_GROUPS.md, СК1–СК6): stores of one owner
+  // joined into a group by the super admin — one password and the cabinet's
+  // switcher, the group's day («Усі магазини»), the menu from store to store,
+  // one PIN in several stores and transfers between them. `available` from the
+  // launch at the first client (СК7; decision Д23: no promise before it). The
+  // label names only what ships: no shared catalogue, no locations inside a
+  // store.
+  ownerStoreGroup: {
+    status: 'available',
+    label:
+      'Кілька магазинів одного власника в одному кабінеті: один пароль і перемикач магазинів, виторг усіх разом і кожного окремо, меню з магазину в магазин, один PIN працівника на касах кількох магазинів і переміщення товару між магазинами; склад, ціни й чеки в кожного магазину свої, об\'єднуємо на запит',
+  },
   // Track МР (TechDocs/POS_MARKETER_ROLE.md): live at «Шабля» since 2026-11-07.
   marketerRole: {
     status: 'available',
@@ -1280,6 +1363,7 @@ export const POS_FEATURE_IDS: FeatureId[] = [
   'dishRunner',
   'waiterTablet',
   'remoteKitchen',
+  'ownerStoreGroup',
   'marketerRole',
   'exciseStamps',
   'openBottles',
@@ -1394,6 +1478,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'offlineDesktop',
       'qrPayment',
       'cashRounding',
+      'ownerStoreGroup',
       'tiktokLive',
       'liveSaleCodes',
     ],
@@ -1426,6 +1511,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'stocktakeOffline',
       'qrPayment',
       'cashRounding',
+      'ownerStoreGroup',
     ],
     illustrations: ['/demo-flowers/rose-freedom.svg', '/demo-flowers/bouquet-compliment.svg', '/demo-flowers/tulip-pink.svg'],
     tint: 'bg-tint-flowers',
@@ -1439,7 +1525,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для кав\'ярні за стійкою',
     tagline: 'Тап — і «як завжди»; модифікатори, дошка кухні, стоп-лист, техкарти з фудкостом і матриця меню.',
     bullets: ['Модифікатори з ціною на кнопці', 'Дошка кухні й бару, стоп-лист', 'Техкарти й фудкост'],
-    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['cafeModifiers', 'cafeKitchenBoard', 'cafeTechCards', 'cafeMenuMatrix', 'cafeKitchenTicket', 'qrMenu', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'guestFeedback', 'remoteKitchen', 'ownerStoreGroup', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-cafe/latte.svg', '/demo-cafe/croissant.svg', '/demo-cafe/espresso.svg'],
     tint: 'bg-tint-cafe',
   },
@@ -1452,7 +1538,7 @@ export const VERTICALS: readonly VerticalFact[] = [
     eyebrow: 'Програма для ресторану зі столами',
     tagline: 'План залу, відкриті рахунки, раунди на кухню, передчек і розділення рахунку — з планшета офіціанта.',
     bullets: ['План залу з рахунками столів', 'Раунди на кухню з планшета', 'Розділити рахунок, передчек'],
-    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'remoteKitchen', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
+    featureIds: ['tablesFloorPlan', 'tablesRounds', 'tablesSplitBill', 'tablesPrecheck', 'dishRunner', 'cafeKitchenBoard', 'qrMenu', 'qrMenuTables', 'qrMenuProfile', 'dishAllergens', 'dishLabels', 'dishNutrition', 'qrMenuSocials', 'menuHouseRules', 'guestFeedback', 'guestBill', 'guestOrder', 'waiterCall', 'guestAutoKitchen', 'waiterTablet', 'remoteKitchen', 'ownerStoreGroup', 'marketerRole', 'menuChangeLog', 'exciseStamps', 'openBottles', 'ageCheck', 'dualRegister'],
     illustrations: ['/demo-restaurant/borscht.svg', '/demo-restaurant/ribeye.svg', '/demo-restaurant/wine-red.svg'],
     tint: 'bg-tint-restaurant',
   },
@@ -1487,6 +1573,7 @@ export const VERTICALS: readonly VerticalFact[] = [
       'gtinLookup',
       'stocktakeOffline',
       'qrPayment',
+      'ownerStoreGroup',
     ],
     illustrations: ['/demo-grocery/cheese.svg', '/demo-grocery/potato.svg', '/demo-grocery/milk.svg'],
     tint: 'bg-tint-grocery',

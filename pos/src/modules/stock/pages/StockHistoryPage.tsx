@@ -20,6 +20,7 @@ const REASON_UK: Record<string, string> = {
   inventory: 'Інвентаризація',
   production: 'Виробництво',
   credit: 'Під запис',
+  transfer: 'Переміщення',
 };
 
 export function StockHistoryPage() {

@@ -78,7 +78,28 @@ interface Props {
    * Absent: the cashier runs the card on the terminal and confirms by hand.
    */
   cardTerminal?: CardTerminal | null;
+  /** The modules are still being asked for a terminal — «Картка» waits rather than offer the by-hand button. */
+  cardTerminalResolving?: boolean;
+  /**
+   * What the terminal took, or may have taken, for the cart on screen. Kept by
+   * the caller because this screen closes while the sale is still unfinished —
+   * for an excise stamp, a new bottle, a refused receipt — and a payment the
+   * bank approved must never be asked of the card a second time. Without
+   * `onTerminalHold` the screen keeps it itself, for as long as it is open.
+   */
+  terminalHold?: TerminalHold | null;
+  onTerminalHold?: (hold: TerminalHold | null) => void;
 }
+
+/**
+ * A card payment that is not a sale yet: `paid` — the bank approved it and the
+ * receipt is still to be written; `unknown` — the request left and no answer
+ * came, so the money MAY be gone and nothing else is offered until the cashier
+ * has looked at the terminal's last operation.
+ */
+export type TerminalHold =
+  | { kind: 'paid'; amountCents: number; providerRef: string; summary: string }
+  | { kind: 'unknown'; amountCents: number; message: string };
 
 /** Where the terminal is for the sum on screen. */
 type TerminalState =
@@ -89,7 +110,7 @@ type TerminalState =
   | { phase: 'last'; amountCents: number; last: TerminalLastOperation | { error: string } };
 
 /** A payment the terminal approved — kept so a sale that then fails is filed, not charged twice. */
-type TerminalPaid = { amountCents: number; providerRef: string; summary: string };
+type TerminalPaid = Extract<TerminalHold, { kind: 'paid' }>;
 
 function outcomeText(outcome: TerminalOutcome, title: string): { text: string; tone: 'ok' | 'warn' | 'bad' } {
   switch (outcome.kind) {
@@ -129,12 +150,15 @@ function TerminalPanel({
   onCancel,
   onCheckLast,
   onAcceptLast,
+  onNotPaid,
 }: {
   title: string;
   state: TerminalState;
   onCancel: () => void;
   onCheckLast: () => void;
   onAcceptLast: (last: TerminalLastOperation, amountCents: number) => void;
+  /** The cashier looked at the terminal: this sale's payment is not there. */
+  onNotPaid: () => void;
 }) {
   if (state.phase === 'idle') return null;
   if (state.phase === 'waiting') {
@@ -162,13 +186,18 @@ function TerminalPanel({
       return (
         <div role="alert" className="rounded-sq bg-red-50 text-red-700 px-4 py-3 text-sm space-y-2" data-testid="checkout-terminal-last">
           <p>Не вдалося прочитати останню операцію: {last.error}. Подивіться її на самому терміналі.</p>
-          <button type="button" onClick={onCheckLast} className="sq-btn-quiet">
-            Перевірити ще раз
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onCheckLast} className="sq-btn-quiet">
+              Перевірити ще раз
+            </button>
+            <button type="button" onClick={onNotPaid} className="sq-btn-quiet" data-testid="checkout-terminal-not-paid">
+              Подивилась на терміналі — оплати {formatUah(state.amountCents)} немає
+            </button>
+          </div>
         </div>
       );
     }
-    const matches = last.approvedPurchase && last.amountCents === state.amountCents;
+    const matches = lastIsThisPayment(last, state.amountCents);
     return (
       <div className="rounded-[14px] bg-sq-sidebar px-4 py-3 space-y-2" data-testid="checkout-terminal-last">
         <p className="text-[13px] text-sq-secondary">Остання операція на терміналі</p>
@@ -184,8 +213,21 @@ function TerminalPanel({
           </button>
         ) : (
           <p className="text-[13px] text-sq-muted">
-            Це не оплата {formatUah(state.amountCents)} — гроші за цей продаж не списано, можна провести ще раз.
+            {last.beforeThisAttempt
+              ? `Це попередня операція, проведена ще до цієї спроби — гроші за цей продаж не списано, можна провести ще раз.`
+              : `Це не оплата ${formatUah(state.amountCents)} — гроші за цей продаж не списано, можна провести ще раз.`}{' '}
+            Якщо термінал іще чекає картку — спершу скасуйте на ньому.
           </p>
+        )}
+        {matches && (
+          <>
+            <p className="text-[13px] text-sq-muted">
+              Звірте час і картку: така сама сума могла бути в попереднього покупця.
+            </p>
+            <button type="button" onClick={onNotPaid} className="sq-btn-quiet" data-testid="checkout-terminal-not-this">
+              Ні, це інша оплата
+            </button>
+          </>
         )}
       </div>
     );
@@ -205,6 +247,11 @@ function TerminalPanel({
   );
 }
 
+/** The terminal's last operation is the payment the till lost the answer to. */
+function lastIsThisPayment(last: TerminalLastOperation, amountCents: number): boolean {
+  return last.approvedPurchase && last.amountCents === amountCents && !last.beforeThisAttempt && Boolean(last.providerRef);
+}
+
 /** Two panels side by side from `md` — methods on the left, the chosen one on the right. */
 function isWide(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -222,7 +269,17 @@ export function CheckoutModal({
   onConfirm,
   split = null,
   cardTerminal = null,
+  cardTerminalResolving = false,
+  terminalHold,
+  onTerminalHold,
 }: Props) {
+  // What the terminal took or may have taken (see `Props.terminalHold`).
+  const [ownHold, setOwnHold] = useState<TerminalHold | null>(null);
+  const hold = onTerminalHold ? (terminalHold ?? null) : ownHold;
+  const setHold = onTerminalHold ?? setOwnHold;
+  const terminalPaid: TerminalPaid | null = hold?.kind === 'paid' ? hold : null;
+  // Opened with a card sum already on the terminal: start where it is finished.
+  const heldStep: Step | null = !hold || split ? null : hold.amountCents === totalCents ? 'card' : 'mixed';
   // Cash is rounded when the shop has no small coins (the owner's setting); card
   // and QR never are. Everything cash-side below works off `cashDue`.
   const roundingStep = storeCashRounding(useAuthStore((s) => s.auth?.store.cash_rounding));
@@ -236,11 +293,13 @@ export function CheckoutModal({
   const cashDue = cashQuote ? cashQuote.due_cents : totalCents + cashRoundingDelta(totalCents, roundingStep);
   // A wide till opens straight on cash, the common case, with the list beside
   // it; a phone-width screen shows the list first and one method at a time.
-  const [step, setStep] = useState<Step>(() => (isWide() ? 'cash' : 'methods'));
-  const [cash, setCash] = useState(() => centsToPadText(cashDue));
+  const [step, setStep] = useState<Step>(() => heldStep ?? (isWide() ? 'cash' : 'methods'));
+  const [cash, setCash] = useState(() =>
+    centsToPadText(heldStep === 'mixed' && hold ? Math.max(0, totalCents - hold.amountCents) : cashDue)
+  );
   // The amount on screen was put there by the till, not typed: the first key replaces it.
   const [fresh, setFresh] = useState(true);
-  const [card, setCard] = useState('0');
+  const [card, setCard] = useState(() => (heldStep === 'mixed' && hold ? centsToPadText(hold.amountCents) : '0'));
 
   useEffect(() => {
     if (!split || (step !== 'cash' && step !== 'card') || quotes[step]) return;
@@ -353,25 +412,35 @@ export function CheckoutModal({
   }
 
   function payCard() {
+    if (hold || cardTerminalResolving) return;
     confirm([{ method: 'card', amount_cents: totalCents }]);
   }
 
   // The bank terminal, when this till has one (TechDocs/POS_CARD_TERMINAL_PRIVATBANK.md).
-  const [terminal, setTerminal] = useState<TerminalState>({ phase: 'idle' });
-  const [terminalPaid, setTerminalPaid] = useState<TerminalPaid | null>(null);
+  const [terminal, setTerminal] = useState<TerminalState>(() =>
+    hold?.kind === 'unknown'
+      ? { phase: 'done', amountCents: hold.amountCents, outcome: { kind: 'unknown', message: hold.message } }
+      : { phase: 'idle' }
+  );
   const terminalBusy = terminal.phase === 'waiting' || terminal.phase === 'checking';
+  // «Так, гроші повернуто» is asked twice before an approved payment is forgotten.
+  const [forgetAsk, setForgetAsk] = useState(false);
+  /** The terminal may take `amountCents` now: nothing of another sum is held, nothing is unclear. */
+  const mayCharge = (amountCents: number) => !hold || (hold.kind === 'paid' && hold.amountCents === amountCents);
 
   /** The card sum through the terminal; the payment list once it is approved. */
   async function chargeTerminal(amountCents: number): Promise<TerminalPaid | null> {
-    if (!cardTerminal) return null;
     // Approved already (the sale then failed or the cashier stepped back): file it, never charge twice.
     if (terminalPaid && terminalPaid.amountCents === amountCents) return terminalPaid;
+    // Another sum approved, or an answer lost: never a second request on top of it.
+    if (hold || !cardTerminal || terminalBusy) return null;
     setTerminal({ phase: 'waiting', amountCents });
     const outcome = await cardTerminal.purchase(amountCents);
     setTerminal({ phase: 'done', amountCents, outcome });
+    if (outcome.kind === 'unknown') setHold({ kind: 'unknown', amountCents, message: outcome.message });
     if (outcome.kind !== 'approved') return null;
-    const paid = { amountCents, providerRef: outcome.providerRef, summary: outcome.summary };
-    setTerminalPaid(paid);
+    const paid: TerminalPaid = { kind: 'paid', amountCents, providerRef: outcome.providerRef, summary: outcome.summary };
+    setHold(paid);
     return paid;
   }
 
@@ -386,14 +455,26 @@ export function CheckoutModal({
     setTerminal({ phase: 'checking', amountCents });
     const last = await cardTerminal.lastOperation();
     setTerminal({ phase: 'last', amountCents, last });
+    // The terminal answered and its last operation is not this payment: the card may be asked again.
+    if (!('error' in last) && !lastIsThisPayment(last, amountCents)) setHold(null);
+  }
+
+  /** The cashier's own word that the terminal holds no payment for this sale. */
+  function terminalNotPaid() {
+    setHold(null);
+    setTerminal({ phase: 'idle' });
   }
 
   /** The cashier recognised the terminal's last operation as this payment. */
   function acceptLastOperation(last: TerminalLastOperation, amountCents: number) {
-    if (!last.approvedPurchase || last.amountCents !== amountCents || !last.providerRef) return;
-    const paid = { amountCents, providerRef: last.providerRef, summary: last.summary };
-    setTerminalPaid(paid);
-    setTerminal({ phase: 'done', amountCents, outcome: { kind: 'approved', ...paid } });
+    if (!lastIsThisPayment(last, amountCents) || !last.providerRef) return;
+    const paid: TerminalPaid = { kind: 'paid', amountCents, providerRef: last.providerRef, summary: last.summary };
+    setHold(paid);
+    setTerminal({
+      phase: 'done',
+      amountCents,
+      outcome: { kind: 'approved', amountCents, providerRef: paid.providerRef, summary: paid.summary },
+    });
     if (step === 'mixed') {
       confirm(withCardRef(mixedPayments, paid.providerRef));
     } else {
@@ -413,6 +494,7 @@ export function CheckoutModal({
   }
 
   function payQr() {
+    if (hold) return;
     confirm([
       { method: 'qr', amount_cents: totalCents, provider_ref: dynamicInvoice?.invoiceId ?? null },
     ]);
@@ -421,13 +503,20 @@ export function CheckoutModal({
   function submitCash(e: FormEvent) {
     e.preventDefault();
     if (split && !cashQuote) return;
-    if (cashCents < cashDue) return;
+    if (cashCents < cashDue || hold) return;
     confirm([{ method: 'cash', amount_cents: cashCents }]);
   }
 
   function submitMixed(e: FormEvent) {
     e.preventDefault();
-    if (cashCents + cardCents < mixedDue) return;
+    if (cashCents + cardCents < mixedDue || terminalBusy) return;
+    if (cardCents > 0 && cardTerminalResolving) return;
+    if (hold && !(hold.kind === 'paid' && hold.amountCents === cardCents)) return;
+    if (terminalPaid) {
+      // The bank already has this card sum — with a terminal on this screen or without.
+      confirm(withCardRef(mixedPayments, terminalPaid.providerRef));
+      return;
+    }
     if (cardTerminal && cardCents > 0) {
       void chargeTerminal(cardCents).then((paid) => {
         if (paid) confirm(withCardRef(mixedPayments, paid.providerRef));
@@ -523,6 +612,51 @@ export function CheckoutModal({
         >
           Уже проведено {takenCaption}. Завершіть оплату карткою або поверніть ці гроші на терміналі — чек ще не
           записано.
+        </div>
+      )}
+
+      {terminalPaid && (
+        <div
+          role="alert"
+          className="mx-4 md:mx-7 mb-4 rounded-sq bg-amber-50 text-amber-900 px-4 py-3 text-sm shrink-0 space-y-2"
+          data-testid="checkout-terminal-held"
+        >
+          <p>
+            На терміналі вже прийнято {formatUah(terminalPaid.amountCents)} карткою за цей продаж
+            {terminalPaid.summary ? ` (${terminalPaid.summary})` : ''} — чек ще не записано.{' '}
+            {terminalPaid.amountCents === totalCents
+              ? 'Завершіть оплату в «Картка».'
+              : `Сума до сплати тепер ${formatUah(totalCents)}: завершіть у «Змішана» з карткою ${formatUah(terminalPaid.amountCents)} або скасуйте цю операцію на терміналі.`}{' '}
+            Іншим способом оплату не прийняти, доки цю операцію не скасовано на терміналі.
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              if (!forgetAsk) {
+                setForgetAsk(true);
+                return;
+              }
+              setForgetAsk(false);
+              setHold(null);
+              setTerminal({ phase: 'idle' });
+            }}
+            className="sq-btn-quiet"
+            data-testid="checkout-terminal-forget"
+          >
+            {forgetAsk ? 'Так, гроші покупцеві повернуто — забути цю оплату' : 'Цю операцію скасовано на терміналі'}
+          </button>
+        </div>
+      )}
+      {hold?.kind === 'unknown' && step !== 'card' && step !== 'mixed' && (
+        <div
+          role="alert"
+          className="mx-4 md:mx-7 mb-4 rounded-sq bg-red-50 text-red-700 px-4 py-3 text-sm shrink-0"
+          data-testid="checkout-terminal-unclear"
+        >
+          Оплата {formatUah(hold.amountCents)} на терміналі не з’ясована — гроші могли списатися. Відкрийте «
+          {hold.amountCents === totalCents ? 'Картка' : 'Змішана'}» і перевірте останню операцію, перш ніж приймати
+          оплату інакше.
         </div>
       )}
 
@@ -686,7 +820,7 @@ export function CheckoutModal({
 
                 <button
                   type="submit"
-                  disabled={loading || cashCents < cashDue || (split != null && !cashQuote)}
+                  disabled={loading || hold != null || cashCents < cashDue || (split != null && !cashQuote)}
                   className="pos-btn-primary w-full min-h-[60px] rounded-xl text-lg"
                   data-testid="checkout-cash-submit"
                 >
@@ -772,14 +906,23 @@ export function CheckoutModal({
                     onCancel={() => void cardTerminal.cancel()}
                     onCheckLast={() => void checkLastOperation()}
                     onAcceptLast={acceptLastOperation}
+                    onNotPaid={terminalNotPaid}
                   />
                 )}
+                {!cardTerminal && hold?.kind === 'unknown' && (
+                  <div role="alert" className="rounded-sq bg-red-50 text-red-700 px-4 py-3 text-sm space-y-2">
+                    <p>Термінал зараз недоступний з каси — подивіться останню операцію на ньому самому.</p>
+                    <button type="button" onClick={terminalNotPaid} className="sq-btn-quiet">
+                      Подивилась на терміналі — оплати {formatUah(hold.amountCents)} немає
+                    </button>
+                  </div>
+                )}
                 <div className="flex-1" />
-                {cardTerminal ? (
+                {cardTerminal || terminalPaid?.amountCents === totalCents ? (
                   <>
                     <button
                       type="button"
-                      disabled={loading || terminalBusy}
+                      disabled={loading || terminalBusy || !mayCharge(totalCents)}
                       onClick={() => void payCardOnTerminal()}
                       className="pos-btn-primary w-full min-h-[60px] rounded-xl text-lg"
                       data-testid="checkout-terminal-pay"
@@ -792,7 +935,7 @@ export function CheckoutModal({
                             ? `Провести продаж · оплату ${formatUah(totalCents)} прийнято`
                             : `Оплатити на терміналі · ${formatUah(totalCents)}`}
                     </button>
-                    {!terminalBusy && terminalPaid?.amountCents !== totalCents && (
+                    {!terminalBusy && !hold && (
                       <button
                         type="button"
                         disabled={loading}
@@ -807,11 +950,16 @@ export function CheckoutModal({
                 ) : (
                   <button
                     type="button"
-                    disabled={loading}
+                    disabled={loading || cardTerminalResolving || hold != null}
                     onClick={payCard}
                     className="pos-btn-primary w-full min-h-[60px] rounded-xl text-lg"
+                    data-testid="checkout-card-confirm"
                   >
-                    {loading ? 'Обробка…' : `Оплата карткою пройшла · ${formatUah(totalCents)}`}
+                    {loading
+                      ? 'Обробка…'
+                      : cardTerminalResolving
+                        ? 'Шукаємо термінал…'
+                        : `Оплата карткою пройшла · ${formatUah(totalCents)}`}
                   </button>
                 )}
               </div>
@@ -839,7 +987,7 @@ export function CheckoutModal({
                 <div className="flex-1" />
                 <button
                   type="button"
-                  disabled={loading || qrBusy || !qrSrc}
+                  disabled={loading || qrBusy || !qrSrc || hold != null}
                   onClick={payQr}
                   className="pos-btn-primary w-full min-h-[60px] rounded-xl text-lg"
                 >
@@ -851,8 +999,14 @@ export function CheckoutModal({
             {step === 'mixed' && (
               <form onSubmit={submitMixed} className="flex-1 flex flex-col gap-4">
                 <div className="grid sm:grid-cols-2 gap-3.5">
-                  <MoneyField label="Готівка" value={cash} onChange={(v) => { setCash(v); setFresh(false); }} />
-                  <MoneyField label="Картка" value={card} onChange={setCard} />
+                  <MoneyField
+                    label="Готівка"
+                    value={cash}
+                    disabled={terminalBusy}
+                    onChange={(v) => { setCash(v); setFresh(false); }}
+                  />
+                  {/* The card sum is the terminal's once it has it: no retyping under a request or an approval. */}
+                  <MoneyField label="Картка" value={card} disabled={terminalBusy || hold != null} onChange={setCard} />
                 </div>
                 <p className="text-[15px] text-sq-secondary tabular-nums">
                   Разом {formatUah(cashCents + cardCents)}
@@ -874,12 +1028,27 @@ export function CheckoutModal({
                     onCancel={() => void cardTerminal.cancel()}
                     onCheckLast={() => void checkLastOperation()}
                     onAcceptLast={acceptLastOperation}
+                    onNotPaid={terminalNotPaid}
                   />
+                )}
+                {!cardTerminal && hold?.kind === 'unknown' && (
+                  <div role="alert" className="rounded-sq bg-red-50 text-red-700 px-4 py-3 text-sm space-y-2">
+                    <p>Термінал зараз недоступний з каси — подивіться останню операцію на ньому самому.</p>
+                    <button type="button" onClick={terminalNotPaid} className="sq-btn-quiet">
+                      Подивилась на терміналі — оплати {formatUah(hold.amountCents)} немає
+                    </button>
+                  </div>
                 )}
                 <div className="flex-1" />
                 <button
                   type="submit"
-                  disabled={loading || terminalBusy || cashCents + cardCents < mixedDue}
+                  disabled={
+                    loading ||
+                    terminalBusy ||
+                    cashCents + cardCents < mixedDue ||
+                    (cardCents > 0 && cardTerminalResolving) ||
+                    (hold != null && !(hold.kind === 'paid' && hold.amountCents === cardCents))
+                  }
                   className="pos-btn-primary w-full min-h-[60px] rounded-xl text-lg"
                 >
                   {loading
@@ -904,10 +1073,12 @@ export function CheckoutModal({
 function MoneyField({
   label,
   value,
+  disabled = false,
   onChange,
 }: {
   label: string;
   value: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
@@ -919,6 +1090,7 @@ function MoneyField({
           className="min-w-0 w-full bg-transparent outline-none border-0 p-0"
           value={value}
           inputMode="decimal"
+          disabled={disabled}
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => onChange(e.target.value)}
         />

@@ -8,6 +8,7 @@
 // is served.
 
 import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
+import type { ListFilters } from './catalogQuery.js';
 import type { StoreTemplate } from './templates/types.js';
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
@@ -31,10 +32,18 @@ export interface PageCtx {
   template: StoreTemplate;
   /** The look being previewed (`?look=`), or null: the page then says so and stays out of search. */
   look: string | null;
+  /**
+   * The state a previewed look is shown in (`?demo=<word>`, kept like the look
+   * itself) — «as if a broadcast were on» — so whoever chooses a design sees
+   * both states without waiting for one. Always null outside a preview.
+   */
+  demo?: string | null;
   /** The fingerprinted address of a file under `public/` (`../assets.ts`). */
   asset: (path: string) => string;
   /** What the template's `data` read for this page (track ПШ3), by block; a failed block is absent. */
   blocks: Record<string, unknown>;
+  /** A list page's order and filters from its address — only where the template reads them (ПШ4-А). */
+  listing?: ListFilters | null;
 }
 
 export interface LayoutOpts {
@@ -49,6 +58,8 @@ export interface LayoutOpts {
   body: Html;
   /** The current category, to mark it in the menu. */
   activeTag?: number;
+  /** What page this is, for a template's frame that draws its chrome by page: `home`, `list`, `product`… */
+  kind?: string;
   /** The page's main photo, fetched before the stylesheets ask for it (ПШ1-В). */
   preload?: { picture: Picture; sizes: string } | null;
 }
@@ -290,10 +301,16 @@ function grid(ctx: PageCtx, page: ShopPage, emptyText: string): Html {
   return html`<ul class="grid">${page.products.map((p) => productCard(ctx, p))}</ul>`;
 }
 
-export function pager(ctx: PageCtx, page: ShopPage, path: string, extra: Record<string, string> = {}): Html {
+export function pager(
+  ctx: PageCtx,
+  page: ShopPage,
+  path: string,
+  extra: Record<string, string> | URLSearchParams = {}
+): Html {
   if (page.pages <= 1) return raw('');
   const link = (n: number) => {
     const params = new URLSearchParams(extra);
+    params.delete('page');
     if (n > 1) params.set('page', String(n));
     const qs = params.toString();
     return `${ctx.root}${path}${qs ? `?${qs}` : ''}`;

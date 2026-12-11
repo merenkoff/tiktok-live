@@ -156,6 +156,13 @@ export interface VerticalPublicConfig {
    * means the form shows the old empty field.
    */
   autoBarcode?: boolean;
+  /**
+   * The product card asks «Підакцизний» — a bar and a grocery sell beer,
+   * alcohol and tobacco; a boutique and a florist do not (ПШ4-А). Absent (an
+   * older backend or cached auth) reads as «yes», as before; a card that
+   * already is excise keeps its fields whatever this says.
+   */
+  exciseGoods?: boolean;
 }
 
 /** One answer to «чому списуємо»: the stored code and what the owner reads. */
@@ -1868,6 +1875,28 @@ export interface StaffMember {
    * (TechDocs/POS_STAFF_SECTIONS.md). Absent from an older server.
    */
   blocked_sections?: string[];
+  /**
+   * A row tied to a store group's person (СК5, TechDocs/POS_STORE_GROUPS.md):
+   * whether the person works at all and the stores where their one PIN opens
+   * a till. Null — this store's own row; absent from an older server.
+   */
+  person?: StaffPersonInfo | null;
+}
+
+/** The person behind a «Співробітники» row (СК5). */
+export interface StaffPersonInfo {
+  id: number;
+  /** Off — switched off in every store at once; only the group's owner switches it back. */
+  is_active: boolean;
+  /** Where the person's PIN opens a till, this store among them. */
+  stores: Array<{ id: number; name: string }>;
+  /** A marketer in some store, so the PIN is six digits everywhere. Absent from an older server. */
+  marketer?: boolean;
+}
+
+/** A PIN write's answer: the stores a person's one PIN opens now, or null for a store's own row (СК5). */
+export interface StaffPinAnswer {
+  shared_stores: Array<{ id: number; name: string }> | null;
 }
 
 export type StockDocumentType =
@@ -1876,7 +1905,14 @@ export type StockDocumentType =
   | 'adjustment'
   | 'inventory'
   /** Assembles a composite from its components. */
-  | 'production';
+  | 'production'
+  /**
+   * The two halves of a store group's stock transfer (СК6): «ПМ» in each
+   * store, born posted, reversed only whole from «Переміщення». Absent from a
+   * server older than migration 149.
+   */
+  | 'transfer_out'
+  | 'transfer_in';
 export type StockDocumentStatus = 'draft' | 'posted' | 'voided' | 'reversed';
 
 export interface StockDocumentLine {
@@ -2021,6 +2057,11 @@ export interface MovementSummaryRow {
    * Absent from a server older than that.
    */
   credit?: number;
+  /**
+   * A store group's transfers (СК6, migration 149): − sent to another store,
+   * + received from one. Absent from a server older than that.
+   */
+  transfer?: number;
   closing: number;
 }
 

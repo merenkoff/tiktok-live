@@ -314,6 +314,13 @@ export const POS_MIGRATIONS = [
   // One person in several stores of a group: the PIN moves to the person, a
   // tied row keeps none (track СК, СК5, TechDocs/POS_STORE_GROUPS.md).
   '148_pos_people_staff.sql',
+  // Stock from one store of a group to another: a posted ПМ pair, reversed
+  // whole (track СК, СК6, TechDocs/POS_STORE_GROUPS.md). The document types
+  // and the movement reason are widened in 038 and 006, where they live.
+  '149_pos_stock_transfers.sql',
+  // The two extras the site prices since СК7 — «Мережа магазинів» and
+  // «Віддалена кухня» — join the operator's price list ONCE (track СК, Д24).
+  '150_pos_billing_group_prices.sql',
 ] as const;
 
 export function readMigration(file: string): string {

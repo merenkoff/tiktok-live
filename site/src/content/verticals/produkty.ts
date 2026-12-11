@@ -1,5 +1,6 @@
 import type { VerticalContent } from './types';
 import { PRODUCT, PRICING, DEBTS_ADDON, addonPriceText } from '../../lib/productFacts';
+import { latestDay } from '../../lib/formatDate';
 import zoshytBorgiv from '../../assets/illustrations/zoshyt-borgiv.svg';
 import groceryRegister from '../../assets/screenshots/grocery-register.png';
 import groceryWeightPad from '../../assets/screenshots/grocery-weight-pad.png';
@@ -272,5 +273,6 @@ export const produkty: VerticalContent = {
         'Таблиця правил із прикладами, коли заокруглювати не обов\'язково, змішана оплата й повернення готівкою, рядки «Заокруглення» і «До сплати» в чеку ПРРО і що з ПДВ.',
     },
   ],
-  updatedAt: '2026-11-12',
+  // A landing that prints our prices is updated no earlier than the day they last changed.
+  updatedAt: latestDay('2026-11-12', PRICING.pos.changedAt),
 };

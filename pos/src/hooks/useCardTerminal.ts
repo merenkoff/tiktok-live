@@ -59,33 +59,42 @@ export function guardCardTerminal(terminal: CardTerminal, moduleId: string): Car
  * Asked each time the payment screen opens, so a change on «Обладнання»
  * applies to the next sale. No module, or none set up on this computer: null,
  * and the cashier confirms the card by hand as before.
+ *
+ * `resolving` is true from the moment the screen opens until the modules have
+ * answered: the payment screen must not offer «confirm by hand» in that gap,
+ * or a quick tap files a card sale the terminal never saw.
  */
-export function useCardTerminal(open: boolean): CardTerminal | null {
+export function useCardTerminal(open: boolean): { terminal: CardTerminal | null; resolving: boolean } {
   const providers = useModuleSlots(SLOT);
   const [terminal, setTerminal] = useState<CardTerminal | null>(null);
+  const [resolved, setResolved] = useState(false);
   useEffect(() => {
+    setResolved(false);
     if (!open || providers.length === 0) {
       setTerminal(null);
       return;
     }
     let cancelled = false;
     void (async () => {
+      let found: CardTerminal | null = null;
       for (const { value: provide, moduleId } of providers) {
         try {
-          const found = await provide();
-          if (found) {
-            if (!cancelled) setTerminal(guardCardTerminal(found, moduleId));
-            return;
+          const answer = await provide();
+          if (answer) {
+            found = guardCardTerminal(answer, moduleId);
+            break;
           }
         } catch (error) {
           reportModuleEvent({ type: 'module_slot_error', slot: SLOT, moduleId, error });
         }
       }
-      if (!cancelled) setTerminal(null);
+      if (cancelled) return;
+      setTerminal(found);
+      setResolved(true);
     })();
     return () => {
       cancelled = true;
     };
   }, [open, providers]);
-  return open ? terminal : null;
+  return { terminal: open ? terminal : null, resolving: open && providers.length > 0 && !resolved };
 }
