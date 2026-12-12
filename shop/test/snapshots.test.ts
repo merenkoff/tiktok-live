@@ -1,16 +1,16 @@
 // Every page of the base template as HTML files (track ПШ, ПШ1-А): taken before
 // the template mechanism went in, so a change that moves a byte of a store's page
-// shows up here as a diff to read — not as a surprise on a buyer's phone.
+// shows up here as a diff to read — not as a surprise on a buyer's phone. And the
+// pages of the one store that draws with its own template, «Evelin», the same way.
 //
 // `npx vitest run test/snapshots.test.ts -u` rewrites them; a rewrite belongs in
-// its own commit with the reason in its message. The base files' fingerprints
+// its own commit with the reason in its message. The files' fingerprints
 // (`assets.ts`) are read back to their plain names before comparing.
 
 import { describe, expect, it } from 'vitest';
 import { buildServer } from '../src/server.js';
 import { StorefrontApi } from '../src/api.js';
-import { DRESS, SHOP, fakeApi } from './fixtures.js';
-import { EVELIN_LOOKS } from '../src/templates/evelin/looks.js';
+import { DRESS, NO_TEMPLATES, SHOP, fakeApi } from './fixtures.js';
 import type { CatalogApplied, Shop, ShopProduct } from '../src/types.js';
 
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
@@ -106,9 +106,10 @@ function listing(products: ShopProduct[], applied: Partial<CatalogApplied>) {
   };
 }
 
+/** A store with no template of its own: the fixtures' store on the base pages. */
 function server() {
   const fake = fakeApi(ANSWERS);
-  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl), templates: NO_TEMPLATES });
 }
 
 const PAGES: Array<[string, string, number]> = [
@@ -139,10 +140,11 @@ describe('the base template, page by page', () => {
   }
 });
 
-// The variants of «Казкова шафа» the owner chooses between (track ПШ), by
-// `?look=`. Their files are fingerprinted too; read back to plain names. The
-// shop here has every channel filled in, as the real one does — the variants
-// are about where the channels are and how a page says a broadcast is on.
+// «Evelin» as its buyers get it (track ПШ, ПШ-Д31): the store's
+// own template from the real registry. Its files are fingerprinted too; read
+// back to plain names. The shop here has every channel filled in, as the real
+// one does — the template is about where the channels are and how a page says
+// a broadcast is on.
 const WITH_CHANNELS: Shop = {
   ...SHOP,
   tiktok: 'evelin.kids',
@@ -150,8 +152,8 @@ const WITH_CHANNELS: Shop = {
   viber: 'https://invite.viber.com/?g2=AQBexample',
 };
 
-/** The store as a variant draws it: on air (the fixture's answer) or not. */
-function lookServer(live: boolean) {
+/** The store on its own template: on air (the fixture's answer) or not. */
+function ownServer(live: boolean) {
   const fake = fakeApi({
     ...ANSWERS,
     '/api/pos/public/shop/evelin': { status: 200, body: WITH_CHANNELS },
@@ -160,24 +162,28 @@ function lookServer(live: boolean) {
   return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
 }
 
-const LOOK_PAGES: Array<[string, string, boolean]> = [
+const OWN_PAGES: Array<[string, string, boolean]> = [
   ['home', '/evelin/', false],
-  // A broadcast is on: what every page of the variant then says.
+  // A broadcast is on: what every page of the store then says.
   ['home-on-air', '/evelin/', true],
   ['product', '/evelin/p/7', false],
   // A category a buyer narrowed (ПШ4-А): the filter form, open, with what they chose.
   ['category-filtered', '/evelin/c/1?sort=price_asc&size=74&available=1', false],
+  // Pages the base template draws, in this template's frame: the cart with its note about the broadcast's holds,
+  // the checkout while a broadcast is on (a form keeps to itself), «Дякуємо» and «Мої резерви» with their last page.
+  ['cart', '/evelin/cart', false],
+  ['checkout-on-air', '/evelin/checkout', true],
+  ['order', `/evelin/order/${UUID}`, false],
+  ['live-reserve', '/evelin/live', false],
 ];
 
-describe('the variants of «Казкова шафа», page by page', () => {
-  for (const look of Object.keys(EVELIN_LOOKS)) {
-    for (const [name, path, live] of LOOK_PAGES) {
-      it(`draws ${look} ${name}`, async () => {
-        const res = await lookServer(live).inject({ url: `${path}${path.includes('?') ? '&' : '?'}look=${look}` });
-        expect(res.statusCode).toBe(200);
-        const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
-        await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${look}-${name}.html`);
-      });
-    }
+describe('the «Evelin» template, page by page', () => {
+  for (const [name, path, live] of OWN_PAGES) {
+    it(`draws ${name}`, async () => {
+      const res = await ownServer(live).inject({ url: path });
+      expect(res.statusCode).toBe(200);
+      const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
+      await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${name}.html`);
+    });
   }
 });

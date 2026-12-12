@@ -1,0 +1,363 @@
+// «Evelin Kids» as its buyers get it (track ПШ): the store's own template —
+// the look «Казкова шафа» in the variant the owner chose, «Книжка-казка» —
+// drawn for everyone by the real registry, with no preview link (ПШ-Д31).
+// Held here: that it IS every buyer's page (indexable,
+// cached as a public page, no cookie), that the looks which were on offer are
+// gone, and the two things the owner asked to put in plain sight — where the
+// shop's channels are, and that a broadcast is on.
+
+import { describe, expect, it } from 'vitest';
+import { StorefrontApi } from '../src/api.js';
+import { buildServer } from '../src/server.js';
+import { EVELIN } from '../src/templates/evelin/template.js';
+import { BASE_TEMPLATE, REGISTRY, templateFor } from '../src/templates/index.js';
+import type { TemplateRegistry } from '../src/templates/types.js';
+import type { Shop } from '../src/types.js';
+import { DRESS, NO_TEMPLATES, SHOP, fakeApi } from './fixtures.js';
+
+const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
+const API = '/api/pos/public/shop/evelin';
+const UUID = '0b3f2c2e-8f0b-4c55-9d7a-1a2b3c4d5e6f';
+const TOKEN = 'Abc_def-0123456789xyzQRS';
+const TELEGRAM = 'https://t.me/evelin_kids';
+const VIBER = 'https://invite.viber.com/?g2=AQBexample';
+/** The broadcast's own room in TikTok — where «Дивитися» leads while one is on. */
+const ROOM = 'https://www.tiktok.com/@evelin.kids/live';
+
+const WITH_CHANNELS: Shop = { ...SHOP, tiktok: 'evelin.kids', telegram: TELEGRAM, viber: VIBER };
+const NO_CHANNELS: Shop = { ...SHOP, tiktok: null, instagram: null, facebook: null, telegram: null, viber: null };
+
+const ORDER = {
+  client_uuid: UUID,
+  number: 'І-12',
+  status: 'new',
+  status_text: 'нове',
+  created_at: '2026-12-01T10:00:00Z',
+  hold_until: null,
+  total_cents: 69000,
+  payment: 'cod_np',
+  prepay_details: null,
+  delivery: { method: 'np_warehouse', city_name: 'Малин', warehouse_name: 'Відділення №1' },
+  ttn: null,
+  items: [{ name: 'Сукня', label: '98-104', quantity: 1, unit_price_cents: 69000 }],
+};
+
+/** A broadcast buyer's cart (ЕФ5): one thing held, one in the queue. */
+const LIVE_CART = {
+  buyer: { name: 'Оля' },
+  items: [{ claim_id: 11, product_id: 7, variant_id: 70, name: 'Сукня', label: '98', quantity: 1, price_cents: 69000, compare_at_cents: null, image_url: null, thumb_url: null }],
+  total_cents: 69000,
+  live: false,
+  hold_until: '2026-12-04T18:10:00.000Z',
+  waitlist: [{ name: 'Кофта', label: '104', position: 2 }],
+  orders: [],
+};
+
+/**
+ * The store as its buyers get it: a broadcast on, off, or a shop that keeps no
+ * reservations at all (`null`). `templates` is left to the real registry unless
+ * a test names one.
+ */
+function app(live: boolean | null, shop: Shop = WITH_CHANNELS, templates?: TemplateRegistry) {
+  const fake = fakeApi({
+    [API]: { status: 200, body: shop },
+    [`${API}/catalog?tag=1&sort=new`]: { status: 200, body: { products: [], page: 1, pages: 1, total: 0 } },
+    [`${API}/orders/${UUID}`]: { status: 200, body: ORDER },
+    [`${API}/live/${TOKEN}`]: { status: 200, body: LIVE_CART },
+    ...(live === null ? {} : { [`${API}/live-verify`]: { status: 200, body: { live } } }),
+  });
+  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl), templates });
+}
+
+const PAGES = ['/evelin/', '/evelin/c/1', '/evelin/p/7', '/evelin/search', '/evelin/info', '/evelin/cart', `/evelin/order/${UUID}`, '/evelin/live'];
+const page = async (server: ReturnType<typeof app>, url: string) => (await server.inject({ url })).body;
+const BOOK = /<body class="ev ev-kazka ev-v-knyzhka /;
+
+describe('the store draws with its own template', () => {
+  it('is registered for every buyer, and nothing is on preview', () => {
+    expect(REGISTRY.byStore).toEqual({ evelin: EVELIN });
+    expect(REGISTRY.looks).toEqual({});
+    expect(templateFor(REGISTRY, 'evelin')).toBe(EVELIN);
+    expect(templateFor(REGISTRY, 'another-store')).toBe(BASE_TEMPLATE);
+    expect(EVELIN.id).toBe('evelin');
+  });
+
+  it('for a buyer with no link and no cookie: a public page a search engine may index', async () => {
+    const server = app(false);
+    const home = await server.inject({ url: '/evelin/' });
+    expect(home.statusCode).toBe(200);
+    expect(home.body).toMatch(BOOK);
+    expect(home.body).toContain('<link rel="canonical" href="https://shop.example.test/evelin/">');
+    expect(home.body).not.toContain('noindex');
+    expect(home.body).not.toContain('look-bar');
+    expect(home.body).toContain('<title>Evelin &lt;kids&gt; — магазин дитячого одягу</title>');
+    expect(home.body).toContain('<script type="application/ld+json">');
+    expect(home.headers['cache-control']).toBe('public, max-age=15');
+    expect(home.headers['set-cookie']).toBeUndefined();
+
+    const product = await server.inject({ url: '/evelin/p/7' });
+    expect(product.body).toMatch(BOOK);
+    expect(product.body).toContain('<link rel="canonical" href="https://shop.example.test/evelin/p/7">');
+    expect(product.body).toContain('<meta property="og:image" content="https://api.example.test/pos-uploads/dress.jpg">');
+    expect(product.headers['cache-control']).toBe('public, max-age=15');
+
+    const category = await server.inject({ url: '/evelin/c/1' });
+    expect(category.body).toContain('<link rel="canonical" href="https://shop.example.test/evelin/c/1">');
+    expect((await server.inject({ url: '/evelin/info' })).headers['cache-control']).toBe('public, max-age=60');
+
+    // The buyer's own pages stay out of search and out of every cache, as on the base template.
+    for (const url of ['/evelin/cart', '/evelin/checkout', '/evelin/search', `/evelin/order/${UUID}`, `/evelin/l/${TOKEN}`, '/evelin/live']) {
+      const res = await server.inject({ url });
+      expect(res.statusCode, url).toBe(200);
+      expect(res.body, url).toMatch(BOOK);
+      expect(res.body, url).toContain('<meta name="robots" content="noindex">');
+      expect(res.body, url).not.toContain('rel="canonical"');
+      expect(res.headers['cache-control'], url).toBe('no-store');
+    }
+  });
+
+  it('answers the links of the looks that were on offer as the store itself: no strip, no cookie, no state of its own', async () => {
+    const server = app(false);
+    for (const gone of ['kazka', 'knyzhka', 'nich', 'lihtaryk', 'atelier', 'studio', 'more']) {
+      const res = await server.inject({ url: `/evelin/?look=${gone}&demo=live`, headers: { cookie: `shop_look=${gone}; shop_demo=live` } });
+      expect(res.statusCode, gone).toBe(200);
+      expect(res.body, gone).toMatch(BOOK);
+      expect(res.body, gone).not.toContain('look-bar');
+      // The API says no broadcast is on, and no address or cookie can say otherwise to a buyer.
+      expect(res.body, gone).not.toContain('ev-on-air');
+      expect(res.body, gone).toContain('<link rel="canonical" href="https://shop.example.test/evelin/">');
+      expect(res.headers['set-cookie'], gone).toBeUndefined();
+      expect(res.headers['cache-control'], gone).toBe('public, max-age=15');
+    }
+  });
+
+  it('leaves every other store on the base pages', async () => {
+    const fake = fakeApi({ '/api/pos/public/shop/other': { status: 200, body: { ...SHOP, code: 'other', name: 'Other shop' } } });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+    const res = await server.inject({ url: '/other/cart' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<body data-store="other" data-root="/other">');
+    expect(res.body).toContain('/assets/theme/other.css');
+    expect(res.body).not.toContain('/assets/t/evelin/');
+    // And never asks whether that store is on air: only a template's frame does.
+    expect(fake.calls.map((c) => c.url)).not.toContain('/api/pos/public/shop/other/live-verify');
+  });
+
+  it('draws the pages it has none of its own for as the base ones, in its frame', async () => {
+    const main = (body: string) => /<main[^>]*>\n([\s\S]*?)<\/main>/.exec(body)?.[1] ?? '';
+    const own = app(null);
+    const base = app(null, WITH_CHANNELS, NO_TEMPLATES);
+    const urls = ['/evelin/cart', '/evelin/checkout', '/evelin/info', `/evelin/order/${UUID}`, `/evelin/l/${TOKEN}`, '/evelin/live', '/evelin/p/999', '/evelin/nothing-here'];
+    for (const url of urls) {
+      const mine = await own.inject({ url });
+      const theirs = await base.inject({ url });
+      expect(mine.statusCode, url).toBe(theirs.statusCode);
+      expect(mine.headers['cache-control'], url).toBe(theirs.headers['cache-control']);
+      expect(main(theirs.body).length, url).toBeGreaterThan(20);
+      expect(main(mine.body), url).toBe(main(theirs.body));
+      expect(mine.body, url).toMatch(BOOK);
+    }
+    // Where the shop keeps reservations, two of them get the template's own end — after the base page, never instead of it.
+    const keeps = app(false);
+    for (const [url, end] of [['/evelin/cart', '<aside class="ev-note ev-note-lyasse">'], ['/evelin/live', '<section class="ev-section ev-steps">']] as const) {
+      const mine = main((await keeps.inject({ url })).body);
+      const theirs = main((await app(false, WITH_CHANNELS, NO_TEMPLATES).inject({ url })).body);
+      expect(mine.startsWith(theirs), url).toBe(true);
+      expect(mine.slice(theirs.length), url).toContain(end);
+    }
+  });
+
+  it('is previewed like any look when it is registered as one: out of search, and «as during a broadcast» on request', async () => {
+    // How the next change of the store's look will be shown to its owner before buyers see it.
+    const next: TemplateRegistry = { byStore: {}, looks: { evelin: { next: EVELIN } } };
+    const server = app(false, WITH_CHANNELS, next);
+    const opened = await server.inject({ url: '/evelin/p/7?look=next' });
+    expect(opened.body).toMatch(BOOK);
+    expect(opened.body).toContain('<div class="look-bar" role="status">Варіант дизайну «Книжка-казка» — бачите лише ви.');
+    expect(opened.body).toContain('<meta name="robots" content="noindex">');
+    expect(opened.body).not.toContain('rel="canonical"');
+    expect(opened.headers['cache-control']).toBe('private, no-store');
+    expect(opened.body).not.toContain('ev-on-air');
+    // The API says no broadcast is on; a preview may show one all the same.
+    const shown = await server.inject({ url: '/evelin/p/7?look=next&demo=live' });
+    expect(shown.body).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
+    expect(shown.body).toContain(`href="${ROOM}"`);
+  });
+});
+
+describe('a broadcast and the channels, on every page', () => {
+  it('says a broadcast is on on every page, with the way into its room', async () => {
+    const server = app(true);
+    for (const url of PAGES) {
+      const body = await page(server, url);
+      expect(body, url).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
+      expect(body, url).toContain(`href="${ROOM}"`);
+    }
+  });
+
+  it('says nothing is on, and leads into no room, when none is', async () => {
+    const server = app(false);
+    for (const url of PAGES) {
+      const body = await page(server, url);
+      expect(body, url).not.toMatch(/<body class="ev [^"]*\bev-on-air\b/);
+      expect(body, url).not.toContain(ROOM);
+      expect(body, url).not.toContain('Зараз ефір у TikTok');
+    }
+  });
+
+  it('has the channels on the home page before the goods, and within reach on every other page', async () => {
+    const server = app(false);
+    const home = await page(server, '/evelin/');
+    expect(home.indexOf(TELEGRAM)).toBeGreaterThan(0);
+    expect(home.indexOf(TELEGRAM)).toBeLessThan(home.indexOf('id="catalog"'));
+    for (const url of ['/evelin/c/1', '/evelin/p/7', '/evelin/cart', '/evelin/info', `/evelin/order/${UUID}`]) {
+      const body = await page(server, url);
+      expect(body, url).toContain(`href="${TELEGRAM}"`);
+      expect(body, url).toContain(`href="${VIBER}"`);
+    }
+  });
+
+  it('leads to «Мої резерви з ефіру» only where the shop keeps reservations', async () => {
+    const keeps = await page(app(false), '/evelin/p/7');
+    expect(keeps).toContain('href="/evelin/live"');
+    const none = app(null);
+    for (const url of ['/evelin/', '/evelin/p/7', '/evelin/cart']) {
+      expect(await page(none, url), url).not.toContain('href="/evelin/live"');
+    }
+  });
+
+  it('keeps the checkout to its form: no block of channels, no note, and a broadcast opens beside it', async () => {
+    for (const url of ['/evelin/checkout', `/evelin/l/${TOKEN}`]) {
+      const off = await page(app(false), url);
+      for (const part of ['ev-before-foot', 'class="ev-note', 'ev-social']) {
+        expect(off, `${url} ${part}`).not.toContain(part);
+      }
+      expect(off, url).toContain('data-checkout');
+      // While a broadcast is on, a way into it from a half-filled form opens beside the form, never instead of it.
+      const on = await page(app(true), url);
+      const ways = on.match(new RegExp(`<a [^>]*href="${ROOM}"[^>]*>`, 'g')) ?? [];
+      expect(ways.length, url).toBeGreaterThan(0);
+      for (const link of ways) expect(link, url).toContain('target="_blank"');
+    }
+  });
+
+  it('writes no style into a tag and keeps one heading per page', async () => {
+    for (const live of [true, false]) {
+      const server = app(live);
+      for (const url of [...PAGES, '/evelin/checkout', `/evelin/l/${TOKEN}`, '/evelin/nothing-here']) {
+        const body = await page(server, url);
+        expect(body, url).not.toMatch(/\sstyle="/);
+        expect(body.match(/<h1[\s>]/g) ?? [], `${url} live=${live}`).toHaveLength(1);
+      }
+    }
+  });
+
+  it('draws a shop with no channel and no broadcast without an empty block', async () => {
+    const server = app(null, NO_CHANNELS);
+    for (const url of PAGES.filter((u) => u !== '/evelin/live')) {
+      const res = await server.inject({ url });
+      expect(res.statusCode, url).toBe(200);
+      for (const part of ['ev-social', 'ev-before-foot', 'ev-community', 'ev-menu-net', 'ev-signoff', 'ev-channels', 'ev-minis', 'class="ev-air"']) {
+        expect(res.body, `${url} ${part}`).not.toContain(part);
+      }
+    }
+  });
+});
+
+describe('the book', () => {
+  it('hangs the bookmark inside the header, calls its menu «Зміст» and opens with the channels as the first chapter', async () => {
+    const on = await page(app(true), '/evelin/');
+    const header = /<header class="ev-top">[\s\S]*?<\/header>/.exec(on)?.[0] ?? '';
+    expect(header).toContain('class="ev-air"');
+    expect(header).toContain('aria-label="Зміст"');
+    expect(on).toContain('<meta name="theme-color" content="#F7EFE3">');
+    expect(on.indexOf('id="community"')).toBeGreaterThan(0);
+    expect(on.indexOf('id="community"')).toBeLessThan(on.indexOf('id="catalog"'));
+    expect(on).toContain('Ефір іде зараз');
+    // The broadcast takes the cover; the shop's own heading stays the page's one `h1`.
+    expect(on).toContain('<section class="ev-cover ev-cover-air" aria-label="Ефір">');
+    expect(on).toContain('<h1 class="ev-running">Одяг, у якому дитині затишно</h1>');
+    const off = await page(app(false), '/evelin/');
+    expect(off).toContain('<section class="ev-cover">');
+    expect(off).toContain('Зараз ефіру немає');
+    expect(off).toContain('Далі буде — в наступному ефірі…');
+    // «Зміст» ends with the channels, each with its word.
+    const menu = /<nav class="ev-menu-panel"[\s\S]*?<\/nav>/.exec(off)?.[0] ?? '';
+    expect(menu).toContain('<span>Telegram — новини</span>');
+    expect(menu).toContain('<span>Viber — відгуки</span>');
+  });
+
+  it('puts the sizes in stock one tap away above a list, and the buyer’s filters in a form that needs no script', async () => {
+    const fake = fakeApi({
+      [API]: { status: 200, body: WITH_CHANNELS },
+      [`${API}/catalog?tag=1&sort=new`]: {
+        status: 200,
+        body: {
+          products: [DRESS],
+          page: 1,
+          pages: 1,
+          total: 1,
+          applied: { sort: 'new', size: [], price_min: null, price_max: null, tag: [1], label: null, sale: false, available: false },
+          facets: {
+            sizes: [
+              { value: '68', label: '68', hint: '3–6 міс', count: 3 },
+              { value: '74', label: '74', hint: '6–9 міс', count: 2 },
+            ],
+            price: { min: 120, max: 690 },
+            labels: { new: 0, hit: 0, recommended: 0 },
+            sale: 0,
+          },
+        },
+      },
+    });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+    const list = (await server.inject({ url: '/evelin/c/1' })).body;
+    expect(list).toContain('<nav class="ev-size-tabs" aria-label="Розмір">');
+    expect(list).toContain('<a href="/evelin/c/1?size=74">74<small>6–9 міс</small></a>');
+    expect(list).toContain('<form class="ev-filter-form" method="get" action="/evelin/c/1">');
+    expect(list.indexOf('ev-size-tabs')).toBeLessThan(list.indexOf('ev-filter-form'));
+  });
+
+  // The owner chose this variant and asked for the first one's «Ми в мережах» at the end of its pages (2026-12-12).
+  it('closes every page with «Ми в мережах» as cards, each channel saying what it is', async () => {
+    const closing = (body: string) => /<div class="ev-wrap ev-before-foot">[\s\S]*?<\/section><\/div>/.exec(body)?.[0] ?? '';
+    const off = app(false);
+    for (const url of [...PAGES, '/evelin/nothing-here']) {
+      const body = await page(off, url);
+      const block = closing(body);
+      expect(block, url).toContain('<section class="ev-section ev-social">');
+      expect(body.indexOf(block), url).toBeLessThan(body.indexOf('<footer class="ev-foot">'));
+      expect(body.indexOf(block), url).toBeGreaterThan(body.indexOf('</main>'));
+      expect(block.match(/class="ev-channel ev-channel-/g) ?? [], url).toHaveLength(4);
+      for (const what of ['Ефіри: показуємо речі, ви бронюєте в чаті', 'Група магазину: новини й оголошення', 'Група з відгуками покупців', 'Наша сторінка з фото']) {
+        expect(block, `${url} ${what}`).toContain(what);
+      }
+      expect(block, url).toContain(`href="${TELEGRAM}"`);
+      expect(block, url).not.toContain('ev-channel-live');
+      expect(block.match(/<p class="ev-signoff">/g) ?? [], url).toHaveLength(1);
+      // The channels are listed once at the foot of a page: the footer under the block does not repeat them.
+      const footer = /<footer class="ev-foot">[\s\S]*?<\/footer>/.exec(body)?.[0] ?? '';
+      expect(footer, url).not.toContain(TELEGRAM);
+      expect(footer, url).toContain('href="/evelin/info"');
+    }
+    // The heading speaks for the page it closes.
+    expect(closing(await page(off, '/evelin/c/1'))).toContain('<h2>Ми в мережах</h2>');
+    const order = closing(await page(off, `/evelin/order/${UUID}`));
+    expect(order).toContain('<h2>Залишаймося на зв’язку</h2>');
+    expect(order).toContain('От і казці кінець, а хто замовив — молодець!');
+    const reserve = await page(off, '/evelin/live');
+    expect(closing(reserve)).toContain('<h2>Щоб не пропустити наступний ефір</h2>');
+    expect(reserve).toContain('Як це працює під час ефіру');
+    expect(reserve).not.toContain('Підписатися в TikTok');
+
+    // While a broadcast is on, the broadcast's own card says so and leads into the room.
+    const on = app(true);
+    for (const url of PAGES) {
+      const block = closing(await page(on, url));
+      expect(block, url).toMatch(new RegExp(`<a class="ev-channel ev-channel-tiktok ev-channel-live" href="${ROOM}"`));
+      expect(block, url).toContain('Зараз ефір — заходьте');
+    }
+    expect(closing(await page(on, '/evelin/p/7'))).toContain('Далі буде — просто зараз, в ефірі');
+    expect(closing(await page(on, '/evelin/live'))).toContain('<h2>Ми в мережах</h2>');
+  });
+});

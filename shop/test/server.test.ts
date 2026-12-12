@@ -6,14 +6,14 @@
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
-import { DRESS, fakeApi, SHOP } from './fixtures.js';
+import { DRESS, fakeApi, NO_TEMPLATES, SHOP } from './fixtures.js';
 
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
 
 function app(overrides: Parameters<typeof fakeApi>[0] = {}) {
   const fake = fakeApi(overrides);
   const api = new StorefrontApi(CONFIG.apiBase, fake.fetchImpl);
-  return { server: buildServer({ config: CONFIG, api }), calls: fake.calls };
+  return { server: buildServer({ config: CONFIG, api, templates: NO_TEMPLATES }), calls: fake.calls };
 }
 
 describe('storefront pages', () => {

@@ -1,7 +1,7 @@
 // What the «Evelin» pages read besides their own data (track ПШ3): the home
 // page's shelves and the goods of the product's first category for «Схожі
 // речі» — the storefront API's public reads. Whether a broadcast is on is the
-// frame's own read, before every page (`looks.ts`, `api.liveNow`).
+// frame's own read, before every page (`template.ts`, `api.liveNow`).
 
 import type { StorefrontApi } from '../../api.js';
 import type { Shop, ShopPage, ShopProduct } from '../../types.js';

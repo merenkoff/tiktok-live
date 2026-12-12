@@ -1,17 +1,19 @@
 // The registry of stores' own templates (track ПШ, decision ПШ-Д1: in code, by
 // store code). A store missing here draws with the base pages (`../pages.ts`).
-// «Evelin Kids» has looks to preview (phase ПШ3); none is any store's yet.
+// «Evelin Kids» draws with its own template (ПШ-Д31: the variant the owner
+// chose on 2026-12-12); no look is being previewed for any store now.
 
-import { EVELIN_LOOKS } from './evelin/looks.js';
+import { EVELIN } from './evelin/template.js';
 import type { StoreTemplate, TemplateRegistry } from './types.js';
 
 /** The base pages, no files of their own. */
 export const BASE_TEMPLATE: StoreTemplate = { id: 'base', styles: [], scripts: [], fonts: [], pages: {} };
 
 export const REGISTRY: TemplateRegistry = {
-  byStore: {},
-  // «Evelin Kids» (track ПШ3): the looks to choose from, by `?look=` only.
-  looks: { evelin: EVELIN_LOOKS },
+  // What every buyer of the store sees.
+  byStore: { evelin: EVELIN },
+  // What only whoever opened `?look=<id>` sees: the next change of a store's look goes here first.
+  looks: {},
 };
 
 /** A preview look's id: what `?look=` may carry. */
