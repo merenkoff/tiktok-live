@@ -5,7 +5,7 @@
 // service view for the owner, where every page can be shown as it is while a
 // broadcast is on (ПШ-Д39).
 
-import { EVELIN } from './evelin/template.js';
+import { EVELIN, EVELIN_NIGHT } from './evelin/template.js';
 import type { StoreTemplate, TemplateRegistry } from './types.js';
 
 /** The base pages, no files of their own. */
@@ -16,8 +16,9 @@ export const REGISTRY: TemplateRegistry = {
   byStore: { evelin: EVELIN },
   // What only whoever opened `?look=<id>` sees, out of search and every cache. For «Evelin» it is the store's own
   // template once more: `?look=knyzhka&demo=live` shows its pages «as during a broadcast», which a buyer's page
-  // shows only while one is really on. The next change of a store's look goes here first, under an id of its own.
-  looks: { evelin: { knyzhka: EVELIN } },
+  // shows only while one is really on. The next change of a store's look goes here first, under an id of its own:
+  // `?look=nich` is the same template with the night theme, shown to the owner before any buyer sees it (ПШ-Д43).
+  looks: { evelin: { knyzhka: EVELIN, nich: EVELIN_NIGHT } },
 };
 
 /** A preview look's id: what `?look=` may carry. */

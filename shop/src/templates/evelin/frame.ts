@@ -11,6 +11,11 @@
 //
 // The hooks `shop.js` reads in the frame — `body[data-store][data-root]` and
 // `[data-cart-count]` — are the base layout's, kept here (contract test).
+//
+// The frame is drawn by day, or with the night theme beside it (the plan's
+// §19): then the page also carries `theme.js` in its head, the moon that
+// switches the theme and the wordmark for a dark sky. Which of the two a person
+// sees is decided on their device — the page stays one for everybody.
 
 import { html, jsonForScript, raw, type Html } from '../../html.js';
 import { canonical, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
@@ -19,6 +24,8 @@ import { channels, tiktokOf, type Channel } from './channels.js';
 import { airRibbon, contents, lastPage, pageEnd } from './parts.js';
 
 export const BRAND = 't/evelin/brand';
+/** Day or night: decided on the device, before the page is painted (loaded in the head, never deferred). */
+export const THEME_SCRIPT = 't/evelin/theme.js';
 
 /** What page the frame is drawing — its own pages say (`opts.kind`), the base ones are known by their address. */
 export type PageKind = 'home' | 'list' | 'product' | 'cart' | 'checkout' | 'live' | 'order' | 'info' | 'other';
@@ -69,6 +76,8 @@ export const ICON = {
   menu: raw('<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'),
   search: raw('<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'),
   bag: raw('<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5.5 8.5h13l-1 11.5h-11z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'),
+  moon: raw('<svg class="ev-moon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 13.6A8 8 0 1 1 10.4 4a6.3 6.3 0 0 0 9.6 9.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'),
+  sun: raw('<svg class="ev-sun" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'),
 };
 
 /**
@@ -78,18 +87,28 @@ export const ICON = {
  * while a broadcast is really on (`?demo=live`). The store's own template is
  * kept as such a look for its owner (ПШ-Д39); buyers never get here.
  */
-function previewBar(ctx: PageCtx): Html | string {
+function previewBar(ctx: PageCtx, night: boolean): Html | string {
   if (!ctx.look) return '';
   const on = ctx.demo === 'live';
   return html`<div class="look-bar ev-preview" role="status">
-  <span>Перегляд «${ctx.template.title ?? ctx.look}» — бачите лише ви.</span>
+  <span>Перегляд «${ctx.template.title ?? ctx.look}» — бачите лише ви.${night ? ' День чи ніч — місяць у шапці.' : ''}</span>
   <a href="?demo=${on ? 'off' : 'live'}">${on ? 'Показати без ефіру' : 'Показати, як під час ефіру'}</a>
   <a href="?look=off">Повернутися до сайту</a>
 </div>
 `;
 }
 
+/** The frame by day: what every buyer of the store gets. */
 export function evelinLayout(ctx: PageCtx, opts: LayoutOpts): Html {
+  return frame(ctx, opts, false);
+}
+
+/** The same frame with the night theme beside the day one (the plan's §19). */
+export function evelinNightLayout(ctx: PageCtx, opts: LayoutOpts): Html {
+  return frame(ctx, opts, true);
+}
+
+function frame(ctx: PageCtx, opts: LayoutOpts, night: boolean): Html {
   const { shop, root } = ctx;
   const url = canonical(ctx, opts.path);
   const description = (opts.description ?? `${shop.name} — магазин дитячого одягу.`).slice(0, 300);
@@ -99,6 +118,11 @@ export function evelinLayout(ctx: PageCtx, opts: LayoutOpts): Html {
   const phoneDigits = shop.phone?.replace(/[^\d+]/g, '') ?? '';
   const info: FrameInfo = { kind: kindOf(opts), air: airOf(ctx), links: channels(shop) };
   // The look («Казкова шафа») and its variant («Книжка-казка») are the stylesheets' own names for themselves.
+  // The wordmark for a dark sky stands before the day one; the stylesheet shows one of the two, and the hidden one is not fetched by day.
+  const nightMark = (width: number, height: number, alt: string): Html | string =>
+    night
+      ? html`<img class="ev-wm-night" src="${ctx.asset(`${BRAND}/evelin-wordmark-on-dark.svg`)}" alt="${alt}" width="${width}" height="${height}" loading="lazy">`
+      : '';
   const classes = ['ev', 'ev-kazka', 'ev-v-knyzhka', `ev-k-${info.kind}`, `ev-page-${opts.ogType ?? 'website'}`, info.air.on ? 'ev-on-air' : '']
     .filter(Boolean)
     .join(' ');
@@ -117,7 +141,10 @@ ${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : htm
 <meta property="og:url" content="${url}">
 <meta property="og:image" content="${share}">
 <meta name="theme-color" content="#F7EFE3">
-<link rel="icon" href="${ctx.asset(`${BRAND}/favicon.svg`)}" type="image/svg+xml">
+${night
+  ? html`<script src="${ctx.asset(THEME_SCRIPT)}"></script>
+`
+  : ''}<link rel="icon" href="${ctx.asset(`${BRAND}/favicon.svg`)}" type="image/svg+xml">
 <link rel="icon" href="${ctx.asset(`${BRAND}/favicon-32.png`)}" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="${ctx.asset(`${BRAND}/apple-touch-icon.png`)}">
 ${ctx.template.fonts.map((font) => html`<link rel="preload" href="${ctx.asset(font)}" as="font" type="font/woff2" crossorigin>`)}${preloadPicture(opts)}
@@ -128,7 +155,7 @@ ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${json
 ${ctx.template.scripts.map((script) => html`<script src="${ctx.asset(script)}" defer></script>`)}
 </head>
 <body class="${classes}" data-store="${shop.code}" data-root="${root}">
-${previewBar(ctx)}<header class="ev-top">
+${previewBar(ctx, night)}<header class="ev-top">
   <div class="ev-wrap ev-top-row">
     <div class="ev-lead">
     <details class="ev-menu">
@@ -145,9 +172,12 @@ ${previewBar(ctx)}<header class="ev-top">
         ${shop.phone ? html`<a href="tel:${phoneDigits}">${shop.phone}</a>` : ''}
         ${contents(info)}
       </nav>
-    </details>
+    </details>${night
+      ? html`
+    <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden>${ICON.moon}${ICON.sun}</button>`
+      : ''}
     </div>
-    <a class="ev-brand" href="${root}/" aria-label="${shop.name} — на головну"><img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="${shop.name}" width="160" height="91"></a>
+    <a class="ev-brand" href="${root}/" aria-label="${shop.name} — на головну">${nightMark(160, 91, shop.name)}<img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="${shop.name}" width="160" height="91"></a>
     <div class="ev-actions">
       <a class="ev-icon" href="${root}/search" aria-label="Пошук">${ICON.search}</a>
       <a class="ev-icon ev-cart" href="${root}/cart" aria-label="Кошик">${ICON.bag}<span class="cart-count" data-cart-count hidden></span></a>
@@ -166,7 +196,7 @@ ${pageEnd(ctx, info)}</main>
 ${lastPage(info)}<footer class="ev-foot">
   <div class="ev-wrap ev-foot-row">
     <div class="ev-foot-brand">
-      <img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="" width="128" height="73" loading="lazy">
+      ${nightMark(128, 73, '')}<img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="" width="128" height="73" loading="lazy">
       <p>Магазин дитячого одягу</p>
     </div>
     <div class="ev-foot-col">

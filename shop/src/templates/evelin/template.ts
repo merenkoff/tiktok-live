@@ -22,7 +22,7 @@
 
 import type { StoreTemplate } from '../types.js';
 import { shelfOf, similarOf } from './data.js';
-import { evelinLayout } from './frame.js';
+import { evelinLayout, evelinNightLayout } from './frame.js';
 import { EVELIN_PAGES } from './pages.js';
 
 const FOLDER = 't/evelin';
@@ -48,4 +48,18 @@ export const EVELIN: StoreTemplate = {
   // Newest first, sold-out last (ПШ-Д35); the list pages read the buyer's filters.
   catalog: { defaultSort: 'new' },
   pages: EVELIN_PAGES,
+};
+
+/**
+ * The same template with the night theme (the plan's §19, ПШ-Д40…Д43): the
+ * colours of the variant «Зоряна колискова» — a night sky around the day's
+ * paper — a moon in the header that switches it, and the evening that switches
+ * it by itself. Shown to the owner first, as the look `nich`; buyers get it on
+ * their word, by putting this template in `byStore`.
+ */
+export const EVELIN_NIGHT: StoreTemplate = {
+  ...EVELIN,
+  title: 'Книжка-казка: нічна тема',
+  styles: [...EVELIN.styles, `${FOLDER}/kazka-nich.css`],
+  layout: evelinNightLayout,
 };

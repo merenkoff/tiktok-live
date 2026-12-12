@@ -1,0 +1,63 @@
+/* «Книжка-казка» at night (track ПШ, the plan's §19): the colours of the variant
+   «Зоряна колискова» on the book's own pages. A night sky lies AROUND the paper:
+   the header, the home page's cover with its first chapter, «Ми в мережах» and
+   the footer are the sky; goods, the cart and the checkout stay on the day's
+   paper, so a photo and the colour of a garment read as they do by day.
+   theme.js puts `ev-night` on the root element; without it nothing here but the
+   first two rules applies. Loaded last. Plum is never put on the night (2.2:1):
+   what is plum by day is blush there. */
+
+.ev-theme{border:0;padding:0;background:none;font:inherit;cursor:pointer}
+.ev-theme .ev-sun,.ev-wm-night{display:none}
+
+/* Paper is printed by day, whatever the screen shows. */
+@media screen{
+.ev-night{--ev-night:#181E35;--ev-dusk:#3C2242;--ev-night-ink:#FBF6F3;--ev-night-sub:#C5CAE0;--ev-glow:#F3BDBC;--ev-night-link:#81BCE3;background:#181E35}
+.ev-night .ev-theme .ev-sun,.ev-night .ev-wm-night{display:block}
+.ev-night .ev-theme .ev-moon,.ev-night .ev-wm-night+img{display:none}
+.ev-night body.ev{--ev-s:rgba(251,246,243,.9);background:var(--ev-night);background-image:radial-gradient(2.5px 2.5px at 26px 58px,var(--ev-s),transparent),radial-gradient(2px 2px at 64px 214px,var(--ev-glow),transparent),radial-gradient(2px 2px at 14px 372px,var(--ev-s),transparent),radial-gradient(2.5px 2.5px at 52px 470px,var(--ev-s),transparent),radial-gradient(2px 2px at 168px 130px,var(--ev-s),transparent),radial-gradient(2px 2px at 252px 316px,var(--ev-s),transparent),radial-gradient(2.5px 2.5px at 344px 96px,var(--ev-glow),transparent),radial-gradient(2px 2px at 388px 268px,var(--ev-s),transparent),radial-gradient(2px 2px at 310px 446px,var(--ev-s),transparent);background-size:420px 520px}
+
+/* ── the header: night; «Зміст» opens as a page of the book, on paper ── */
+.ev-night .ev-top{background:var(--ev-night);border-bottom-color:transparent}
+.ev-night .ev-top .ev-icon,.ev-night .ev-menu>summary,.ev-night .ev-cats a{color:var(--ev-night-ink)}
+.ev-night .ev-top .ev-icon:hover,.ev-night .ev-menu[open]>summary{background:rgba(251,246,243,.12)}
+.ev-night .ev-cats{border-top-color:rgba(197,202,224,.18)}
+.ev-night .ev-cats a[aria-current]{color:var(--ev-glow)}
+.ev-night .ev-cart .cart-count{background:var(--ev-glow);color:var(--ev-night)}
+/* The bookmark of a broadcast: blush, with the night's ink. */
+.ev-night .ev-air{--ev-air-bg:var(--ev-glow);--ev-air-ink:var(--ev-night)}
+.ev-night .ev-v-knyzhka .ev-air::after{background:var(--ev-glow)}
+
+/* ── the paper: one sheet with rounded corners on the sky ── */
+.ev-night .ev-main{--ev-sheet:var(--ev-bg);padding-top:6px;border-radius:24px;background:var(--ev-sheet)}
+.ev-night .ev-k-home .ev-main{padding-top:0}
+
+/* ── what is written on the sky reads the same properties as on paper, with the night's values ── */
+.ev-night .ev-cover,.ev-night .ev-community,.ev-night .ev-social,.ev-night .ev-foot{
+  --ev-text:var(--ev-night-ink);--ev-sub:var(--ev-night-sub);--ev-bg:var(--ev-night);--ev-surface:rgba(251,246,243,.07);--ev-rule:rgba(197,202,224,.32);
+  --ev-accent:var(--ev-glow);--ev-accent-ink:var(--ev-night);--ev-second:var(--ev-night-link);--ev-plum:var(--ev-glow);--ev-navy:var(--ev-glow);--ev-blush-soft:var(--ev-dusk);
+  color:var(--ev-text)}
+.ev-night .ev-v-knyzhka a.ev-btn-air{color:var(--ev-night)}
+.ev-night .ev-community .ev-channel-sign,.ev-night .ev-social .ev-channel-sign{box-shadow:inset 0 0 0 1.5px var(--ev-glow)}
+
+/* ── the home page opens in the sky: the cover and chapter one, as wide as the sheet; the paper begins under them with a cloud's edge ── */
+.ev-night .ev-cover,.ev-night .ev-community{margin:0 calc(-1*max(16px,env(safe-area-inset-right))) 0 calc(-1*max(16px,env(safe-area-inset-left)));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));border-radius:0;background:var(--ev-night)}
+.ev-night .ev-community{position:relative;padding-top:22px;padding-bottom:46px}
+/* The running head's own margin stays inside the sky (else a strip of paper shows above it). */
+.ev-night .ev-cover-air{display:flow-root}
+.ev-night .ev-community::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:18px;background:radial-gradient(circle at 20px 20px,var(--ev-sheet) 19.5px,transparent 20px) 0 0/40px 18px repeat-x}
+/* The two drawn garments hang on the moon. */
+.ev-night .ev-cover-art::before{content:"";position:absolute;left:50%;bottom:0;width:112px;height:112px;margin-left:-56px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFFDF8,var(--ev-glow) 88%);box-shadow:inset -22px -7px 0 0 rgba(24,30,53,.28),0 0 0 10px rgba(243,189,188,.08)}
+
+/* ── the last page and the footer: the sky itself (no star behind a line of text) ── */
+.ev-night .ev-v-knyzhka .ev-social{padding-left:0;padding-right:0;background:var(--ev-night)}
+.ev-night .ev-v-knyzhka .ev-foot{background:var(--ev-night)}
+
+@media(min-width:900px){
+.ev-night .ev-v-knyzhka .ev-air .ev-air-go{background:var(--ev-glow);color:var(--ev-night)}
+.ev-night .ev-v-knyzhka .ev-air .ev-air-mine{color:var(--ev-glow)}
+.ev-night .ev-cover-art{border-left-color:rgba(201,133,80,.55)}
+.ev-night .ev-cover-art::before{bottom:8px;width:300px;height:300px;margin-left:-150px;box-shadow:inset -56px -18px 0 0 rgba(24,30,53,.28),0 0 0 22px rgba(243,189,188,.07)}
+.ev-night .ev-cover-art img{position:relative}
+}
+}
