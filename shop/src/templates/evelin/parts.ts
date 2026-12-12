@@ -88,17 +88,21 @@ export function channelCards(links: Channel[], air: Air, cls = 'ev-channels'): H
   })}</ul>`;
 }
 
-/** «Ми в мережах» — the channels with a heading, for the home page and before the footer. */
+/**
+ * «Ми в мережах» — the channels with a heading, for the home page and before
+ * the footer. `after` is a variant's own last line under the cards.
+ */
 export function channelsBlock(
   links: Channel[],
   air: Air,
-  words: { title?: string; text?: string; id?: string } = {}
+  words: { title?: string; text?: string; id?: string; after?: Html | string } = {}
 ): Html | string {
   if (!links.length) return '';
   return html`<section class="ev-section ev-social"${words.id ? raw(` id="${words.id}"`) : ''}>
   <h2>${words.title ?? 'Ми в мережах'}</h2>
   ${words.text ? html`<p>${words.text}</p>` : html`<p class="ev-lede-usual">Ефіри, новинки й відгуки покупців — у наших каналах.</p>`}
-  ${channelCards(links, air)}
+  ${channelCards(links, air)}${words.after ? html`
+  ${words.after}` : ''}
 </section>`;
 }
 

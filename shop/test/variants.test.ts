@@ -149,7 +149,7 @@ describe.each(IDS)('variant %s', (look) => {
       const res = await server.inject({ url: `${url}?look=${look}` });
       expect(res.statusCode, url).toBe(200);
       const body = own(res.body);
-      for (const part of ['ev-social', 'ev-stars', 'ev-where', 'ev-community', 'ev-hero-signs', 'ev-menu-net', 'ev-last-links', '<ul class="ev-rows"></ul>']) {
+      for (const part of ['ev-social', 'ev-stars', 'ev-where', 'ev-community', 'ev-hero-signs', 'ev-menu-net', 'ev-signoff', '<ul class="ev-rows"></ul>']) {
         expect(body, `${url} ${part}`).not.toContain(part);
       }
     }
@@ -190,7 +190,52 @@ describe('each variant in its own way', () => {
     expect(on).toContain('Ефір іде зараз');
     const off = own(await page(app(false), '/evelin/', 'knyzhka'));
     expect(off).toContain('Зараз ефіру немає');
-    expect(off).toContain('Далі буде — в наступному ефірі…');
+    expect(off).toContain('Далі буде — в\u00a0наступному ефірі…');
+  });
+
+  // The owner chose this variant and asked for the first one's «Ми в мережах» at the end of its pages (2026-12-12).
+  it('«Книжка-казка»: «Ми в мережах» closes every page as cards, each channel saying what it is', async () => {
+    const closing = (body: string) => /<div class="ev-wrap ev-before-foot">[\s\S]*?<\/section><\/div>/.exec(body)?.[0] ?? '';
+    const off = app(false);
+    for (const url of PAGES) {
+      const body = own(await page(off, url, 'knyzhka'));
+      const block = closing(body);
+      expect(block, url).toContain('<section class="ev-section ev-social">');
+      expect(body.indexOf(block), url).toBeLessThan(body.indexOf('<footer class="ev-foot">'));
+      expect(body.indexOf(block), url).toBeGreaterThan(body.indexOf('</main>'));
+      expect(block.match(/class="ev-channel ev-channel-/g) ?? [], url).toHaveLength(4);
+      for (const what of ['Ефіри: показуємо речі, ви бронюєте в чаті', 'Група магазину: новини й оголошення', 'Група з відгуками покупців', 'Наша сторінка з фото']) {
+        expect(block, `${url} ${what}`).toContain(what);
+      }
+      expect(block, url).toContain(`href="${TELEGRAM}"`);
+      expect(block, url).not.toContain('ev-channel-live');
+      expect(block.match(/<p class="ev-signoff">/g) ?? [], url).toHaveLength(1);
+      // The old row of small links is gone, and nothing lists the channels twice in a row.
+      expect(body, url).not.toContain('ev-last');
+      expect(body, url).not.toContain('Що далі');
+    }
+    // The heading speaks for the page it closes.
+    expect(closing(own(await page(off, '/evelin/c/1', 'knyzhka')))).toContain('<h2>Ми в мережах</h2>');
+    const order = closing(own(await page(off, `/evelin/order/${UUID}`, 'knyzhka')));
+    expect(order).toContain('<h2>Залишаймося на зв’язку</h2>');
+    expect(order).toContain('От і казці кінець, а\u00a0хто замовив — молодець!');
+    const reserve = own(await page(off, '/evelin/live', 'knyzhka'));
+    expect(closing(reserve)).toContain('<h2>Щоб не пропустити наступний ефір</h2>');
+    expect(reserve).toContain('Як це працює під час ефіру');
+    expect(reserve).not.toContain('Підписатися в TikTok');
+
+    // While a broadcast is on, the broadcast's own card says so and leads into the room.
+    const on = app(true);
+    for (const url of PAGES) {
+      const block = closing(own(await page(on, url, 'knyzhka')));
+      expect(block, url).toMatch(new RegExp(`<a class="ev-channel ev-channel-tiktok ev-channel-live" href="${ROOM}"`));
+      expect(block, url).toContain('Зараз ефір — заходьте');
+    }
+    expect(closing(own(await page(on, '/evelin/p/7', 'knyzhka')))).toContain('Далі буде — просто зараз, в\u00a0ефірі');
+    expect(closing(own(await page(on, '/evelin/live', 'knyzhka')))).toContain('<h2>Ми в мережах</h2>');
+
+    // The checkout keeps to its form.
+    expect(closing(own(await page(on, '/evelin/checkout', 'knyzhka')))).toBe('');
   });
 
   it('«Зоряна колискова»: a bar whose moon is the broadcast, the catalogue in a sheet, the wordmark for a dark ground', async () => {

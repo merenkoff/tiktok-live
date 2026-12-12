@@ -77,6 +77,21 @@
       "port": 3010
     },
     {
+      "name": "shop-evelin",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=3011",
+        "SHOP_HOST_ALIASES=evelinkids.localhost=evelinkids.com.ua",
+        "npm",
+        "--prefix",
+        "shop",
+        "run",
+        "dev"
+      ],
+      "port": 3011,
+      "url": "http://evelinkids.localhost:3011"
+    },
+    {
       "name": "site-preview",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
