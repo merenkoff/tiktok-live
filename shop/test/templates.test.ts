@@ -151,6 +151,17 @@ describe('the policy and the files', () => {
       }
     }
   });
+
+  it('keeps the ribbon of a broadcast on the screen of the narrowest phone', () => {
+    // «Зараз ефір у TikTok» and «Мої резерви» stand on one line that never wraps, 315 px of pills and 32 of margins:
+    // on a phone 320 wide — or a bigger one with its text set large — the whole page scrolled sideways while a
+    // broadcast was on. Measured in a browser: the smaller pills fit from 310 px up, and under that they go one
+    // over the other.
+    const book = readFileSync(join(BASE_PUBLIC, 't/evelin/kazka-knyzhka.css'), 'utf8');
+    expect(book).toContain('.ev-v-knyzhka .ev-air-row{flex-wrap:nowrap;');
+    expect(book).toContain('@media(max-width:349px){\n.ev-v-knyzhka .ev-air a,.ev-v-knyzhka .ev-air strong{gap:6px;padding:0 10px;font-size:13px}\n}');
+    expect(book).toContain('@media(max-width:309px){\n.ev-v-knyzhka .ev-air-row{flex-wrap:wrap;justify-content:center}\n}');
+  });
 });
 
 describe('an address no route knows', () => {
