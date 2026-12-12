@@ -2,9 +2,9 @@
 // link, linked to its own files, held to the hooks `shop.js` reads, and the
 // store's own «not found» page instead of Fastify's JSON.
 
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
@@ -132,6 +132,24 @@ describe('the policy and the files', () => {
     }
     // The generated theme is still there.
     expect((await server.inject({ url: '/assets/theme/evelin.css' })).statusCode).toBe(200);
+  });
+
+  it('keeps every stylesheet whole: a comment ends where it was meant to, and every file it names is there', () => {
+    const sheets = (readdirSync(BASE_PUBLIC, { recursive: true }) as string[]).filter((name) => name.endsWith('.css'));
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const name of sheets) {
+      const file = join(BASE_PUBLIC, name);
+      const rules = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      // A comment that holds «*/» (a path like fonts/*/x) ends there: its tail then stands before the next rule as
+      // part of that rule's selector, and a browser drops the rule — a font face, once, and the text fell to another font.
+      expect(rules.includes('*/'), `${name}: a comment ends early`).toBe(false);
+      for (const [, quoted, bare] of rules.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g)) {
+        const target = (quoted ?? bare ?? '').trim();
+        if (!target || /^(data:|https?:|\/)/.test(target)) continue;
+        const path = join(dirname(file), target.replace(/[?#].*$/, ''));
+        expect(existsSync(path), `${name} names ${relative(BASE_PUBLIC, path)}`).toBe(true);
+      }
+    }
   });
 });
 
