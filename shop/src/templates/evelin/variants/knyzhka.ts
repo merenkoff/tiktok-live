@@ -6,14 +6,17 @@
 // the one loud thing on a calm page.
 //
 // Where the channels are: the FIRST chapter of the home page — the broadcast's
-// own wide card, then the groups, each saying what it is — and the last page
-// (the footer) of every page.
+// own wide card, then the groups, each saying what it is — and the last page of
+// every page: «Ми в мережах» as the first variant draws it (the owner chose this
+// book and asked for that block's UX in it, 2026-12-12) — a panel of cards, each
+// channel saying what it is, the broadcast's own card lit while one is on — in
+// this book's colours and closed with its own handwritten line.
 
 import { html, raw, type Html } from '../../../html.js';
 import type { PageCtx } from '../../../pages.js';
 import { CHANNEL_ICON, type Channel } from '../channels.js';
 import { BRAND, type Air, type FrameInfo } from '../frame.js';
-import { DOT, airRibbon } from '../parts.js';
+import { DOT, airRibbon, channelsBlock } from '../parts.js';
 import type { HomeSections, PageInfo, Variant } from '../variant.js';
 
 const by = (links: Channel[], key: Channel['key']) => links.find((l) => l.key === key);
@@ -90,26 +93,35 @@ const MINI: Partial<Record<Channel['key'], string>> = {
   facebook: 'наша сторінка',
 };
 
-/** The last page of every page: how the story goes on, and the four ways to follow it. */
+/**
+ * The last page of every page, before the footer: «Ми в мережах» — the channels
+ * as cards, each saying what it is; while a broadcast is on, the first card says
+ * so and leads into its room. The heading speaks for the page it closes, and the
+ * book's own handwritten line ends it. Not on the checkout: a form keeps to itself.
+ */
 function lastPage(_ctx: PageCtx, info: FrameInfo): Html | string {
-  if (info.kind === 'checkout') return '';
-  const { air, links } = info;
-  return html`<div class="ev-wrap ev-last">
-  <p class="ev-signoff">${air.on ? 'Далі буде — просто зараз, в ефірі' : 'Далі буде — в наступному ефірі…'}</p>
-  ${air.on && air.room ? html`<p><a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a></p>` : ''}
-  ${links.length
-    ? html`<ul class="ev-last-links">${links.map(
-        (l) => html`<li><a href="${l.href}" rel="noopener">${CHANNEL_ICON[l.key]}<span><strong>${l.name}</strong> · ${MINI[l.key] ?? l.short}</span></a></li>`
-      )}</ul>`
-    : ''}
-</div>
+  const { air, links, kind } = info;
+  if (kind === 'checkout' || !links.length) return '';
+  const words =
+    kind === 'order' && by(links, 'viber')
+      ? { title: 'Залишаймося на зв’язку', text: 'Отримаєте посилку — покажіть обновку в нашій групі у Viber.' }
+      : kind === 'live' && !air.on && by(links, 'tiktok') && by(links, 'telegram')
+        ? { title: 'Щоб не пропустити наступний ефір', text: 'Ефіри — у TikTok, новини магазину — в Telegram.' }
+        : {};
+  // A one-letter word stays with the next one (a no-break space), so the line never ends on it.
+  const line =
+    kind === 'order'
+      ? 'От і казці кінець, а\u00a0хто замовив — молодець!'
+      : air.on
+        ? 'Далі буде — просто зараз, в\u00a0ефірі'
+        : 'Далі буде — в\u00a0наступному ефірі…';
+  return html`<div class="ev-wrap ev-before-foot">${channelsBlock(links, air, { ...words, after: html`<p class="ev-signoff">${line}</p>` })}</div>
 `;
 }
 
-/** What the pages the base template draws get at their end: the cart, «Дякуємо», «Мої резерви». */
+/** What the pages the base template draws get at their end: the cart's note and the three steps of «Мої резерви». */
 function pageEnd(ctx: PageCtx, info: FrameInfo): Html | string {
-  const { air, links } = info;
-  const tiktok = by(links, 'tiktok');
+  const { air } = info;
   if (info.kind === 'cart' && air.reserves) {
     return html`<aside class="ev-note ev-note-lyasse">
   <span class="ev-lyasse" aria-hidden="true"></span>
@@ -117,26 +129,7 @@ function pageEnd(ctx: PageCtx, info: FrameInfo): Html | string {
   <p class="ev-note-actions"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви з ефіру</a></p>
 </aside>`;
   }
-  if (info.kind === 'order') {
-    const telegram = by(links, 'telegram');
-    const viber = by(links, 'viber');
-    if (!tiktok && !telegram && !viber) return '';
-    return html`<section class="ev-section ev-next">
-  <h2>Що далі</h2>
-  <ul class="ev-channels">
-    ${tiktok
-      ? air.on && air.room
-        ? html`<li><a class="ev-channel ev-channel-live" href="${air.room}" rel="noopener"><span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span><span class="ev-channel-text"><strong>Ефір ще триває ${DOT}</strong><small>Повернутися в ефір</small></span></a></li>`
-        : html`<li><a class="ev-channel" href="${tiktok.href}" rel="noopener"><span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span><span class="ev-channel-text"><strong>TikTok</strong><small>Не пропустіть наступний ефір — підпишіться</small></span></a></li>`
-      : ''}
-    ${telegram ? html`<li><a class="ev-channel" href="${telegram.href}" rel="noopener"><span class="ev-channel-sign">${CHANNEL_ICON.telegram}</span><span class="ev-channel-text"><strong>Telegram</strong><small>Новини й оголошення магазину</small></span></a></li>` : ''}
-    ${viber ? html`<li><a class="ev-channel" href="${viber.href}" rel="noopener"><span class="ev-channel-sign">${CHANNEL_ICON.viber}</span><span class="ev-channel-text"><strong>Viber</strong><small>Коли посилка приїде — покажіть, як підійшло</small></span></a></li>` : ''}
-  </ul>
-  <p class="ev-signoff">От і казці кінець, а хто замовив — молодець!</p>
-</section>`;
-  }
   if (info.kind === 'live') {
-    const telegram = by(links, 'telegram');
     return html`<section class="ev-section ev-steps">
   <h2>${air.on ? 'Як це працює' : 'Як це працює під час ефіру'}</h2>
   <ol>
@@ -144,12 +137,6 @@ function pageEnd(ctx: PageCtx, info: FrameInfo): Html | string {
     <li>Напишіть у чаті ефіру код із чотирьох цифр.</li>
     <li>Відкриється ваш кошик — оформіть замовлення.</li>
   </ol>
-  ${!air.on && (tiktok || telegram)
-    ? html`<p class="ev-note-actions">
-    ${tiktok ? html`<a class="ev-btn" href="${tiktok.href}" rel="noopener">Підписатися в TikTok</a>` : ''}
-    ${telegram ? html`<a class="ev-btn ev-btn-quiet" href="${telegram.href}" rel="noopener">Telegram — новини й оголошення</a>` : ''}
-  </p>`
-    : ''}
 </section>`;
   }
   return '';
@@ -193,7 +180,7 @@ export const knyzhka: Variant = {
   id: 'knyzhka',
   key: 'knyzhka',
   title: 'Книжка-казка',
-  idea: 'Сайт як книжка з картинками: обкладинка, розділи з номерами, остання сторінка. Канали — перший розділ головної; під час ефіру під шапкою висить сливова закладка, а ефір займає обкладинку.',
+  idea: 'Сайт як книжка з картинками: обкладинка, розділи з номерами, остання сторінка. Канали — перший розділ головної й «Ми в мережах» картками наприкінці кожної сторінки; під час ефіру під шапкою висить сливова закладка, а ефір займає обкладинку.',
   style: 'kazka-knyzhka.css',
   frame: {
     menuName: 'Зміст',
@@ -201,8 +188,8 @@ export const knyzhka: Variant = {
     // The bookmark: inside the header, so it stays on top of the screen with it.
     underTop: (ctx, info) => airRibbon(ctx, info.air, info.kind),
     mainEnd: pageEnd,
+    beforeFoot: lastPage,
     themeColor: () => '#F7EFE3',
-    footLead: lastPage,
   },
   home,
   list: { sizeTabs: true },
