@@ -13,7 +13,7 @@
 // `[data-cart-count]` — are the base layout's, kept here (contract test).
 
 import { html, jsonForScript, raw, type Html } from '../../html.js';
-import { canonical, lookBar, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
+import { canonical, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import type { LiveVerifyInfo } from '../../types.js';
 import { channels, tiktokOf, type Channel } from './channels.js';
 import { airRibbon, contents, lastPage, pageEnd } from './parts.js';
@@ -71,6 +71,24 @@ export const ICON = {
   bag: raw('<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5.5 8.5h13l-1 11.5h-11z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'),
 };
 
+/**
+ * The strip over a preview (`?look=<id>`): only whoever opened the link sees
+ * it, and the pages under it stay out of search and every cache. It names what
+ * is being looked at and keeps one tap away the state a buyer's page shows only
+ * while a broadcast is really on (`?demo=live`). The store's own template is
+ * kept as such a look for its owner (ПШ-Д39); buyers never get here.
+ */
+function previewBar(ctx: PageCtx): Html | string {
+  if (!ctx.look) return '';
+  const on = ctx.demo === 'live';
+  return html`<div class="look-bar ev-preview" role="status">
+  <span>Перегляд «${ctx.template.title ?? ctx.look}» — бачите лише ви.</span>
+  <a href="?demo=${on ? 'off' : 'live'}">${on ? 'Показати без ефіру' : 'Показати, як під час ефіру'}</a>
+  <a href="?look=off">Повернутися до сайту</a>
+</div>
+`;
+}
+
 export function evelinLayout(ctx: PageCtx, opts: LayoutOpts): Html {
   const { shop, root } = ctx;
   const url = canonical(ctx, opts.path);
@@ -110,7 +128,7 @@ ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${json
 ${ctx.template.scripts.map((script) => html`<script src="${ctx.asset(script)}" defer></script>`)}
 </head>
 <body class="${classes}" data-store="${shop.code}" data-root="${root}">
-${lookBar(ctx)}<header class="ev-top">
+${previewBar(ctx)}<header class="ev-top">
   <div class="ev-wrap ev-top-row">
     <div class="ev-lead">
     <details class="ev-menu">

@@ -33,6 +33,10 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 /* The page reaches under a phone's notch (viewport-fit=cover, so the bar that keeps «Додати в кошик» at the foot of the screen clears the home indicator): keep the text clear of it. */
 .ev .wrap,.ev-wrap{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
 
+/* ── the strip over a preview (the address with ?look=): «as during a broadcast» one tap away ── */
+.ev .look-bar.ev-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;padding:6px 12px;font-size:13px}
+.ev .ev-preview a{margin-left:0}
+
 /* ── header ── */
 .ev-top{position:sticky;top:0;z-index:20;background:var(--ev-bg);border-bottom:1px solid var(--ev-rule)}
 .ev-top-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:68px}

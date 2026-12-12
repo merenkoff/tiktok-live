@@ -74,9 +74,10 @@ const page = async (server: ReturnType<typeof app>, url: string) => (await serve
 const BOOK = /<body class="ev ev-kazka ev-v-knyzhka /;
 
 describe('the store draws with its own template', () => {
-  it('is registered for every buyer, and nothing is on preview', () => {
+  it('is registered for every buyer, and once more as the owner’s service view', () => {
     expect(REGISTRY.byStore).toEqual({ evelin: EVELIN });
-    expect(REGISTRY.looks).toEqual({});
+    // The one look is the store's own template: nothing else is on preview.
+    expect(REGISTRY.looks).toEqual({ evelin: { knyzhka: EVELIN } });
     expect(templateFor(REGISTRY, 'evelin')).toBe(EVELIN);
     expect(templateFor(REGISTRY, 'another-store')).toBe(BASE_TEMPLATE);
     expect(EVELIN.id).toBe('evelin');
@@ -118,7 +119,7 @@ describe('the store draws with its own template', () => {
 
   it('answers the links of the looks that were on offer as the store itself: no strip, no cookie, no state of its own', async () => {
     const server = app(false);
-    for (const gone of ['kazka', 'knyzhka', 'nich', 'lihtaryk', 'atelier', 'studio', 'more']) {
+    for (const gone of ['kazka', 'nich', 'lihtaryk', 'atelier', 'studio', 'more']) {
       const res = await server.inject({ url: `/evelin/?look=${gone}&demo=live`, headers: { cookie: `shop_look=${gone}; shop_demo=live` } });
       expect(res.statusCode, gone).toBe(200);
       expect(res.body, gone).toMatch(BOOK);
@@ -167,21 +168,45 @@ describe('the store draws with its own template', () => {
     }
   });
 
-  it('is previewed like any look when it is registered as one: out of search, and «as during a broadcast» on request', async () => {
-    // How the next change of the store's look will be shown to its owner before buyers see it.
-    const next: TemplateRegistry = { byStore: {}, looks: { evelin: { next: EVELIN } } };
-    const server = app(false, WITH_CHANNELS, next);
-    const opened = await server.inject({ url: '/evelin/p/7?look=next' });
+  it('keeps a service view for the owner: the same pages out of search, «as during a broadcast» one tap away', async () => {
+    const server = app(false);
+    const opened = await server.inject({ url: '/evelin/p/7?look=knyzhka' });
     expect(opened.body).toMatch(BOOK);
-    expect(opened.body).toContain('<div class="look-bar" role="status">Варіант дизайну «Книжка-казка» — бачите лише ви.');
+    expect(opened.body).toContain('<span>Перегляд «Книжка-казка» — бачите лише ви.</span>');
+    expect(opened.body).toContain('<a href="?demo=live">Показати, як під час ефіру</a>');
+    expect(opened.body).toContain('<a href="?look=off">Повернутися до сайту</a>');
     expect(opened.body).toContain('<meta name="robots" content="noindex">');
     expect(opened.body).not.toContain('rel="canonical"');
     expect(opened.headers['cache-control']).toBe('private, no-store');
+    expect(String(opened.headers['set-cookie'])).toContain('shop_look=knyzhka');
+    // The API says no broadcast is on, and the view says the same until asked.
     expect(opened.body).not.toContain('ev-on-air');
-    // The API says no broadcast is on; a preview may show one all the same.
-    const shown = await server.inject({ url: '/evelin/p/7?look=next&demo=live' });
+
+    // Asked: every page is drawn as it is while a broadcast is on, and the strip offers the way back.
+    const shown = await server.inject({ url: '/evelin/p/7?look=knyzhka&demo=live' });
     expect(shown.body).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
     expect(shown.body).toContain(`href="${ROOM}"`);
+    expect(shown.body).toContain('<a href="?demo=off">Показати без ефіру</a>');
+    const kept = { cookie: 'shop_look=knyzhka; shop_demo=live' };
+    for (const url of ['/evelin/', '/evelin/cart', '/evelin/checkout', '/evelin/live']) {
+      const res = await server.inject({ url, headers: kept });
+      expect(res.body, url).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
+      expect(res.body, url).toContain('look-bar ev-preview');
+      expect(res.headers['cache-control'], url).toBe('private, no-store');
+    }
+
+    // «Повернутися до сайту» ends it: the buyer's page again, and both cookies dropped.
+    const left = await server.inject({ url: '/evelin/?look=off', headers: kept });
+    expect(left.body).not.toContain('look-bar');
+    expect(left.body).not.toContain('ev-on-air');
+    expect(String(left.headers['set-cookie'])).toContain('shop_look=;');
+    expect(String(left.headers['set-cookie'])).toContain('shop_demo=;');
+
+    // Without the look, «as during a broadcast» cannot be asked for: a buyer's page says only what is.
+    const buyer = await server.inject({ url: '/evelin/?demo=live', headers: { cookie: 'shop_demo=live' } });
+    expect(buyer.body).not.toContain('ev-on-air');
+    expect(buyer.body).not.toContain('look-bar');
+    expect(buyer.headers['cache-control']).toBe('public, max-age=15');
   });
 });
 
