@@ -453,6 +453,10 @@ describe('the night stylesheet', () => {
     const sheet = rules.find((rule) => rule.selectors.includes('.ev-night .ev-main'))!;
     expect(sheet.body).toContain('--ev-sheet:var(--ev-bg)');
     expect(sheet.body).toContain('background:var(--ev-sheet)');
+    // What the browser draws itself follows: the page's own scrollbar is the night's, fields and lists on paper the day's.
+    expect(rules.find((rule) => rule.selectors.join() === '.ev-night')!.body).toContain('color-scheme:dark');
+    expect(sheet.body).toContain('color-scheme:light');
+    expect(rules.find((rule) => rule.selectors.join() === '.ev-night .ev-menu-panel')!.body).toBe('color-scheme:light');
     for (const rule of rules) {
       if (rule === sky) continue;
       // No other rule moves the colours every page reads.

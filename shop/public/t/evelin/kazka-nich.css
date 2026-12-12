@@ -12,7 +12,7 @@
 
 /* Paper is printed by day, whatever the screen shows. */
 @media screen{
-.ev-night{--ev-night:#181E35;--ev-dusk:#3C2242;--ev-night-ink:#FBF6F3;--ev-night-sub:#C5CAE0;--ev-glow:#F3BDBC;--ev-night-link:#81BCE3;background:#181E35}
+.ev-night{--ev-night:#181E35;--ev-dusk:#3C2242;--ev-night-ink:#FBF6F3;--ev-night-sub:#C5CAE0;--ev-glow:#F3BDBC;--ev-night-link:#81BCE3;background:#181E35;color-scheme:dark}
 .ev-night .ev-theme .ev-sun,.ev-night .ev-wm-night{display:block}
 .ev-night .ev-theme .ev-moon,.ev-night .ev-wm-night+img{display:none}
 .ev-night body.ev{--ev-s:rgba(251,246,243,.9);background:var(--ev-night);background-image:radial-gradient(2.5px 2.5px at 26px 58px,var(--ev-s),transparent),radial-gradient(2px 2px at 64px 214px,var(--ev-glow),transparent),radial-gradient(2px 2px at 14px 372px,var(--ev-s),transparent),radial-gradient(2.5px 2.5px at 52px 470px,var(--ev-s),transparent),radial-gradient(2px 2px at 168px 130px,var(--ev-s),transparent),radial-gradient(2px 2px at 252px 316px,var(--ev-s),transparent),radial-gradient(2.5px 2.5px at 344px 96px,var(--ev-glow),transparent),radial-gradient(2px 2px at 388px 268px,var(--ev-s),transparent),radial-gradient(2px 2px at 310px 446px,var(--ev-s),transparent);background-size:420px 520px}
@@ -24,12 +24,14 @@
 .ev-night .ev-cats{border-top-color:rgba(197,202,224,.18)}
 .ev-night .ev-cats a[aria-current]{color:var(--ev-glow)}
 .ev-night .ev-cart .cart-count{background:var(--ev-glow);color:var(--ev-night)}
+/* The browser draws its own parts (the page's scrollbar) for the night; fields and lists on paper stay the day's. */
+.ev-night .ev-menu-panel{color-scheme:light}
 /* The bookmark of a broadcast: blush, with the night's ink. */
 .ev-night .ev-air{--ev-air-bg:var(--ev-glow);--ev-air-ink:var(--ev-night)}
 .ev-night .ev-v-knyzhka .ev-air::after{background:var(--ev-glow)}
 
 /* ── the paper: one sheet with rounded corners on the sky ── */
-.ev-night .ev-main{--ev-sheet:var(--ev-bg);padding-top:6px;border-radius:24px;background:var(--ev-sheet)}
+.ev-night .ev-main{--ev-sheet:var(--ev-bg);padding-top:6px;border-radius:24px;background:var(--ev-sheet);color-scheme:light}
 .ev-night .ev-k-home .ev-main{padding-top:0}
 
 /* ── what is written on the sky reads the same properties as on paper, with the night's values ── */
