@@ -32,6 +32,13 @@
 .ev-v-knyzhka .ev-air{position:relative}
 .ev-v-knyzhka .ev-air-row{flex-wrap:nowrap;justify-content:space-between;padding-top:5px;padding-bottom:5px}
 .ev-v-knyzhka .ev-air::after{content:"";position:absolute;right:26px;top:100%;width:16px;height:22px;background:var(--ev-plum);clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%);pointer-events:none}
+/* The narrowest phones (320 wide, or a bigger one with its text set large): both pills still fit on one line, and under 310 they stand one over the other — the page never scrolls sideways. */
+@media(max-width:349px){
+.ev-v-knyzhka .ev-air a,.ev-v-knyzhka .ev-air strong{gap:6px;padding:0 10px;font-size:13px}
+}
+@media(max-width:309px){
+.ev-v-knyzhka .ev-air-row{flex-wrap:wrap;justify-content:center}
+}
 @media(min-width:900px){
 .ev-v-knyzhka .ev-air{position:absolute;left:0;right:0;bottom:4px;background:none;pointer-events:none}
 .ev-v-knyzhka .ev-air::after{display:none}
