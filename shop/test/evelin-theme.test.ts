@@ -436,9 +436,14 @@ describe('the night stylesheet', () => {
     expect(rules.length).toBeGreaterThan(20);
     const night = rules.filter((rule) => rule.selectors.some((s) => s.includes('.ev-night')));
     const day = rules.filter((rule) => !night.includes(rule));
-    // By day the sheet only shapes the moon's button and hides what is the night's: the sun and the light wordmark.
-    expect(day.map((rule) => rule.selectors.join(','))).toEqual(['.ev-theme', '.ev-theme .ev-sun,.ev-wm-night']);
-    for (const rule of day) expect(rule.media, rule.selectors.join()).toEqual([]);
+    // By day the sheet only shapes the moon's button and hides what is the night's: the sun and the light wordmark —
+    // and the button itself where the header's row has no room for it (measured: under 310 px it lies on the wordmark).
+    expect(day.map((rule) => [rule.selectors.join(','), rule.media.join()])).toEqual([
+      ['.ev-theme', ''],
+      ['.ev-theme .ev-sun,.ev-wm-night', ''],
+      ['.ev-theme', '(max-width:309px)'],
+    ]);
+    expect(day[2]!.body).toBe('display:none');
     for (const rule of night) {
       // Paper is printed by day, whatever the screen shows.
       expect(rule.media[0], rule.selectors.join()).toBe('screen');
