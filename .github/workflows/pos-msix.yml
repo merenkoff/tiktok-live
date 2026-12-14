@@ -9,13 +9,18 @@ name: POS MSIX (Microsoft Store)
 #
 # A Store release is OPTIONAL and the owner's own decision: not every
 # `pos-v*` build goes to the Store (TechDocs/POS_RELEASE_CHANNELS.md), so no
-# tag starts this workflow.
+# tag starts this workflow — it has its own button.
 #
-#   * Actions -> «POS MSIX» -> Run workflow, with the released tag to build
-#     in `ref` (e.g. pos-v2.11.1; its version becomes 2.11.1.0). Empty = the
-#     branch picked in the form;
+#   * Actions -> «POS MSIX» -> Run workflow. With `ref` empty it builds the
+#     LATEST released `pos-v*` tag; a tag typed there (pos-v2.12.0) builds
+#     that one. The package is then attached to that tag's GitHub Release
+#     and the release's title gets «· Microsoft Store», so the list of
+#     releases shows which builds went to the Store. The package is unsigned
+#     (the Store signs it) and installs nowhere by itself — it is there for
+#     the owner to upload in Partner Center, and as the record;
 #   * a pull request that touches the package or what it is built from — so
-#     a manifest the Store would refuse fails here, not at upload.
+#     a manifest the Store would refuse fails here, not at upload. Nothing
+#     is attached anywhere.
 #
 # Like the installers, it is built where the runners are free (RELEASE_ROLE
 # unset, or `mirror`), never in the private source repository.
@@ -42,17 +47,58 @@ permissions:
   contents: read
 
 concurrency:
-  group: pos-msix-${{ inputs.ref || github.ref }}
+  group: pos-msix-${{ github.event_name }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   msix:
     if: vars.RELEASE_ROLE != 'source'
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      file: ${{ steps.layout.outputs.file }}
     steps:
+      # The button: the tag typed in the form, else the newest pos-v* tag.
+      # A pull request builds its own head.
+      - name: Which build
+        id: pick
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ref="$WANTED"
+          if [ -z "$ref" ]; then
+            ref="$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/pos-v" \
+              --paginate --jq '.[].ref' | sed 's#^refs/tags/##' \
+              | grep -E '^pos-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            if [ -z "$ref" ]; then
+              echo "::error::No pos-vX.Y.Z tag found — run «POS Release» first." >&2
+              exit 1
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          case "$ref" in
+            pos-v*) echo "tag=$ref" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "Building $ref" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ steps.pick.outputs.ref }}
+
+      - name: The build must be one that knows the Store
+        shell: bash
+        run: |
+          if [ ! -f pos/msix/AppxManifest.xml ] || [ ! -f pos/scripts/build-msix.mjs ]; then
+            echo "::error::${{ steps.pick.outputs.ref }} was released before the Store package existed: its till would offer to update itself from GitHub, which the Store forbids. Build a newer tag." >&2
+            exit 1
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -108,3 +154,36 @@ jobs:
           name: ${{ steps.layout.outputs.file }}
           path: ${{ runner.temp }}/${{ steps.layout.outputs.file }}
           if-no-files-found: error
+
+  # Only the button attaches anything: the package joins the GitHub Release of
+  # the tag it was built from, and the release's title says it went to the
+  # Store. A branch built by hand (no pos-v tag) stays a workflow artifact.
+  release:
+    needs: msix
+    if: github.event_name == 'workflow_dispatch' && needs.msix.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.msix.outputs.file }}
+
+      - name: Attach to the release and mark it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.msix.outputs.tag }}
+          FILE: ${{ needs.msix.outputs.file }}
+        run: |
+          set -euo pipefail
+          if ! title="$(gh release view "$TAG" --json name --jq .name)"; then
+            echo "::error::There is no GitHub Release for $TAG to attach the package to. It stays in this run's artifacts." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "$FILE" --clobber
+          case "$title" in
+            *"Microsoft Store"*) ;;
+            *) gh release edit "$TAG" --title "${title:-LiveShop POS ${TAG#pos-}} · Microsoft Store" ;;
+          esac
+          echo "Attached $FILE to $TAG" >> "$GITHUB_STEP_SUMMARY"
