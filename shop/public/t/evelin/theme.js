@@ -56,7 +56,9 @@
     }
   }
 
-  /* The sun is down by the device's own clock. Summer time is the device's too: its clock is then ahead of winter time. */
+  /* The sun is down by the device's own clock. Summer time is the device's too: its clock is then ahead of winter time.
+     Ukraine's hours are read on the LOCAL clock, never converted to Kyiv's (ПШ-Д42, «за годинником відвідувача»):
+     abroad the evening comes by Ukrainian hours on the person's own clock, and the moon is there for the rest. */
   function dark(now) {
     var year = now.getFullYear();
     var winter = Math.max(new Date(year, 0, 1).getTimezoneOffset(), new Date(year, 6, 1).getTimezoneOffset());
