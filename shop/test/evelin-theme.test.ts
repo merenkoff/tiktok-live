@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { EVELIN, EVELIN_NIGHT } from '../src/templates/evelin/template.js';
+import { EVELIN } from '../src/templates/evelin/template.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const file = (path: string) => readFileSync(`${PUBLIC}/${path}`, 'utf8');
@@ -424,12 +424,8 @@ const over = (top: number[], alpha: number, under: number[]) => top.map((v, i) =
 describe('the night stylesheet', () => {
   const rules = rulesOf(NIGHT_CSS);
 
-  it('is the night template’s last stylesheet and nothing a buyer’s page loads', () => {
-    expect(EVELIN_NIGHT.styles).toEqual([...EVELIN.styles, 't/evelin/kazka-nich.css']);
-    expect(EVELIN.styles.join()).not.toContain('nich');
-    expect(EVELIN_NIGHT.pages).toBe(EVELIN.pages);
-    expect(EVELIN_NIGHT.data).toBe(EVELIN.data);
-    expect(EVELIN_NIGHT.catalog).toBe(EVELIN.catalog);
+  it('is the last stylesheet of the store’s template, after the day’s three', () => {
+    expect(EVELIN.styles).toEqual(['t/evelin/evelin.css', 't/evelin/kazka.css', 't/evelin/kazka-knyzhka.css', 't/evelin/kazka-nich.css']);
   });
 
   it('draws the night only on a screen and only under the class the script sets', () => {
@@ -437,12 +433,11 @@ describe('the night stylesheet', () => {
     const night = rules.filter((rule) => rule.selectors.some((s) => s.includes('.ev-night')));
     const day = rules.filter((rule) => !night.includes(rule));
     // By day the sheet only shapes the moon's button and hides what is the night's: the sun and the light wordmark —
-    // and the button itself where the header's row has no room for it (measured: under 310 px it lies on the wordmark),
-    // with the preview strip's hint about it, which would send the owner to look for a moon that is not there.
+    // and the button itself where the header's row has no room for it (measured: under 310 px it lies on the wordmark).
     expect(day.map((rule) => [rule.selectors.join(','), rule.media.join()])).toEqual([
       ['.ev-theme', ''],
       ['.ev-theme .ev-sun,.ev-wm-night', ''],
-      ['.ev-theme,.ev-theme-hint', '(max-width:309px)'],
+      ['.ev-theme', '(max-width:309px)'],
     ]);
     expect(day[2]!.body).toBe('display:none');
     for (const rule of night) {
@@ -493,8 +488,8 @@ describe('the night stylesheet', () => {
     expect(NIGHT_CSS.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/912C62/i);
   });
 
-  it('keeps the look within its weight: the stylesheets of the night template together', () => {
-    const bytes = EVELIN_NIGHT.styles.map((path) => Buffer.byteLength(file(path)));
+  it('keeps the look within its weight: the stylesheets of the store’s template together, the night’s included', () => {
+    const bytes = EVELIN.styles.map((path) => Buffer.byteLength(file(path)));
     // The budget of ПШ8-А for a look's own styles.
     expect(bytes.reduce((sum, b) => sum + b, 0)).toBeLessThanOrEqual(40_000);
   });

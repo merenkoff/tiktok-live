@@ -3,13 +3,14 @@
 // drawn for everyone by the real registry, with no preview link (ПШ-Д31).
 // Held here: that it IS every buyer's page (indexable,
 // cached as a public page, no cookie), that the looks which were on offer are
-// gone, and the two things the owner asked to put in plain sight — where the
-// shop's channels are, and that a broadcast is on.
+// gone, the two things the owner asked to put in plain sight — where the
+// shop's channels are, and that a broadcast is on — and the night theme every
+// page carries for the buyer's device to switch on (the plan's §19).
 
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
-import { EVELIN, EVELIN_NIGHT } from '../src/templates/evelin/template.js';
+import { EVELIN } from '../src/templates/evelin/template.js';
 import { BASE_TEMPLATE, REGISTRY, templateFor } from '../src/templates/index.js';
 import type { TemplateRegistry } from '../src/templates/types.js';
 import type { Shop } from '../src/types.js';
@@ -76,9 +77,9 @@ const BOOK = /<body class="ev ev-kazka ev-v-knyzhka /;
 describe('the store draws with its own template', () => {
   it('is registered for every buyer, and once more as the owner’s service view', () => {
     expect(REGISTRY.byStore).toEqual({ evelin: EVELIN });
-    // The looks are the store's own template once more and the same template with the night theme (the plan's §19),
-    // shown to the owner before any buyer gets it.
-    expect(REGISTRY.looks).toEqual({ evelin: { knyzhka: EVELIN, nich: EVELIN_NIGHT } });
+    // The one look is the store's own template once more. The night theme was a look of its own (`nich`) while only
+    // the owner saw it; since buyers got it there is one template, and that look is gone with the others.
+    expect(REGISTRY.looks).toEqual({ evelin: { knyzhka: EVELIN } });
     expect(templateFor(REGISTRY, 'evelin')).toBe(EVELIN);
     expect(templateFor(REGISTRY, 'another-store')).toBe(BASE_TEMPLATE);
     expect(EVELIN.id).toBe('evelin');
@@ -120,7 +121,7 @@ describe('the store draws with its own template', () => {
 
   it('answers the links of the looks that were on offer as the store itself: no strip, no cookie, no state of its own', async () => {
     const server = app(false);
-    for (const gone of ['kazka', 'lihtaryk', 'atelier', 'studio', 'more']) {
+    for (const gone of ['kazka', 'lihtaryk', 'atelier', 'studio', 'more', 'nich']) {
       const res = await server.inject({ url: `/evelin/?look=${gone}&demo=live`, headers: { cookie: `shop_look=${gone}; shop_demo=live` } });
       expect(res.statusCode, gone).toBe(200);
       expect(res.body, gone).toMatch(BOOK);
@@ -182,6 +183,8 @@ describe('the store draws with its own template', () => {
     expect(String(opened.headers['set-cookie'])).toContain('shop_look=knyzhka');
     // The API says no broadcast is on, and the view says the same until asked.
     expect(opened.body).not.toContain('ev-on-air');
+    // It is the store's page in everything else, the moon included.
+    expect(opened.body.match(/data-theme-toggle/g)).toHaveLength(1);
 
     // Asked: every page is drawn as it is while a broadcast is on, and the strip offers the way back.
     const shown = await server.inject({ url: '/evelin/p/7?look=knyzhka&demo=live' });
@@ -211,60 +214,39 @@ describe('the store draws with its own template', () => {
   });
 });
 
-// The night theme (the plan's §19) is shown to the owner first, as the look `nich`: the same pages with a script in
-// the head that decides «day or night» on the device, a moon in the header and the wordmark for a dark sky.
-describe('the night theme, before any buyer gets it', () => {
-  const NIGHT_PARTS = ['theme.', 'data-theme-toggle', 'kazka-nich', 'wordmark-on-dark', 'ev-wm-night', 'ev-night'];
-  /** A page of the night look with everything the night adds taken out again. */
-  const withoutNight = (body: string) =>
-    body
-      .replace(/<div class="look-bar ev-preview"[\s\S]*?<\/div>\n/, '')
-      .replace(/<script src="\/assets\/t\/evelin\/theme\.[0-9a-f]{8}\.js"><\/script>\n/, '')
-      .replace(/<link rel="stylesheet" href="\/assets\/t\/evelin\/kazka-nich\.[0-9a-f]{8}\.css">/, '')
-      .replace(/\n    <button class="ev-icon ev-theme"[\s\S]*?<\/button>/, '')
-      .replace(/<img class="ev-wm-night"[^>]*>/g, '')
-      // The header's day wordmark is lazy only beside the night one (so the night never fetches it).
-      .replace(' width="160" height="91" loading="lazy"></a>', ' width="160" height="91"></a>');
+// The night theme (the plan's §19) is part of the store's template: every page carries a script in the head that
+// decides «day or night» on the buyer's device, a moon in the header and the wordmark for a dark sky. The server says
+// nothing about the hour — the page is one for everybody and lies in a shared cache.
+describe('the night theme, on every page of the store', () => {
+  const EVERY_PAGE = [...PAGES, '/evelin/checkout', `/evelin/l/${TOKEN}`, '/evelin/nothing-here'];
 
-  it('gives a buyer nothing of it: no script, no moon, no second wordmark, no stylesheet', async () => {
+  it('gives every buyer the four things of it — the script, the moon, the second wordmark, the stylesheet — and no word about the hour', async () => {
     for (const live of [false, true]) {
       const server = app(live);
-      for (const url of [...PAGES, '/evelin/checkout', `/evelin/l/${TOKEN}`, '/evelin/nothing-here']) {
-        const body = await page(server, url);
+      for (const url of EVERY_PAGE) {
+        const res = await server.inject({ url });
+        const body = res.body;
         expect(body, url).toMatch(BOOK);
-        for (const part of NIGHT_PARTS) expect(body, `${url}: ${part}`).not.toContain(part);
-        // The one script of a buyer's page is the shop's own, deferred.
-        expect(body.match(/<script src=/g), url).toHaveLength(1);
+        // Two scripts: the theme's, which may not wait, and the shop's own, deferred.
+        expect(body.match(/<script src=/g), url).toHaveLength(2);
+        expect(body.match(/<script src="\/assets\/t\/evelin\/theme\.[0-9a-f]{8}\.js"><\/script>/g), url).toHaveLength(1);
+        expect(body.match(/<link rel="stylesheet" href="\/assets\/t\/evelin\/kazka-nich\.[0-9a-f]{8}\.css">/g), url).toHaveLength(1);
+        expect(body.match(/data-theme-toggle/g), url).toHaveLength(1);
+        expect(body.match(/class="ev-wm-night"/g), url).toHaveLength(2);
+        // No page is drawn «night» by the server: the class is the device's to set, so one page serves every hour.
+        expect(body, url).toContain('<html lang="uk">');
+        expect(body, url).not.toContain('ev-night');
+        // And it stays a buyer's page: no cookie, nothing private about its cache.
+        expect(res.headers['set-cookie'], url).toBeUndefined();
+        expect(String(res.headers['cache-control']), url).not.toContain('private');
       }
     }
   });
 
-  it('draws the night look only for whoever opened the link, out of search and every cache', async () => {
-    const server = app(false);
-    const opened = await server.inject({ url: '/evelin/p/7?look=nich' });
-    expect(opened.statusCode).toBe(200);
-    expect(opened.body).toMatch(BOOK);
-    // The hint about the moon is its own span: the narrowest phones, which have no moon, hide it with it.
-    expect(opened.body).toContain(
-      '<span>Перегляд «Книжка-казка: нічна тема» — бачите лише ви.<span class="ev-theme-hint"> День чи ніч — місяць у шапці.</span></span>'
-    );
-    expect(opened.body).toContain('<meta name="robots" content="noindex">');
-    expect(opened.body).not.toContain('rel="canonical"');
-    expect(opened.headers['cache-control']).toBe('private, no-store');
-    expect(String(opened.headers['set-cookie'])).toContain('shop_look=nich');
-    // No page is drawn «night» by the server: the class is the device's to set.
-    expect(opened.body).toContain('<html lang="uk">');
-    expect(opened.body).not.toContain('ev-night');
-
-    // «As during a broadcast» works under it as under the other look.
-    const shown = await server.inject({ url: '/evelin/?look=nich&demo=live' });
-    expect(shown.body).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
-    expect(shown.body).toContain('<a href="?demo=off">Показати без ефіру</a>');
-  });
-
   it('decides the theme before anything is painted: the script stands in the head, before every stylesheet, and is not deferred', async () => {
     const server = app(false);
-    const body = (await server.inject({ url: '/evelin/?look=nich' })).body;
+    const res = await server.inject({ url: '/evelin/' });
+    const body = res.body;
     const head = body.slice(0, body.indexOf('</head>'));
     const script = /<script src="(\/assets\/t\/evelin\/theme\.[0-9a-f]{8}\.js)"><\/script>/.exec(head);
     expect(script, 'the script is in the head, with no defer and no async').not.toBeNull();
@@ -277,7 +259,6 @@ describe('the night theme, before any buyer gets it', () => {
     const sheets = [...head.matchAll(/<link rel="stylesheet" href="\/assets\/([^"]+?)\.[0-9a-f]{8}\.css">/g)].map((m) => m[1]);
     expect(sheets).toEqual(['shop', 't/evelin/evelin', 't/evelin/kazka', 't/evelin/kazka-knyzhka', 't/evelin/kazka-nich']);
     // Both are the store's own files, kept for a year; the policy stays «own scripts only».
-    const res = await server.inject({ url: '/evelin/?look=nich' });
     expect(String(res.headers['content-security-policy'])).toContain("script-src 'self';");
     const file = await server.inject({ url: script![1]! });
     expect(file.statusCode).toBe(200);
@@ -287,35 +268,29 @@ describe('the night theme, before any buyer gets it', () => {
   });
 
   it('has the moon beside the menu, hidden until the script shows it, and the wordmark for a dark sky before the day one', async () => {
-    const body = await page(app(false), '/evelin/?look=nich');
+    const body = await page(app(false), '/evelin/');
     const lead = /<div class="ev-lead">([\s\S]*?)\n    <\/div>\n    <a class="ev-brand"/.exec(body)![1]!;
     expect(lead).toMatch(/<\/details>\n    <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden><svg class="ev-moon"[\s\S]*<svg class="ev-sun"[\s\S]*<\/button>$/);
-    expect(body.match(/data-theme-toggle/g)).toHaveLength(1);
-    // Header and footer: the light wordmark first (the stylesheet hides it by day, and by day it is not fetched), then the day one, as it was.
+    // Header and footer: the light wordmark first, then the day one. The stylesheet shows one of the two, and both
+    // are lazy — the hidden one is never fetched, by day or at night.
     expect(body).toMatch(
       /<a class="ev-brand" href="\/evelin\/" aria-label="Evelin &lt;kids&gt; — на головну"><img class="ev-wm-night" src="\/assets\/t\/evelin\/brand\/evelin-wordmark-on-dark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><img src="\/assets\/t\/evelin\/brand\/evelin-wordmark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><\/a>/
     );
     expect(body).toMatch(
       /<div class="ev-foot-brand">\n      <img class="ev-wm-night" src="[^"]+on-dark[^"]+" alt="" width="128" height="73" loading="lazy"><img src="[^"]+evelin-wordmark\.[0-9a-f]{8}\.svg" alt="" width="128" height="73" loading="lazy">/
     );
-    expect(body.match(/class="ev-wm-night"/g)).toHaveLength(2);
   });
 
-  it('is the store’s own page with those four things added, and nothing else changed', async () => {
+  it('is no look any more: the link the owner previewed it by draws the store’s page, for him as for a buyer', async () => {
     const server = app(false);
-    const kept = { cookie: 'shop_look=nich' };
-    // Pages a buyer's browser keeps out of search already: the same markup to the byte once the night's parts are taken out.
-    for (const url of ['/evelin/cart', '/evelin/checkout', '/evelin/search', `/evelin/order/${UUID}`, `/evelin/l/${TOKEN}`, '/evelin/live']) {
-      const night = (await server.inject({ url, headers: kept })).body;
-      for (const part of NIGHT_PARTS.slice(0, 5)) expect(night, `${url}: ${part}`).toContain(part);
-      expect(withoutNight(night), url).toBe(await page(server, url));
-    }
-    // Pages a search engine reads: a preview is kept out of it, and that is the only other difference.
-    for (const url of ['/evelin/', '/evelin/c/1', '/evelin/p/7', '/evelin/info']) {
-      const night = withoutNight((await server.inject({ url, headers: kept })).body);
-      const buyer = (await page(server, url)).replace(/<link rel="canonical" href="[^"]+">/, '<meta name="robots" content="noindex">');
-      expect(night, url).toBe(buyer);
-    }
+    const buyer = await server.inject({ url: '/evelin/p/7' });
+    // His phone still sends yesterday's cookie; neither it nor the address changes a byte or sets anything.
+    const old = await server.inject({ url: '/evelin/p/7?look=nich', headers: { cookie: 'shop_look=nich' } });
+    expect(old.statusCode).toBe(200);
+    expect(old.body).toBe(buyer.body);
+    expect(old.body).not.toContain('look-bar');
+    expect(old.headers['set-cookie']).toBeUndefined();
+    expect(old.headers['cache-control']).toBe('public, max-age=15');
   });
 });
 

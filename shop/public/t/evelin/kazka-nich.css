@@ -9,9 +9,8 @@
 
 .ev-theme{border:0;padding:0;background:none;font:inherit;cursor:pointer}
 .ev-theme .ev-sun,.ev-wm-night{display:none}
-/* Under 310 px the header's row has no room for a fifth sign; the evening still comes by itself there,
-   and the preview's strip does not send the owner to look for it. */
-@media(max-width:309px){.ev-theme,.ev-theme-hint{display:none}}
+/* Under 310 px the header's row has no room for a fifth sign; the evening still comes by itself there. */
+@media(max-width:309px){.ev-theme{display:none}}
 
 /* Paper is printed by day, whatever the screen shows. */
 @media screen{
