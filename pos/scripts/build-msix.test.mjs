@@ -1,11 +1,12 @@
 // node --test pos/scripts/build-msix.test.mjs — run by .github/workflows/pos-msix.yml.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS, msixVersion, renderManifest } from './build-msix.mjs';
+import { ASSETS, assertDisposable, msixVersion, renderManifest } from './build-msix.mjs';
 
 const POS = join(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = readFileSync(join(POS, 'msix', 'AppxManifest.xml'), 'utf8');
@@ -50,4 +51,30 @@ test('rendering fills every placeholder and refuses a template without one', () 
   assert.ok(!out.includes('__VERSION__'));
   assert.match(out, /Version="2\.11\.1\.0"/);
   assert.throws(() => renderManifest('<Package/>', '1.0.0.0'));
+});
+
+test('the Store listing is Ukrainian only: one declared language', () => {
+  const languages = [...manifest.matchAll(/<Resource Language="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(languages, ['uk-UA']);
+});
+
+test('--out is emptied only when it is new, empty or an earlier layout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'msix-out-'));
+  try {
+    assert.doesNotThrow(() => assertDisposable(join(root, 'missing')));
+    const empty = join(root, 'empty');
+    mkdirSync(empty);
+    assert.doesNotThrow(() => assertDisposable(empty));
+    const layout = join(root, 'layout');
+    mkdirSync(layout);
+    writeFileSync(join(layout, 'AppxManifest.xml'), '<Package/>');
+    assert.doesNotThrow(() => assertDisposable(layout));
+    const foreign = join(root, 'foreign');
+    mkdirSync(foreign);
+    writeFileSync(join(foreign, 'notes.txt'), 'mine');
+    assert.throws(() => assertDisposable(foreign), /refusing to delete/);
+    assert.throws(() => assertDisposable(join(foreign, 'notes.txt')), /not a folder/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

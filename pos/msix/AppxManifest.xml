@@ -29,15 +29,15 @@
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
-  <!-- 1809: the oldest Windows 10 that still gets WebView2, which the till
-       needs and an MSIX cannot install itself. -->
+  <!-- 1809: the oldest Windows 10 that still gets WebView2. An MSIX cannot
+       install it, so the till does at its first start where it is missing
+       (src-tauri/src/webview2.rs). -->
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
   <Resources>
     <Resource Language="uk-UA" />
-    <Resource Language="en-US" />
   </Resources>
 
   <Applications>
@@ -47,7 +47,7 @@
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="LiveShop POS"
-        Description="LiveShop POS cashier for shops, cafes and restaurants"
+        Description="Каса LiveShop POS для магазинів, кафе й ресторанів"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />

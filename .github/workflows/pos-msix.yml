@@ -7,33 +7,42 @@ name: POS MSIX (Microsoft Store)
 # GitHub Release: the package is for the Store only, which signs it itself,
 # so it is built unsigned. TechDocs/POS_DESKTOP.md «Microsoft Store (MSIX)».
 #
-#   * a pushed `pos-v*` tag — the same release the installers are built from
-#     (pos-release.yml); its version becomes X.Y.Z.0;
-#   * Actions -> «POS MSIX» -> Run workflow — from the branch picked there;
-#   * a pull request that touches the package — so a manifest the Store
-#     would refuse fails here, not at upload.
+# A Store release is OPTIONAL and the owner's own decision: not every
+# `pos-v*` build goes to the Store (TechDocs/POS_RELEASE_CHANNELS.md), so no
+# tag starts this workflow.
+#
+#   * Actions -> «POS MSIX» -> Run workflow, with the released tag to build
+#     in `ref` (e.g. pos-v2.11.1; its version becomes 2.11.1.0). Empty = the
+#     branch picked in the form;
+#   * a pull request that touches the package or what it is built from — so
+#     a manifest the Store would refuse fails here, not at upload.
 #
 # Like the installers, it is built where the runners are free (RELEASE_ROLE
 # unset, or `mirror`), never in the private source repository.
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'pos-v*'
+    inputs:
+      ref:
+        description: 'Tag to build for the Store, e.g. pos-v2.11.1 (empty = the branch picked above)'
+        required: false
+        default: ''
   pull_request:
     paths:
       - 'pos/msix/**'
       - 'pos/scripts/build-msix.mjs'
       - 'pos/scripts/build-msix.test.mjs'
-      - 'pos/src-tauri/src/update.rs'
+      - 'pos/src-tauri/**'
+      - 'pos/package.json'
+      - 'pos/package-lock.json'
+      - 'design/app-icon/**'
       - '.github/workflows/pos-msix.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: pos-msix-${{ github.ref }}
+  group: pos-msix-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -42,6 +51,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - uses: actions/setup-node@v4
         with:

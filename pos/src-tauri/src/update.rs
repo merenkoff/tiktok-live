@@ -39,6 +39,10 @@ pub struct UpdateInfo {
     /// Linux `.deb` install, which only root may replace. The UI says so
     /// beside the button, so the cashier is not surprised by the dialog.
     pub asks_admin_password: bool,
+    /// The Microsoft Store build: the Store installs its updates, so the till
+    /// neither checks GitHub nor knows whether a newer version exists. The UI
+    /// says so instead of «актуальна версія», which it cannot vouch for.
+    pub store_managed: bool,
 }
 
 /// How this install can take an update.
@@ -64,6 +68,7 @@ fn no_update(current_version: &Version) -> UpdateInfo {
         notes: None,
         can_self_update: how != SelfUpdate::ByHand,
         asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
+        store_managed: store_package(),
     }
 }
 
@@ -148,7 +153,8 @@ fn self_update() -> SelfUpdate {
 /// alone: Store policy forbids an app replacing its own code, and the package
 /// folder (`WindowsApps`) is read-only anyway. So it neither offers the button
 /// nor says that a newer `setup.exe` exists — `check_for_update` answers «no
-/// update» before asking GitHub at all.
+/// update» before asking GitHub at all, with `store_managed` set so the UI
+/// says who updates this till rather than claiming it is up to date.
 ///
 /// `GetCurrentPackageFullName` (kernel32, Windows 8+) answers
 /// `APPMODEL_ERROR_NO_PACKAGE` for a process without a package identity — the
@@ -288,6 +294,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, Strin
         notes: release.body,
         can_self_update: how != SelfUpdate::ByHand,
         asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
+        store_managed: store_package(),
     })
 }
 

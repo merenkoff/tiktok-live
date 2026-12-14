@@ -14,7 +14,7 @@
 // Prints the package version (e.g. 2.11.1.0) on stdout, for the workflow.
 // Runs on any OS; only makeappx needs Windows.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +45,20 @@ export function renderManifest(template, version) {
   return template.replaceAll('__VERSION__', version);
 }
 
+/**
+ * `--out` is emptied before the package is laid out, so it may only be a
+ * folder that does not exist yet, an empty one, or an earlier layout (one
+ * that holds AppxManifest.xml) — never whatever a mistyped path points at.
+ */
+export function assertDisposable(out) {
+  if (!existsSync(out)) return;
+  if (!statSync(out).isDirectory()) throw new Error(`--out «${out}» is not a folder`);
+  const entries = readdirSync(out);
+  if (entries.length > 0 && !entries.includes('AppxManifest.xml')) {
+    throw new Error(`--out «${out}» is not empty and is not an earlier package layout — refusing to delete it`);
+  }
+}
+
 function args(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -66,6 +80,7 @@ function main() {
     if (!existsSync(file)) throw new Error(`Missing ${file}`);
   }
 
+  assertDisposable(out);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(join(out, 'Assets'), { recursive: true });
   copyFileSync(exe, join(out, 'liveshop-pos.exe'));

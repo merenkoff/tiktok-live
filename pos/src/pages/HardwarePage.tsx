@@ -632,7 +632,11 @@ export function HardwarePage() {
           </div>
         ) : (
           <p className="text-[15px] text-sq-secondary mt-2">
-            {updateInfo ? `Встановлено ${updateInfo.current_version} — актуальна версія.` : 'Перевірка версії…'}
+            {!updateInfo
+              ? 'Перевірка версії…'
+              : updateInfo.store_managed
+                ? `Встановлено ${updateInfo.current_version}. Оновлення встановлює Microsoft Store — перевірити їх можна в застосунку Microsoft Store, розділ «Бібліотека».`
+                : `Встановлено ${updateInfo.current_version} — актуальна версія.`}
           </p>
         )}
       </section>
