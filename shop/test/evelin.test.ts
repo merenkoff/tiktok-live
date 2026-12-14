@@ -386,3 +386,35 @@ describe('the book', () => {
     expect(closing(await page(on, '/evelin/live'))).toContain('<h2>Ми в мережах</h2>');
   });
 });
+
+describe('what every view of the home page reads', () => {
+  it('reads the three shelves once for the pages drawn within a quarter of a minute, then again', async () => {
+    let clock = 1_000_000;
+    const fake = fakeApi({ [API]: { status: 200, body: WITH_CHANNELS }, [`${API}/live-verify`]: { status: 200, body: { live: false } } });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl, () => clock) });
+    const shelves = () => fake.calls.filter((c) => /\/catalog\?.*available=1/.test(c.url)).map((c) => c.url);
+    for (let i = 0; i < 3; i++) expect((await server.inject({ url: '/evelin/' })).statusCode).toBe(200);
+    // «Рекомендуємо», «Хіти», «Розпродаж»: one read each, however many buyers opened the page.
+    expect(shelves()).toHaveLength(3);
+    expect(new Set(shelves()).size).toBe(3);
+    clock += 15_000;
+    await server.inject({ url: '/evelin/' });
+    expect(shelves()).toHaveLength(6);
+  });
+
+  it('forgets a shelf that failed at once, so the next page asks again', async () => {
+    let fail = true;
+    const fake = fakeApi({
+      [API]: { status: 200, body: WITH_CHANNELS },
+      [`${API}/catalog?sort=new&label=hit&available=1`]: () => {
+        if (fail) throw new Error('down');
+        return undefined as never;
+      },
+    });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+    expect((await server.inject({ url: '/evelin/' })).statusCode).toBe(200);
+    fail = false;
+    await server.inject({ url: '/evelin/' });
+    expect(fake.calls.filter((c) => c.url.includes('label=hit'))).toHaveLength(2);
+  });
+});
