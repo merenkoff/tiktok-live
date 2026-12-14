@@ -29,6 +29,14 @@ const DOMAIN_CACHE_MAX = 500;
  * view costs no request of its own and the news is never older than the page.
  */
 const LIVE_TTL_MS = 15_000;
+/**
+ * A list a template reads beside the page itself (the home page's shelves) is
+ * kept as long as «a broadcast is on» and for the same reason: no older than
+ * the page may be (`max-age=15`), and a page view costs no read of its own.
+ */
+const KEPT_LIST_TTL_MS = LIVE_TTL_MS;
+/** Lists kept at most: the asks are a template's own, never a buyer's, but the map must not grow for ever. */
+const KEPT_LIST_MAX = 500;
 /** A store code as the POS writes it — anything else is a 404 before any request. */
 export const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 /**
@@ -66,6 +74,7 @@ export class StorefrontApi {
   private shops = new Map<string, { at: number; shop: Shop | null }>();
   private domains = new Map<string, { at: number; domain: ShopDomain | null }>();
   private lives = new Map<string, { at: number; info: Promise<LiveVerifyInfo | null> }>();
+  private lists = new Map<string, { at: number; page: Promise<ShopPage | null> }>();
 
   constructor(
     private readonly base: string,
@@ -78,6 +87,7 @@ export class StorefrontApi {
     this.shops.clear();
     this.domains.clear();
     this.lives.clear();
+    this.lists.clear();
   }
 
   /**
@@ -173,6 +183,27 @@ export class StorefrontApi {
   catalog(code: string, query: CatalogRequest): Promise<ShopPage | null> {
     const qs = catalogParams(query).toString();
     return this.json<ShopPage>(code, `/catalog${qs ? `?${qs}` : ''}`);
+  }
+
+  /**
+   * The same list for a template's block that every view of a page reads (the
+   * home page's shelves, track ПШ): kept a quarter of a minute per store and
+   * ask, the request shared by the pages drawn meanwhile. A failed read is
+   * forgotten at once. Never for what a buyer asked: a buyer's own filters
+   * would fill the map with one-off answers.
+   */
+  catalogKept(code: string, query: CatalogRequest): Promise<ShopPage | null> {
+    const key = `${code}?${catalogParams(query).toString()}`;
+    const kept = this.lists.get(key);
+    if (kept && this.now() - kept.at < KEPT_LIST_TTL_MS) return kept.page;
+    const page = this.catalog(code, query);
+    this.lists.delete(key);
+    if (this.lists.size >= KEPT_LIST_MAX) this.lists.delete(this.lists.keys().next().value!);
+    this.lists.set(key, { at: this.now(), page });
+    page.catch(() => {
+      if (this.lists.get(key)?.page === page) this.lists.delete(key);
+    });
+    return page;
   }
 
   product(code: string, id: number): Promise<ShopProduct | null> {
