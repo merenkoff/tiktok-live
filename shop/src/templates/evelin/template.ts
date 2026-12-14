@@ -13,16 +13,23 @@
 // «Зміст» (the menu), and «Ми в мережах» as the last page of every page but
 // the checkout.
 //
+// The book has a night (the plan's §19, ПШ-Д40…Д43; for every buyer since
+// 2026-12-14): the colours of the variant «Зоряна колискова» — a night sky
+// around the day's paper — a moon in the header that switches it, and the
+// evening that switches it by itself. Day or night is decided on the buyer's
+// device (`public/t/evelin/theme.js`), never here: the page is one for
+// everybody.
+//
 // The files: `frame.ts` (every page's frame, the base pages included),
 // `pages.ts` (the home page, the lists, the product card), `parts.ts` (the
 // broadcast and the channels, wherever they are drawn), `channels.ts`,
-// `data.ts`; the stylesheets are the base of the look and the book's own, in
-// that order. The other three variants, and the places of the frame only they
-// drew in, left the code with the choice.
+// `data.ts`; the stylesheets are the base of the look, the book's own and the
+// night's, in that order — the night's last. The other three variants, and the
+// places of the frame only they drew in, left the code with the choice.
 
 import type { StoreTemplate } from '../types.js';
 import { shelfOf, similarOf } from './data.js';
-import { evelinLayout, evelinNightLayout } from './frame.js';
+import { evelinLayout } from './frame.js';
 import { EVELIN_PAGES } from './pages.js';
 
 const FOLDER = 't/evelin';
@@ -30,7 +37,8 @@ const FOLDER = 't/evelin';
 export const EVELIN: StoreTemplate = {
   id: 'evelin',
   title: 'Книжка-казка',
-  styles: [`${FOLDER}/evelin.css`, `${FOLDER}/kazka.css`, `${FOLDER}/kazka-knyzhka.css`],
+  // The night's colours come last: every rule of theirs sits under the class the device's script sets.
+  styles: [`${FOLDER}/evelin.css`, `${FOLDER}/kazka.css`, `${FOLDER}/kazka-knyzhka.css`, `${FOLDER}/kazka-nich.css`],
   scripts: [],
   // Lora for headings, Nunito for text; Marck Script, the handwritten accent, loads when met.
   fonts: [`${FOLDER}/fonts/lora/lora-cyrillic-600-normal.woff2`, `${FOLDER}/fonts/nunito/nunito-cyrillic-400-normal.woff2`],
@@ -48,18 +56,4 @@ export const EVELIN: StoreTemplate = {
   // Newest first, sold-out last (ПШ-Д35); the list pages read the buyer's filters.
   catalog: { defaultSort: 'new' },
   pages: EVELIN_PAGES,
-};
-
-/**
- * The same template with the night theme (the plan's §19, ПШ-Д40…Д43): the
- * colours of the variant «Зоряна колискова» — a night sky around the day's
- * paper — a moon in the header that switches it, and the evening that switches
- * it by itself. Shown to the owner first, as the look `nich`; buyers get it on
- * their word, by putting this template in `byStore`.
- */
-export const EVELIN_NIGHT: StoreTemplate = {
-  ...EVELIN,
-  title: 'Книжка-казка: нічна тема',
-  styles: [...EVELIN.styles, `${FOLDER}/kazka-nich.css`],
-  layout: evelinNightLayout,
 };

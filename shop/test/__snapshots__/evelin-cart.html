@@ -13,12 +13,13 @@
 <meta property="og:url" content="https://shop.example.test/evelin/cart">
 <meta property="og:image" content="https://shop.example.test/assets/t/evelin/brand/og-evelin.png">
 <meta name="theme-color" content="#F7EFE3">
+<script src="/assets/t/evelin/theme.js"></script>
 <link rel="icon" href="/assets/t/evelin/brand/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/t/evelin/brand/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/assets/t/evelin/brand/apple-touch-icon.png">
 <link rel="preload" href="/assets/t/evelin/fonts/lora/lora-cyrillic-600-normal.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/t/evelin/fonts/nunito/nunito-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/shop.css">
-<link rel="stylesheet" href="/assets/t/evelin/evelin.css"><link rel="stylesheet" href="/assets/t/evelin/kazka.css"><link rel="stylesheet" href="/assets/t/evelin/kazka-knyzhka.css">
+<link rel="stylesheet" href="/assets/t/evelin/evelin.css"><link rel="stylesheet" href="/assets/t/evelin/kazka.css"><link rel="stylesheet" href="/assets/t/evelin/kazka-knyzhka.css"><link rel="stylesheet" href="/assets/t/evelin/kazka-nich.css">
 
 <script src="/assets/shop.js" defer></script>
 
@@ -41,8 +42,9 @@
 </div>
       </nav>
     </details>
+    <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden><svg class="ev-moon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 13.6A8 8 0 1 1 10.4 4a6.3 6.3 0 0 0 9.6 9.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><svg class="ev-sun" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
     </div>
-    <a class="ev-brand" href="/evelin/" aria-label="Evelin &lt;kids&gt; — на головну"><img src="/assets/t/evelin/brand/evelin-wordmark.svg" alt="Evelin &lt;kids&gt;" width="160" height="91"></a>
+    <a class="ev-brand" href="/evelin/" aria-label="Evelin &lt;kids&gt; — на головну"><img class="ev-wm-night" src="/assets/t/evelin/brand/evelin-wordmark-on-dark.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><img src="/assets/t/evelin/brand/evelin-wordmark.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"></a>
     <div class="ev-actions">
       <a class="ev-icon" href="/evelin/search" aria-label="Пошук"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></a>
       <a class="ev-icon ev-cart" href="/evelin/cart" aria-label="Кошик"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5.5 8.5h13l-1 11.5h-11z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span class="cart-count" data-cart-count hidden></span></a>
@@ -87,7 +89,7 @@
 <footer class="ev-foot">
   <div class="ev-wrap ev-foot-row">
     <div class="ev-foot-brand">
-      <img src="/assets/t/evelin/brand/evelin-wordmark.svg" alt="" width="128" height="73" loading="lazy">
+      <img class="ev-wm-night" src="/assets/t/evelin/brand/evelin-wordmark-on-dark.svg" alt="" width="128" height="73" loading="lazy"><img src="/assets/t/evelin/brand/evelin-wordmark.svg" alt="" width="128" height="73" loading="lazy">
       <p>Магазин дитячого одягу</p>
     </div>
     <div class="ev-foot-col">

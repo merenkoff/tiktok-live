@@ -144,7 +144,9 @@ describe('the base template, page by page', () => {
 // own template from the real registry. Its files are fingerprinted too; read
 // back to plain names. The shop here has every channel filled in, as the real
 // one does — the template is about where the channels are and how a page says
-// a broadcast is on.
+// a broadcast is on. Every page carries the night theme's four things (the
+// plan's §19): the script in its head, the moon in the header, the wordmark for
+// a dark sky and the night's stylesheet — the same page by day and at night.
 const WITH_CHANNELS: Shop = {
   ...SHOP,
   tiktok: 'evelin.kids',
@@ -175,9 +177,6 @@ const OWN_PAGES: Array<[string, string, boolean]> = [
   ['checkout-on-air', '/evelin/checkout', true],
   ['order', `/evelin/order/${UUID}`, false],
   ['live-reserve', '/evelin/live', false],
-  // The look with the night theme (the plan's §19), as the owner opens it: the same page with the script in its head,
-  // the moon in the header and the wordmark for a dark sky — and the strip of a preview.
-  ['night-home', '/evelin/?look=nich', false],
 ];
 
 describe('the «Evelin» template, page by page', () => {
