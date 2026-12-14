@@ -18,6 +18,11 @@ export interface UpdateInfo {
    * installed by `dpkg` as root). Absent from a desktop released up to 2.11.0.
    */
   asks_admin_password?: boolean;
+  /**
+   * The Microsoft Store build: the Store installs its updates and the till does
+   * not know whether a newer version exists. Absent from every other build.
+   */
+  store_managed?: boolean;
 }
 
 export function checkForUpdate(): Promise<UpdateInfo> {

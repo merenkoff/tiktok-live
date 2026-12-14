@@ -7,6 +7,7 @@ mod hardware;
 mod legacy_profile;
 mod module_remotes;
 mod update;
+mod webview2;
 mod window_controls;
 
 // WKWebView on macOS silently no-ops on the JS `window.print()` call (no
@@ -26,6 +27,8 @@ pub fn run() {
     // identifier, and a till that ran as `shop.cloth.pos` keeps its data only
     // if the old folders are copied under the new name first (2.8.0).
     legacy_profile::run_at_startup(&context.config().identifier);
+    // Before the first window: without WebView2 there is nothing to draw in.
+    webview2::ensure();
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
