@@ -12,6 +12,11 @@
 //   npm run acquiring:sandbox:liqpay -- --tunnel=https://…  an address you already have
 //   npm run acquiring:sandbox:liqpay -- --retry-wait=15     minutes to watch for repeated notifications
 //
+// Without a terminal (started by an agent, in the background) a pause waits
+// for a file `go` in the run's folder instead of Enter — its text is the
+// answer, and the file is removed — and a payment step goes on by itself as
+// soon as LiqPay's notification comes. A link is printed as `ВІДКРИЙТЕ: <url>`.
+//
 // Keys from `.env` (never the repository): LIQPAY_SANDBOX_PUBLIC_KEY and
 // LIQPAY_SANDBOX_PRIVATE_KEY — LiqPay cabinet → the shop → API keys → the
 // SANDBOX pair. A key without the `sandbox_` prefix is refused: this script
@@ -26,8 +31,9 @@
 // LiqPay's page; we never take card data.
 //
 // Every run keeps its own folder: src/__tests__/fixtures/liqpay/runs/<run>/
-// with one file per step, `console.log` and `run.json`. Keys are masked; a
-// notification is stored decoded, with which hash its signature matched.
+// with one file per step, `console.log` and `run.json`. Keys and what LiqPay
+// says about the payer (IP, name, phone, e-mail) are masked; a notification
+// is stored decoded, with which hash its signature matched.
 
 import 'dotenv/config';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -72,10 +78,14 @@ if (!publicKey.startsWith('sandbox_') || !privateKey.startsWith('sandbox_')) {
 }
 const creds = { public_key: publicKey, private_key: privateKey };
 
+/** What LiqPay says about the person who paid: never kept in a fixture (the repository is public). */
+const PERSONAL = new Set(['ip', 'sender_first_name', 'sender_last_name', 'sender_phone', 'sender_email']);
 const mask = (value: unknown): unknown => {
   if (typeof value === 'string') return value.split(publicKey).join('sandbox_…').split(privateKey).join('•••');
   if (Array.isArray(value)) return value.map(mask);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mask(v)]));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, PERSONAL.has(k) && v != null ? '•••' : mask(v)]));
+  }
   return value;
 };
 
@@ -102,7 +112,8 @@ const notifications: Notification[] = [];
 const returns: Array<{ at: string; method: string; contentType: string | null; body: string; query: string }> = [];
 /** Answer this ref's FIRST notification with this HTTP status (step 3). */
 const failFirstFor = new Map<string, number>();
-const pages = new Map<string, { action: string; fields: Record<string, string> }>();
+/** A page's form is made when it is FIRST opened, so a term runs from the buyer's click (step 9). */
+const pages = new Map<string, { make: () => { action: string; fields: Record<string, string> }; made?: { action: string; fields: Record<string, string> }; openedAt?: number }>();
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
@@ -141,8 +152,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<p>Повернулись з LiqPay. Можна закрити вкладку.</p>');
     return;
   }
-  const page = url.pathname.startsWith('/pay/') ? pages.get(decodeURIComponent(url.pathname.slice(5))) : undefined;
-  if (page) {
+  const entry = url.pathname.startsWith('/pay/') ? pages.get(decodeURIComponent(url.pathname.slice(5))) : undefined;
+  if (entry) {
+    if (!entry.made) {
+      entry.openedAt = Date.now();
+      entry.made = entry.make();
+      console.log(`  ← сторінку оплати відкрили: ${url.pathname}`);
+    }
+    const page = entry.made;
     const origin = new URL(page.action).origin;
     res.writeHead(200, {
       'content-type': 'text/html; charset=utf-8',
@@ -182,9 +199,29 @@ async function startTunnel(): Promise<{ url: string; child: ChildProcess | null 
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-const ask = (q: string) => rl.question(`\n${q}\n> `);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const TTY = Boolean(process.stdin.isTTY);
+const rl = TTY ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+const GO_FILE = path.join(RUN_DIR, 'go');
+
+/**
+ * A pause for the person paying. In a terminal it is Enter (or a line typed);
+ * without one it ends when `go` appears in the run's folder (its text is the
+ * answer) or, when given, `done()` says what we wait for has come.
+ */
+async function ask(q: string, done?: () => boolean): Promise<string> {
+  if (rl) return rl.question(`\n${q}\n> `);
+  console.log(`\n${q}\n  (без термінала: чекаємо ${done ? 'повідомлення від LiqPay або ' : ''}файл ${path.relative(process.cwd(), GO_FILE)})`);
+  for (;;) {
+    if (fs.existsSync(GO_FILE)) {
+      const answer = fs.readFileSync(GO_FILE, 'utf-8').trim();
+      fs.rmSync(GO_FILE);
+      return answer;
+    }
+    if (done?.()) return '';
+    await sleep(1000);
+  }
+}
 
 async function waitFor<T>(what: string, find: () => T | undefined, minutes: number): Promise<T | undefined> {
   const until = Date.now() + minutes * 60_000;
@@ -214,18 +251,25 @@ function readable(json: Record<string, unknown>): unknown {
 }
 
 let base = '';
-function checkoutPage(ref: string, amountCents: number, expiresAt?: Date): string {
-  const checkout = liqpayProvider.checkout(creds, {
-    ref,
-    amountCents,
-    description: `Sandbox ОП1 · ${ref}`,
-    serverUrl: `${base}/notify`,
-    resultUrl: `${base}/result`,
-    expiresAt: expiresAt ?? null,
-  });
+/** `termMinutes`: the payment's term, counted from the moment the page is opened. */
+function checkoutPage(ref: string, amountCents: number, termMinutes?: number): { url: string; key: string } {
   const key = `${ref}-${pages.size}`;
-  pages.set(key, { action: checkout.action, fields: { ...checkout.fields } });
-  return `${base}/pay/${encodeURIComponent(key)}`;
+  pages.set(key, {
+    make: () => {
+      const checkout = liqpayProvider.checkout(creds, {
+        ref,
+        amountCents,
+        description: `Sandbox ОП1 · ${ref}`,
+        serverUrl: `${base}/notify`,
+        resultUrl: `${base}/result`,
+        expiresAt: termMinutes == null ? null : new Date(Date.now() + termMinutes * 60_000),
+      });
+      return { action: checkout.action, fields: { ...checkout.fields } };
+    },
+  });
+  const url = `${base}/pay/${encodeURIComponent(key)}`;
+  console.log(`  ВІДКРИЙТЕ: ${url}`);
+  return { url, key };
 }
 
 const refOf = (letter: string) => `sb-${RUN_ID.toLowerCase()}-${letter}`;
@@ -255,14 +299,15 @@ async function main(): Promise<void> {
     if (STEPS.has(2) || STEPS.has(3) || STEPS.has(4)) {
       console.log('\n[2–4] Оплата 12,34 грн карткою 4242 4242 4242 4242; перше повідомлення отримає 500');
       failFirstFor.set(a, 500);
-      const page = checkoutPage(a, 1234);
-      await ask(`Відкрийте ${page} , натисніть «Оплатити», введіть 4242 4242 4242 4242 (будь-який майбутній строк, будь-який CVV) і поверніться. Enter — далі.`);
+      const page = checkoutPage(a, 1234).url;
+      await ask(`Відкрийте ${page} , натисніть «Оплатити», введіть 4242 4242 4242 4242 (будь-який майбутній строк, будь-який CVV) і поверніться. Enter — далі.`, () => notifications.some((n) => n.ref === a));
       await waitFor('перше повідомлення', () => notifications.find((n) => n.ref === a), 15);
       if (STEPS.has(3)) {
         console.log(`  чекаємо повторів ${RETRY_WAIT_MIN} хв…`);
         await sleep(RETRY_WAIT_MIN * 60_000);
       }
-      save('2_pay_success', { ref: a, page_csp: `form-action 'self' ${new URL(pages.values().next().value!.action).origin}`, notifications: notifications.filter((n) => n.ref === a) });
+      const made = pages.values().next().value?.made;
+      save('2_pay_success', { ref: a, page_csp: made ? `form-action 'self' ${new URL(made.action).origin}` : null, notifications: notifications.filter((n) => n.ref === a) });
       save('4_result_url', { returns });
     }
     if (STEPS.has(5)) {
@@ -283,10 +328,10 @@ async function main(): Promise<void> {
     if (STEPS.has(7)) {
       const b = refOf('b');
       console.log('\n[7] Відмова (4000 0000 0000 0002 → limit), потім той самий order_id ще раз');
-      await ask(`Відкрийте ${checkoutPage(b, 500)} і оплатіть карткою 4000 0000 0000 0002. Enter — далі.`);
+      await ask(`Відкрийте ${checkoutPage(b, 500).url} і оплатіть карткою 4000 0000 0000 0002. Enter — далі.`, () => notifications.some((n) => n.ref === b));
       await waitFor('повідомлення про відмову', () => notifications.find((n) => n.ref === b), 10);
       const failed = await raw({ action: 'status', order_id: b });
-      const again = checkoutPage(b, 500);
+      const again = checkoutPage(b, 500).url;
       const seen = await ask(`Тепер відкрийте ${again} (ТОЙ САМИЙ order_id) і спробуйте 4242 4242 4242 4242. Що показала сторінка LiqPay? (одним рядком)`);
       await sleep(15_000);
       save('7_decline_and_reuse', { ref: b, status_after_decline: failed, read_as: readable(failed), page_said_on_reuse: seen, status_after_reuse: await raw({ action: 'status', order_id: b }), notifications: notifications.filter((n) => n.ref === b) });
@@ -294,21 +339,24 @@ async function main(): Promise<void> {
     if (STEPS.has(8)) {
       const c = refOf('c');
       console.log('\n[8] 3-D Secure (4000 0000 0000 3063)');
-      await ask(`Відкрийте ${checkoutPage(c, 700)} і оплатіть карткою 4000 0000 0000 3063, пройдіть перевірку. Enter — далі.`);
+      await ask(`Відкрийте ${checkoutPage(c, 700).url} і оплатіть карткою 4000 0000 0000 3063, пройдіть перевірку. Enter — далі.`, () => notifications.some((n) => n.ref === c && n.status === 'success'));
       await waitFor('повідомлення 3DS', () => notifications.find((n) => n.ref === c && n.status === 'success'), 10);
       save('8_3ds', { ref: c, notifications: notifications.filter((n) => n.ref === c), status: await raw({ action: 'status', order_id: c }) });
     }
     if (STEPS.has(9)) {
       const d = refOf('d');
-      console.log('\n[9] Строк оплати 2 хв, не платимо');
-      const expiresAt = new Date(Date.now() + 2 * 60_000);
-      const page = checkoutPage(d, 300, expiresAt);
-      await ask(`Відкрийте ${page} , натисніть «Оплатити», але НЕ платіть — просто подивіться сторінку й закрийте. Enter — далі (чекаємо 3 хв).`);
-      await sleep(3 * 60_000);
-      save('9_expired', { ref: d, expired_date: expiredDate(expiresAt), status: await raw({ action: 'status', order_id: d }), notifications: notifications.filter((n) => n.ref === d) });
+      console.log('\n[9] Строк оплати 2 хв від відкриття сторінки, не платимо');
+      const { url: page, key } = checkoutPage(d, 300, 2);
+      const opened = () => pages.get(key)?.openedAt;
+      await ask(`Відкрийте ${page} , натисніть «Оплатити», але НЕ платіть — подивіться сторінку LiqPay і залиште її відкритою. Через 3 хв спробуйте оплатити 4242 4242 4242 4242 і напишіть, що показала сторінка.`, () => opened() !== undefined);
+      await waitFor('3 хв після відкриття', () => (Date.now() - (opened() ?? Date.now()) > 3 * 60_000 ? true : undefined), 30);
+      const seen = await ask('Що показала сторінка LiqPay при спробі оплатити після строку? (одним рядком)');
+      await sleep(10_000);
+      const at = opened();
+      save('9_expired', { ref: d, expired_date: at ? expiredDate(new Date(at + 2 * 60_000)) : null, page_said_after_term: seen, status: await raw({ action: 'status', order_id: d }), notifications: notifications.filter((n) => n.ref === d) });
     }
   } finally {
-    rl.close();
+    rl?.close();
     server.close();
     tunnel.child?.kill();
   }
@@ -325,5 +373,5 @@ main()
       path.join(RUN_DIR, 'run.json'),
       `${JSON.stringify({ run: RUN_ID, startedAt: STARTED_AT, finishedAt: new Date().toISOString(), steps: [...STEPS], files: steps.map((s) => s.step) }, null, 2)}\n`
     );
-    rl.close();
+    rl?.close();
   });
