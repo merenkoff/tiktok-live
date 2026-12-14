@@ -64,6 +64,9 @@ h2{font-size:18px;margin:0 0 10px}
 .lines{list-style:none;padding:0;margin:0}
 .lines li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .lines li:last-child{border-bottom:0}
+/* What stands beside a line's name — its sum, its place in a queue — stays whole: «990 ₴» never parts at the space, the name wraps instead.
+   Only after a name (a span): an order's line (a link, then «статус · сума») keeps wrapping, or a long status pushes a narrow phone sideways. */
+.lines li>span+span{white-space:nowrap}
 .line-main{display:flex;gap:10px;align-items:center;min-width:0}
 .line-main img{width:56px;height:56px;border-radius:10px;object-fit:cover}
 .qty{display:inline-flex;align-items:center;gap:6px}

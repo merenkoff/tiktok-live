@@ -7,7 +7,7 @@ import { StorefrontApi } from '../src/api.js';
 import { pictureOf, preloadPicture } from '../src/pages.js';
 import { buildServer } from '../src/server.js';
 import type { ShopImage, ShopProduct } from '../src/types.js';
-import { DRESS, fakeApi } from './fixtures.js';
+import { DRESS, NO_TEMPLATES, fakeApi } from './fixtures.js';
 
 const ctx = { apiBase: 'https://api.example.test' };
 
@@ -137,16 +137,17 @@ describe('a page without copies', () => {
   const { image: _image, ...plain } = DRESS;
   const OLD: ShopProduct = { ...plain, name: 'Сукня' };
 
-  function server(product: ShopProduct) {
+  /** The store on its own template («Evelin»), or — with an empty registry — on the base pages. */
+  function server(product: ShopProduct, templates?: typeof NO_TEMPLATES) {
     const fake = fakeApi({
       '/api/pos/public/shop/evelin/catalog': { status: 200, body: { products: [product], page: 1, pages: 1, total: 1 } },
       '/api/pos/public/shop/evelin/products/7': { status: 200, body: product },
     });
-    return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+    return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl), templates });
   }
 
   it('the base product page draws the photo itself', async () => {
-    const res = await server(OLD).inject({ url: '/evelin/p/7' });
+    const res = await server(OLD, NO_TEMPLATES).inject({ url: '/evelin/p/7' });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain(
       '<div class="gallery"><img src="https://api.example.test/pos-uploads/dress.jpg" alt="Сукня" width="640" height="640"></div>'
@@ -156,14 +157,14 @@ describe('a page without copies', () => {
   });
 
   it('an «Evelin» card draws its thumbnail and the product page the photo itself', async () => {
-    const home = await server(OLD).inject({ url: '/evelin/?look=kazka' });
+    const home = await server(OLD).inject({ url: '/evelin/' });
     expect(home.statusCode).toBe(200);
     expect(home.body).toContain(
       '<span class="ev-pic"><img src="https://api.example.test/pos-uploads/dress.t.webp" alt="Сукня" loading="lazy" width="264" height="330"></span>'
     );
     expect(home.body).not.toContain('srcset');
 
-    const product = await server(OLD).inject({ url: '/evelin/p/7?look=kazka' });
+    const product = await server(OLD).inject({ url: '/evelin/p/7' });
     expect(product.statusCode).toBe(200);
     expect(product.body).toContain(
       '<div class="ev-gallery"><img src="https://api.example.test/pos-uploads/dress.jpg" alt="Сукня" width="640" height="800"></div>'
@@ -174,7 +175,7 @@ describe('a page without copies', () => {
 
   it('an «Evelin» card whose copies are not made yet keeps its thumbnail, never the 3–5 MB original', async () => {
     const waiting: ShopProduct = { ...OLD, image: { url: '/pos-uploads/dress.jpg', width: 3024, height: 4032, sizes: [{ url: '/pos-uploads/dress.jpg', width: 3024 }] } };
-    const home = await server(waiting).inject({ url: '/evelin/?look=kazka' });
+    const home = await server(waiting).inject({ url: '/evelin/' });
     expect(home.body).toContain(
       '<span class="ev-pic"><img src="https://api.example.test/pos-uploads/dress.t.webp" alt="Сукня" loading="lazy" width="264" height="330"></span>'
     );

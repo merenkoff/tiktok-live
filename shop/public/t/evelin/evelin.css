@@ -1,7 +1,7 @@
 /* «Evelin Kids» — the frame, the home page, the lists and the product card
    (track ПШ). The look is «Казкова шафа» (kazka.css, loaded after this one: its
-   fonts, its colours, its little drawn signs); a variant of it may add a
-   stylesheet of its own (kazka-<key>.css) for the places it draws in.
+   fonts, its colours, its little drawn signs) in its variant «Книжка-казка»
+   (kazka-knyzhka.css, loaded last: the book's own colours and places).
    The base stylesheet (shop.css) is loaded first, so the base pages — cart,
    checkout, the broadcast cart — keep their markup and take these colours
    through the same properties (--bg, --card, --ink, --accent…). */
@@ -30,17 +30,12 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev .look-bar{position:static}
 .ev .look-bar a{color:#fff}
 .ev-wrap{max-width:1180px;margin:0 auto;padding:0 16px}
-/* The page reaches under a phone's notch (viewport-fit=cover, for what a variant fixes to the foot of the screen): keep the text clear of it. */
+/* The page reaches under a phone's notch (viewport-fit=cover, so the bar that keeps «Додати в кошик» at the foot of the screen clears the home indicator): keep the text clear of it. */
 .ev .wrap,.ev-wrap{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
 
-/* ── the strip over a preview: the variants one tap away, and «as during a broadcast» ── */
-.ev .look-bar.ev-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;padding:6px 12px;font-size:13px}
+/* ── the strip over a preview (the address with ?look=): «as during a broadcast» one tap away ── */
+.ev .look-bar.ev-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;padding:6px 12px;font-size:13px}
 .ev .ev-preview a{margin-left:0}
-.ev-preview-what{display:none}
-.ev-preview-set{display:inline-flex;align-items:center;gap:6px}
-.ev .ev-preview-set a{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;text-decoration:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
-.ev .ev-preview-set a[aria-current]{background:#fff;color:#1c2026;box-shadow:none;font-weight:700}
-@media(min-width:900px){.ev-preview-what{display:inline}}
 
 /* ── header ── */
 .ev-top{position:sticky;top:0;z-index:20;background:var(--ev-bg);border-bottom:1px solid var(--ev-rule)}
@@ -80,16 +75,11 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 
 /* ── home ── */
 .ev-main{padding-bottom:24px}
-.ev-hero{display:grid;gap:12px;align-items:center;padding:28px 0 8px}
 .ev-kicker{margin:0 0 8px;font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:var(--ev-sub)}
-.ev-hero h1{font-size:clamp(34px,8vw,64px);line-height:1.05;margin:0 0 14px}
 .ev-accent{color:var(--ev-accent);font-family:var(--ev-script)}
 .ev-lede{max-width:36ch;margin:0 0 22px;color:var(--ev-sub);font-size:17px}
-.ev-hero-art{position:relative;display:flex;justify-content:center;align-items:flex-end;min-height:220px}
-.ev-hero-art img{width:44%;max-width:240px;height:auto}
 .ev-dress{transform:rotate(-6deg) translateX(10%)}
 .ev-romper{transform:rotate(5deg) translateX(-8%)}
-@media(min-width:900px){.ev-hero{grid-template-columns:1.1fr 1fr;padding:56px 0 24px}.ev-hero-art{min-height:360px}}
 .ev-section{margin:36px 0}
 .ev-section>h2{font-size:clamp(24px,4vw,34px);margin:0 0 16px}
 .ev-tiles{list-style:none;margin:0;padding:0;display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
@@ -98,7 +88,6 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-tiles li{flex:0 0 auto}
 .ev-tiles a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:92px;height:72px;padding:0 16px;border-radius:var(--ev-card-r);background:var(--ev-surface);border:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
 .ev-tile-name{font-size:18px;font-family:var(--ev-head)}
-.ev-tiles small{font-size:12px;color:var(--ev-sub)}
 .ev-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ev-gap) 12px}
 @media(min-width:700px){.ev-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1000px){.ev-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 20px}}
@@ -153,12 +142,10 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-foot-brand p{margin:8px 0 0;color:var(--ev-sub);font-size:14px}
 .ev-foot-col{display:flex;flex-direction:column;gap:8px}
 .ev-foot-col a,.ev-foot-col span{color:var(--ev-text);text-decoration:none}
-.ev-foot-links a{display:inline-flex;align-items:center;gap:10px}
-.ev-foot-links svg{width:20px;height:20px;color:var(--ev-accent)}
 .ev-credit{margin-top:24px;font-size:13px;color:var(--ev-sub)}
 .ev-credit a{color:var(--ev-sub)}
 
-/* ── a broadcast is on: the ribbon, on every page ── */
+/* ── a broadcast is on: the strip under the header's row, on every page ── */
 .ev-air{background:var(--ev-air-bg,var(--ev-plum));color:var(--ev-air-ink,#fff);font-size:14px;line-height:1.2}
 .ev-air-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 8px;padding-top:7px;padding-bottom:7px}
 .ev .ev-air a,.ev-air strong{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 14px;border-radius:999px;font-weight:700;text-decoration:none;white-space:nowrap}
@@ -168,21 +155,8 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev .ev-air .ev-air-mine{color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 60%,transparent)}
 .ev-air-more{display:none}
 @media(min-width:700px){.ev-air-more{display:inline}}
-/* The same in the header's own row: stays with the header, costs it no height. */
-.ev a.ev-air-pill,.ev-air-pill{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 11px;border-radius:999px;background:var(--ev-air-bg,var(--ev-plum));color:var(--ev-air-ink,#fff);font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}
-.ev a.ev-air-pill::after{content:"";position:absolute;inset:-6px 0}
-.ev-air-pill .ev-dot{width:8px;height:8px;background:currentColor;box-shadow:none;animation:none}
 
-/* ── the channels: signs, chips, and cards that say what each one is ── */
-.ev-signs{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:8px}
-.ev-sign{position:relative;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:var(--ev-surface);color:var(--ev-accent);box-shadow:inset 0 0 0 1px var(--ev-rule)}
-.ev-signs-words{flex-wrap:wrap;align-items:flex-start;gap:8px 14px}
-.ev a.ev-sign-w,.ev-sign-w{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:56px;color:var(--ev-text);font-size:13px;line-height:1.2;text-decoration:none}
-.ev-sign-w .ev-dot{position:absolute;right:-1px;top:-1px;width:11px;height:11px;box-shadow:0 0 0 2px var(--ev-bg);animation:none}
-.ev-sign-w.is-on .ev-sign{box-shadow:inset 0 0 0 2px var(--ev-plum)}
-.ev-sign-w.is-on .ev-sign-word{color:var(--ev-plum);font-weight:700}
-.ev-hero-signs{margin-top:20px}
-.ev-hero-signs>p{margin:0 0 8px;font-size:14px;color:var(--ev-sub)}
+/* ── the channels as cards that say what each one is ── */
 .ev-channels{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 @media(min-width:560px){.ev-channels{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:960px){.ev-channels{grid-template-columns:repeat(4,minmax(0,1fr))}}
@@ -203,13 +177,6 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev .ev-size-tabs a{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;min-height:44px;padding:4px 10px;border-radius:12px;background:var(--ev-surface);color:var(--ev-text);line-height:1.15;text-decoration:none;box-shadow:inset 0 0 0 1px var(--ev-rule)}
 .ev-size-tabs small{font-size:10.5px;color:var(--ev-sub);white-space:nowrap}
 .ev .ev-size-tabs a[aria-current]{box-shadow:inset 0 0 0 2px var(--ev-accent);font-weight:700}
-/* A sheet or a panel a variant opens: a title, a sentence, the ways on, and the channels as rows. */
-.ev-sheet-title{display:flex;align-items:center;gap:10px;margin:0 0 6px;font:var(--ev-head-weight) 20px/1.2 var(--ev-head)}
-.ev-sheet-text{margin:0 0 14px;font-size:15px;color:var(--ev-sub)}
-.ev-sheet-actions{display:flex;flex-wrap:wrap;gap:8px}
-.ev-rows{list-style:none;margin:10px 0 0;padding:0}
-.ev a.ev-row,.ev-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 2px;border-top:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
-.ev-row>svg{flex:none;margin-left:auto;color:var(--ev-sub)}
 /* A note: one sentence where the question arises, and one way on. */
 .ev-note{position:relative;display:flex;flex-direction:column;gap:10px;margin:24px 0 0;padding:16px 18px;border-radius:var(--ev-r);background:var(--ev-blush-soft)}
 .ev-note p{margin:0}
@@ -218,8 +185,6 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-before-foot .ev-section{margin:0}
 /* On a phone the cards say it themselves; the line above them is kept for the pages that say something of their own. */
 @media(max-width:559px){.ev-social .ev-lede-usual{display:none}}
-/* The channels just above the footer are not listed in it once more. */
-.ev-before-foot+.ev-foot .ev-foot-links{display:none}
 
 /* ── the owner's ticks on a card (ПШ4-А): «Новинка», «Хіт» ── */
 .ev-labels{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
