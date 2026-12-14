@@ -209,9 +209,14 @@ describe('states', () => {
     expect(eventOf({ ...base }).state).toBe('pending');
   });
 
-  it('gives a decline only to a failed payment', () => {
+  it('gives a decline only to a failed payment — and to a refused card the buyer may retry', () => {
     expect(eventOf({ ...base, status: 'success', err_code: '9859' }).decline).toBeNull();
     expect(eventOf({ ...base, status: 'failure' }).decline).toBe('other');
+    // As the sandbox answered `status` after 4000 0000 0000 0002 (run 2026-12-14): no notification comes.
+    const refused = eventOf({ ...base, status: 'try_again', err_code: 'limit', err_description: 'Limit is exceeded' });
+    expect(refused.state).toBe('pending');
+    expect(refused.decline).toBe('card_limit');
+    expect(eventOf({ ...base, status: 'try_again' }).decline).toBeNull();
   });
 
   it('reads how much has gone back to the card', () => {

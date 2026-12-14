@@ -328,8 +328,11 @@ async function main(): Promise<void> {
     if (STEPS.has(7)) {
       const b = refOf('b');
       console.log('\n[7] Відмова (4000 0000 0000 0002 → limit), потім той самий order_id ще раз');
-      await ask(`Відкрийте ${checkoutPage(b, 500).url} і оплатіть карткою 4000 0000 0000 0002. Enter — далі.`, () => notifications.some((n) => n.ref === b));
-      await waitFor('повідомлення про відмову', () => notifications.find((n) => n.ref === b), 10);
+      const returnsBefore = returns.length;
+      await ask(`Відкрийте ${checkoutPage(b, 500).url} і оплатіть карткою 4000 0000 0000 0002. Enter — далі.`, () => notifications.some((n) => n.ref === b) || returns.length > returnsBefore);
+      // LiqPay sends NO notification for `try_again` (a decline the buyer may retry on the same page,
+      // seen 2026-12-14): the pause ends by `go`, and we only look for a minute in case one comes.
+      await waitFor('повідомлення про відмову', () => notifications.find((n) => n.ref === b), 1);
       const failed = await raw({ action: 'status', order_id: b });
       const again = checkoutPage(b, 500).url;
       const seen = await ask(`Тепер відкрийте ${again} (ТОЙ САМИЙ order_id) і спробуйте 4242 4242 4242 4242. Що показала сторінка LiqPay? (одним рядком)`);

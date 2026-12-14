@@ -156,7 +156,9 @@ export function eventOf(json: Readonly<Record<string, unknown>>): AcquiringEvent
     authCode: str(json.authcode_debit),
     cardMask: str(json.sender_card_mask2),
     payType: str(json.paytype),
-    decline: state === 'failed' ? liqpayDecline(errorCode) : null,
+    // `try_again` (sandbox run 2026-12-14): the card was refused, the page stays open for another card,
+    // and LiqPay sends no notification — the payment is still pending, but the refusal has its reason.
+    decline: state === 'failed' || (providerStatus === 'try_again' && errorCode) ? liqpayDecline(errorCode) : null,
     errorCode,
     raw: json,
   };

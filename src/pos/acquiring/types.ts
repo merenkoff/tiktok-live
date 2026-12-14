@@ -67,7 +67,8 @@ export interface AcquiringCheckout {
  *   pending  — not finished: being checked, waiting for 3-D Secure, or a state
  *              this adapter does not know (never guessed into money);
  *   paid     — the money is the shop's;
- *   failed   — no money moved; `decline` says why, in kinds, not codes;
+ *   failed   — no money moved; `decline` says why, in kinds, not codes
+ *              (also on a `pending` card refusal the buyer may retry on the same page);
  *   reversed — the money went back to the card.
  */
 export type AcquiringState = 'pending' | 'paid' | 'failed' | 'reversed';
