@@ -1,0 +1,99 @@
+name: POS MSIX (Microsoft Store)
+
+# Builds the Microsoft Store package of the desktop cashier,
+# LiveShop.POS_<version>_x64.msix, and leaves it as a workflow artifact for
+# the owner to upload in Partner Center (product «LiveShop POS», Store ID
+# 9N6R32NDZHTB). Nothing is published from here and nothing goes to the
+# GitHub Release: the package is for the Store only, which signs it itself,
+# so it is built unsigned. TechDocs/POS_DESKTOP.md «Microsoft Store (MSIX)».
+#
+#   * a pushed `pos-v*` tag — the same release the installers are built from
+#     (pos-release.yml); its version becomes X.Y.Z.0;
+#   * Actions -> «POS MSIX» -> Run workflow — from the branch picked there;
+#   * a pull request that touches the package — so a manifest the Store
+#     would refuse fails here, not at upload.
+#
+# Like the installers, it is built where the runners are free (RELEASE_ROLE
+# unset, or `mirror`), never in the private source repository.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'pos-v*'
+  pull_request:
+    paths:
+      - 'pos/msix/**'
+      - 'pos/scripts/build-msix.mjs'
+      - 'pos/scripts/build-msix.test.mjs'
+      - 'pos/src-tauri/src/update.rs'
+      - '.github/workflows/pos-msix.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pos-msix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msix:
+    if: vars.RELEASE_ROLE != 'source'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Package script tests
+        run: node --test pos/scripts/build-msix.test.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install POS frontend deps
+        working-directory: pos
+        run: npm ci
+
+      # The binary alone: the frontend is embedded in it, and the MSIX is the
+      # installer. `beforeBuildCommand` builds the cashier first.
+      - name: Build the cashier binary
+        working-directory: pos
+        run: npx tauri build --no-bundle
+
+      - name: Store logos from the app icon
+        working-directory: pos
+        shell: bash
+        run: npx tauri icon ../design/app-icon/app-icon.svg -o "$RUNNER_TEMP/msix-icons"
+
+      - name: Lay out the package
+        id: layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node pos/scripts/build-msix.mjs \
+            --exe pos/src-tauri/target/release/liveshop-pos.exe \
+            --icons "$RUNNER_TEMP/msix-icons" \
+            --out "$RUNNER_TEMP/msix-layout")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "file=LiveShop.POS_${version}_x64.msix" >> "$GITHUB_OUTPUT"
+
+      # makeappx validates the manifest against the schema as it packs.
+      - name: Pack with makeappx
+        shell: pwsh
+        env:
+          MSIX_FILE: ${{ steps.layout.outputs.file }}
+        run: |
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw 'makeappx.exe not found in the Windows SDK' }
+          & $makeappx.FullName pack /d "$env:RUNNER_TEMP\msix-layout" /p "$env:RUNNER_TEMP\$env:MSIX_FILE" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
+          "Packed $env:MSIX_FILE" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.layout.outputs.file }}
+          path: ${{ runner.temp }}/${{ steps.layout.outputs.file }}
+          if-no-files-found: error

@@ -243,6 +243,17 @@ GTK fullscreen Tauri працює на обох. Огляд GNOME (Super) ОС �
 
 Камера (`html5-qrcode`) залежить від webview; на Linux WebKit буває гірше, ніж Chrome. USB-сканер як клавіатура працює без native API.
 
+## Microsoft Store (MSIX)
+
+Каса є в Partner Center як **«LiveShop POS»** (тип «MSIX or PWA app», Store ID `9N6R32NDZHTB`, ім'я зарезервовано 2026-12-14; якщо заявку не подати протягом трьох місяців, ім'я звільняється). MSIX обрано, а не «EXE or MSI app», бо пакет MSIX Store підписує сам і безкоштовно, а `setup.exe`/`.msi` для Store мусили б мати платний сертифікат підпису коду.
+
+- **Збірка.** `.github/workflows/pos-msix.yml` («POS MSIX»): на тег `pos-v*` (той самий, що й інсталятори), вручну з Actions або на PR, що чіпає пакет. `tauri build --no-bundle` → `liveshop-pos.exe` (фронтенд усередині), `tauri icon design/app-icon/app-icon.svg` → логотипи, `pos/scripts/build-msix.mjs` → тека пакета з маніфестом, `makeappx pack` (він же перевіряє маніфест) → артефакт `LiveShop.POS_<X.Y.Z.0>_x64.msix`. До GitHub Release пакет не потрапляє, у Store його завантажує власник у Partner Center → «Packages».
+- **Маніфест** [`pos/msix/AppxManifest.xml`](../pos/msix/AppxManifest.xml): `Identity Name`, `Publisher` і `PublisherDisplayName` — рівно ті, що на сторінці «Product identity» продукту (інакше Store відхилить пакет), `DisplayName` — зарезервоване ім'я. Версія — з `tauri.conf.json` з четвертою цифрою `0` (Store лишає її собі); версію з суфіксом (`-beta`) скрипт відмовляється пакувати. `runFullTrust` — звичайна десктопна програма (USB-принтери, системні принтери, термінал банку); `webcam` — сканер штрихкодів камерою. `node --test pos/scripts/build-msix.test.mjs` тримає ідентичність і логотипи.
+- **Оновлення — лише Store.** Політика Store забороняє програмі міняти власний код, а тека пакета (`WindowsApps`) і так лише для читання. `update.rs` (`store_package`, `GetCurrentPackageFullName`) бачить, що процес запущено з пакета, і `check_for_update` відповідає «оновлень немає», не питаючи GitHub, — «Обладнання» не пропонує ні кнопки, ні посилання на `setup.exe`.
+- **WebView2** пакет сам не ставить: на Windows 11 він є, на Windows 10 його розносить Windows Update. Мінімум у маніфесті — Windows 10 1809.
+- **Дані.** Пакетна програма пише `%APPDATA%`/`%LOCALAPPDATA%` у власну віртуалізовану теку, тож каса зі Store і каса з `setup.exe` на тому самому комп'ютері мають окремі профілі (офлайн-черга, вхід, кеш модулів). Переходити з однієї на іншу — з порожньою чергою.
+- **Що ще потрібно для подачі** (робить власник): ціна й ринки, категорія Business і посилання на політику конфіденційності, анкета вікового рейтингу, опис і хоча б один скриншот, текст ліцензії. У «Notes for certification» варто сказати, що каса завантажує підписані feature-модулі (JavaScript у WebView, `module_remotes.rs`) і що для роботи потрібен обліковий запис магазину — дати тестовий.
+
 ## Файли оболонки
 
 - [`pos/src-tauri/tauri.conf.json`](../pos/src-tauri/tauri.conf.json) — вікно «LiveShop POS» min 1024×700, CSP (`connect-src` на API, `media-src` для камери)

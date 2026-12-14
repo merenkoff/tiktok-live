@@ -56,6 +56,7 @@
     ".github/workflows/admin-tests.yml",
     ".github/workflows/backend-tests.yml",
     ".github/workflows/module-release.yml",
+    ".github/workflows/pos-msix.yml",
     ".github/workflows/pos-release.yml",
     ".github/workflows/pos-tests.yml",
     ".github/workflows/site-build.yml",

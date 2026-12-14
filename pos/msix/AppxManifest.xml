@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Microsoft Store package of the desktop cashier (TechDocs/POS_DESKTOP.md
+  «Microsoft Store (MSIX)»). pos/scripts/build-msix.mjs fills __VERSION__ from
+  tauri.conf.json and lays the package out; .github/workflows/pos-msix.yml packs
+  it with makeappx. The Store signs the package itself, so it is uploaded
+  unsigned.
+
+  Identity, Publisher and PublisherDisplayName are what Partner Center assigned
+  to the product «LiveShop POS» (Store ID 9N6R32NDZHTB, «Product identity»):
+  they must match it to the character, or the upload is refused. DisplayName is
+  the reserved name.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="TechnologiesLLC.LiveShopPOS"
+    Publisher="CN=A24D5838-00BC-4B1C-B72C-E00B0FE3D9DC"
+    Version="__VERSION__"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>LiveShop POS</DisplayName>
+    <PublisherDisplayName>Technologies LLC</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <!-- 1809: the oldest Windows 10 that still gets WebView2, which the till
+       needs and an MSIX cannot install itself. -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="uk-UA" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="LiveShopPOS"
+      Executable="liveshop-pos.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="LiveShop POS"
+        Description="LiveShop POS cashier for shops, cafes and restaurants"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+
+  <!-- runFullTrust: the till is an ordinary desktop program — USB receipt
+       printers (hidapi, escpos), the system printers, the bank terminal over
+       the network. webcam: the barcode scanner by camera — a packaged
+       program gets the camera only when it declares it. -->
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="webcam" />
+  </Capabilities>
+</Package>
