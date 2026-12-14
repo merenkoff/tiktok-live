@@ -222,7 +222,9 @@ describe('the night theme, before any buyer gets it', () => {
       .replace(/<script src="\/assets\/t\/evelin\/theme\.[0-9a-f]{8}\.js"><\/script>\n/, '')
       .replace(/<link rel="stylesheet" href="\/assets\/t\/evelin\/kazka-nich\.[0-9a-f]{8}\.css">/, '')
       .replace(/\n    <button class="ev-icon ev-theme"[\s\S]*?<\/button>/, '')
-      .replace(/<img class="ev-wm-night"[^>]*>/g, '');
+      .replace(/<img class="ev-wm-night"[^>]*>/g, '')
+      // The header's day wordmark is lazy only beside the night one (so the night never fetches it).
+      .replace(' width="160" height="91" loading="lazy"></a>', ' width="160" height="91"></a>');
 
   it('gives a buyer nothing of it: no script, no moon, no second wordmark, no stylesheet', async () => {
     for (const live of [false, true]) {
@@ -242,7 +244,10 @@ describe('the night theme, before any buyer gets it', () => {
     const opened = await server.inject({ url: '/evelin/p/7?look=nich' });
     expect(opened.statusCode).toBe(200);
     expect(opened.body).toMatch(BOOK);
-    expect(opened.body).toContain('<span>Перегляд «Книжка-казка: нічна тема» — бачите лише ви. День чи ніч — місяць у шапці.</span>');
+    // The hint about the moon is its own span: the narrowest phones, which have no moon, hide it with it.
+    expect(opened.body).toContain(
+      '<span>Перегляд «Книжка-казка: нічна тема» — бачите лише ви.<span class="ev-theme-hint"> День чи ніч — місяць у шапці.</span></span>'
+    );
     expect(opened.body).toContain('<meta name="robots" content="noindex">');
     expect(opened.body).not.toContain('rel="canonical"');
     expect(opened.headers['cache-control']).toBe('private, no-store');
@@ -288,7 +293,7 @@ describe('the night theme, before any buyer gets it', () => {
     expect(body.match(/data-theme-toggle/g)).toHaveLength(1);
     // Header and footer: the light wordmark first (the stylesheet hides it by day, and by day it is not fetched), then the day one, as it was.
     expect(body).toMatch(
-      /<a class="ev-brand" href="\/evelin\/" aria-label="Evelin &lt;kids&gt; — на головну"><img class="ev-wm-night" src="\/assets\/t\/evelin\/brand\/evelin-wordmark-on-dark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><img src="\/assets\/t\/evelin\/brand\/evelin-wordmark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91"><\/a>/
+      /<a class="ev-brand" href="\/evelin\/" aria-label="Evelin &lt;kids&gt; — на головну"><img class="ev-wm-night" src="\/assets\/t\/evelin\/brand\/evelin-wordmark-on-dark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><img src="\/assets\/t\/evelin\/brand\/evelin-wordmark\.[0-9a-f]{8}\.svg" alt="Evelin &lt;kids&gt;" width="160" height="91" loading="lazy"><\/a>/
     );
     expect(body).toMatch(
       /<div class="ev-foot-brand">\n      <img class="ev-wm-night" src="[^"]+on-dark[^"]+" alt="" width="128" height="73" loading="lazy"><img src="[^"]+evelin-wordmark\.[0-9a-f]{8}\.svg" alt="" width="128" height="73" loading="lazy">/

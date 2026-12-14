@@ -91,7 +91,7 @@ function previewBar(ctx: PageCtx, night: boolean): Html | string {
   if (!ctx.look) return '';
   const on = ctx.demo === 'live';
   return html`<div class="look-bar ev-preview" role="status">
-  <span>Перегляд «${ctx.template.title ?? ctx.look}» — бачите лише ви.${night ? ' День чи ніч — місяць у шапці.' : ''}</span>
+  <span>Перегляд «${ctx.template.title ?? ctx.look}» — бачите лише ви.${night ? html`<span class="ev-theme-hint"> День чи ніч — місяць у шапці.</span>` : ''}</span>
   <a href="?demo=${on ? 'off' : 'live'}">${on ? 'Показати без ефіру' : 'Показати, як під час ефіру'}</a>
   <a href="?look=off">Повернутися до сайту</a>
 </div>
@@ -118,7 +118,10 @@ function frame(ctx: PageCtx, opts: LayoutOpts, night: boolean): Html {
   const phoneDigits = shop.phone?.replace(/[^\d+]/g, '') ?? '';
   const info: FrameInfo = { kind: kindOf(opts), air: airOf(ctx), links: channels(shop) };
   // The look («Казкова шафа») and its variant («Книжка-казка») are the stylesheets' own names for themselves.
-  // The wordmark for a dark sky stands before the day one; the stylesheet shows one of the two, and the hidden one is not fetched by day.
+  // The wordmark for a dark sky stands before the day one; the stylesheet shows one of the two. Both are lazy where
+  // the night half is drawn, so the hidden one is never fetched — the night one by day, the day one at night. A buyer's
+  // page (no night half) keeps its day wordmark as it was.
+  const dayLazy = night ? raw(' loading="lazy"') : '';
   const nightMark = (width: number, height: number, alt: string): Html | string =>
     night
       ? html`<img class="ev-wm-night" src="${ctx.asset(`${BRAND}/evelin-wordmark-on-dark.svg`)}" alt="${alt}" width="${width}" height="${height}" loading="lazy">`
@@ -177,7 +180,7 @@ ${previewBar(ctx, night)}<header class="ev-top">
     <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden>${ICON.moon}${ICON.sun}</button>`
       : ''}
     </div>
-    <a class="ev-brand" href="${root}/" aria-label="${shop.name} — на головну">${nightMark(160, 91, shop.name)}<img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="${shop.name}" width="160" height="91"></a>
+    <a class="ev-brand" href="${root}/" aria-label="${shop.name} — на головну">${nightMark(160, 91, shop.name)}<img src="${ctx.asset(`${BRAND}/evelin-wordmark.svg`)}" alt="${shop.name}" width="160" height="91"${dayLazy}></a>
     <div class="ev-actions">
       <a class="ev-icon" href="${root}/search" aria-label="Пошук">${ICON.search}</a>
       <a class="ev-icon ev-cart" href="${root}/cart" aria-label="Кошик">${ICON.bag}<span class="cart-count" data-cart-count hidden></span></a>
