@@ -143,8 +143,9 @@ describe('the policy and the files', () => {
       // A comment that holds «*/» (a path like fonts/*/x) ends there: its tail then stands before the next rule as
       // part of that rule's selector, and a browser drops the rule — a font face, once, and the text fell to another font.
       expect(rules.includes('*/'), `${name}: a comment ends early`).toBe(false);
-      for (const [, quoted, bare] of rules.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g)) {
-        const target = (quoted ?? bare ?? '').trim();
+      // An address in double quotes, in single quotes, or in none: each its own group.
+      for (const [, double, single, bare] of rules.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g)) {
+        const target = (double ?? single ?? bare ?? '').trim();
         if (!target || /^(data:|https?:|\/)/.test(target)) continue;
         const path = join(dirname(file), target.replace(/[?#].*$/, ''));
         expect(existsSync(path), `${name} names ${relative(BASE_PUBLIC, path)}`).toBe(true);

@@ -24,7 +24,8 @@ export async function shelfOf(
   code: string,
   ask: { label: 'recommended' | 'hit' } | { sale: true }
 ): Promise<ShopPage | null> {
-  const page = await api.catalog(code, { ...ask, sort: 'new', available: true });
+  // Every view of the home page reads its three shelves: kept as long as the page may be (`catalogKept`).
+  const page = await api.catalogKept(code, { ...ask, sort: 'new', available: true });
   if (!page?.applied?.available) return null;
   if ('label' in ask && page.applied.label !== ask.label) return null;
   if ('sale' in ask && !page.applied.sale) return null;
