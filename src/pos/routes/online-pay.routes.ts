@@ -73,6 +73,7 @@ export function registerOnlinePayRoutes(fastify: FastifyInstance): void {
         public_key: body.public_key,
         private_key: body.private_key,
         enabled: body.enabled,
+        receipt_at: body.receipt_at,
         programs: body.programs,
       });
     } catch (error) {

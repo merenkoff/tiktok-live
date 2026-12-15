@@ -25,9 +25,11 @@ import { liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
 import { stripPersonal } from '../pos/acquiring/personal.js';
 import {
   acquiringForStore,
+  getAcquiringView,
   keysPatch,
   maskPublicKey,
   normalizePrograms,
+  saveAcquiring,
 } from '../pos/acquiring/settings.service.js';
 import {
   applyPosMigrations,
@@ -77,6 +79,9 @@ describe('acquiring settings — pure rules', () => {
     expect(normalizePrograms(null)).toEqual({});
     expect(() => normalizePrograms({ mcc: '56' })).toThrow(/MCC/);
     expect(() => normalizePrograms({ mcc_checked_on: '15.12.2026' })).toThrow(/РРРР-ММ-ДД/);
+    // A day the calendar does not have (Date.parse rolls it over to 3 March).
+    expect(() => normalizePrograms({ mcc_checked_on: '2026-02-31' })).toThrow(/справжній день/);
+    expect(normalizePrograms({ mcc_checked_on: '2028-02-29' })).toEqual({ mcc_checked_on: '2028-02-29' });
     expect(() => normalizePrograms({ bank: 'Приват' })).toThrow(/Невідоме/);
   });
 
@@ -118,6 +123,14 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     expect((await check()).statusCode).toBe(200);
     expect((await save({ enabled: true })).statusCode).toBe(200);
   }
+
+  /** The storefront's read of the store, as the shop service makes it — with the owner's test link or without. */
+  const shopAs = (payTest?: string | null) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/pos/public/shop/${store.slug}`,
+      headers: payTest ? { 'x-shop-pay-test': payTest } : {},
+    });
 
   async function openShop(methods: string[]) {
     await pool.query(
@@ -189,7 +202,9 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
       secrets_set: false,
       public_key: null,
       testing: false,
+      test_token: null,
       checked_at: null,
+      receipt_at: 'payment',
       programs: {},
       blocked: null,
       ready: false,
@@ -317,17 +332,16 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
       method: 'PATCH',
       url: SHOP_SETTINGS,
       headers: owner(),
-      payload: { payment_methods: ['card_online'] },
+      payload: { payment_methods: ['cod_np', 'card_online'] },
     });
     expect(chosen.statusCode).toBe(200);
-    expect(chosen.json().payment_methods).toEqual(['card_online']);
+    expect(chosen.json().payment_methods).toEqual(['cod_np', 'card_online']);
 
-    await openShop(['cod_np', 'card_online']);
-    const shop = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` });
+    const shop = await shopAs((await view()).test_token);
     expect(shop.json().payment_methods).toEqual(['cod_np', 'card_online']);
 
     await save({ enabled: false });
-    const off = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}` });
+    const off = await shopAs((await view()).test_token);
     expect(off.json().payment_methods).toEqual(['cod_np']);
     const own = await app.inject({ method: 'GET', url: SHOP_SETTINGS, headers: owner() });
     expect(own.json().payment_methods).toEqual(['cod_np', 'card_online']);
@@ -354,5 +368,153 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     });
     expect(order.statusCode).toBe(400);
     expect(order.json().error).toMatch(/спосіб оплати/);
+  });
+
+  // ── the review of #630 ────────────────────────────────────────────────
+
+  it('proves only the keys it sent: keys saved during the check stay unproved', async () => {
+    vi.spyOn(liqpayProvider, 'probe').mockImplementationOnce(async () => {
+      // The owner saves another pair in another tab while LiqPay answers.
+      expect((await save({ public_key: 'sandbox_i00000000002', private_key: PRIV })).statusCode).toBe(200);
+    });
+    await save({ public_key: PUB, private_key: PRIV });
+    const res = await check();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('keys_changed');
+    expect(await view()).toMatchObject({ public_key: 'sandbox_i…02', checked_at: null, ready: false });
+
+    // A rejection of the old pair does not touch the new one either.
+    vi.spyOn(liqpayProvider, 'probe').mockImplementationOnce(async () => {
+      await save({ public_key: PUB, private_key: PRIV });
+      throw new AcquiringError('bad', 'auth_rejected');
+    });
+    const refused = await check();
+    expect(refused.json().code).toBe('keys_changed');
+  });
+
+  it('saves under the row\'s lock: a check that took the proof away meanwhile is not written back', async () => {
+    await ready();
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT 1 FROM pos_acquiring_settings WHERE store_id = $1 FOR UPDATE`, [store.storeId]);
+      // A save of the MCC note only, started while the row is held…
+      const saving = saveAcquiring(store.storeId, store.ownerId, { programs: { mcc: '5641' } });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // …and LiqPay's refusal lands first.
+      await holder.query(
+        `UPDATE pos_acquiring_settings SET checked_at = NULL, enabled = false WHERE store_id = $1`,
+        [store.storeId]
+      );
+      await holder.query('COMMIT');
+      const after = await saving;
+      expect(after).toMatchObject({ enabled: false, checked_at: null, ready: false, programs: { mcc: '5641' } });
+    } finally {
+      holder.release();
+    }
+  });
+
+  it('keeps new keys typed with the switch on, switches off and says so', async () => {
+    await ready();
+    const res = await save({ public_key: 'sandbox_i00000000002', private_key: PRIV, enabled: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      public_key: 'sandbox_i…02',
+      enabled: false,
+      checked_at: null,
+      notice: expect.stringMatching(/Нові ключі збережено/),
+    });
+  });
+
+  it('is ready only with the module connected', async () => {
+    await ready();
+    expect((await getAcquiringView(store.storeId)).ready).toBe(true);
+    await connect(['online-store']);
+    expect((await getAcquiringView(store.storeId)).ready).toBe(false);
+  });
+
+  it('offers the test keys on the storefront to the test link alone', async () => {
+    await openShop(['cod_np', 'card_online']);
+    await ready();
+    const token = (await view()).test_token as string;
+    expect(token).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    expect((await shopAs()).json().payment_methods).toEqual(['cod_np']);
+    expect((await shopAs('A'.repeat(24))).json().payment_methods).toEqual(['cod_np']);
+    expect((await shopAs(token)).json().payment_methods).toEqual(['cod_np', 'card_online']);
+
+    // The same pair keeps its link; a new test pair gets a new one; real keys have none.
+    await save({ public_key: PUB, private_key: PRIV });
+    expect((await view()).test_token).toBe(token);
+    await save({ public_key: 'sandbox_i00000000002', private_key: PRIV });
+    expect((await view()).test_token).not.toBe(token);
+    await save({ public_key: REAL_PUB, private_key: REAL_PRIV });
+    expect((await view()).test_token).toBeNull();
+  });
+
+  it('offers real keys to every buyer', async () => {
+    await openShop(['cod_np', 'card_online']);
+    vi.spyOn(liqpayProvider, 'probe').mockResolvedValue();
+    await save({ public_key: REAL_PUB, private_key: REAL_PRIV });
+    await check();
+    await save({ enabled: true });
+    expect((await shopAs()).json().payment_methods).toEqual(['cod_np', 'card_online']);
+  });
+
+  it('runs beside the ПРРО\'s offline mode when the receipt is the till\'s at handover, never beside a second register', async () => {
+    await openShop(['cod_np', 'card_online']);
+    await ready();
+    const token = (await view()).test_token as string;
+    await pool.query(
+      `INSERT INTO pos_fiscal_settings (store_id, enabled, provider, offline_mode) VALUES ($1, TRUE, 'checkbox', TRUE)`,
+      [store.storeId]
+    );
+    // Blocked: the storefront stops offering it, the same rule as the owner's `ready`.
+    expect((await view()).blocked).toMatchObject({ code: 'prro_offline_mode', text: expect.stringMatching(/при відвантаженні/) });
+    expect((await shopAs(token)).json().payment_methods).toEqual(['cod_np']);
+
+    const handover = await save({ receipt_at: 'handover' });
+    expect(handover.statusCode).toBe(200);
+    expect(handover.json()).toMatchObject({ receipt_at: 'handover', blocked: null, ready: true });
+    expect((await shopAs(token)).json().payment_methods).toEqual(['cod_np', 'card_online']);
+    expect(await acquiringForStore(store.storeId)).toMatchObject({ receiptAt: 'handover' });
+
+    await save({ enabled: false });
+    expect((await save({ enabled: true })).statusCode).toBe(200);
+    // Back to the receipt at payment: refused while offline mode is on.
+    const back = await save({ receipt_at: 'payment', enabled: true });
+    expect(back.statusCode).toBe(409);
+    expect(back.json().code).toBe('prro_offline_mode');
+    expect((await save({ receipt_at: 'nowhere' })).statusCode).toBe(400);
+
+    await pool.query(
+      `INSERT INTO pos_fiscal_registers (store_id, register_no, enabled) VALUES ($1, 2, TRUE)`,
+      [store.storeId]
+    );
+    expect((await view()).blocked).toMatchObject({ code: 'second_register' });
+    expect((await shopAs(token)).json().payment_methods).toEqual(['cod_np']);
+  });
+
+  it('never lets card payment be the only way a delivery is paid', async () => {
+    await openShop(['cod_np']);
+    await ready();
+    const patch = (payment_methods: string[], delivery_methods?: string[]) =>
+      app.inject({
+        method: 'PATCH',
+        url: SHOP_SETTINGS,
+        headers: owner(),
+        payload: { payment_methods, ...(delivery_methods ? { delivery_methods } : {}) },
+      });
+
+    const alone = await patch(['card_online']);
+    expect(alone.statusCode).toBe(400);
+    expect(alone.json().error).toMatch(/ще один спосіб оплати/);
+
+    const withPickupPay = await patch(['card_online', 'pay_on_pickup'], ['np_warehouse', 'pickup']);
+    expect(withPickupPay.statusCode).toBe(400);
+    expect(withPickupPay.json().error).toMatch(/крім картки на сайті/);
+
+    // Pickup alone, paid in the shop or by card: the shop's own way stays.
+    expect((await patch(['card_online', 'pay_on_pickup'], ['pickup'])).statusCode).toBe(200);
+    expect((await patch(['cod_np', 'card_online'], ['np_warehouse'])).statusCode).toBe(200);
   });
 });
