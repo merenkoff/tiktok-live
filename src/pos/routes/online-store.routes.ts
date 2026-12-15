@@ -50,6 +50,9 @@ import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../on
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
 import type { NovaPoshtaWarehouse } from '../../novaposhta.js';
+import { onlinePayConnected } from '../acquiring/settings.service.js';
+import { PaymentInputError, PaymentNotFound, startPayment } from '../acquiring/payments.service.js';
+import { AcquiringError } from '../acquiring/errors.js';
 
 const NOT_FOUND = { error: 'Магазин не знайдено' };
 const REF_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -214,6 +217,25 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     const state = await readLiveVerification(store, (request.params as { secret?: string }).secret);
     if (!state) return reply.code(404).send(NO_PAGE);
     return state;
+  });
+
+  // Track ОП (ОП2-Б): «Оплатити» on the order's page — the form the payment
+  // page POSTs to LiqPay. 404 unless the store runs card payment at all.
+  fastify.post('/public/shop/:key/orders/:uuid/pay', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    if (!(await onlinePayConnected(store.id))) return reply.code(404).send(NOT_FOUND);
+    try {
+      return await startPayment(store, (request.params as { uuid?: string }).uuid, (request.body ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof PaymentNotFound) return reply.code(404).send({ error: 'Замовлення не знайдено' });
+      if (error instanceof PaymentInputError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AcquiringError) {
+        logger.warn('Online pay: the checkout form could not be made', { storeId: store.id, kind: error.kind });
+        return reply.code(503).send({ error: 'Оплата карткою зараз недоступна. Спробуйте за хвилину.', code: 'card_unavailable' });
+      }
+      return sendOrderError(reply, error);
+    }
   });
 
   fastify.get('/public/shop/:key/orders/:uuid', async (request, reply) => {

@@ -31,6 +31,7 @@ import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
 import { nextCounterValue } from '../core/counters.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+import { cardPaymentView, orderPayments, type CardPaymentView, type OrderPaymentRow } from '../acquiring/order-payment.js';
 import {
   DELIVERY_METHODS,
   PAID_BY_TRANSFER,
@@ -62,6 +63,12 @@ const PHONE_WINDOW_MS = 60 * 60 * 1000;
  * back (a restart mid-call), which is in doubt, not in progress.
  */
 export const WAYBILL_PENDING_MS = 3 * 60 * 1000;
+
+/**
+ * How long a card order holds its goods, and each «Оплатити» gives the buyer
+ * (track ОП, ОП-Д15): the reserve and LiqPay's `expired_date` are one time.
+ */
+export const CARD_HOLD_MINUTES = 30;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REF_RE = UUID_RE;
@@ -240,6 +247,8 @@ export interface OnlineOrder {
   updated_at: string;
   items: OnlineOrderItem[];
   events?: OnlineOrderEvent[];
+  /** One order's card only: every attempt to pay it by card on the website (track ОП, §15.4). */
+  payments?: OrderPaymentRow[];
 }
 
 /** What the buyer's own «Дякуємо» page reads, by the order's uuid. No phone, nothing of the shop's staff. */
@@ -258,6 +267,12 @@ export interface BuyerOrderView {
   delivery: { method: DeliveryMethod; city_name: string | null; warehouse_name: string | null };
   ttn: string | null;
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
+  /**
+   * An order paid by card on the website (track ОП, ОП2-Б): where its payment
+   * stands, read from what LiqPay told the server — never from the buyer
+   * coming back to the page. Null for every other way of paying.
+   */
+  card_payment: CardPaymentView | null;
 }
 
 function iso(value: unknown): string | null {
@@ -510,6 +525,20 @@ export async function buyerView(client: DbClient, store: ShopStore, row: Record<
       quantity: item.quantity,
       unit_price_cents: item.unit_price_cents,
     })),
+    card_payment:
+      row.payment === 'card_online'
+        ? await cardPaymentView(
+            client,
+            {
+              id: Number(row.id),
+              status: String(row.status),
+              sale_id: row.sale_id,
+              reserve_released_at: row.reserve_released_at,
+              reserved_until: row.reserved_until,
+            },
+            store.settings.payment_methods.includes('card_online')
+          )
+        : null,
   };
 }
 
@@ -648,7 +677,9 @@ export async function writeOrderTx(
       clean.payment,
       clean.comment,
       total,
-      String(store.settings.hold_minutes),
+      // A card order holds its goods for the half hour the buyer has to pay
+      // (ОП-Д3, ОП-Д15) — each «Оплатити» then gives another 30 minutes.
+      String(clean.payment === 'card_online' ? CARD_HOLD_MINUTES : store.settings.hold_minutes),
       options.source,
       options.liveBuyerId ?? null,
     ]
@@ -764,6 +795,7 @@ export async function getOnlineOrder(storeId: number, orderId: number): Promise<
   return {
     ...order,
     waybill: { ...order.waybill, payment_control: contract.rows[0]?.on === true },
+    payments: await orderPayments(pool, storeId, orderId),
     events: events.rows.map((e) => ({
       kind: String(e.kind),
       staff_id: e.staff_id == null ? null : Number(e.staff_id),
@@ -1114,7 +1146,7 @@ export async function lockedOrderLines(
   client: DbClient,
   storeId: number,
   orderId: number,
-  options: { offlineReplay?: boolean } = {}
+  options: { offlineReplay?: boolean; paidOnline?: boolean } = {}
 ): Promise<OrderSaleLines> {
   const row = await readOrder(client, storeId, orderId, true);
   const status = row.status as OrderStatus;
@@ -1123,7 +1155,10 @@ export async function lockedOrderLines(
   // cancelled or ran out. The goods left with the buyer hours ago, so the sale
   // stands — refusing it would lose a receipt, not the goods — and the order
   // is marked for the owner instead.
-  const afterClose = options.offlineReplay === true && (status === 'cancelled' || status === 'expired');
+  // ОП-Д4: so does an order the buyer paid by card on the website — the money
+  // is taken, and the sale is what records it (the owner returns it, ОП6).
+  const afterClose =
+    (options.offlineReplay === true || options.paidOnline === true) && (status === 'cancelled' || status === 'expired');
   if (!afterClose && !(LIVE as readonly string[]).includes(status)) {
     throw conflict(`Замовлення ${STATUS_WORDS[status]} — продати його не можна.`, 'closed');
   }

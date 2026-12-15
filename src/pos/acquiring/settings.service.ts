@@ -387,6 +387,28 @@ export async function acquiringForStore(storeId: number): Promise<{
 }
 
 /**
+ * The store's stored keys and settings whatever the switch says, or null when
+ * there are none it can read. For what the acquirer says about a payment
+ * ALREADY made (its notification, a status read): switching card payment off
+ * stops new payments, never the record of one the buyer finished.
+ */
+export async function storedAcquiring(storeId: number): Promise<{
+  provider: AcquiringProvider;
+  creds: AcquiringCredentials;
+  receiptAt: ReceiptAt;
+} | null> {
+  const row = await readRow(pool, storeId);
+  if (!row) return null;
+  const keys = decrypt(storeId, row);
+  if (!keys) return null;
+  return {
+    provider: PROVIDERS[row.provider],
+    creds: { public_key: keys.publicKey, private_key: keys.privateKey },
+    receiptAt: row.receiptAt,
+  };
+}
+
+/**
  * Does the storefront offer card payment to THIS request? Only while card
  * payment is ready — switched on, keys proved and readable, the modules
  * connected, nothing blocking it (`acquiringBlock`, the same rule as the

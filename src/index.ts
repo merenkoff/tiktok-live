@@ -28,6 +28,7 @@ import { pruneDevices } from './pos/devices.service.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
+import { fiscalizePaidSales } from './pos/acquiring/payments.service.js';
 import { expireLiveClaims } from './pos/live-desk.service.js';
 import { pruneLiveVerifications } from './pos/live-verify.service.js';
 import { pruneLiveBotNotices, startLiveBotKicks, sweepLiveBot } from './pos/live-bot.service.js';
@@ -318,6 +319,18 @@ async function main(): Promise<void> {
         }
       } catch (error) {
         logger.error('Fiscal retry cron error', { error });
+      }
+    });
+
+    // The receipts of sales the website's card payments made (track ОП, ОП2-Б):
+    // the ones the moment of payment could not register — the ПРРО was down,
+    // no shift could open. Never voids a sale: the money is taken.
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const done = await fiscalizePaidSales();
+        if (done > 0) logger.info(`🧾 Online pay receipts registered: ${done}`);
+      } catch (error) {
+        logger.error('Online pay receipts cron error', { error });
       }
     });
 

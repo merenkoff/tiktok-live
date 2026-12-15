@@ -178,7 +178,7 @@ async function scopedRows(db: DbClient, scope: Scope, onlyIds: readonly number[]
             (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
        FROM pos_staff st
        LEFT JOIN pos_people p ON p.id = st.person_id
-      WHERE st.store_id = ANY($1::bigint[]) AND st.role <> 'owner'
+      WHERE st.store_id = ANY($1::bigint[]) AND st.role <> 'owner' AND st.service IS NULL
         AND (st.person_id IS NULL OR (p.store_group_id = $2 AND NOT p.is_group_owner))
         AND ($3::bigint[] IS NULL OR st.id = ANY($3::bigint[]))
       ORDER BY st.id`,
