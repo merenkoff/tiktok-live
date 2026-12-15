@@ -59,12 +59,38 @@ export async function paidAttemptTx(client: Queryable, storeId: number, orderId:
   };
 }
 
-/** The sale that took the payment, in the sale's own transaction. */
-export async function attachSaleTx(client: Queryable, attemptId: number, saleId: number): Promise<void> {
-  await client.query(`UPDATE pos_online_payments SET sale_id = $2, updated_at = NOW() WHERE id = $1`, [
-    attemptId,
-    saleId,
-  ]);
+/**
+ * Do the till's payments say exactly «the card the buyer paid on the site»?
+ * One card payment of the attempt's sum — anything else on an offline sale
+ * means the cashier took money for an order that was already paid.
+ */
+export function isThatCard(
+  payments: ReadonlyArray<{ method: string; amount_cents: number }>,
+  attempt: PaidAttempt
+): boolean {
+  return payments.length === 1 && payments[0].method === 'card' && Number(payments[0].amount_cents) === attempt.amountCents;
+}
+
+/**
+ * The sale that took the payment, in the sale's own transaction; `attention`
+ * puts the attempt on the owner's «Потребує уваги» (an offline sale whose
+ * payments are not the site's card).
+ */
+export async function attachSaleTx(
+  client: Queryable,
+  attemptId: number,
+  saleId: number,
+  attention: string | null = null
+): Promise<void> {
+  await client.query(
+    `UPDATE pos_online_payments
+        SET sale_id = $2,
+            attention = COALESCE($3, attention),
+            attention_seen_at = CASE WHEN $3::text IS NULL THEN attention_seen_at ELSE NULL END,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [attemptId, saleId, attention]
+  );
 }
 
 // ── what the buyer and the owner read ───────────────────────────────
@@ -126,7 +152,8 @@ export async function cardPaymentView(
     state,
     decline: state === 'failed' || state === 'pending' ? ((row?.decline as DeclineKind | null) ?? null) : null,
     can_retry: canRetry,
-    expires_at: row && (row.state === 'created' || row.state === 'pending') ? new Date(row.expires_at).toISOString() : null,
+    // Only while the attempt is still open by the clock too: a past time is no deadline.
+    expires_at: row && (state === 'awaiting' || state === 'pending') ? new Date(row.expires_at).toISOString() : null,
     receipt:
       row?.fiscal_doc === 'done' ? { fiscal_number: row.fiscal_code ?? null, tax_url: row.tax_url ?? null } : null,
   };
