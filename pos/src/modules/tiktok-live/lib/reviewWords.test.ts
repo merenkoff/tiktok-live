@@ -148,6 +148,17 @@ describe('waitlistGroups', () => {
     expect(groups.map((g) => g.title)).toEqual(['Сукня · 98', 'Сукня · 104']);
     expect(groups[0]!.entries.map((c) => c.id)).toEqual([1, 3]);
   });
+
+  it('says how many are free on the shelf again for each size (ЕФ9, Е8)', () => {
+    const groups = waitlistGroups([
+      claim(1, { status: 'waitlist', waitlist_position: 1, free_now: 2 }),
+      claim(2, { status: 'waitlist', waitlist_position: 1, free_now: 0, variant: { id: 52, label: '104', price_cents: 1 } }),
+    ]);
+    expect(groups.map((g) => [g.variantId, g.freeNow])).toEqual([
+      [groups[0]!.entries[0]!.variant!.id, 2],
+      [52, 0],
+    ]);
+  });
 });
 
 describe('actionClaims', () => {

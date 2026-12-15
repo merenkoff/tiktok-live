@@ -10,8 +10,11 @@
 
 import type { LiveClaim, LiveFrame, LiveFrameVariant } from '../types';
 
-/** The four colours of a claim row. */
-export type ClaimTone = 'held' | 'queue' | 'action' | 'closed';
+/**
+ * The colours of a claim row: `soft` is a «лише після оплати» buyer's claim
+ * (ЕФ8) — seen, but holding nothing, so it never looks like a hold (ЕФ9, Е13).
+ */
+export type ClaimTone = 'held' | 'soft' | 'queue' | 'action' | 'closed';
 
 /** Statuses the desk still acts on — a size to pick or a product to name. */
 export function needsAction(claim: LiveClaim): boolean {
@@ -21,6 +24,7 @@ export function needsAction(claim: LiveClaim): boolean {
 export function claimTone(claim: LiveClaim): ClaimTone {
   switch (claim.status) {
     case 'held':
+      return claim.soft ? 'soft' : 'held';
     case 'ordered':
       return 'held';
     case 'waitlist':
@@ -63,9 +67,30 @@ export function claimStatusText(claim: LiveClaim): string {
     case 'cancelled':
       if (claim.reason === 'waitlist_full') return 'черга повна';
       if (claim.reason === 'blocked') return 'покупець заблокований';
+      if (claim.reason === 'buyer_removed') return 'покупець прибрав із кошика';
       return 'скасовано';
     default:
       return claim.status;
+  }
+}
+
+/**
+ * The server's remark on a claim in words; null for none. An unknown one is
+ * shown as it came rather than hidden.
+ */
+export function noteText(claim: Pick<LiveClaim, 'note' | 'size_text'>): string | null {
+  switch (claim.note) {
+    case null:
+    case undefined:
+    case '':
+      return null;
+    case 'size_ignored':
+      return claim.size_text ? `у коментарі розмір ${claim.size_text} — взято за кодом` : 'розмір у коментарі інший — взято за кодом';
+    // ЕФ9, Е7: what «x2» did not get while only part was free.
+    case 'remainder':
+      return 'решта заявки — чекає в черзі';
+    default:
+      return claim.note;
   }
 }
 
@@ -101,7 +126,11 @@ export type ClaimFilter = 'all' | 'action' | 'held' | 'queue';
 
 export function filterClaims(list: readonly LiveClaim[], filter: ClaimFilter): LiveClaim[] {
   if (filter === 'all') return [...list];
-  return list.filter((c) => claimTone(c) === filter);
+  // A «лише після оплати» claim sits with the holds: it is what the buyer took.
+  return list.filter((c) => {
+    const tone = claimTone(c);
+    return tone === filter || (filter === 'held' && tone === 'soft');
+  });
 }
 
 /** How many claims the phone draws large (ЕФ3-Б, §6.1). */

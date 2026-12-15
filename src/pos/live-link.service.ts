@@ -42,7 +42,7 @@
 import { randomBytes } from 'crypto';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
-import { emitClaims, LiveDeskError, readLiveSettings } from './live-desk.service.js';
+import { emitClaims, LiveDeskError, readLiveSettings, removeBuyerClaimTx } from './live-desk.service.js';
 import { safeImageUrl } from './public-menu/menu.service.js';
 import { primaryDomainOf } from './store-domains.service.js';
 import { SHOP_ORDERABLE_SQL } from './online-store/sql.js';
@@ -540,6 +540,48 @@ export async function markLiveCartSeen(store: ShopStore, rawToken: unknown): Pro
     [store.id, rawToken]
   );
   return (rowCount ?? 0) > 0;
+}
+
+/**
+ * ЕФ9, Е6: «Прибрати» on the cart — the buyer takes one hold out. Locks the
+ * buyer first (as an order does), then the claim and its shelf; the goods go
+ * to the queue at once. Null for a token that is not this store's; a 409
+ * `stale_cart` when the claim is not the buyer's or no longer holds. Answers
+ * the cart as it is now.
+ */
+export async function removeLiveCartClaim(
+  store: ShopStore,
+  rawToken: unknown,
+  rawClaimId: unknown
+): Promise<LiveCartView | null> {
+  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
+  const claimId = Number(rawClaimId);
+  const client = await pool.connect();
+  let changed: number[];
+  try {
+    await client.query('BEGIN');
+    const buyer = await buyerByToken(client, store.id, rawToken, true);
+    if (!buyer) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const removed = Number.isInteger(claimId) && claimId > 0
+      ? await removeBuyerClaimTx(client, store.id, buyer.id, claimId)
+      : null;
+    if (removed === null) {
+      throw new OnlineOrderError('Ваш кошик змінився — ми оновили сторінку.', 409, 'stale_cart');
+    }
+    await client.query('COMMIT');
+    changed = removed;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  logger.info('Live cart: the buyer removed a hold', { storeId: store.id, claimId });
+  await emitClaims(store.id, changed);
+  return readLiveCart(store, rawToken);
 }
 
 function claimIdsOf(raw: unknown): number[] {

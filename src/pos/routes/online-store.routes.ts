@@ -44,7 +44,7 @@ import {
   restoreReserve,
   updateOnlineOrder,
 } from '../online-store/orders.service.js';
-import { createLiveOrder, markLiveCartSeen, readLiveCart } from '../live-link.service.js';
+import { createLiveOrder, markLiveCartSeen, readLiveCart, removeLiveCartClaim } from '../live-link.service.js';
 import { liveVerifyInfo, readLiveVerification, startLiveVerification } from '../live-verify.service.js';
 import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
@@ -160,6 +160,20 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     if (!store) return;
     if (!(await markLiveCartSeen(store, tokenOf(request)))) return reply.code(404).send(NO_CART);
     return reply.code(204).send();
+  });
+
+  // ЕФ9, Е6: «Прибрати» — the buyer takes one hold out of the cart; the goods
+  // go to the queue. Answers the cart as it is now.
+  fastify.post('/public/shop/:key/live/:token/claims/:claimId/remove', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    try {
+      const cart = await removeLiveCartClaim(store, tokenOf(request), (request.params as { claimId?: string }).claimId);
+      if (!cart) return reply.code(404).send(NO_CART);
+      return cart;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
   });
 
   fastify.post('/public/shop/:key/live/:token/orders', { bodyLimit: 8192 }, async (request, reply) => {

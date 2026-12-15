@@ -324,6 +324,10 @@ export const POS_MIGRATIONS = [
   // Card payment on the website (track ОП, ОП2, TechDocs/POS_ONLINE_PAYMENT.md
   // §15.1): the store's acquirer keys, every attempt to pay, every message.
   '151_pos_online_payments.sql',
+  // The broadcast's new defaults (track ЕФ, ЕФ9-А, TechDocs/POS_LIVE_DESK.md
+  // §20): «беру» on the goods in the frame on, «лише після оплати» after 3
+  // lapsed holds — and once for the stores that already saved their settings.
+  '152_pos_live_defaults.sql',
 ] as const;
 
 export function readMigration(file: string): string {

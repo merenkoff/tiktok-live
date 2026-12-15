@@ -227,6 +227,9 @@ export function ReviewView({ review, large = false }: { review: Review; large?: 
             {waits.map((w) => (
               <div key={w.key}>
                 <p className="text-[15px] font-semibold text-sq-heading">{w.title}</p>
+                {w.variantId !== null && w.freeNow > 0 && (
+                  <PromoteQueue free={w.freeNow} onPromote={() => review.promote(w.variantId!)} />
+                )}
                 <ol className="mt-1 space-y-1">
                   {w.entries.map((c) => (
                     <li key={c.id} className="flex flex-wrap items-center gap-x-2 text-[15px]">
@@ -241,7 +244,8 @@ export function ReviewView({ review, large = false }: { review: Review; large?: 
             ))}
           </div>
           <p className="mt-3 text-sm text-sq-secondary">
-            Коли бронь знімають або вона згоряє, річ сама переходить першому в черзі.
+            Коли бронь знімають або вона згоряє, річ сама переходить першому в черзі. Якщо річ
+            повернулась на полицю (прихід, повернення), натисніть «Віддати черзі».
           </p>
         </section>
       )}
@@ -272,6 +276,35 @@ export function ReviewView({ review, large = false }: { review: Review; large?: 
           <ReviewPrint title={broadcastTitle(broadcast)} groups={open} />
         </PrintSheet>
       )}
+    </div>
+  );
+}
+
+/**
+ * ЕФ9, Е8: the goods are back on the shelf and a queue waits for them — the
+ * desk hands them on by one tap, never the server by itself.
+ */
+function PromoteQueue({ free, onPromote }: { free: number; onPromote: () => Promise<string | null> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="review-promote">
+      <span className="text-sm text-sq-success-ink">На полиці знову є: {free} шт.</span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void onPromote().then((failed) => {
+            setBusy(false);
+            setError(failed);
+          });
+        }}
+        className="min-h-8 rounded-sq bg-sq-blue px-3 text-sm font-semibold text-white disabled:opacity-50"
+      >
+        Віддати черзі
+      </button>
+      {error && <span className="text-sm text-sq-danger">{error}</span>}
     </div>
   );
 }

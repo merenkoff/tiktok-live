@@ -599,6 +599,8 @@
     if (FORM_KEY) restoreLiveForm();
 
     form.addEventListener('submit', function (event) {
+      // ЕФ9: «Прибрати» posts natively to its own address — not an order.
+      if (event.submitter && event.submitter.hasAttribute('data-live-remove')) return;
       event.preventDefault();
       liveFormTouched = true;
       fail('');

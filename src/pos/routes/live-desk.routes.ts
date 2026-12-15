@@ -21,6 +21,7 @@ import {
   LiveDeskError,
   listBroadcasts,
   markBuyer,
+  promoteWaitlistNow,
   readDesk,
   readLiveSettings,
   saveLiveSettings,
@@ -153,6 +154,21 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     if (id === null) return reply.code(404).send({ error: 'Заявку не знайдено.', code: 'claim_not_found' });
     try {
       return await cancelClaim(auth.storeId, id);
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /**
+   * ЕФ9, Е8: «Віддати черзі» — goods came back to the shelf; what is free of
+   * this variant now holds for the oldest in its queue. Never by itself.
+   */
+  fastify.post('/live/waitlist/promote', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const ids = await promoteWaitlistNow(auth.storeId, (request.body as { variant_id?: unknown } | undefined)?.variant_id);
+      return { promoted: ids.length, claim_ids: ids };
     } catch (error) {
       return refused(reply, error);
     }

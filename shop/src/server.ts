@@ -211,6 +211,13 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return `${OWN}/${host}${url.startsWith('/') ? url : `/${url}`}`;
     },
   });
+  // ЕФ9: «Прибрати» on the broadcast cart is a plain form button, so it works
+  // without the script; its body (the checkout's fields) is never read.
+  app.addContentTypeParser(
+    'application/x-www-form-urlencoded',
+    { parseAs: 'string', bodyLimit: 16384 },
+    (_request, _body, done) => done(null, {})
+  );
   const assets = buildManifest(options.publicDir ?? PUBLIC_DIR);
   const registry = options.templates ?? REGISTRY;
   const sitemaps = new Map<string, { at: number; xml: string }>();
@@ -586,6 +593,26 @@ export function buildServer(options: BuildOptions): FastifyInstance {
         const cart = await api.liveCart(ctx.shop.code, token);
         if (!cart) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
         return send(reply, pagesOf(ctx).liveCartPage(ctx, token, cart), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    // ЕФ9, Е6: «Прибрати» — the buyer takes one hold out of the cart (a form
+    // button, so no script is needed); back to the cart, which shows it gone.
+    app.post(`${prefix}/l/:token/remove/:claimId`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const { token, claimId } = request.params as { token: string; claimId: string };
+      if (!LIVE_TOKEN_RE.test(token) || !/^[1-9][0-9]{0,17}$/.test(claimId)) {
+        return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+      }
+      try {
+        const answer = await api.raw(ctx.shop.code, `/live/${token}/claims/${claimId}/remove`, { method: 'POST' });
+        if (answer.status === 404) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        // A 409 (the hold already went) shows the cart as it is now, too.
+        if (answer.status >= 500) throw new Error(`remove answered ${answer.status}`);
+        return reply.header('Cache-Control', 'no-store').redirect(`${ctx.root}/l/${token}`, 303);
       } catch (error) {
         return failed(reply, error);
       }
