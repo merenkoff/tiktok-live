@@ -2,7 +2,6 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { isGoodsBarcode } from './excise';
 import { saleCodeKey } from './saleCode';
 
 /** The word as a «код продажу», '' when it cannot be one. */
@@ -93,8 +92,12 @@ interface SeriesNumber {
 export interface CodeQuery {
   /** As typed, trimmed. */
   raw: string;
-  /** The word itself when it is a goods barcode with a right check digit. */
-  barcode: string | null;
+  /**
+   * The word as a barcode: compared whole with what the store stored, whatever
+   * its shape — an in-house «1001» or a code with a wrong check digit is still
+   * the store's own barcode, and a word no variant carries finds nothing.
+   */
+  barcode: string;
   /** Whole articles to compare with (folded), the typed one first. */
   articles: Array<{ sku: string; corrected: boolean }>;
   /** Numbers within the store's series. Empty for a scan. */
@@ -168,7 +171,7 @@ export function codeQuery(
   const known = new Set(series);
   const scan = Boolean(opts.scan);
 
-  const barcode = isGoodsBarcode(typed) ? typed : null;
+  const barcode = typed;
   const articles: CodeQuery['articles'] = [{ sku: word, corrected: false }];
   const numbers: SeriesNumber[] = [];
 
@@ -201,7 +204,7 @@ export function codeQuery(
 
 /** Does this variant answer the code, and how? The best reading wins. */
 export function matchesCode(item: CodeTarget, cq: CodeQuery): CodeHit | null {
-  if (cq.barcode !== null && (item.barcode ?? '') === cq.barcode) return { match: 'barcode', corrected: false };
+  if (item.barcode && item.barcode === cq.barcode) return { match: 'barcode', corrected: false };
   const sku = fold(item.sku);
   if (sku !== '') {
     const article = cq.articles.find((a) => a.sku === sku);
@@ -246,7 +249,9 @@ function byCodePoint(a: string, b: string): number {
  * order they came (the catalogue's size order), at most `MAX_CODE_CARDS`
  * cards. Cards of one rank go by their best-matching article, then by id —
  * never by name, which Postgres and the till's collator sort differently.
- * Each row gets `code_match` and, where a letter was corrected, `code_note`.
+ * Each row gets its OWN `code_match` and, where a letter was corrected,
+ * `code_note`: one card's sizes may have matched in different ways, and the
+ * card is placed by its best row while its sizes keep their order.
  */
 export function orderCodeHits<T extends CodeTarget & { product_id: number }>(
   rows: readonly T[],

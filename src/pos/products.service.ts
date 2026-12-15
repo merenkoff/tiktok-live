@@ -1662,7 +1662,9 @@ export async function getCatalog(
     conditions.push(`p.id = ANY($${params.length}::bigint[])`);
   }
 
-  const limit = snapshot || home || paged ? 10000 : 200;
+  // A code's hits are ranked and cut to whole cards by `orderCodeHits` below,
+  // so the 200-row cap — which cuts by NAME — must not reach them first.
+  const limit = snapshot || home || paged || code ? 10000 : 200;
 
   const result = await pool.query(
     `SELECT

@@ -25,6 +25,16 @@ import {
 
 const RANK = { barcode: 0, article: 1, sale_code: 2, series: 3 } as const;
 
+/** Each card's best rank, in the order the cards come — a card is placed by its best row. */
+function cardRanks(rows: Array<{ product_id: number; code_match?: keyof typeof RANK; code_note?: string }>): number[] {
+  const best = new Map<number, number>();
+  for (const r of rows) {
+    const rank = RANK[r.code_match!] * 2 + (r.code_note ? 1 : 0);
+    best.set(r.product_id, Math.min(best.get(r.product_id) ?? rank, rank));
+  }
+  return [...best.values()];
+}
+
 describe.skipIf(!hasDb)('a code through getCatalog', () => {
   let store: TestStore;
   const keyByVariant = new Map<number, string>();
@@ -64,7 +74,7 @@ describe.skipIf(!hasDb)('a code through getCatalog', () => {
   it.each(cases.cases)('«$code»$scan → $expect', async ({ code, scan, expect: expected }) => {
     const rows = await products.getCatalog(store.storeId, { code, scan });
     expect([...described(rows)].sort()).toEqual([...expected].sort());
-    const ranks = rows.map((r) => RANK[r.code_match!] * 2 + (r.code_note ? 1 : 0));
+    const ranks = cardRanks(rows);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
   });
 
@@ -92,5 +102,26 @@ describe.skipIf(!hasDb)('a code through getCatalog', () => {
     expect(await products.getCatalog(store.storeId, { code: 'т999' })).toEqual([]);
     const counted = await products.getCatalog(store.storeId, { code: 'т999', includeUnsellable: true });
     expect(counted.map((r) => r.variant_id)).toEqual([extra.variants[0]!.id]);
+
+    const sold = (await products.createProduct(store.storeId, {
+      name: 'Сукня архівна',
+      variants: [{ attributes: { color: 'синій', size: '92' }, sku: 'т00998', price_cents: 100, quantity: 1 }],
+    })) as { variants: Array<{ id: number }> };
+    const variantId = sold.variants[0]!.id;
+    expect((await products.getCatalog(store.storeId, { code: 'т998' })).map((r) => r.variant_id)).toEqual([variantId]);
+    await pool.query('UPDATE pos_variants SET is_active = FALSE WHERE id = $1', [variantId]);
+    expect(await products.getCatalog(store.storeId, { code: 'т998' })).toEqual([]);
+  });
+
+  it('answers a card of more than 200 sizes whole — the catalogue cap never cuts a code', async () => {
+    const sizes = Array.from({ length: 210 }, (_, i) => `R${String(i).padStart(3, '0')}`);
+    const big = (await products.createProduct(store.storeId, {
+      name: 'Модель велика',
+      variants: sizes.map((size) => ({ attributes: { color: 'чорний', size }, price_cents: 100, quantity: 1 })),
+    })) as { id: number; variants: Array<{ id: number }> };
+    await replaceProductSaleCodes(store.storeId, big.id, [{ code: 'Q9', filter: {} }]);
+    const rows = await products.getCatalog(store.storeId, { code: 'q9' });
+    expect(rows).toHaveLength(210);
+    expect(new Set(rows.map((r) => r.product_id))).toEqual(new Set([big.id]));
   });
 });

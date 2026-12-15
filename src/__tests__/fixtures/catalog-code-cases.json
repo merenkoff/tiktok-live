@@ -10,7 +10,8 @@
     { "key": "G", "name": "Сукня ефірна", "size": "98", "sku": "SK-1", "barcode": "2900000005068", "sale_code": "K7" },
     { "key": "H", "name": "Футболка базова", "size": "S", "sku": "TEE-BLK-S", "barcode": "2900000005075" },
     { "key": "I", "name": "Шапка", "size": "OS", "sku": "X-1", "barcode": "2900000001640" },
-    { "key": "J", "name": "Куртка", "size": "164", "sku": "KR-1", "barcode": null }
+    { "key": "J", "name": "Куртка", "size": "164", "sku": "KR-1", "barcode": null },
+    { "key": "K", "name": "Ремінь", "size": "OS", "sku": "RM-1", "barcode": "1001" }
   ],
   "series": ["", "т"],
   "cases": [
@@ -32,6 +33,8 @@
     { "code": "2900000001640", "expect": ["I:barcode"] },
     { "code": "2900000005006", "expect": ["A:barcode"] },
     { "code": "2900000001647", "expect": [] },
+    { "code": "1001", "expect": ["K:barcode"] },
+    { "code": "1001", "scan": true, "expect": ["K:barcode"] },
     { "code": "7", "expect": [] },
     { "code": "k7", "expect": ["G:sale_code"] },
     { "code": "К7", "expect": ["G:sale_code"] },

@@ -14,6 +14,16 @@ import { codeQuery, orderCodeHits, seriesOf, type CodeMatch } from './searchCode
 
 const RANK: Record<CodeMatch, number> = { barcode: 0, article: 1, sale_code: 2, series: 3 };
 
+/** Each card's best rank, in the order the cards come — a card is placed by its best row. */
+function cardRanks(rows: Array<{ product_id: number; code_match?: CodeMatch; code_note?: string }>): number[] {
+  const best = new Map<number, number>();
+  for (const r of rows) {
+    const rank = RANK[r.code_match!] * 2 + (r.code_note ? 1 : 0);
+    best.set(r.product_id, Math.min(best.get(r.product_id) ?? rank, rank));
+  }
+  return [...best.values()];
+}
+
 const ROWS = cases.items.map((item, i) => ({
   key: item.key,
   product_id: i + 1,
@@ -34,7 +44,7 @@ describe('a word read as a code, on the till', () => {
     const hits = read ? orderCodeHits(ROWS, read) : [];
     const said = hits.map((h) => `${h.key}:${h.code_match}${h.code_note ? '*' : ''}`);
     expect([...said].sort()).toEqual([...expected].sort());
-    const ranks = hits.map((h) => RANK[h.code_match] * 2 + (h.code_note ? 1 : 0));
+    const ranks = cardRanks(hits);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
   });
 

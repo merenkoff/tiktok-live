@@ -36,6 +36,16 @@ const ROWS: Row[] = cases.items.map((item, i) => ({
 
 const RANK: Record<CodeMatch, number> = { barcode: 0, article: 1, sale_code: 2, series: 3 };
 
+/** Each card's best rank, in the order the cards come — a card is placed by its best row. */
+function cardRanks(rows: Array<{ product_id: number; code_match?: CodeMatch; code_note?: string }>): number[] {
+  const best = new Map<number, number>();
+  for (const r of rows) {
+    const rank = RANK[r.code_match!] * 2 + (r.code_note ? 1 : 0);
+    best.set(r.product_id, Math.min(best.get(r.product_id) ?? rank, rank));
+  }
+  return [...best.values()];
+}
+
 /** `key:match`, a `*` where a series letter was corrected. */
 function described(hits: Array<{ key: string; code_match: CodeMatch; code_note?: string }>): string[] {
   return hits.map((h) => `${h.key}:${h.code_match}${h.code_note ? '*' : ''}`);
@@ -61,7 +71,7 @@ describe('a word read as a code', () => {
     expect([...described(hits)].sort()).toEqual([...expected].sort());
     // Best reading first: an exact barcode, a whole article (as typed, then
     // corrected), a code, a number in a series.
-    const ranks = hits.map((h) => RANK[h.code_match] * 2 + (h.code_note ? 1 : 0));
+    const ranks = cardRanks(hits);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
   });
 
@@ -104,6 +114,26 @@ describe('a word read as a code', () => {
     // A card that made it is there whole and in the order it came.
     const kept = orderCodeHits([...big, ...small.slice(0, 2)], codeQuery('k9', [])!);
     expect(kept.filter((h) => h.product_id === 99).map((h) => h.key)).toEqual(big.map((b) => b.key));
+  });
+
+  it('places a card by its best row and keeps its sizes in order, each saying how it matched', () => {
+    // One model under the code «K5», whose size 92 also carries «k5» as its
+    // article; another card matches by the code alone and comes first in the rows.
+    const rows = [
+      { key: 'other', product_id: 10, sku: 'Z-1', barcode: null, sale_codes: ['K5'] },
+      { key: '86', product_id: 50, sku: 'M-86', barcode: null, sale_codes: ['K5'] },
+      { key: '92', product_id: 50, sku: 'K5', barcode: null, sale_codes: ['K5'] },
+      { key: '98', product_id: 50, sku: 'M-98', barcode: null, sale_codes: ['K5'] },
+    ];
+    const hits = orderCodeHits(rows, codeQuery('k5', [])!);
+    // `code_match` is the row's own; the card's place is its best row's.
+    expect(hits.map((h) => `${h.key}:${h.code_match}`)).toEqual([
+      '86:sale_code',
+      '92:article',
+      '98:sale_code',
+      'other:sale_code',
+    ]);
+    expect(cardRanks(hits)).toEqual([2, 4]);
   });
 
   it('orders cards of one rank by article, whatever order the rows came in', () => {
