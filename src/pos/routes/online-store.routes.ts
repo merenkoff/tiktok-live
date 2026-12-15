@@ -66,9 +66,16 @@ function sendOrderError(reply: FastifyReply, error: unknown) {
   throw error;
 }
 
+/** The header the storefront relays the owner's test link in (ОП-Д18). */
+export const PAY_TEST_HEADER = 'x-shop-pay-test';
+
 async function shopOf(request: FastifyRequest, reply: FastifyReply): Promise<ShopStore | null> {
   reply.header('Cache-Control', 'no-store');
-  const store = await findShopStore((request.params as { key?: string }).key);
+  // The storefront relays the owner's test link (`?pay_test=` on the site) as
+  // this header: card payment on LiqPay's test keys is offered to it alone.
+  const store = await findShopStore((request.params as { key?: string }).key, {
+    payTest: request.headers[PAY_TEST_HEADER],
+  });
   if (!store) {
     await reply.code(404).send(NOT_FOUND);
     return null;

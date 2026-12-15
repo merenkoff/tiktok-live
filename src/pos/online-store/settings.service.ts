@@ -12,7 +12,7 @@
 // switched the storefront on all read as the same 404.
 
 import { pool } from '../../db.js';
-import { acquiringReadySql, getAcquiringView } from '../acquiring/settings.service.js';
+import { getAcquiringView, storefrontOffersCard } from '../acquiring/settings.service.js';
 
 export const ONLINE_STORE_MODULE = 'online-store';
 
@@ -35,7 +35,7 @@ export type DeliveryMethod = (typeof DELIVERY_METHODS)[number];
  *                             our ПРРО as soon as the acquirer says the money
  *                             is the shop's (TechDocs/POS_ONLINE_PAYMENT.md
  *                             §5). Offered only while the store's acquirer
- *                             is ready (`acquiringReadySql`).
+ *                             is ready (`storefrontOffersCard`).
  */
 export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account', 'pay_on_pickup', 'card_online'] as const;
 /** Paid when the goods are handed over — nothing to pay before, no details to show. */
@@ -201,14 +201,25 @@ export async function updateOnlineStoreSettings(
   if (next.payment_methods.includes('pay_on_pickup') && !next.delivery_methods.includes('pickup')) {
     throw new OnlineStoreInputError('«Оплата в магазині» — лише разом із самовивозом: увімкніть і його.');
   }
+  // Card payment can leave the storefront without the owner touching this
+  // page — LiqPay turns the keys down, the ПРРО goes into its offline mode, the
+  // test keys are offered only to the test link — so it never counts as the
+  // way a buyer pays: every delivery needs a way to pay that does not hang on
+  // the acquirer, or one day the storefront offers none (review of #630).
+  const steady = next.payment_methods.filter((m) => m !== 'card_online');
+  const cardChosen = steady.length < next.payment_methods.length;
+  if (cardChosen && steady.length === 0) {
+    throw new OnlineStoreInputError(
+      'Залиште ще один спосіб оплати, крім картки на сайті: оплата карткою може тимчасово зникнути (LiqPay не прийняв ключі, ПРРО в офлайн-режимі), і тоді покупцю не буде чим платити.'
+    );
+  }
   // The other half: a buyer who chose Nova Poshta must have a way to pay that
   // is not «в магазині», or the storefront offers them none at all.
-  if (
-    next.delivery_methods.some((d) => d !== 'pickup') &&
-    !next.payment_methods.some((m) => m !== 'pay_on_pickup')
-  ) {
+  if (next.delivery_methods.some((d) => d !== 'pickup') && !steady.some((m) => m !== 'pay_on_pickup')) {
     throw new OnlineStoreInputError(
-      'Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».'
+      cardChosen
+        ? 'Для доставки Новою Поштою потрібен ще один спосіб оплати, крім картки на сайті й «Оплата в магазині»: оплата карткою може тимчасово зникнути, і тоді покупцю не буде чим платити.'
+        : 'Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».'
     );
   }
 
@@ -277,13 +288,12 @@ const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
  * The store behind `/public/shop/:key` (Д6/Д14: the store's code), or null —
  * the same null for no such store, no module and a storefront switched off.
  */
-export async function findShopStore(rawKey: unknown): Promise<ShopStore | null> {
+export async function findShopStore(rawKey: unknown, opts: { payTest?: unknown } = {}): Promise<ShopStore | null> {
   if (typeof rawKey !== 'string') return null;
   const key = rawKey.trim().toLowerCase();
   if (!CODE_RE.test(key)) return null;
   const { rows } = await pool.query(
-    `SELECT s.id AS sid, s.slug, s.name, s.timezone, s.module_remotes, o.*,
-            ${acquiringReadySql('s')} AS card_ready
+    `SELECT s.id AS sid, s.slug, s.name, s.timezone, s.module_remotes, o.*
      FROM pos_stores s JOIN pos_online_store o ON o.store_id = s.id
      WHERE LOWER(s.slug) = $1 AND o.enabled`,
     [key]
@@ -292,8 +302,12 @@ export async function findShopStore(rawKey: unknown): Promise<ShopStore | null> 
   if (!row || !ownKey(row.module_remotes, ONLINE_STORE_MODULE)) return null;
   const settings = toSettings(row, String(row.slug));
   // The storefront offers what can be paid NOW: card payment only while the
-  // acquirer is ready. The owner's stored list is not rewritten.
-  if (row.card_ready !== true) {
+  // acquirer is ready and nothing blocks it — and on test keys only to whoever
+  // brings the test link (ОП-Д18). The owner's stored list is not rewritten.
+  if (
+    settings.payment_methods.includes('card_online') &&
+    !(await storefrontOffersCard(Number(row.sid), row.module_remotes, opts.payTest))
+  ) {
     settings.payment_methods = settings.payment_methods.filter((m) => m !== 'card_online');
   }
   return {

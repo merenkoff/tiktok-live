@@ -18,6 +18,13 @@
 --     cleared when the keys change, and `enabled` needs it.
 --   programs — the owner's note that the MCC was checked for the state child
 --     payment cards: { mcc, mcc_checked_on, note }.
+--   receipt_at — where the receipt of a card payment is made (ОП-Д19):
+--     'payment' (the server, right after the payment) or 'handover' (the till,
+--     when the order is handed over or shipped — the one way card payment runs
+--     beside the ПРРО's offline mode).
+--   test_token — with a test pair only: the secret of the test link. The
+--     storefront offers card payment on test keys to whoever opens it, to
+--     nobody else (ОП-Д18); new test keys get a new one, real keys none.
 --
 -- pos_online_payments — one attempt to pay one order. `ref` is the acquirer's
 -- `order_id` and is unique across EVERY store: the notification names only it,
@@ -46,6 +53,13 @@ CREATE TABLE IF NOT EXISTS pos_acquiring_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by BIGINT REFERENCES pos_staff(id) ON DELETE SET NULL
 );
+
+-- Added beside the table rather than in it: a database that ran an earlier
+-- draft of this file has the table without them.
+ALTER TABLE pos_acquiring_settings
+    ADD COLUMN IF NOT EXISTS receipt_at TEXT NOT NULL DEFAULT 'payment'
+      CHECK (receipt_at IN ('payment', 'handover'));
+ALTER TABLE pos_acquiring_settings ADD COLUMN IF NOT EXISTS test_token TEXT;
 
 COMMENT ON TABLE pos_acquiring_settings IS
   'A store''s card acquirer (track ОП). Secrets are an AES-256-GCM envelope, AAD = "<store>:acquiring:<provider>".';
