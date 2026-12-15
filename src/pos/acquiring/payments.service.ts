@@ -740,7 +740,7 @@ const STATUS_TIMEOUT_MS = 10_000;
  * Days a payment taken by card on the website may wait for the till's sale at
  * handover (ОП-Д19) before the order is on «Потребує уваги».
  */
-export const HANDOVER_ATTENTION_DAYS = 7;
+export const HANDOVER_ATTENTION_DAYS = 3; // ОП-Д20, the owner's word of 2026-12-16
 
 export interface ReconcileResult {
   /** Attempts LiqPay was asked about. */
