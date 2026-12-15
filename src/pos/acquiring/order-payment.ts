@@ -23,6 +23,13 @@ type Db = Queryable;
 /** Presses of «Оплатити» one order may make (ОП-Д15). */
 export const MAX_PRESSES = 5;
 
+/**
+ * Minutes past its end a declined attempt is still watched: the buyer may pay
+ * on LiqPay's page that is still open (§13.7, step 7). The reconcile asks
+ * about it that long, and its order does not expire before.
+ */
+export const FAILED_WATCH_MINUTES = 15;
+
 export type AttemptState = 'created' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
 
 const LIVE_ORDER: readonly string[] = ['new', 'confirmed', 'packed'];
@@ -61,14 +68,23 @@ export async function paidAttemptTx(client: Queryable, storeId: number, orderId:
 
 /**
  * Do the till's payments say exactly «the card the buyer paid on the site»?
- * One card payment of the attempt's sum — anything else on an offline sale
- * means the cashier took money for an order that was already paid.
+ * One card payment of the attempt's sum carrying the attempt's own reference
+ * (`provider_ref`) — the same test `paidOnlineSale` makes, so a sale is either
+ * the site's card (no attention, never refunded at the till) or the till's own
+ * payment (attention, and the till's to return). A card the till took on its
+ * own terminal, or one with no reference, is the latter: the buyer may well
+ * have paid twice.
  */
 export function isThatCard(
-  payments: ReadonlyArray<{ method: string; amount_cents: number }>,
+  payments: ReadonlyArray<{ method: string; amount_cents: number; provider_ref?: string | null }>,
   attempt: PaidAttempt
 ): boolean {
-  return payments.length === 1 && payments[0].method === 'card' && Number(payments[0].amount_cents) === attempt.amountCents;
+  return (
+    payments.length === 1 &&
+    payments[0].method === 'card' &&
+    Number(payments[0].amount_cents) === attempt.amountCents &&
+    payments[0].provider_ref === attempt.providerRef
+  );
 }
 
 /**
