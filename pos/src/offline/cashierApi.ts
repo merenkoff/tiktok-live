@@ -134,6 +134,10 @@ export const cashierApi = {
     /** A page of cards, read the same way online and from the snapshot. */
     limit?: number;
     offset?: number;
+    /** ONE word read as a code — «Точний збіг», the same online and from the snapshot (track ТП). */
+    code?: string;
+    /** With `code`: the scanner's path — a barcode and a whole article only. */
+    scan?: boolean;
   }): Promise<CatalogItem[]> {
     return isOfflineReadsEnabled() ? repo.getCatalog(opts) : api.getCatalog(opts);
   },
