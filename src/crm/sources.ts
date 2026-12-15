@@ -66,7 +66,7 @@ export function sourceOf(touch: JourneyTouch | undefined): string {
 /** Pages that compare us with someone else — a person reading them is choosing. */
 const COMPARING = /^\/(yaku-kasu-obraty|dovidka\/[^/]*(kavapp|poster|torgsoft|posbox|choiceqr|expirenza|syrve|iiko|vchasno|chy-))/;
 
-const OS_LABEL: Record<string, string> = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
+const OS_LABEL: Record<string, string> = { windows: 'Windows', mac: 'macOS', linux: 'Linux', store: 'Microsoft Store' };
 
 /**
  * The facts worth a call first, as short chips. Derived from what the visitor

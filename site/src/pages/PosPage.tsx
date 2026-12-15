@@ -19,6 +19,7 @@ import {
   PRODUCT,
   PRICING,
   RELEASES_URL,
+  MS_STORE_URL,
   FEATURES,
   AVAILABLE_VERTICALS,
   isAvailable,
@@ -51,6 +52,9 @@ import {
   WifiOff,
 } from '../components/glyphs';
 import posTerminalHero from '../assets/photo/pos-terminal-hero.jpg';
+// Microsoft's own badge («uk dark» from get.microsoft.com), kept here so the
+// page asks no third party for it. Their rules: shown as is, never redrawn.
+import msStoreBadge from '../assets/badges/ms-store-uk-dark.svg';
 import posDevicesReceipt from '../assets/photo/pos-devices-receipt.png';
 import posRegisterMp4 from '../assets/video/pos-register-loop.mp4';
 import posRegisterWebm from '../assets/video/pos-register-loop.webm';
@@ -462,6 +466,27 @@ export function PosPage() {
                     >
                       Завантажити
                     </a>
+                    {card.key === 'windows' && (
+                      <>
+                        <p className="text-muted text-sm mt-5">або з магазину застосунків Windows</p>
+                        <a
+                          href={MS_STORE_URL}
+                          target="_blank"
+                          rel="noopener"
+                          data-cta={CTA.download('store')}
+                          onClick={() => track('download_click', { os: 'windows', source: 'store' })}
+                          className="mt-2 inline-block"
+                        >
+                          <img
+                            src={msStoreBadge}
+                            width={161}
+                            height={44}
+                            loading="lazy"
+                            alt="Завантажити LiveShop POS з Microsoft Store"
+                          />
+                        </a>
+                      </>
+                    )}
                   </div>
                 </Reveal>
               ))}
