@@ -33,6 +33,7 @@ import { nextCounterValue } from '../core/counters.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   cardPaymentView,
+  FAILED_WATCH_MINUTES,
   markPaymentAttentionSeenTx,
   orderPayments,
   PAID_UNSOLD_SQL,
@@ -1138,8 +1139,13 @@ export async function expireOnlineOrders(): Promise<number> {
        -- ОП2-В: an order whose card attempt is still open waits for the
        -- reconcile to close it — a payment on the 29th minute whose word
        -- comes on the 31st must find the order still new.
+       -- So does one whose attempt was declined a moment ago: LiqPay's page
+       -- still takes the card for FAILED_WATCH_MINUTES (§13.7, step 7).
        AND NOT EXISTS (SELECT 1 FROM pos_online_payments p
-                        WHERE p.order_id = pos_online_orders.id AND p.state IN ('created', 'pending'))
+                        WHERE p.order_id = pos_online_orders.id
+                          AND (p.state IN ('created', 'pending')
+                               OR (p.state = 'failed'
+                                   AND p.expires_at > NOW() - make_interval(mins => ${FAILED_WATCH_MINUTES}))))
      RETURNING id, store_id`
   );
   for (const row of rows.rows) {
