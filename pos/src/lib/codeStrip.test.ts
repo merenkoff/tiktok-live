@@ -17,6 +17,7 @@ import {
   isCodeWord,
   isShortNumber,
   matchCaption,
+  matchParts,
   tileArticleNote,
 } from './codeStrip';
 import type { CatalogItem } from '../types';
@@ -76,25 +77,27 @@ describe('the strip’s cards', () => {
 });
 
 describe('Enter', () => {
-  const base = { gridCards: 0, selected: null };
+  const base = { selected: null };
+  /** A grid that answered `query` with `cards` cards. */
+  const grid = (query: string | null, cards = 0) => ({ cards, query });
 
   it('rings one exact hit', () => {
-    expect(enterAction({ ...base, query: '0000164', hits: hits('0000164', [bodi]) })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ ...base, query: '0000164', hits: hits('0000164', [bodi]), grid: grid('0000164') })).toEqual({ kind: 'ring', item: bodi });
   });
 
   it('waits for the reading of this word, and never rings an older one', () => {
-    expect(enterAction({ ...base, query: '0000164', hits: null })).toEqual({ kind: 'wait' });
-    expect(enterAction({ ...base, query: '0000164', hits: hits('000016', [bodi]) })).toEqual({ kind: 'wait' });
+    expect(enterAction({ ...base, query: '0000164', hits: null, grid: grid('0000164') })).toEqual({ kind: 'wait' });
+    expect(enterAction({ ...base, query: '0000164', hits: hits('000016', [bodi]), grid: grid('0000164') })).toEqual({ kind: 'wait' });
   });
 
   it('does nothing for words, an empty box or nothing found', () => {
-    expect(enterAction({ ...base, query: 'зайчик 86', hits: null })).toEqual({ kind: 'none' });
-    expect(enterAction({ ...base, query: '', hits: null })).toEqual({ kind: 'none' });
-    expect(enterAction({ ...base, query: 'сукня', hits: hits('сукня', []) })).toEqual({ kind: 'none' });
+    expect(enterAction({ ...base, query: 'зайчик 86', hits: null, grid: grid('зайчик 86') })).toEqual({ kind: 'none' });
+    expect(enterAction({ ...base, query: '', hits: null, grid: grid('') })).toEqual({ kind: 'none' });
+    expect(enterAction({ ...base, query: 'сукня', hits: hits('сукня', []), grid: grid('сукня') })).toEqual({ kind: 'none' });
   });
 
   it('asks which size when one card has several', () => {
-    expect(enterAction({ ...base, query: 'k7', hits: hits('k7', [dressA, dressB]) })).toEqual({
+    expect(enterAction({ ...base, query: 'k7', hits: hits('k7', [dressA, dressB]), grid: grid('k7') })).toEqual({
       kind: 'pick',
       variants: [dressA, dressB],
     });
@@ -102,18 +105,21 @@ describe('Enter', () => {
 
   it('asks to choose between two cards, and takes the one the arrows are on', () => {
     const two = hits('52', [shorts, dressA]);
-    expect(enterAction({ ...base, query: '52', hits: two })).toEqual({ kind: 'choose' });
-    expect(enterAction({ ...base, query: '52', hits: two, selected: 1 })).toEqual({ kind: 'ring', item: dressA });
+    expect(enterAction({ ...base, query: '52', hits: two, grid: grid('52') })).toEqual({ kind: 'choose' });
+    expect(enterAction({ ...base, query: '52', hits: two, selected: 1, grid: grid('52') })).toEqual({ kind: 'ring', item: dressA });
   });
 
   it('asks between a size and an article — but a lone reading rings', () => {
     const one = hits('164', [bodi]);
-    expect(enterAction({ query: '164', hits: one, gridCards: 12, selected: null })).toEqual({ kind: 'ambiguous' });
-    expect(enterAction({ query: '164', hits: one, gridCards: 12, selected: 0 })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', 12), selected: null })).toEqual({ kind: 'ambiguous' });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', 12), selected: 0 })).toEqual({ kind: 'ring', item: bodi });
     // No goods of size 164: the article is the only reading.
-    expect(enterAction({ query: '164', hits: one, gridCards: 0, selected: null })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', 0), selected: null })).toEqual({ kind: 'ring', item: bodi });
+    // The grid on screen is still the last word's: wait for this one's, never guess.
+    expect(enterAction({ query: '164', hits: one, grid: grid('16', 0), selected: null })).toEqual({ kind: 'wait' });
+    expect(enterAction({ query: '164', hits: one, grid: grid(null), selected: null })).toEqual({ kind: 'wait' });
     // Four digits are no size.
-    expect(enterAction({ query: '1640', hits: hits('1640', [bodi]), gridCards: 3, selected: null })).toEqual({
+    expect(enterAction({ query: '1640', hits: hits('1640', [bodi]), grid: grid('1640', 3), selected: null })).toEqual({
       kind: 'ring',
       item: bodi,
     });
@@ -131,6 +137,8 @@ describe('words on the screen', () => {
     const barcode = makeCatalogItem({ barcode: '2900000001640', code_match: 'barcode' });
     expect(matchCaption(codeCards([barcode])[0]!, '2900000001640')).toBe('Штрихкод 2900000001640');
     expect(matchCaption(codeCards([dressB])[0]!, 'к7')).toBe('Код продажу K7');
+    // The code exactly as stored: a Cyrillic and a Latin series stay apart.
+    expect(matchParts(codeCards([dressA])[0]!, 'т52')).toEqual({ label: 'Артикул', code: 'т00052' });
   });
 
   it('say what went into the receipt', () => {
@@ -144,5 +152,8 @@ describe('words on the screen', () => {
     expect(tileArticleNote(tile, '')).toBeUndefined();
     expect(tileArticleNote(tile, 'зайчик 86')).toBeUndefined();
     expect(tileArticleNote(tile, 'сукня')).toBeUndefined();
+    // A short number found the tile by its size, unless the article IS the number.
+    expect(tileArticleNote([makeCatalogItem({ sku: '00001640' })], '164')).toBeUndefined();
+    expect(tileArticleNote([makeCatalogItem({ sku: '164' })], '164')).toBe('арт. 164');
   });
 });

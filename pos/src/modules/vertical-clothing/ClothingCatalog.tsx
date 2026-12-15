@@ -38,8 +38,8 @@ import {
   cardAction,
   enterAction,
   freshCards,
+  isAmbiguous,
   isCodeWord,
-  isShortNumber,
   tileArticleNote,
   type CodeCard,
   type EnterAction,
@@ -82,7 +82,12 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   /** The strip's row the arrows are on; any new word or answer starts afresh. */
   const [selected, setSelected] = useState<number | null>(null);
   useEffect(() => setSelected(null), [cards]);
-  const ambiguous = !!cards && cards.length > 0 && isShortNumber(query) && catalog.grouped.length > 0;
+  /** The grid on screen and the search it answered — maybe the last word's, while this one's is read. */
+  const grid = useMemo(
+    () => ({ cards: catalog.grouped.length, query: catalog.gridQuery }),
+    [catalog.grouped.length, catalog.gridQuery]
+  );
+  const ambiguous = !!cards && cards.length > 0 && isAmbiguous(query, grid);
   /** Enter came before the word's code reading: it is done when the reading lands. */
   const [pendingEnter, setPendingEnter] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
@@ -163,7 +168,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   }
 
   function onSearchEnter(): void {
-    const action = enterAction({ query, hits: catalog.codeHits, gridCards: catalog.grouped.length, selected });
+    const action = enterAction({ query, hits: catalog.codeHits, grid, selected });
     if (action.kind === 'wait') setPendingEnter(true);
     else doAction(action);
   }
@@ -173,7 +178,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   // changes, rather than ringing something the cashier did not wait for.
   useEffect(() => {
     if (!pendingEnter) return undefined;
-    const action = enterAction({ query, hits: catalog.codeHits, gridCards: catalog.grouped.length, selected });
+    const action = enterAction({ query, hits: catalog.codeHits, grid, selected });
     if (action.kind !== 'wait') {
       setPendingEnter(false);
       doAction(action);
@@ -182,7 +187,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
     const timer = setTimeout(() => setPendingEnter(false), ENTER_WAIT_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingEnter, catalog.codeHits]);
+  }, [pendingEnter, catalog.codeHits, grid]);
   useEffect(() => setPendingEnter(false), [query]);
 
   function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>): void {
@@ -204,6 +209,10 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
 
   const strip = !!cards && cards.length > 0;
   const codeWordTyped = isCodeWord(query);
+  /** One word whose code reading is still out: «nothing found» would be said too soon. */
+  const codePending = codeWordTyped && cards === null;
+  const stripId = 'till-code-strip';
+  const activeOption = strip && selected != null ? `${stripId}-${selected}` : undefined;
 
   return (
     <section className="flex flex-col min-h-0 bg-white">
@@ -236,6 +245,8 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
               value={query}
               onChange={(e) => catalog.setQuery(e.target.value)}
               onKeyDown={onSearchKey}
+              aria-controls={strip ? stripId : undefined}
+              aria-activedescendant={activeOption}
             />
             {query && (
               <button
@@ -261,14 +272,20 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           </button>
         </div>
 
-        {(added || pendingEnter) && (
-          <p role="status" className="px-1 text-[13px] text-sq-secondary" data-testid="search-status">
-            {pendingEnter ? 'Ще шукаю…' : added}
-          </p>
-        )}
+        {/* Always mounted, so a screen reader hears what is said in it. */}
+        <p role="status" className="px-1 text-[13px] text-sq-secondary empty:hidden" data-testid="search-status">
+          {pendingEnter ? 'Ще шукаю…' : (added ?? '')}
+        </p>
 
         {strip && (
-          <CodeStrip cards={cards!} query={query} selected={selected} ambiguous={ambiguous} onPick={pickCard} />
+          <CodeStrip
+            id={stripId}
+            cards={cards!}
+            query={query}
+            selected={selected}
+            ambiguous={ambiguous}
+            onPick={pickCard}
+          />
         )}
 
         {!catalog.query.trim() && (
@@ -354,7 +371,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
             </button>
           </div>
         )}
-        {!catalog.loading && catalog.folderTiles.length === 0 && catalog.grouped.length === 0 && !strip && (
+        {!catalog.loading && !codePending && catalog.folderTiles.length === 0 && catalog.grouped.length === 0 && !strip && (
           <div className="rounded-sq border border-dashed border-sq-divider p-8 text-center text-sq-muted text-sm mt-4">
             {query.trim() ? `Нічого не знайдено за «${query.trim()}»` : 'Порожньо'}
             {codeWordTyped && /\d/.test(query) && (

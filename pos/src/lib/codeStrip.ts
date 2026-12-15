@@ -100,15 +100,36 @@ export function cardAction(card: CodeCard): EnterAction {
     : { kind: 'pick', variants: card.variants };
 }
 
+/** What the grid on screen is: how many cards, and for which search ('' — no search; null — none yet). */
+export interface GridState {
+  cards: number;
+  query: string | null;
+}
+
+/** The grid answered the word now in the box (not the previous one, still on screen). */
+export function gridIsFor(query: string, grid: GridState): boolean {
+  return grid.query === query.trim();
+}
+
 /**
- * What Enter in the search box does. `gridCards` is how many cards the words
- * found — a short number with a non-empty grid is a size too; `selected` is
- * the row the cashier moved to with the arrows, which Enter always takes.
+ * A short number whose own grid holds goods: a size as much as an article
+ * (ТП-Д4). Judged only on the grid that answered THIS word — the last word's
+ * grid stays on screen while this one's is read.
+ */
+export function isAmbiguous(query: string, grid: GridState): boolean {
+  return isShortNumber(query) && gridIsFor(query, grid) && grid.cards > 0;
+}
+
+/**
+ * What Enter in the search box does. `grid` is what the words found — a short
+ * number with goods in its own grid is a size too, and until that grid is in
+ * Enter waits rather than guess; `selected` is the row the cashier moved to
+ * with the arrows, which Enter always takes.
  */
 export function enterAction(input: {
   query: string;
   hits: CodeHits | null;
-  gridCards: number;
+  grid: GridState;
   selected: number | null;
 }): EnterAction {
   if (!isCodeWord(input.query)) return { kind: 'none' };
@@ -116,18 +137,28 @@ export function enterAction(input: {
   if (cards === null) return { kind: 'wait' };
   if (cards.length === 0) return { kind: 'none' };
   if (input.selected != null && cards[input.selected]) return cardAction(cards[input.selected]!);
-  if (isShortNumber(input.query) && input.gridCards > 0) return { kind: 'ambiguous' };
+  if (isShortNumber(input.query) && !gridIsFor(input.query, input.grid)) return { kind: 'wait' };
+  if (isAmbiguous(input.query, input.grid)) return { kind: 'ambiguous' };
   if (cards.length > 1) return { kind: 'choose' };
   return cardAction(cards[0]!);
 }
 
 /** The words on a card's row: what it was found by. */
 export function matchCaption(card: CodeCard, query: string): string {
+  const { label, code } = matchParts(card, query);
+  return `${label} ${code}`;
+}
+
+/**
+ * The same, in two parts: the word, which the strip may set in capitals, and
+ * the code exactly as stored — in capitals a Cyrillic «т00052» and a Latin
+ * «t00052» would be the one «Т00052».
+ */
+export function matchParts(card: CodeCard, query: string): { label: string; code: string } {
   const one = card.variants.length === 1 ? card.variants[0]! : null;
-  if (card.match === 'barcode') return `Штрихкод ${one?.barcode ?? query.trim()}`;
-  if (card.match === 'sale_code') return `Код продажу ${saleCodeKey(query) || query.trim()}`;
-  const sku = one?.sku ?? card.variants.find((v) => v.sku)?.sku ?? query.trim();
-  return `Артикул ${sku}`;
+  if (card.match === 'barcode') return { label: 'Штрихкод', code: one?.barcode ?? query.trim() };
+  if (card.match === 'sale_code') return { label: 'Код продажу', code: saleCodeKey(query) || query.trim() };
+  return { label: 'Артикул', code: one?.sku ?? card.variants.find((v) => v.sku)?.sku ?? query.trim() };
 }
 
 /** «Додано: Боді «Зайчик» · 86 (арт. 0000164)» — what the line under the box says after a ring. */
@@ -144,6 +175,13 @@ export function addedLine(item: CatalogItem): string {
 export function tileArticleNote(variants: readonly CatalogItem[], query: string): string | undefined {
   if (!isCodeWord(query)) return undefined;
   const word = foldSeparators(query.trim().toLowerCase());
-  const hit = variants.find((v) => v.sku && foldSeparators(v.sku.toLowerCase()).includes(word));
+  // A short number finds an article only when it IS the article (the words'
+  // own rule, `searchTokens`): a tile it found by its size has no such note.
+  const short = isShortNumber(query);
+  const hit = variants.find((v) => {
+    if (!v.sku) return false;
+    const sku = foldSeparators(v.sku.toLowerCase());
+    return short ? sku === word : sku.includes(word);
+  });
   return hit?.sku ? `арт. ${hit.sku}` : undefined;
 }

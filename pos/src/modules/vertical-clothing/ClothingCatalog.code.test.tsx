@@ -72,7 +72,7 @@ describe('«Точний збіг»', () => {
   it('shows the exact article apart from the fragments, and Enter rings it', async () => {
     const { user, box } = await typeIntoSearch('0000164');
     const strip = await screen.findByTestId('code-strip');
-    expect(within(strip).getByText('Артикул 0000164')).toBeInTheDocument();
+    expect(within(strip).getByTestId('code-strip-row')).toHaveTextContent('Артикул 0000164');
     expect(await screen.findByTestId('search-grid-title')).toHaveTextContent('Ще схоже · 2');
     // The grid's own fragment says why it is there.
     expect(screen.getByText('арт. 00001640')).toBeInTheDocument();
@@ -109,6 +109,32 @@ describe('«Точний збіг»', () => {
     expect(useCartStore.getState().lines).toHaveLength(0);
     await user.keyboard('{ArrowDown}{Enter}');
     expect(useCartStore.getState().lines).toMatchObject([{ variant_id: 1 }]);
+  });
+
+  it('does not ring a short number before its own grid says whether it is a size', async () => {
+    // The grid for «164» is slow; the one on screen is «16»'s, which found nothing.
+    let releaseGrid: (rows: CatalogItem[]) => void = () => undefined;
+    const answer = vi.mocked(cashierApi.getCatalog).getMockImplementation()!;
+    vi.mocked(cashierApi.getCatalog).mockImplementation(async (opts) => {
+      if (opts?.q === '164') return new Promise<CatalogItem[]>((resolve) => (releaseGrid = resolve));
+      return answer(opts);
+    });
+    const { user } = await typeIntoSearch('164');
+    await screen.findByTestId('code-strip');
+    await user.keyboard('{Enter}');
+    expect(useCartStore.getState().lines).toHaveLength(0);
+    expect(screen.getByTestId('search-status')).toHaveTextContent('Ще шукаю…');
+    // The grid lands with goods of size 164: the waiting Enter asks, it does not ring.
+    releaseGrid([jacket]);
+    expect(await screen.findByText('Розмір чи артикул? Торкніться потрібного.')).toBeInTheDocument();
+    expect(useCartStore.getState().lines).toHaveLength(0);
+  });
+
+  it('says nothing about «nothing found» while the word is still being read as a code', async () => {
+    await typeIntoSearch('n00052');
+    expect(screen.queryByText(/Нічого не знайдено/)).toBeNull();
+    await screen.findByTestId('code-strip');
+    expect(screen.queryByText(/Нічого не знайдено/)).toBeNull();
   });
 
   it('lets two hits be chosen by tap, never by a bare Enter', async () => {

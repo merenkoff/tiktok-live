@@ -128,6 +128,13 @@ export interface SalesCatalog {
    * (it lags the box by a moment). Null when the box holds no one word.
    */
   codeHits: CodeHits | null;
+  /**
+   * The search the grid now on screen answered (trimmed; '' for a folder or
+   * the home screen), or null before the first one. The grid keeps the last
+   * answer while the next read is out, so «is 164 a size here too?» must ask
+   * whether the grid is THIS word's (track ТП, ТП-Д4).
+   */
+  gridQuery: string | null;
   /** Re-read the current view (after a sale changed stock, say). */
   refresh: () => Promise<void>;
   /** On the home screen: which one and its heading. Null anywhere else. */
@@ -156,6 +163,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
   const [tags, setTags] = useState<PosTag[]>([]);
   const [tagPath, setTagPath] = useState<PosTag[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [gridQuery, setGridQuery] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   /** At the root: the home screen or «Усі товари». */
@@ -199,6 +207,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
         const items = await cashierApi.getCatalog({ ...opts, searchKeys });
         if (seq === requestSeq.current) {
           setCatalog((prev) => (append ? [...prev, ...items] : items));
+          setGridQuery(opts?.q?.trim() ?? '');
           const cards = countCards(items);
           cardsLoaded.current = (append ? cardsLoaded.current : 0) + cards;
           setHasMore(opts?.limit != null && cards >= opts.limit);
@@ -225,6 +234,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
       setHomeKind(lastHomeKind);
       if (picked) {
         setCatalog(picked.items);
+        setGridQuery('');
         cardsLoaded.current = countCards(picked.items);
         setHasMore(false);
         return;
@@ -233,6 +243,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
       const all = await cashierApi.getCatalog({ limit, searchKeys });
       if (seq !== requestSeq.current) return;
       setCatalog(all);
+      setGridQuery('');
       cardsLoaded.current = countCards(all);
       setHasMore(countCards(all) >= limit);
     } finally {
@@ -397,6 +408,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
     lookupBarcode,
     lookupCode,
     codeHits,
+    gridQuery,
     refresh: async () => {
       // A sale moved stock: the strip's rows say «є 3» too.
       if (codeOn) setCodeEpoch((n) => n + 1);
