@@ -8,7 +8,9 @@ import {
   articleSeries,
   compareDigits,
   dayBefore,
+  exactArticles,
   fittingVariants,
+  hasArticles,
   isNarrowed,
   localDay,
   parseArticle,
@@ -178,5 +180,48 @@ describe('days on the device calendar', () => {
     expect(localDay('nonsense')).toBe('');
     expect(dayBefore(new Date(2026, 11, 3, 15, 0), 0)).toBe('2026-12-03');
     expect(dayBefore(new Date(2026, 11, 3, 15, 0), 6)).toBe('2026-11-27');
+  });
+});
+
+describe('«Точний артикул»', () => {
+  it('reads several articles, folded, each once', () => {
+    expect(exactArticles({ ...NO_NARROW, exact: ' 0000164,т00052;  0000164\nABC ' })).toEqual(['0000164', 'т00052', 'abc']);
+    expect(exactArticles({ ...NO_NARROW, exact: ' , ' })).toEqual([]);
+    expect(exactArticles(NO_NARROW)).toEqual([]);
+  });
+
+  it('keeps only a variant whose article is the whole word — never a fragment, never the bare number of a series', () => {
+    const product = card(['0000164', '00001640', '0000165', '164', null]);
+    const exact = (text: string) => fittingVariants(product, { ...NO_NARROW, exact: text }).map((v) => v.sku);
+    expect(exact('0000164')).toEqual(['0000164']);
+    expect(exact('164')).toEqual(['164']);
+    expect(exact('0000164 0000165')).toEqual(['0000164', '0000165']);
+    expect(exact('000016')).toEqual([]);
+  });
+
+  it('ignores case, keeps a Cyrillic «т» apart from a Latin «t», and narrows together with the other bounds', () => {
+    const product = card(['T00052', 'т00052', 't00052']);
+    expect(fittingVariants(product, { ...NO_NARROW, exact: 't00052' }).map((v) => v.sku)).toEqual(['T00052', 't00052']);
+    const both: Narrow = { ranges: [{ prefix: '', from: '200', to: '' }], madeFrom: '', madeTo: '', exact: '0000164 0000201' };
+    expect(fittingVariants(card(['0000164', '0000201']), both).map((v) => v.sku)).toEqual(['0000201']);
+  });
+
+  it('narrows only when it names something', () => {
+    expect(isNarrowed({ ...NO_NARROW, exact: '  ' })).toBe(false);
+    expect(isNarrowed({ ...NO_NARROW, exact: '0000164' })).toBe(true);
+  });
+
+  it('lives in the address as typed, a trailing separator included', () => {
+    const written = writeNarrow(new URLSearchParams('q=x'), { ...NO_NARROW, exact: '0000164, ' });
+    expect(written.toString()).toBe('q=x&sku=0000164%2C+');
+    expect(readNarrow(written).exact).toBe('0000164, ');
+    expect(writeNarrow(written, NO_NARROW).toString()).toBe('q=x');
+    expect(readNarrow(new URLSearchParams('sku=+')).exact).toBeUndefined();
+  });
+
+  it('is offered wherever a live variant carries any article, numbered or not', () => {
+    expect(hasArticles([card([null, 'ABC'])])).toBe(true);
+    expect(hasArticles([card([null, ' '])])).toBe(false);
+    expect(hasArticles([{ ...card(['ABC']), is_active: false }])).toBe(false);
   });
 });

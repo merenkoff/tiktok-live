@@ -17,6 +17,11 @@
 // `sku-series.ts` reads them for «Наступний»: non-digits, then digits. The
 // prefix is compared verbatim, so a Cyrillic «т» and a Latin «t» are two rows
 // here as well — they are two series in the unique index too.
+//
+// Beside the ranges, «Точний артикул» (2026-12-15): one article or several,
+// each matched WHOLE. The search box reads words, and a longer number there is
+// a fragment — «0000164» also finds «00001640» and a barcode holding it — so a
+// shop that wants exactly that size of exactly that card says it here.
 
 /** One series' bounds as typed: digit strings, `''` for an open end. */
 export interface ArticleRange {
@@ -31,6 +36,11 @@ export interface Narrow {
   /** `YYYY-MM-DD` on the device's calendar, `''` for an open end. */
   madeFrom: string;
   madeTo: string;
+  /**
+   * «Точний артикул» as typed: articles separated by commas, semicolons or
+   * spaces, each compared whole (case aside). Absent or blank — no such bound.
+   */
+  exact?: string;
 }
 
 export const NO_NARROW: Narrow = { ranges: [], madeFrom: '', madeTo: '' };
@@ -65,6 +75,9 @@ const SERIES_LIMIT = 6;
 const MAX_DIGITS = 20;
 const MAX_PREFIX = 32;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Enough for a pasted list of a hundred articles; an address has to carry it. */
+const MAX_EXACT = 2000;
+const EXACT_SPLIT_RE = /[\s,;]+/;
 
 export function parseArticle(sku: string | null | undefined): { prefix: string; digits: string } | null {
   const match = SERIES_RE.exec((sku ?? '').trim());
@@ -121,8 +134,32 @@ export function activeRanges(narrow: Narrow): ArticleRange[] {
   return narrow.ranges.filter((range) => range.from !== '' || range.to !== '');
 }
 
+/** The articles «Точний артикул» names, folded for comparison, each once. */
+export function exactArticles(narrow: Narrow): string[] {
+  const words = (narrow.exact ?? '').split(EXACT_SPLIT_RE).map(foldArticle).filter((word) => word !== '');
+  return [...new Set(words)];
+}
+
+function foldArticle(sku: string | null | undefined): string {
+  return (sku ?? '').trim().toLowerCase();
+}
+
+/** Whether any live variant of a live card carries an article at all — the panel's exact field needs nothing more. */
+export function hasArticles(products: readonly NarrowProduct[]): boolean {
+  return products.some(
+    (product) =>
+      product.is_active !== false &&
+      product.variants.some((variant) => variant.is_active !== false && foldArticle(variant.sku) !== '')
+  );
+}
+
 export function isNarrowed(narrow: Narrow): boolean {
-  return activeRanges(narrow).length > 0 || narrow.madeFrom !== '' || narrow.madeTo !== '';
+  return (
+    activeRanges(narrow).length > 0 ||
+    exactArticles(narrow).length > 0 ||
+    narrow.madeFrom !== '' ||
+    narrow.madeTo !== ''
+  );
 }
 
 /** The device's calendar day of a server timestamp, or `''` when there is none to read. */
@@ -152,6 +189,12 @@ function fitsArticle(sku: string | null | undefined, ranges: readonly ArticleRan
   );
 }
 
+function fitsExact(sku: string | null | undefined, exact: readonly string[]): boolean {
+  if (exact.length === 0) return true;
+  const folded = foldArticle(sku);
+  return folded !== '' && exact.includes(folded);
+}
+
 function fitsDays(day: string, narrow: Narrow): boolean {
   if (narrow.madeFrom === '' && narrow.madeTo === '') return true;
   // A day nobody told us (an older server sends none for a variant AND the
@@ -166,10 +209,12 @@ function fitsDays(day: string, narrow: Narrow): boolean {
  */
 export function fittingVariants<V extends NarrowVariant>(product: NarrowProduct<V>, narrow: Narrow): V[] {
   const ranges = activeRanges(narrow);
+  const exact = exactArticles(narrow);
   return product.variants.filter(
     (variant) =>
       variant.is_active !== false &&
       fitsArticle(variant.sku, ranges) &&
+      fitsExact(variant.sku, exact) &&
       fitsDays(localDay(variant.created_at ?? product.created_at), narrow)
   );
 }
@@ -189,11 +234,14 @@ export function onlyDigits(text: string): string {
 // ---- the address ----
 //
 // `art=<from>-<to>:<prefix>` once per series (the numbers first, so the prefix
-// may be any text at all), `made=<from>..<to>`. Defaults are left out, so the
+// may be any text at all), `made=<from>..<to>`, `sku=<the exact field as
+// typed>` — as typed, so a comma or a space being typed between two articles
+// survives the round trip through the address. Defaults are left out, so the
 // plain `/admin/products` stays plain.
 
 const ART = 'art';
 const MADE = 'made';
+const EXACT = 'sku';
 const ART_RE = /^(\d*)-(\d*):(.*)$/s;
 const MADE_RE = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/;
 
@@ -208,6 +256,8 @@ export function readNarrow(sp: URLSearchParams): Narrow {
   }
   const made = MADE_RE.exec(sp.get(MADE) ?? '');
   if (made) narrow = { ...narrow, madeFrom: made[1] ?? '', madeTo: made[2] ?? '' };
+  const exact = sp.get(EXACT);
+  if (exact !== null && exact.trim() !== '') narrow = { ...narrow, exact: exact.slice(0, MAX_EXACT) };
   return narrow;
 }
 
@@ -216,9 +266,12 @@ export function writeNarrow(prev: URLSearchParams, narrow: Narrow): URLSearchPar
   const out = new URLSearchParams(prev);
   out.delete(ART);
   out.delete(MADE);
+  out.delete(EXACT);
   for (const range of activeRanges(narrow)) out.append(ART, `${range.from}-${range.to}:${range.prefix}`);
   const from = DAY_RE.test(narrow.madeFrom) ? narrow.madeFrom : '';
   const to = DAY_RE.test(narrow.madeTo) ? narrow.madeTo : '';
   if (from !== '' || to !== '') out.set(MADE, `${from}..${to}`);
+  const exact = (narrow.exact ?? '').slice(0, MAX_EXACT);
+  if (exact.trim() !== '') out.set(EXACT, exact);
   return out;
 }
