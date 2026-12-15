@@ -49,6 +49,7 @@ import {
   NO_NARROW,
   articleSeries,
   fittingVariants,
+  hasArticles,
   isNarrowed,
   readNarrow,
   writeNarrow,
@@ -169,12 +170,14 @@ export function ProductsPage() {
   // The archive is the one view that shows archived cards; every other view
   // hides them, exactly as before.
   const inArchive = filterTag === 'archived';
-  // Offered only where the shop numbers its goods in series — a café's list of
-  // dishes has no articles and gains no button — and never to the marketer,
-  // whose list shows none. A «Відбір» that came with the address still applies.
+  // Offered only where the shop's goods carry articles — a café's list of
+  // dishes has none and gains no button — and never to the marketer, whose
+  // list shows none. The series rows need a numbered series; «Точний
+  // артикул» needs any article. A «Відбір» that came with the address still applies.
   const series = useMemo(() => (menuOnly ? [] : articleSeries(listed)), [menuOnly, listed]);
+  const anyArticles = useMemo(() => !menuOnly && hasArticles(listed), [menuOnly, listed]);
   const narrowed = !menuOnly && !inArchive && isNarrowed(narrow);
-  const offersNarrow = !menuOnly && !inArchive && (series.length > 0 || narrowed);
+  const offersNarrow = !menuOnly && !inArchive && (anyArticles || narrowed);
   const visible = listed.filter((p) => {
     if (inArchive) return !p.is_active && productMatchesQuery(p, query);
     if (!p.is_active) return false;
