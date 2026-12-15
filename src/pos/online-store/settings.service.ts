@@ -12,6 +12,7 @@
 // switched the storefront on all read as the same 404.
 
 import { pool } from '../../db.js';
+import { acquiringReadySql, getAcquiringView } from '../acquiring/settings.service.js';
 
 export const ONLINE_STORE_MODULE = 'online-store';
 
@@ -29,10 +30,18 @@ export type DeliveryMethod = (typeof DELIVERY_METHODS)[number];
  *                             pays there, cash or card: an ordinary receipt at
  *                             the till when the goods are handed over (Д21).
  *                             Only with `pickup`, as `cod_np` is only by post.
+ *   card_online             — by card on the acquirer's page right after the
+ *                             order (track ОП): the receipt is registered by
+ *                             our ПРРО as soon as the acquirer says the money
+ *                             is the shop's (TechDocs/POS_ONLINE_PAYMENT.md
+ *                             §5). Offered only while the store's acquirer
+ *                             is ready (`acquiringReadySql`).
  */
-export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account', 'pay_on_pickup'] as const;
+export const PAYMENT_METHODS = ['cod_np', 'iban_bank', 'card_or_payment_account', 'pay_on_pickup', 'card_online'] as const;
 /** Paid when the goods are handed over — nothing to pay before, no details to show. */
 export const PAID_ON_HANDOVER: readonly PaymentMethod[] = ['cod_np', 'pay_on_pickup'];
+/** Paid by the buyer's own transfer — the storefront shows the owner's details (`prepay_details`). */
+export const PAID_BY_TRANSFER: readonly PaymentMethod[] = ['iban_bank', 'card_or_payment_account'];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const TEXT_KEYS = ['delivery', 'payment', 'returns'] as const;
@@ -203,9 +212,23 @@ export async function updateOnlineStoreSettings(
     );
   }
 
+  // Card payment is offered only while the acquirer is ready; switching it ON
+  // here asks that it is. One already chosen stays chosen when the acquirer is
+  // off later — the storefront simply stops offering it — so an owner can
+  // still save everything else.
+  if (next.payment_methods.includes('card_online') && !current.payment_methods.includes('card_online')) {
+    const acquiring = await getAcquiringView(storeId);
+    if (!acquiring.ready) {
+      throw new OnlineStoreInputError(
+        acquiring.blocked?.text ??
+          'Оплата карткою на сайті ще не підключена: введіть і перевірте ключі LiqPay та ввімкніть оплату.'
+      );
+    }
+  }
+
   // A transfer is paid before the parcel leaves, so the buyer must be told
   // where to — said here rather than discovered by a buyer with nowhere to pay.
-  const prepaid = next.payment_methods.some((m) => !PAID_ON_HANDOVER.includes(m));
+  const prepaid = next.payment_methods.some((m) => PAID_BY_TRANSFER.includes(m));
   if (next.enabled && prepaid && !next.prepay_details) {
     throw new OnlineStoreInputError(
       'Для оплати переказом вкажіть реквізити (IBAN або картку), які покупець побачить після замовлення.'
@@ -259,18 +282,25 @@ export async function findShopStore(rawKey: unknown): Promise<ShopStore | null> 
   const key = rawKey.trim().toLowerCase();
   if (!CODE_RE.test(key)) return null;
   const { rows } = await pool.query(
-    `SELECT s.id AS sid, s.slug, s.name, s.timezone, s.module_remotes, o.*
+    `SELECT s.id AS sid, s.slug, s.name, s.timezone, s.module_remotes, o.*,
+            ${acquiringReadySql('s')} AS card_ready
      FROM pos_stores s JOIN pos_online_store o ON o.store_id = s.id
      WHERE LOWER(s.slug) = $1 AND o.enabled`,
     [key]
   );
   const row = rows[0];
   if (!row || !ownKey(row.module_remotes, ONLINE_STORE_MODULE)) return null;
+  const settings = toSettings(row, String(row.slug));
+  // The storefront offers what can be paid NOW: card payment only while the
+  // acquirer is ready. The owner's stored list is not rewritten.
+  if (row.card_ready !== true) {
+    settings.payment_methods = settings.payment_methods.filter((m) => m !== 'card_online');
+  }
   return {
     id: Number(row.sid),
     code: String(row.slug),
     name: String(row.name),
     timezone: String(row.timezone || 'Europe/Kyiv'),
-    settings: toSettings(row, String(row.slug)),
+    settings,
   };
 }

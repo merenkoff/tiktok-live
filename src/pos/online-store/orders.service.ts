@@ -33,7 +33,7 @@ import { nextCounterValue } from '../core/counters.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   DELIVERY_METHODS,
-  PAID_ON_HANDOVER,
+  PAID_BY_TRANSFER,
   type DeliveryMethod,
   type PaymentMethod,
   type ShopStore,
@@ -497,7 +497,7 @@ export async function buyerView(client: DbClient, store: ShopStore, row: Record<
     hold_until: status === 'new' && row.reserve_held === true ? iso(row.reserved_until) : null,
     total_cents: Number(row.total_cents),
     payment: row.payment as PaymentMethod,
-    prepay_details: PAID_ON_HANDOVER.includes(row.payment as PaymentMethod) ? null : store.settings.prepay_details,
+    prepay_details: PAID_BY_TRANSFER.includes(row.payment as PaymentMethod) ? store.settings.prepay_details : null,
     delivery: {
       method: delivery.method,
       city_name: delivery.city_name ?? null,
