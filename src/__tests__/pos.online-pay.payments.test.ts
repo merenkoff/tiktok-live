@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // src/__tests__/pos.online-pay.payments.test.ts — paying an online order by
-// card, phase ОП2-Б (TechDocs/POS_ONLINE_PAYMENT.md §15.3).
+// card, phases ОП2-Б and ОП2-В (TechDocs/POS_ONLINE_PAYMENT.md §15.3).
 //
 // What these tests hold:
 //   - «Оплатити» gives the form for LiqPay's page: one live attempt (the same
@@ -27,7 +27,16 @@
 //     no store window, a notification signed with keys the owner replaced
 //     marks the attempt, an untrusted message keeps no body and has a cap,
 //     the receipt cron takes the longest-untried first and only «Сайт»'s
-//     sales, and an expired attempt has no deadline.
+//     sales, and an expired attempt has no deadline;
+//   - ОП2-В: the reconcile hears from LiqPay what it did not say (`try_again`,
+//     a lost `success`) and closes an attempt only after asking, so an order
+//     expires only after its attempt did; keys other than the attempt's are
+//     never asked with, and a silent LiqPay leaves the owner a mark; a payment
+//     that needs the owner is on «Потребують уваги» with its sentence until
+//     «Зрозуміло»; a payment taken for handover and not sold for days is too;
+//     the till refuses to refund, exchange or void a receipt the site's card
+//     paid; a till sale the ПРРО undid gives the card payment back to the
+//     order's next sale.
 // LiqPay is the real adapter with signed bodies made here — no network.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,17 +44,20 @@ import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
 import { generateSecretsKey } from '../pos/core/secrets.js';
-import { liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
+import { eventOf, liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
 import { decodeData, encodeData, sign } from '../pos/acquiring/providers/liqpay/client.js';
 import {
   fiscalizePaidSales,
+  HANDOVER_ATTENTION_DAYS,
+  reconcilePayments,
   MAX_STORE_PRESSES,
   MAX_UNTRUSTED_ROWS,
   resetPaymentLimits,
   resetUntrustedRows,
   settleReceiptJobs,
 } from '../pos/acquiring/payments.service.js';
-import { resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
+import { expireOnlineOrders, resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
+import { voidSale } from '../pos/sales.service.js';
 import { registerProvider, resetProviders } from '../pos/fiscal/providers/index.js';
 import { resetRuntime } from '../pos/fiscal/runtime.js';
 import { resetRateLimiter } from '../pos/fiscal/rateLimit.js';
@@ -658,5 +670,223 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     const view = (await buyerOrder(uuid)).card_payment;
     expect(view.state).toBe('expired');
     expect(view.expires_at).toBeNull();
+  });
+
+  // ── ОП2-В: the reconcile, expiry, «Потребує уваги», the till's refusal ──
+
+  /** LiqPay's status answer about `ref`, as the adapter reads it. */
+  const statusOf = (ref: string, fields: Record<string, unknown> = {}) =>
+    eventOf({
+      order_id: ref,
+      status: 'success',
+      amount: (PRICE / 100).toFixed(2),
+      currency: 'UAH',
+      payment_id: 888000 + Math.floor(Math.random() * 1000),
+      ...fields,
+    });
+
+  /** Make the order's attempts old enough to be asked about, and (optionally) out of time by `endedMinutesAgo`. */
+  async function age(orderId: number, endedMinutesAgo?: number) {
+    await pool.query(
+      `UPDATE pos_online_payments
+          SET created_at = NOW() - INTERVAL '40 minutes', checked_at = NULL,
+              expires_at = CASE WHEN $2::int IS NULL THEN expires_at ELSE NOW() - make_interval(mins => $2::int) END
+        WHERE order_id = $1`,
+      [orderId, endedMinutesAgo ?? null]
+    );
+    if (endedMinutesAgo !== undefined) {
+      await pool.query(`UPDATE pos_online_orders SET reserved_until = NOW() - make_interval(mins => $2::int) WHERE id = $1`, [
+        orderId,
+        endedMinutesAgo,
+      ]);
+    }
+  }
+
+  it('the reconcile hears `try_again` and a lost `success` from LiqPay itself — and sells once', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    const status = vi.spyOn(liqpayProvider, 'status');
+
+    // Too young: LiqPay's own notification comes first.
+    expect((await reconcilePayments({ storeId: store.storeId })).checked).toBe(0);
+    expect(status).not.toHaveBeenCalled();
+
+    await age(order.id);
+    status.mockResolvedValueOnce(statusOf(ref, { status: 'try_again', err_code: 'limit' }));
+    expect((await reconcilePayments({ storeId: store.storeId })).applied).toBe(1);
+    const view = (await buyerOrder(uuid)).card_payment;
+    expect(view.state).toBe('pending');
+    expect(view.decline).not.toBeNull();
+
+    // Asked again only after the pause.
+    expect((await reconcilePayments({ storeId: store.storeId })).checked).toBe(0);
+
+    await age(order.id);
+    status.mockResolvedValueOnce(statusOf(ref, { payment_id: 555123 }));
+    const done = await reconcilePayments({ storeId: store.storeId });
+    expect(done.sales).toHaveLength(1);
+    const sales = await salesOf(order.id);
+    expect(sales).toHaveLength(1);
+    expect(sales[0].service).toBe('website');
+    // The notification that comes after all changes nothing.
+    expect((await notify(notification(ref, { payment_id: 555123 }))).statusCode).toBe(200);
+    expect(await salesOf(order.id)).toHaveLength(1);
+    const events = (await pool.query(`SELECT source, outcome FROM pos_online_payment_events WHERE ref = $1 ORDER BY id`, [ref])).rows;
+    expect(events.filter((e) => e.source === 'status').map((e) => e.outcome)).toEqual(['applied', 'applied']);
+  });
+
+  it('an attempt out of time closes only after LiqPay was asked, and only then does its order expire', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    await age(order.id, 1);
+
+    // The 29th-minute payment whose word comes on the 31st: the order is still new.
+    await expireOnlineOrders();
+    expect((await orderRow(uuid)).status).toBe('new');
+    expect((await notify(notification(ref))).statusCode).toBe(200);
+    expect(await salesOf(order.id)).toHaveLength(1);
+    expect((await attempts(order.id))[0].attention).toBeNull();
+
+    // Nobody paid: LiqPay knows no payment, the attempt closes, then the order.
+    const other = await placeOrder();
+    const otherOrder = await orderRow(other);
+    await refOf(other);
+    await age(otherOrder.id, 10);
+    vi.spyOn(liqpayProvider, 'status').mockResolvedValue(null);
+    expect((await reconcilePayments({ storeId: store.storeId })).expired).toBe(1);
+    const [closed] = await attempts(otherOrder.id);
+    expect(closed.state).toBe('expired');
+    expect(closed.attention).toBeNull();
+    await expireOnlineOrders();
+    expect((await orderRow(other)).status).toBe('expired');
+  });
+
+  it('never asks LiqPay with keys other than the attempt\'s, nor waits for ever when LiqPay is silent', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    await refOf(uuid);
+    await pool.query(`UPDATE pos_online_payments SET public_key = 'i99999999999' WHERE order_id = $1`, [order.id]);
+    await age(order.id, 10);
+    const status = vi.spyOn(liqpayProvider, 'status').mockRejectedValue(new AcquiringError('down', 'unavailable'));
+    expect((await reconcilePayments({ storeId: store.storeId })).expired).toBe(1);
+    expect(status).not.toHaveBeenCalled();
+    expect((await attempts(order.id))[0]).toMatchObject({ state: 'expired', attention: 'unchecked' });
+
+    // LiqPay down: kept open a while past the end, then closed for the owner to look.
+    const next = await placeOrder();
+    const nextOrder = await orderRow(next);
+    await refOf(next);
+    await age(nextOrder.id, 10);
+    expect((await reconcilePayments({ storeId: store.storeId })).expired).toBe(0);
+    expect((await attempts(nextOrder.id))[0].state).toBe('created');
+    await age(nextOrder.id, 3 * 60);
+    expect((await reconcilePayments({ storeId: store.storeId })).expired).toBe(1);
+    expect((await attempts(nextOrder.id))[0]).toMatchObject({ state: 'expired', attention: 'unchecked' });
+  });
+
+  it('puts a payment that needs the owner on «Потребують уваги», with its sentence, until «Зрозуміло»', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref, { amount: '1.00' }))).statusCode).toBe(200);
+
+    const list = await app.inject({ method: 'GET', url: '/api/pos/online-orders?status=attention', headers: owner() });
+    expect(list.statusCode, list.body).toBe(200);
+    const found = list.json().orders.find((o: { id: number }) => o.id === Number(order.id));
+    expect(found.payment_attention).toEqual([
+      { payment_id: expect.any(Number), code: 'amount_mismatch', text: expect.stringContaining('іншу суму') },
+    ]);
+
+    const seen = await app.inject({ method: 'POST', url: `/api/pos/online-orders/${order.id}/attention/seen`, headers: owner() });
+    expect(seen.statusCode, seen.body).toBe(200);
+    expect(seen.json().payment_attention).toEqual([]);
+    const after = (await app.inject({ method: 'GET', url: '/api/pos/online-orders?status=attention', headers: owner() })).json();
+    expect(after.orders.some((o: { id: number }) => o.id === Number(order.id))).toBe(false);
+    const event = (
+      await pool.query(`SELECT details FROM pos_online_order_events WHERE order_id = $1 AND kind = 'attention_seen'`, [order.id])
+    ).rows[0];
+    expect(event.details.payment_attention).toEqual(['amount_mismatch']);
+  });
+
+  it('asks the owner about a payment taken on the site that no till sold for days (ОП-Д19)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV }, { receipt_at: 'handover' });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref))).statusCode).toBe(200);
+    await reconcilePayments({ storeId: store.storeId });
+    expect((await attempts(order.id))[0].attention).toBeNull();
+    await pool.query(
+      `UPDATE pos_online_payments SET paid_at = NOW() - make_interval(days => $2) WHERE order_id = $1`,
+      [order.id, HANDOVER_ATTENTION_DAYS + 1]
+    );
+    await reconcilePayments({ storeId: store.storeId });
+    expect((await attempts(order.id))[0].attention).toBe('handover_waiting');
+  });
+
+  it('the till neither refunds, exchanges nor voids a receipt paid by card on the site', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref))).statusCode).toBe(200);
+    const saleId = Number((await orderRow(uuid)).sale_id);
+    const item = (await pool.query(`SELECT id FROM pos_sale_items WHERE sale_id = $1`, [saleId])).rows[0];
+    const seller = auth(store.sellerToken);
+
+    const refund = await app.inject({
+      method: 'POST',
+      url: `/api/pos/sales/${saleId}/refunds`,
+      headers: seller,
+      payload: { items: [{ sale_item_id: item.id, quantity: 1 }], method: 'card', client_uuid: randomUUID() },
+    });
+    const exchange = await app.inject({
+      method: 'POST',
+      url: `/api/pos/sales/${saleId}/exchange`,
+      headers: seller,
+      payload: { refund: { items: [{ sale_item_id: item.id, quantity: 1 }], client_uuid: randomUUID() }, sale: { client_uuid: randomUUID() } },
+    });
+    const voided = await app.inject({ method: 'POST', url: `/api/pos/sales/${saleId}/void`, headers: seller });
+    for (const res of [refund, exchange, voided]) {
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json().code).toBe('online_payment');
+      expect(res.json().error).toContain('карткою на сайті');
+    }
+    const sale = (await pool.query(`SELECT status, refunded_cents FROM pos_sales WHERE id = $1`, [saleId])).rows[0];
+    expect(sale.status).toBe('completed');
+    expect(Number(sale.refunded_cents)).toBe(0);
+  });
+
+  it('a till sale at handover the ПРРО undid frees the card payment for the next sale, the goods still held', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV }, { receipt_at: 'handover' });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref, { payment_id: 999777 }))).statusCode).toBe(200);
+    const sell = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/pos/sales/complete',
+        headers: auth(store.sellerToken),
+        payload: { online_order_id: order.id, client_uuid: randomUUID(), payments: [] },
+      });
+    const first = await sell();
+    expect(first.statusCode, first.body).toBe(201);
+    // The path a refused ПРРO document takes (`abortSale`): the sale is voided.
+    await voidSale({ storeId: store.storeId, saleId: Number(first.json().id), staffId: store.sellerId });
+    expect((await attempts(order.id))[0].sale_id).toBeNull();
+    const held = await orderRow(uuid);
+    expect(held.sale_id).toBeNull();
+    expect(held.reserved_until).toBeNull();
+
+    const second = await sell();
+    expect(second.statusCode, second.body).toBe(201);
+    const payments = (await pool.query(`SELECT method, provider_ref FROM pos_payments WHERE sale_id = $1`, [second.json().id])).rows;
+    expect(payments).toEqual([{ method: 'card', provider_ref: '999777' }]);
   });
 });

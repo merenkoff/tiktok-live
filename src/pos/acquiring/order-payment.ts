@@ -199,3 +199,109 @@ export async function orderPayments(db: Db, storeId: number, orderId: number): P
     created_at: new Date(r.created_at).toISOString(),
   }));
 }
+
+// ── «Потребує уваги» (ОП2-В) ────────────────────────────────────────
+
+/**
+ * Why an attempt waits for the owner, in her words. A code the server sets
+ * (`pos_online_payments.attention`) and the sentence every screen shows; a
+ * code this list does not know is shown by the generic sentence, never hidden.
+ */
+export const ATTENTION_TEXT: Readonly<Record<string, string>> = {
+  amount_mismatch: 'LiqPay повідомив про іншу суму, ніж у замовленні. Продажу не зроблено — звірте платіж у кабінеті LiqPay.',
+  order_missing: 'Оплату отримано, а замовлення вже немає. Звірте платіж у кабінеті LiqPay.',
+  already_sold: 'Замовлення вже було продано на касі, а покупець ще й оплатив карткою на сайті — поверніть одну з оплат.',
+  double_paid: 'Покупець оплатив замовлення двічі — поверніть одну з оплат у кабінеті LiqPay.',
+  paid_closed_order: 'Замовлення оплатили, коли воно вже було скасоване чи прострочене. Перевірте, чи є товар, і зв’яжіться з покупцем.',
+  sale_refused: 'Оплату отримано, але продаж не вдалося записати. Продайте замовлення на касі — гроші покупця вже взято, каса їх не попросить.',
+  receipt_pending: 'Оплату й продаж записано, а чек у ПРРО досі не зареєстровано. Перевірте зміну й ПРРО.',
+  reversed: 'Гроші за цю оплату повернулись на картку покупця.',
+  keys_changed: 'LiqPay повідомив про оплату, розпочату до заміни ключів, — звірте її в кабінеті LiqPay.',
+  offline_sale_payment: 'Каса без мережі взяла оплату за замовлення, яке покупець уже оплатив карткою на сайті, — поверніть одну з оплат.',
+  unchecked: 'Не вдалося дізнатися в LiqPay, чи оплачено цю спробу. Звірте її в кабінеті LiqPay.',
+  handover_waiting: 'Замовлення оплачено карткою на сайті, але досі не продано на касі — продайте його, коли видаєте чи відправляєте.',
+};
+
+const ATTENTION_FALLBACK = 'Оплата потребує вашої уваги — звірте її в кабінеті LiqPay.';
+
+export function attentionText(code: string): string {
+  return Object.prototype.hasOwnProperty.call(ATTENTION_TEXT, code) ? ATTENTION_TEXT[code] : ATTENTION_FALLBACK;
+}
+
+/** One attempt on «Потребує уваги», as the order carries it. */
+export interface PaymentAttention {
+  payment_id: number;
+  code: string;
+  text: string;
+}
+
+/**
+ * The SQL of an order's unseen payment attention, as JSON — a column of the
+ * order's own select (`o` is `pos_online_orders`), so every answer that
+ * carries an order carries it.
+ */
+export const PAYMENT_ATTENTION_SQL = `(SELECT json_agg(json_build_object('payment_id', p.id, 'code', p.attention) ORDER BY p.id)
+     FROM pos_online_payments p
+    WHERE p.order_id = o.id AND p.attention IS NOT NULL AND p.attention_seen_at IS NULL)`;
+
+/** «Потребують уваги» counts an order with an unseen payment attention too. */
+export const PAYMENT_ATTENTION_EXISTS_SQL = `EXISTS (SELECT 1 FROM pos_online_payments p
+    WHERE p.order_id = o.id AND p.attention IS NOT NULL AND p.attention_seen_at IS NULL)`;
+
+export function paymentAttentionOf(value: unknown): PaymentAttention[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((row: { payment_id: unknown; code: unknown }) => {
+    const code = String(row.code);
+    return { payment_id: Number(row.payment_id), code, text: attentionText(code) };
+  });
+}
+
+/** «Зрозуміло»: every unseen payment attention of the order; the codes it took. */
+export async function markPaymentAttentionSeenTx(db: Db, orderId: number): Promise<string[]> {
+  const { rows } = await db.query(
+    `UPDATE pos_online_payments SET attention_seen_at = NOW(), updated_at = NOW()
+      WHERE order_id = $1 AND attention IS NOT NULL AND attention_seen_at IS NULL
+      RETURNING attention`,
+    [orderId]
+  );
+  return rows.map((r) => String(r.attention));
+}
+
+// ── the till's refusal (ОП2-В) ──────────────────────────────────────
+
+export const ONLINE_PAYMENT_REFUSAL =
+  'Цей чек оплачено карткою на сайті — касою його не повернути й не скасувати. Гроші повертаються на ту саму картку в кабінеті LiqPay.';
+
+/**
+ * Was sale `saleId` paid by the buyer's card on the website — the payment the
+ * attempt itself put on it? A till's own payment for such an order (an offline
+ * sale in cash, `offline_sale_payment`) is not: that one the till returns.
+ */
+export async function paidOnlineSale(db: Db, storeId: number, saleId: number): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1
+       FROM pos_online_payments p
+       JOIN pos_payments sp ON sp.sale_id = p.sale_id AND sp.method = 'card'
+                          AND sp.provider_ref = COALESCE(p.provider_payment_id, p.ref)
+      WHERE p.store_id = $1 AND p.sale_id = $2 AND NOT p.testing AND p.state IN ('paid', 'reversed')
+      LIMIT 1`,
+    [storeId, saleId]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * A voided sale took no payment after all (ПРРО refused the till's document
+ * at handover): the attempt is free again, so the next «Продати» takes the
+ * same card instead of asking the buyer for money twice.
+ */
+export async function detachVoidedSaleTx(db: Db, storeId: number, saleId: number): Promise<void> {
+  await db.query(
+    `UPDATE pos_online_payments SET sale_id = NULL, updated_at = NOW() WHERE store_id = $1 AND sale_id = $2`,
+    [storeId, saleId]
+  );
+}
+
+/** Does the order hold a real payment no sale has taken (it stays held until sold)? */
+export const PAID_UNSOLD_SQL = `EXISTS (SELECT 1 FROM pos_online_payments p
+    WHERE p.order_id = pos_online_orders.id AND p.state = 'paid' AND NOT p.testing AND p.sale_id IS NULL)`;

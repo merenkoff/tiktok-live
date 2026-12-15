@@ -2081,6 +2081,9 @@ export async function voidSale(params: {
     );
     // A website order this receipt closed is unsold again (ІМ2) and holds
     // its goods as an order of its status does.
+    // A card payment from the website this receipt took is free again (ОП2-В):
+    // the next sale of the order takes it, never the buyer's money twice.
+    await orderPayment.detachVoidedSaleTx(client, params.storeId, params.saleId);
     await onlineOrders.onSaleVoidedTx(client, params.storeId, params.saleId, params.staffId);
 
     // A receipt for goods whose stock moved EARLIER — a table bill's part
