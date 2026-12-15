@@ -9,6 +9,10 @@
 // arrives through `module_remotes`, so the gate is its key there (with the
 // online store it pays for) — every route answers 404 without it.
 //
+//   LiqPay    — `POST /public/acquiring/liqpay/notify`, its notification
+//               about a payment; the store is the one whose attempt it names.
+//               Applied whatever the switch says now: a payment the buyer
+//               finished is recorded even if card payment was switched off.
 //   the owner — the acquirer's keys, the proof they work, the switch and the
 //               note of the MCC check. Not a marketer's (no `allow`), not a
 //               support visit's: the keys are money (`core/support.ts`).
@@ -28,6 +32,7 @@ import {
   onlinePayConnected,
   saveAcquiring,
 } from '../acquiring/settings.service.js';
+import { handleNotification, registerReceiptLater } from '../acquiring/payments.service.js';
 
 function refused(reply: FastifyReply, error: unknown) {
   if (error instanceof AcquiringInputError) return reply.code(400).send({ error: error.message });
@@ -51,7 +56,28 @@ function refused(reply: FastifyReply, error: unknown) {
   throw error;
 }
 
-export function registerOnlinePayRoutes(fastify: FastifyInstance): void {
+export async function registerOnlinePayRoutes(fastify: FastifyInstance): Promise<void> {
+  // LiqPay's server-to-server notification (ОП2-Б, §15.3 step 3): a form of
+  // `data` + `signature`, no session — trusted only when signed with the key
+  // of the store whose attempt it names. Encapsulated, so its form parser
+  // touches no other route. 200 once the payment is recorded (a sale made
+  // with it); the receipt follows in the background (ОП-Д16). An error before
+  // the commit is a 500, and LiqPay sends the notification again.
+  await fastify.register(async (scope) => {
+    scope.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string', bodyLimit: 16384 },
+      (_request, body, done) => {
+        done(null, Object.fromEntries(new URLSearchParams(String(body))));
+      }
+    );
+    scope.post('/public/acquiring/liqpay/notify', { bodyLimit: 16384 }, async (request, reply) => {
+      const result = await handleNotification(request.body);
+      if (result.saleId !== null && result.storeId !== null) registerReceiptLater(result.storeId, result.saleId);
+      return reply.code(result.http).send({ ok: result.http === 200 });
+    });
+  });
+
   async function gate(storeId: number, reply: FastifyReply): Promise<boolean> {
     if (await onlinePayConnected(storeId)) return true;
     await reply.code(404).send({ error: 'Not found' });

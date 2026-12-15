@@ -324,6 +324,8 @@ export const POS_MIGRATIONS = [
   // Card payment on the website (track ОП, ОП2, TechDocs/POS_ONLINE_PAYMENT.md
   // §15.1): the store's acquirer keys, every attempt to pay, every message.
   '151_pos_online_payments.sql',
+  // The service row «Сайт» that sells what the website was paid for (ОП-Д12).
+  '152_pos_site_seller.sql',
 ] as const;
 
 export function readMigration(file: string): string {

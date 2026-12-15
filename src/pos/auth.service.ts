@@ -775,7 +775,7 @@ export async function listStaff(storeId: number) {
             (CASE WHEN st.person_id IS NULL THEN st.pin_hash ELSE p.pin_hash END) IS NOT NULL AS has_pin
      FROM pos_staff st
      LEFT JOIN pos_people p ON p.id = st.person_id
-     WHERE st.store_id = $1
+     WHERE st.store_id = $1 AND st.service IS NULL
      ORDER BY CASE st.role WHEN 'owner' THEN 0 WHEN 'seller' THEN 1 ELSE 2 END, st.display_name ASC`,
     [storeId]
   );
@@ -816,7 +816,7 @@ export async function setStaffSections(storeId: number, staffId: number, value: 
     if (error instanceof StaffSectionsError) throw new StaffError(error.message);
     throw error;
   }
-  const staff = await pool.query(`SELECT role FROM pos_staff WHERE id = $1 AND store_id = $2`, [staffId, storeId]);
+  const staff = await pool.query(`SELECT role FROM pos_staff WHERE id = $1 AND store_id = $2 AND service IS NULL`, [staffId, storeId]);
   if (staff.rows.length === 0) throw new StaffError('Співробітника не знайдено', 404);
   if (staff.rows[0].role === 'owner') throw new StaffError('Власнику каса відкрита вся');
   await pool.query(
@@ -1103,7 +1103,7 @@ export async function setStaffPin(
   pin: string,
   actor?: PosAuthContext
 ): Promise<StaffPinResult> {
-  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2`, [
+  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2 AND service IS NULL`, [
     staffId,
     storeId,
   ]);
@@ -1145,7 +1145,7 @@ export async function setStaffRole(
 ): Promise<{ id: number; role: StaffRole; shared_stores: StaffPinResult['shared_stores'] }> {
   if (!isStaffRole(input.role)) throw new StaffError('Роль — продавець або маркетолог');
   const role = input.role;
-  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2`, [
+  const staff = await pool.query(`SELECT role, person_id FROM pos_staff WHERE id = $1 AND store_id = $2 AND service IS NULL`, [
     staffId,
     storeId,
   ]);
@@ -1211,7 +1211,7 @@ export async function setStaffActive(
     `SELECT st.person_id, p.is_active AS person_active
        FROM pos_staff st
        LEFT JOIN pos_people p ON p.id = st.person_id
-      WHERE st.id = $1 AND st.store_id = $2 AND st.role <> 'owner'`,
+      WHERE st.id = $1 AND st.store_id = $2 AND st.role <> 'owner' AND st.service IS NULL`,
     [staffId, storeId]
   );
   if (row.rows.length === 0) {

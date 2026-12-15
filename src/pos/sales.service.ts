@@ -29,6 +29,7 @@ import { storeClock } from './core/storeClock.js';
 import { dailyCounterKey, nextCounterValue } from './core/counters.js';
 import * as preorders from './preorders.service.js';
 import * as onlineOrders from './online-store/orders.service.js';
+import * as orderPayment from './acquiring/order-payment.js';
 import * as bills from './bills.service.js';
 import * as debtLines from './debt-lines.service.js';
 import * as remoteKitchen from './remote-kitchen.service.js';
@@ -608,7 +609,8 @@ export async function completeSaleTx(
   ) {
     throw new Error('Cart is empty');
   }
-  if (!params.payments?.length) throw new Error('Payment required');
+  // An order paid on the website brings its own payment (below).
+  if (!params.payments?.length && !params.online_order_id) throw new Error('Payment required');
   const clientUuid = params.client_uuid?.trim() || null;
 
   // A repayment is a receipt for goods the customer already has, at the
@@ -630,15 +632,36 @@ export async function completeSaleTx(
   // buyer saw, its buyer as the customer.
   let onlineLines: onlineOrders.OrderSaleLines['lines'] = [];
   let onlineAfterClose = false;
+  let onlinePaid: orderPayment.PaidAttempt | null = null;
   if (params.online_order_id) {
     if (params.items?.length || params.preorder_id || params.bill_part || params.debt_part) {
       throw new onlineOrders.OnlineOrderError(
         'Замовлення з сайту — окремий чек: без інших товарів, замовлень і рахунків'
       );
     }
-    const order = await onlineOrders.lockedOrderLines(client, params.storeId, params.online_order_id, {
+    // Paid by card on the website (track ОП): the money is LiqPay's record,
+    // never the till's — one card payment of what the buyer paid, no cash, no
+    // rounding, whatever the caller sent (an older till may not know). The
+    // order is locked before its attempt — the order of the payment
+    // notification's own locks, so the two never wait on each other.
+    const onlineOrderId = params.online_order_id;
+    await client.query(`SELECT 1 FROM pos_online_orders WHERE id = $1 AND store_id = $2 FOR UPDATE`, [
+      onlineOrderId,
+      params.storeId,
+    ]);
+    onlinePaid = await orderPayment.paidAttemptTx(client, params.storeId, onlineOrderId);
+    if (onlinePaid) {
+      params = {
+        ...params,
+        payments: [{ method: 'card', amount_cents: onlinePaid.amountCents, provider_ref: onlinePaid.providerRef }],
+        cash_rounding: 0,
+      };
+    }
+    const order = await onlineOrders.lockedOrderLines(client, params.storeId, onlineOrderId, {
       offlineReplay: params.offline_replay === true,
+      paidOnline: onlinePaid !== null,
     });
+    if (!params.payments?.length) throw new Error('Payment required');
     onlineAfterClose = order.afterClose;
     onlineLines = order.lines;
     if (params.customer_id == null && order.customerId != null) {
@@ -1174,6 +1197,7 @@ export async function completeSaleTx(
       params.staffId,
       onlineAfterClose
     );
+    if (onlinePaid) await orderPayment.attachSaleTx(client, onlinePaid.id, saleId);
   }
 
   // A remote-kitchen order this receipt pays (РК2): its lines are matched to

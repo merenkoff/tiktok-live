@@ -1,0 +1,728 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// src/pos/acquiring/payments.service.ts — paying an online order by card
+// (track ОП, phase ОП2-Б; TechDocs/POS_ONLINE_PAYMENT.md §15.3).
+//
+//   startPayment    — the buyer's «Оплатити»: the form for LiqPay's page. One
+//                     live attempt per order (the same `ref` again), a new one
+//                     after a final failure; every press gives the buyer 30
+//                     minutes from that moment, five presses an order (ОП-Д15).
+//   handleNotification / applyEvent
+//                   — what LiqPay says about an attempt, signed with the
+//                     store's key, applied ONCE: the order locked, then the
+//                     attempt (the till's sale locks them in that order too).
+//                     A real `paid` sells the order in the same transaction —
+//                     unless the receipt is the till's at handover (ОП-Д19) —
+//                     and a test one (`sandbox_` keys) only marks it (ОП-Д13).
+//   fiscalizeOnlineSale / fiscalizePaidSales
+//                   — the receipt, after the commit, never undoing the sale:
+//                     the money is taken (ОП-Д16). The cron catches what the
+//                     moment of payment could not register.
+//   cardPaymentView / orderPayments
+//                   — what the buyer's order page and the owner's card read.
+//
+// LiqPay's own facts this rests on (sandbox run of ОП1, §13.7): `success` may
+// come twice after our 200; `try_again` sends no notification; the same
+// `order_id` may be paid after a decline; the buyer's return to `result_url`
+// proves nothing; every notification carries the payer's name and address,
+// which never reach our journal (`stripPersonal`).
+
+import crypto from 'node:crypto';
+import { pool } from '../../db.js';
+import { logger } from '../../logger.js';
+import * as salesService from '../sales.service.js';
+import * as fiscalService from '../fiscal/fiscal.service.js';
+import {
+  addEvent,
+  CARD_HOLD_MINUTES,
+  conflict,
+  type OrderStatus,
+} from '../online-store/orders.service.js';
+import type { ShopStore } from '../online-store/settings.service.js';
+import { shopLinkBase } from '../live-link.service.js';
+import { publicBaseUrl } from '../public-menu/urls.js';
+import { decodeData } from './providers/liqpay/client.js';
+import { AcquiringError } from './errors.js';
+import { stripPersonal } from './personal.js';
+import { acquiringForStore, storedAcquiring } from './settings.service.js';
+import { MAX_PRESSES } from './order-payment.js';
+import type { AcquiringCheckout, AcquiringEvent } from './types.js';
+import type { AttemptState } from './order-payment.js';
+
+type Db = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
+
+/** Presses one store takes in `STORE_WINDOW_MS` — a guard against a script, not a buyer. */
+export const MAX_STORE_PRESSES = 120;
+const STORE_WINDOW_MS = 10 * 60 * 1000;
+/** A sale the moment of payment could not register is the cron's after this. */
+const RECEIPT_GRACE_MS = 2 * 60 * 1000;
+/** A sale not registered after this is on «Потребує уваги». */
+const RECEIPT_ATTENTION_MS = 60 * 60 * 1000;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LIVE_ORDER: readonly OrderStatus[] = ['new', 'confirmed', 'packed'];
+
+export { MAX_PRESSES };
+
+// ── the buyer's «Оплатити» ──────────────────────────────────────────
+
+// In process memory: right for the one-replica API (POS_SINGLE_INSTANCE.md).
+const storePresses = new Map<number, number[]>();
+
+/** Test seam: forget who pressed how often. */
+export function resetPaymentLimits(): void {
+  storePresses.clear();
+}
+
+function takeStorePress(storeId: number, now = Date.now()): void {
+  const recent = (storePresses.get(storeId) ?? []).filter((at) => now - at < STORE_WINDOW_MS);
+  if (recent.length >= MAX_STORE_PRESSES) {
+    throw conflict('Забагато спроб оплати в магазині — спробуйте за кілька хвилин.', 'too_many', {});
+  }
+  recent.push(now);
+  storePresses.set(storeId, recent);
+}
+
+/** What the payment page POSTs to the acquirer (ОП-Д11) and until when. */
+export interface PaymentForm {
+  method: 'POST';
+  action: string;
+  fields: Readonly<Record<string, string>>;
+  /** The one origin the payment page adds to its CSP `form-action`. */
+  form_origin: string;
+  expires_at: string;
+}
+
+export function notifyUrl(): string {
+  return `${publicBaseUrl()}/api/pos/public/acquiring/liqpay/notify`;
+}
+
+function newRef(id: number): string {
+  // Ours and unique everywhere (the notification names only it); the random
+  // tail keeps a developer's database from reusing a prod `op<id>` at
+  // LiqPay's sandbox, which would answer about somebody else's payment.
+  return `op${id}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function formOf(checkout: AcquiringCheckout, expiresAt: Date): PaymentForm {
+  return {
+    method: checkout.method,
+    action: checkout.action,
+    fields: checkout.fields,
+    form_origin: checkout.formOrigin,
+    expires_at: expiresAt.toISOString(),
+  };
+}
+
+/**
+ * The buyer pressed «Оплатити» on their order's page. `store` is what the
+ * storefront offers THIS request (test keys only to the owner's link).
+ */
+export async function startPayment(store: ShopStore, rawUuid: unknown, body: { client_uuid?: unknown }): Promise<PaymentForm> {
+  const uuid = typeof rawUuid === 'string' ? rawUuid.trim().toLowerCase() : '';
+  const pressUuid = typeof body.client_uuid === 'string' ? body.client_uuid.trim().toLowerCase() : '';
+  if (!UUID_RE.test(uuid)) throw new PaymentNotFound();
+  if (!UUID_RE.test(pressUuid)) throw new PaymentInputError('Оновіть сторінку й натисніть «Оплатити» ще раз.');
+
+  const acquirer = await acquiringForStore(store.id);
+  if (!acquirer || !store.settings.payment_methods.includes('card_online')) {
+    throw conflict('Оплата карткою зараз недоступна. Зв’яжіться з магазином.', 'card_unavailable', {});
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT id, number, status, payment, total_cents, sale_id, reserved_until, reserve_released_at, client_uuid
+         FROM pos_online_orders WHERE store_id = $1 AND client_uuid = $2 FOR UPDATE`,
+      [store.id, uuid]
+    );
+    const order = found.rows[0];
+    if (!order) throw new PaymentNotFound();
+    const orderId = Number(order.id);
+    if (order.payment !== 'card_online') {
+      throw conflict('Це замовлення оплачується не карткою на сайті.', 'not_card', {});
+    }
+
+    const attempts = await client.query(
+      `SELECT id, ref, state, amount_cents, expires_at, testing
+         FROM pos_online_payments WHERE order_id = $1 ORDER BY id DESC FOR UPDATE`,
+      [orderId]
+    );
+    if (attempts.rows.some((a) => a.state === 'paid' || a.state === 'reversed')) {
+      throw conflict('Замовлення вже оплачено.', 'already_paid', {});
+    }
+
+    // The same press again (a network retry): the same form, nothing counted.
+    const replay = await client.query(
+      `SELECT e.payment_id FROM pos_online_payment_events e
+         JOIN pos_online_payments p ON p.id = e.payment_id
+        WHERE p.order_id = $1 AND e.source = 'checkout' AND e.data->>'client_uuid' = $2
+        ORDER BY e.id DESC LIMIT 1`,
+      [orderId, pressUuid]
+    );
+    if (replay.rows[0]) {
+      const attempt = attempts.rows.find((a) => Number(a.id) === Number(replay.rows[0].payment_id));
+      if (attempt && (attempt.state === 'created' || attempt.state === 'pending')) {
+        const expiresAt = new Date(attempt.expires_at);
+        await client.query('COMMIT');
+        return formOf(await checkoutFor(store, acquirer, order, String(attempt.ref), Number(attempt.amount_cents), expiresAt), expiresAt);
+      }
+    }
+
+    if (order.sale_id != null) throw conflict('Замовлення вже продано.', 'sold', {});
+    const status = order.status as OrderStatus;
+    const lapsed = order.reserved_until != null && new Date(order.reserved_until).getTime() <= Date.now();
+    if (!LIVE_ORDER.includes(status) || (status === 'new' && lapsed)) {
+      throw conflict('Час на оплату минув — оформіть замовлення ще раз.', 'closed', {});
+    }
+    if (order.reserve_released_at != null) {
+      throw conflict('Товари цього замовлення вже не зарезервовано — зв’яжіться з магазином.', 'reserve_released', {});
+    }
+
+    const presses = await client.query(
+      `SELECT count(*)::int AS n FROM pos_online_payment_events e
+         JOIN pos_online_payments p ON p.id = e.payment_id
+        WHERE p.order_id = $1 AND e.source = 'checkout'`,
+      [orderId]
+    );
+    if (Number(presses.rows[0].n) >= MAX_PRESSES) {
+      throw conflict('Забагато спроб оплати цього замовлення. Зв’яжіться з магазином.', 'too_many_tries', {});
+    }
+    takeStorePress(store.id);
+
+    const expiresAt = new Date(Date.now() + CARD_HOLD_MINUTES * 60 * 1000);
+    // One live attempt: one LiqPay has not closed and the clock has not run
+    // out on. A test attempt is not reused once the keys became real.
+    const live = attempts.rows.find(
+      (a) =>
+        (a.state === 'created' || a.state === 'pending') &&
+        new Date(a.expires_at).getTime() > Date.now() &&
+        a.testing === acquirer.testing
+    );
+    let attemptId: number;
+    let ref: string;
+    let amount: number;
+    if (live) {
+      attemptId = Number(live.id);
+      ref = String(live.ref);
+      amount = Number(live.amount_cents);
+      await client.query(`UPDATE pos_online_payments SET expires_at = $2, updated_at = NOW() WHERE id = $1`, [
+        attemptId,
+        expiresAt,
+      ]);
+    } else {
+      // An attempt still open but out of time is closed here: a new one with
+      // a new `ref` takes its place.
+      await client.query(
+        `UPDATE pos_online_payments SET state = 'expired', updated_at = NOW()
+          WHERE order_id = $1 AND state IN ('created', 'pending')`,
+        [orderId]
+      );
+      const next = await client.query(`SELECT nextval(pg_get_serial_sequence('pos_online_payments', 'id')) AS id`);
+      attemptId = Number(next.rows[0].id);
+      ref = newRef(attemptId);
+      amount = Number(order.total_cents);
+      await client.query(
+        `INSERT INTO pos_online_payments
+           (id, store_id, order_id, provider, ref, client_uuid, amount_cents, currency, testing, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'UAH', $8, $9)`,
+        [attemptId, store.id, orderId, acquirer.provider.id, ref, pressUuid, amount, acquirer.testing, expiresAt]
+      );
+    }
+    // The goods are held exactly as long as LiqPay will take the money. An
+    // order held until shipping (a confirmed one) keeps that.
+    await client.query(
+      `UPDATE pos_online_orders SET reserved_until = $2, updated_at = NOW()
+        WHERE id = $1 AND reserved_until IS NOT NULL`,
+      [orderId, expiresAt]
+    );
+    await recordEvent(client, {
+      paymentId: attemptId,
+      storeId: store.id,
+      ref,
+      source: 'checkout',
+      signature: 'none',
+      providerStatus: null,
+      data: { client_uuid: pressUuid, expires_at: expiresAt.toISOString() },
+      outcome: live ? 'renewed' : 'issued',
+    });
+    const form = formOf(await checkoutFor(store, acquirer, order, ref, amount, expiresAt), expiresAt);
+    await client.query('COMMIT');
+    return form;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function checkoutFor(
+  store: ShopStore,
+  acquirer: NonNullable<Awaited<ReturnType<typeof acquiringForStore>>>,
+  order: Record<string, unknown>,
+  ref: string,
+  amountCents: number,
+  expiresAt: Date
+): Promise<AcquiringCheckout> {
+  const base = (await shopLinkBase(store.id)) ?? `${publicBaseUrl()}`;
+  return acquirer.provider.checkout(acquirer.creds, {
+    ref,
+    amountCents,
+    description: `Замовлення І-${Number(order.number)}, ${store.name}`,
+    serverUrl: notifyUrl(),
+    resultUrl: `${base}/order/${String(order.client_uuid)}`,
+    expiresAt,
+  });
+}
+
+export class PaymentInputError extends Error {}
+export class PaymentNotFound extends Error {}
+
+// ── the acquirer's word ─────────────────────────────────────────────
+
+interface EventRow {
+  paymentId: number | null;
+  storeId: number | null;
+  ref: string | null;
+  source: 'notify' | 'status' | 'checkout';
+  signature: 'ok' | 'bad' | 'none';
+  providerStatus: string | null;
+  data: Record<string, unknown>;
+  outcome: string;
+}
+
+async function recordEvent(db: Db, row: EventRow): Promise<void> {
+  await db.query(
+    `INSERT INTO pos_online_payment_events
+       (payment_id, store_id, ref, source, signature, provider_status, data, outcome)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+    [
+      row.paymentId,
+      row.storeId,
+      row.ref,
+      row.source,
+      row.signature,
+      row.providerStatus,
+      // The payer's name, phone, e-mail and address never reach the journal.
+      JSON.stringify(stripPersonal(row.data)),
+      row.outcome,
+    ]
+  );
+}
+
+export interface NotificationResult {
+  /** What LiqPay is answered: 200 — we have it (or it can never be applied); 400 — not LiqPay's. */
+  http: 200 | 400;
+  outcome: string;
+  /** A sale this made, whose receipt the caller registers after answering. */
+  saleId: number | null;
+  storeId: number | null;
+}
+
+function readField(body: unknown, key: string): string {
+  const value = body && typeof body === 'object' ? (body as Record<string, unknown>)[key] : undefined;
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * LiqPay's server-to-server notification (`data` + `signature`). The store is
+ * the attempt's: found by `order_id`, then the message is checked with THAT
+ * store's key. Nothing changes for a message we cannot trust.
+ */
+export async function handleNotification(body: unknown): Promise<NotificationResult> {
+  const data = readField(body, 'data');
+  const decoded = data ? decodeData(data) : null;
+  const ref = decoded && typeof decoded.order_id === 'string' ? decoded.order_id : null;
+  const status = decoded && typeof decoded.status === 'string' ? decoded.status : null;
+  if (!decoded || !ref) {
+    return { http: 400, outcome: 'unreadable', saleId: null, storeId: null };
+  }
+
+  const found = await pool.query(`SELECT id, store_id FROM pos_online_payments WHERE ref = $1`, [ref]);
+  const attempt = found.rows[0];
+  if (!attempt) {
+    await recordEvent(pool, {
+      paymentId: null,
+      storeId: null,
+      ref,
+      source: 'notify',
+      signature: 'none',
+      providerStatus: status,
+      data: decoded,
+      outcome: 'unknown_ref',
+    });
+    // Not ours: a retry would not make it ours.
+    return { http: 200, outcome: 'unknown_ref', saleId: null, storeId: null };
+  }
+  const storeId = Number(attempt.store_id);
+  const paymentId = Number(attempt.id);
+
+  const stored = await storedAcquiring(storeId);
+  if (!stored) {
+    await recordEvent(pool, {
+      paymentId,
+      storeId,
+      ref,
+      source: 'notify',
+      signature: 'none',
+      providerStatus: status,
+      data: decoded,
+      outcome: 'no_keys',
+    });
+    // Without the keys it cannot be checked; the reconcile (ОП2-В) asks LiqPay
+    // itself once keys are back.
+    return { http: 200, outcome: 'no_keys', saleId: null, storeId };
+  }
+
+  let event: AcquiringEvent;
+  try {
+    event = stored.provider.readNotification(stored.creds, body);
+  } catch (error) {
+    const kind = error instanceof AcquiringError ? error.kind : 'unknown';
+    await recordEvent(pool, {
+      paymentId: null,
+      storeId,
+      ref,
+      source: 'notify',
+      signature: kind === 'auth_rejected' ? 'bad' : 'ok',
+      providerStatus: status,
+      data: decoded,
+      outcome: kind === 'auth_rejected' ? 'bad_signature' : 'unreadable',
+    });
+    logger.warn('Online pay: a notification was refused', { storeId, kind });
+    return { http: kind === 'auth_rejected' ? 400 : 200, outcome: kind === 'auth_rejected' ? 'bad_signature' : 'unreadable', saleId: null, storeId };
+  }
+
+  const applied = await applyEvent(paymentId, event, 'notify');
+  return { http: 200, outcome: applied.outcome, saleId: applied.saleId, storeId };
+}
+
+const RANK: Record<AttemptState, number> = { created: 0, pending: 1, failed: 2, expired: 2, paid: 3, reversed: 4 };
+
+/** Does `next` move an attempt that is `current`? */
+function moves(current: AttemptState, next: AttemptState): boolean {
+  // The same `order_id` may still be paid after a decline or after our clock
+  // ran out (§13.7, step 7): money wins over «failed» and «expired».
+  if (next === 'paid') return current !== 'paid' && current !== 'reversed';
+  if (next === 'reversed') return current === 'paid';
+  return RANK[next] > RANK[current];
+}
+
+/** The service row «Сайт» of a store (ОП-Д12), made the first time it is needed. */
+export async function siteSellerId(db: Db, storeId: number): Promise<number> {
+  await db.query(
+    `INSERT INTO pos_staff (store_id, role, display_name, is_active, service)
+     VALUES ($1, 'seller', 'Сайт', FALSE, 'website')
+     ON CONFLICT (store_id, service) WHERE service IS NOT NULL DO NOTHING`,
+    [storeId]
+  );
+  const { rows } = await db.query(`SELECT id FROM pos_staff WHERE store_id = $1 AND service = 'website'`, [storeId]);
+  return Number(rows[0].id);
+}
+
+/** The sale's key: one attempt, one sale, however often LiqPay says `success`. */
+function saleUuidOf(ref: string): string {
+  const hex = crypto.createHash('sha256').update(`online-pay:${ref}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Apply one thing the acquirer said about attempt `paymentId`, once. The
+ * order is locked, then the attempt — the order the till's sale takes them
+ * in. A real `paid` sells the order here unless the store's receipt is the
+ * till's at handover; the sale's receipt is the caller's, after the commit.
+ */
+export async function applyEvent(
+  paymentId: number,
+  event: AcquiringEvent,
+  source: 'notify' | 'status'
+): Promise<{ outcome: string; saleId: number | null }> {
+  const peek = await pool.query(`SELECT store_id, order_id FROM pos_online_payments WHERE id = $1`, [paymentId]);
+  if (!peek.rows[0]) return { outcome: 'unknown_ref', saleId: null };
+  const storeId = Number(peek.rows[0].store_id);
+  const orderId = peek.rows[0].order_id == null ? null : Number(peek.rows[0].order_id);
+  const stored = await storedAcquiring(storeId);
+  const fiscalises = await fiscalService.fiscalisesStore(storeId);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const order = orderId
+      ? (
+          await client.query(
+            `SELECT id, status, sale_id, reserved_until FROM pos_online_orders WHERE id = $1 FOR UPDATE`,
+            [orderId]
+          )
+        ).rows[0]
+      : undefined;
+    const attempt = (
+      await client.query(`SELECT * FROM pos_online_payments WHERE id = $1 FOR UPDATE`, [paymentId])
+    ).rows[0];
+    const current = attempt.state as AttemptState;
+    const next: AttemptState = event.state;
+    let outcome: string;
+    let saleId: number | null = null;
+
+    if (event.ref !== attempt.ref) {
+      outcome = 'unknown_ref';
+    } else if (event.amountCents !== Number(attempt.amount_cents) || event.currency !== attempt.currency) {
+      // Never money we did not ask for: no state, no sale — the owner looks.
+      outcome = 'amount_mismatch';
+      if (next === 'paid') {
+        await client.query(
+          `UPDATE pos_online_payments SET attention = 'amount_mismatch', attention_seen_at = NULL, updated_at = NOW()
+            WHERE id = $1`,
+          [paymentId]
+        );
+      }
+    } else if (!moves(current, next)) {
+      outcome = current === next ? 'duplicate' : 'stale';
+      // The buyer's card refused again on LiqPay's open page: the newest reason.
+      if (current === next && next !== 'paid') {
+        await client.query(
+          `UPDATE pos_online_payments SET decline = $2, error_code = $3, provider_status = $4, updated_at = NOW()
+            WHERE id = $1`,
+          [paymentId, event.decline, event.errorCode, event.providerStatus]
+        );
+      }
+    } else {
+      outcome = 'applied';
+      await client.query(
+        `UPDATE pos_online_payments
+            SET state = $2, provider_status = $3, provider_payment_id = COALESCE($4, provider_payment_id),
+                decline = $5, error_code = $6,
+                card_mask = COALESCE($7, card_mask), pay_type = COALESCE($8, pay_type),
+                rrn = COALESCE($9, rrn), auth_code = COALESCE($10, auth_code),
+                paid_at = CASE WHEN $2 = 'paid' THEN NOW() ELSE paid_at END,
+                attention = CASE WHEN $2 = 'reversed' THEN 'reversed' ELSE attention END,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [
+          paymentId,
+          next,
+          event.providerStatus,
+          event.providerPaymentId,
+          next === 'paid' ? null : event.decline,
+          next === 'paid' ? null : event.errorCode,
+          event.cardMask,
+          event.payType,
+          event.rrn,
+          event.authCode,
+        ]
+      );
+
+      if (next === 'paid' && attempt.testing) {
+        // ОП-Д13: LiqPay's test money is never takings or a receipt.
+        outcome = 'testing';
+      } else if (next === 'paid' && !order) {
+        outcome = 'order_missing';
+        await setAttention(client, paymentId, 'order_missing');
+      } else if (next === 'paid' && order) {
+        const sold = order.sale_id != null;
+        const closed = !LIVE_ORDER.includes(order.status as OrderStatus);
+        await addEvent(client, storeId, orderId!, 'paid_online', null, {
+          payment_id: paymentId,
+          amount_cents: event.amountCents,
+        });
+        if (sold) {
+          // Sold at the till before the money came (cash, most likely): two
+          // payments for one order — the owner returns one.
+          outcome = 'already_sold';
+          await setAttention(client, paymentId, 'already_sold');
+        } else if ((stored?.receiptAt ?? 'payment') === 'handover') {
+          // ОП-Д19: the till sells it when the order leaves; until then the
+          // goods stay held, whatever the clock of the payment said.
+          await client.query(
+            `UPDATE pos_online_orders SET reserved_until = NULL, updated_at = NOW()
+              WHERE id = $1 AND status IN ('new', 'confirmed', 'packed')`,
+            [orderId]
+          );
+          if (closed) await setAttention(client, paymentId, 'paid_closed_order');
+        } else {
+          saleId = await sellTx(client, storeId, orderId!, paymentId, String(attempt.ref), fiscalises);
+          if (saleId === null) outcome = 'sale_refused';
+          else if (closed) await setAttention(client, paymentId, 'paid_closed_order');
+        }
+      }
+    }
+
+    await recordEvent(client, {
+      paymentId,
+      storeId,
+      ref: event.ref,
+      source,
+      signature: source === 'notify' ? 'ok' : 'none',
+      providerStatus: event.providerStatus,
+      data: { ...event.raw },
+      outcome,
+    });
+    await client.query(
+      `UPDATE pos_online_payments SET checked_at = CASE WHEN $2 = 'status' THEN NOW() ELSE checked_at END WHERE id = $1`,
+      [paymentId, source]
+    );
+    await client.query('COMMIT');
+    if (outcome === 'applied' || outcome === 'sale_refused') {
+      logger.info('Online pay: payment state', { storeId, paymentId, state: next, outcome, saleId });
+    }
+    return { outcome, saleId };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function setAttention(db: Db, paymentId: number, code: string): Promise<void> {
+  await db.query(
+    `UPDATE pos_online_payments SET attention = $2, attention_seen_at = NULL, updated_at = NOW() WHERE id = $1`,
+    [paymentId, code]
+  );
+}
+
+/**
+ * The paid order sold by «Сайт», inside the payment's transaction — in a
+ * savepoint, so a sale the rules refuse (a product moved to another
+ * register, a line taken out of the catalogue) leaves the payment recorded
+ * and the order on «Потребує уваги» instead of failing LiqPay's notification.
+ */
+async function sellTx(
+  client: Db,
+  storeId: number,
+  orderId: number,
+  paymentId: number,
+  ref: string,
+  fiscalises: boolean
+): Promise<number | null> {
+  const staffId = await siteSellerId(client, storeId);
+  await client.query('SAVEPOINT online_sale');
+  try {
+    const result = await salesService.completeSaleTx(client as never, {
+      storeId,
+      staffId,
+      items: [],
+      // Replaced by the paid attempt itself (`order-payment.ts`): one card payment of what LiqPay took.
+      payments: [],
+      online_order_id: orderId,
+      client_uuid: saleUuidOf(ref),
+      fiscal_status: fiscalises ? 'pending' : 'none',
+      cash_rounding: 0,
+    });
+    await client.query('RELEASE SAVEPOINT online_sale');
+    return result.saleId;
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT online_sale');
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn('Online pay: the paid order could not be sold', { storeId, orderId, paymentId, message });
+    await client.query(
+      `UPDATE pos_online_payments SET attention = 'sale_refused', attention_seen_at = NULL, error_code = $2, updated_at = NOW()
+        WHERE id = $1`,
+      [paymentId, message.slice(0, 300)]
+    );
+    return null;
+  }
+}
+
+// ── the receipt ─────────────────────────────────────────────────────
+
+/**
+ * Register the receipt of a sale the website made. Never voids it: the money
+ * is taken whatever the ПРРО says. A refusal before the document exists leaves
+ * the sale `pending` for `fiscalizePaidSales`; one after is the ledger's own
+ * retry.
+ */
+export async function fiscalizeOnlineSale(storeId: number, saleId: number): Promise<'done' | 'pending' | 'off'> {
+  const sale = await salesService.getSale(storeId, saleId);
+  if (!sale || sale.status === 'voided') return 'off';
+  let gate: fiscalService.FiscalGate;
+  try {
+    gate = await fiscalService.preflight(
+      storeId,
+      Number(sale.staff_id),
+      null,
+      'sale',
+      await fiscalService.registerOfSale(saleId)
+    );
+  } catch (error) {
+    logger.warn('Online pay: the receipt waits for the ПРРО', {
+      storeId,
+      saleId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return 'pending';
+  }
+  if (!gate.on) return 'off';
+  try {
+    const fiscal = await fiscalService.fiscalizeSale(gate, { ...sale, customer_phone: sale.customer_phone });
+    return fiscal.status === 'done' ? 'done' : 'pending';
+  } catch (error) {
+    logger.warn('Online pay: the receipt was not registered yet', {
+      storeId,
+      saleId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return 'pending';
+  }
+}
+
+/**
+ * The cron: sales the website made whose receipt never got a ledger document
+ * (the ПРРО was down when the money came, no shift could open). Unlike
+ * `adoptOrphanedSales` it needs no shift opened before the sale — at three in
+ * the night there is none. Not registered within the hour: «Потребує уваги».
+ */
+export async function fiscalizePaidSales(opts: { storeId?: number; graceMs?: number } = {}): Promise<number> {
+  const { rows } = await pool.query(
+    `SELECT s.id, s.store_id
+       FROM pos_online_payments p
+       JOIN pos_sales s ON s.id = p.sale_id
+       LEFT JOIN pos_fiscal_receipts r ON r.sale_id = s.id AND r.doc_type = 'sale'
+      WHERE s.fiscal_status IN ('pending', 'failed') AND s.status <> 'voided' AND r.id IS NULL
+        AND s.created_at < NOW() - ($1 || ' milliseconds')::interval
+        AND ($2::bigint IS NULL OR s.store_id = $2::bigint)
+      ORDER BY s.created_at
+      LIMIT 20`,
+    [String(opts.graceMs ?? RECEIPT_GRACE_MS), opts.storeId ?? null]
+  );
+  let done = 0;
+  for (const row of rows) {
+    if ((await fiscalizeOnlineSale(Number(row.store_id), Number(row.id))) === 'done') done += 1;
+  }
+  await pool.query(
+    `UPDATE pos_online_payments p
+        SET attention = 'receipt_pending', attention_seen_at = NULL, updated_at = NOW()
+       FROM pos_sales s
+      WHERE s.id = p.sale_id AND s.fiscal_status IN ('pending', 'failed') AND s.status <> 'voided'
+        AND s.created_at < NOW() - ($1 || ' milliseconds')::interval
+        AND p.attention IS NULL
+        AND ($2::bigint IS NULL OR p.store_id = $2::bigint)`,
+    [String(RECEIPT_ATTENTION_MS), opts.storeId ?? null]
+  );
+  return done;
+}
+
+// The receipts started right after LiqPay is answered, so a test can wait.
+const receiptJobs = new Set<Promise<unknown>>();
+
+/** Register the receipt in the background, after the answer to LiqPay (ОП-Д16). */
+export function registerReceiptLater(storeId: number, saleId: number): void {
+  const job = fiscalizeOnlineSale(storeId, saleId)
+    .catch((error) =>
+      logger.error('Online pay: the receipt job failed', {
+        storeId,
+        saleId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    )
+    .finally(() => receiptJobs.delete(job));
+  receiptJobs.add(job);
+}
+
+/** Test seam: wait for the receipts started in the background. */
+export async function settleReceiptJobs(): Promise<void> {
+  await Promise.all([...receiptJobs]);
+}
