@@ -644,13 +644,16 @@ export async function completeSaleTx(
     // rounding, whatever the caller sent (an older till may not know). The
     // order is locked before its attempt — the order of the payment
     // notification's own locks, so the two never wait on each other.
+    // Except a desktop's offline sale: its receipt is already printed (and
+    // stamped) with what the cashier took, so the sale keeps those payments
+    // and the attempt is marked for the owner when they are not that card.
     const onlineOrderId = params.online_order_id;
     await client.query(`SELECT 1 FROM pos_online_orders WHERE id = $1 AND store_id = $2 FOR UPDATE`, [
       onlineOrderId,
       params.storeId,
     ]);
     onlinePaid = await orderPayment.paidAttemptTx(client, params.storeId, onlineOrderId);
-    if (onlinePaid) {
+    if (onlinePaid && params.offline_replay !== true) {
       params = {
         ...params,
         payments: [{ method: 'card', amount_cents: onlinePaid.amountCents, provider_ref: onlinePaid.providerRef }],
@@ -1197,7 +1200,16 @@ export async function completeSaleTx(
       params.staffId,
       onlineAfterClose
     );
-    if (onlinePaid) await orderPayment.attachSaleTx(client, onlinePaid.id, saleId);
+    if (onlinePaid) {
+      await orderPayment.attachSaleTx(
+        client,
+        onlinePaid.id,
+        saleId,
+        params.offline_replay === true && !orderPayment.isThatCard(params.payments ?? [], onlinePaid)
+          ? 'offline_sale_payment'
+          : null
+      );
+    }
   }
 
   // A remote-kitchen order this receipt pays (РК2): its lines are matched to

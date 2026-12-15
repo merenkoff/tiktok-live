@@ -35,3 +35,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_pos_staff_store_service
 
 COMMENT ON COLUMN pos_staff.service IS
   'A row that is not a person: ''website'' sells what the store''s website was paid for (track ОП, ОП-Д12).';
+
+-- Two facts about an attempt the review of ОП2-Б asked for (§15.11):
+--
+--   public_key       — the acquirer key the checkout was made with. A store
+--     that replaces its keys while a buyer is on LiqPay's page gets that
+--     payment's notification signed with the OLD key: it cannot be trusted,
+--     but the attempt is put on «Потребує уваги» (`keys_changed`) instead of
+--     the money vanishing without a word.
+--   receipt_tried_at — when `fiscalizePaidSales` last tried the sale's
+--     receipt. The cron takes the longest-untried first, so a receipt the
+--     ПРРО keeps refusing goes to the back of the queue and never starves
+--     the ones behind it.
+ALTER TABLE pos_online_payments ADD COLUMN IF NOT EXISTS public_key TEXT;
+ALTER TABLE pos_online_payments ADD COLUMN IF NOT EXISTS receipt_tried_at TIMESTAMPTZ;
