@@ -275,7 +275,7 @@ test('with the module CDN down the till still sells by weight, on the bundled ca
 
   await page.goto('/register');
   await expect(page.getByTestId('grocery-catalog')).toHaveCount(0);
-  await expect(page.getByPlaceholder(/^Пошук/)).toBeVisible();
+  await expect(page.getByPlaceholder(/^(Пошук|Назва, розмір)/)).toBeVisible();
 
   await page.getByRole('button', { name: /Картопля/ }).click();
   await weigh(page, ['2']);

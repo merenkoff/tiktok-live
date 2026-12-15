@@ -19,7 +19,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cashierApi } from '../platform/sales';
 import { useVertical } from './useVertical';
 import { countCards, pickTillHome, TILL_HOME_TITLE, type TillHomeKind } from '../lib/tillHome';
+import { isCodeWord, type CodeHits } from '../lib/codeStrip';
 import type { CatalogItem, PosTag } from '../types';
+
+/** How long the box must rest on a word before it is read as a code too. */
+const CODE_READ_DELAY_MS = 150;
+
+/**
+ * Only the rows a code reading vouches for: an API from before it ignores
+ * `code` and answers with the catalogue, which must never ring or show as
+ * «Точний збіг» (track ТП, TechDocs/POS_TILL_SEARCH.md §3).
+ */
+function vouched(rows: CatalogItem[]): CatalogItem[] {
+  return rows.filter((row) => row.code_match != null);
+}
 
 function flattenTags(tags: PosTag[]): PosTag[] {
   const out: PosTag[] = [];
@@ -60,6 +73,19 @@ export interface SalesCatalogOptions {
    * built before 2026-11-23 gets.
    */
   home?: boolean;
+  /**
+   * Also read a ONE-word search as a code (track ТП, phase ТП2) and keep what
+   * it found in `codeHits` — the till's «Точний збіг». Off, the hook asks the
+   * server nothing more than before.
+   */
+  code?: boolean;
+}
+
+/** What a scan found: the rows, or — when they belong to several products — none, said so. */
+export interface CodeLookup {
+  items: CatalogItem[];
+  /** The code found goods of several products: a scan rings none of them. */
+  several: boolean;
 }
 
 export interface SalesCatalog {
@@ -90,6 +116,18 @@ export interface SalesCatalog {
    * folder for another job and must find it as they left it (2026-11-20).
    */
   lookupBarcode: (code: string) => Promise<CatalogItem[]>;
+  /**
+   * The scanner's lookup with its reason: the barcode first, then — none
+   * found — the code read the scanner's way (a whole article, its series
+   * letter corrected; track ТП). Rows of several products ring nothing.
+   * `lookupBarcode` is its `items`.
+   */
+  lookupCode: (code: string) => Promise<CodeLookup>;
+  /**
+   * With `code`: what the word in the box found as a code, and for which word
+   * (it lags the box by a moment). Null when the box holds no one word.
+   */
+  codeHits: CodeHits | null;
   /** Re-read the current view (after a sale changed stock, say). */
   refresh: () => Promise<void>;
   /** On the home screen: which one and its heading. Null anywhere else. */
@@ -106,6 +144,7 @@ export interface SalesCatalog {
 
 export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog {
   const homeOn = options.home === true;
+  const codeOn = options.code === true;
   const vertical = useVertical();
   // The server reads the store's vertical itself; the offline mirror has to be
   // told, or a cashier's search finds less with the network down than with it.
@@ -298,10 +337,44 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
   // (and the folder tiles over it, and the search) exactly as the cashier
   // had them. Until 2026-11-20 the grid became the scanned product alone and
   // came back only when a folder was entered again.
-  const lookupBarcode = useCallback(
-    (code: string) => cashierApi.getCatalog({ barcode: code.trim(), searchKeys }),
+  const lookupCode = useCallback(
+    async (code: string): Promise<CodeLookup> => {
+      const word = code.trim();
+      const byBarcode = await cashierApi.getCatalog({ barcode: word, searchKeys });
+      if (byBarcode.length > 0 || !isCodeWord(word)) return { items: byBarcode, several: false };
+      // Nobody sees what a scan found before it rings: only a whole article
+      // (`scan`), and only one product's goods.
+      const rows = vouched(await cashierApi.getCatalog({ code: word, scan: true, searchKeys }));
+      if (new Set(rows.map((row) => row.product_id)).size > 1) return { items: [], several: true };
+      return { items: rows, several: false };
+    },
     [searchKeys]
   );
+  const lookupBarcode = useCallback(async (code: string) => (await lookupCode(code)).items, [lookupCode]);
+
+  // «Точний збіг»: the one word in the box read as a code, a moment after the
+  // box rests. Only the newest read may land, like the grid's; a failed one
+  // is «found nothing», never an error over a screen that otherwise works.
+  const [codeHits, setCodeHits] = useState<CodeHits | null>(null);
+  const [codeEpoch, setCodeEpoch] = useState(0);
+  const codeSeq = useRef(0);
+  useEffect(() => {
+    const word = query.trim();
+    const seq = ++codeSeq.current;
+    if (!codeOn || !isCodeWord(word)) {
+      setCodeHits(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      void cashierApi
+        .getCatalog({ code: word, searchKeys })
+        .then(vouched, () => [] as CatalogItem[])
+        .then((rows) => {
+          if (seq === codeSeq.current && mounted.current) setCodeHits({ query: word, rows });
+        });
+    }, CODE_READ_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [codeOn, query, searchKeys, codeEpoch]);
 
   const showBack = needsBackNav(tagPath);
   const rootLabel = homeDiffers && rootView === 'home' ? 'Головна' : 'Усі товари';
@@ -322,7 +395,11 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
     selectCatalogBarTag,
     goBackOne,
     lookupBarcode,
+    lookupCode,
+    codeHits,
     refresh: async () => {
+      // A sale moved stock: the strip's rows say «є 3» too.
+      if (codeOn) setCodeEpoch((n) => n + 1);
       await loadCurrent(true);
     },
     home:

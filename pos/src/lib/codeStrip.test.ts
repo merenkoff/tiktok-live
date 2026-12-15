@@ -1,0 +1,148 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// What Enter does in the till's search box (track ТП, ТП2): rings only one
+// exact, unambiguous hit (ТП-Д1), asks between a size and an article (ТП-Д4),
+// asks to choose between two hits, waits for the reading of THIS word.
+
+import { describe, expect, it } from 'vitest';
+import { makeCatalogItem } from '../test/utils';
+import {
+  addedLine,
+  cardAction,
+  codeCards,
+  enterAction,
+  freshCards,
+  isCodeWord,
+  isShortNumber,
+  matchCaption,
+  tileArticleNote,
+} from './codeStrip';
+import type { CatalogItem } from '../types';
+
+const bodi = makeCatalogItem({
+  variant_id: 1,
+  product_id: 1,
+  product_name: 'Боді «Зайчик»',
+  label: '86',
+  sku: '0000164',
+  code_match: 'article',
+});
+const dressA = makeCatalogItem({ variant_id: 2, product_id: 2, product_name: 'Сукня', label: '98', sku: 'т00052', code_match: 'series' });
+const dressB = makeCatalogItem({ variant_id: 3, product_id: 2, product_name: 'Сукня', label: '104', sku: 'т00053', code_match: 'sale_code' });
+const shorts = makeCatalogItem({ variant_id: 4, product_id: 3, product_name: 'Шорти', label: '110', sku: '0000052', code_match: 'series' });
+
+function hits(query: string, rows: CatalogItem[]) {
+  return { query, rows };
+}
+
+describe('a word in the box', () => {
+  it('is one word, not too long', () => {
+    expect(isCodeWord('0000164')).toBe(true);
+    expect(isCodeWord('  т52 ')).toBe(true);
+    expect(isCodeWord('зайчик 86')).toBe(false);
+    expect(isCodeWord('')).toBe(false);
+    expect(isCodeWord('x'.repeat(65))).toBe(false);
+  });
+
+  it('is a short number when it could be a size', () => {
+    expect(isShortNumber('164')).toBe(true);
+    expect(isShortNumber('7')).toBe(true);
+    expect(isShortNumber('1640')).toBe(false);
+    expect(isShortNumber('т52')).toBe(false);
+  });
+});
+
+describe('the strip’s cards', () => {
+  it('groups rows by product, the best reading wins the row', () => {
+    const cards = codeCards([dressA, dressB, shorts]);
+    expect(cards.map((c) => [c.productId, c.variants.length, c.match])).toEqual([
+      [2, 2, 'sale_code'],
+      [3, 1, 'series'],
+    ]);
+  });
+
+  it('takes no row an older API sent without saying why', () => {
+    const stray = makeCatalogItem({ variant_id: 9, product_id: 9 });
+    expect(codeCards([stray, bodi]).map((c) => c.productId)).toEqual([1]);
+  });
+
+  it('are only for the word now in the box', () => {
+    expect(freshCards('0000164', hits('000016', [bodi]))).toBeNull();
+    expect(freshCards(' 0000164 ', hits('0000164', [bodi]))).toHaveLength(1);
+    expect(freshCards('0000164', null)).toBeNull();
+  });
+});
+
+describe('Enter', () => {
+  const base = { gridCards: 0, selected: null };
+
+  it('rings one exact hit', () => {
+    expect(enterAction({ ...base, query: '0000164', hits: hits('0000164', [bodi]) })).toEqual({ kind: 'ring', item: bodi });
+  });
+
+  it('waits for the reading of this word, and never rings an older one', () => {
+    expect(enterAction({ ...base, query: '0000164', hits: null })).toEqual({ kind: 'wait' });
+    expect(enterAction({ ...base, query: '0000164', hits: hits('000016', [bodi]) })).toEqual({ kind: 'wait' });
+  });
+
+  it('does nothing for words, an empty box or nothing found', () => {
+    expect(enterAction({ ...base, query: 'зайчик 86', hits: null })).toEqual({ kind: 'none' });
+    expect(enterAction({ ...base, query: '', hits: null })).toEqual({ kind: 'none' });
+    expect(enterAction({ ...base, query: 'сукня', hits: hits('сукня', []) })).toEqual({ kind: 'none' });
+  });
+
+  it('asks which size when one card has several', () => {
+    expect(enterAction({ ...base, query: 'k7', hits: hits('k7', [dressA, dressB]) })).toEqual({
+      kind: 'pick',
+      variants: [dressA, dressB],
+    });
+  });
+
+  it('asks to choose between two cards, and takes the one the arrows are on', () => {
+    const two = hits('52', [shorts, dressA]);
+    expect(enterAction({ ...base, query: '52', hits: two })).toEqual({ kind: 'choose' });
+    expect(enterAction({ ...base, query: '52', hits: two, selected: 1 })).toEqual({ kind: 'ring', item: dressA });
+  });
+
+  it('asks between a size and an article — but a lone reading rings', () => {
+    const one = hits('164', [bodi]);
+    expect(enterAction({ query: '164', hits: one, gridCards: 12, selected: null })).toEqual({ kind: 'ambiguous' });
+    expect(enterAction({ query: '164', hits: one, gridCards: 12, selected: 0 })).toEqual({ kind: 'ring', item: bodi });
+    // No goods of size 164: the article is the only reading.
+    expect(enterAction({ query: '164', hits: one, gridCards: 0, selected: null })).toEqual({ kind: 'ring', item: bodi });
+    // Four digits are no size.
+    expect(enterAction({ query: '1640', hits: hits('1640', [bodi]), gridCards: 3, selected: null })).toEqual({
+      kind: 'ring',
+      item: bodi,
+    });
+  });
+
+  it('a tap on a card does what Enter on it would', () => {
+    const [card] = codeCards([dressA, dressB]);
+    expect(cardAction(card!)).toEqual({ kind: 'pick', variants: [dressA, dressB] });
+  });
+});
+
+describe('words on the screen', () => {
+  it('say what a card was found by', () => {
+    expect(matchCaption(codeCards([bodi])[0]!, '164')).toBe('Артикул 0000164');
+    const barcode = makeCatalogItem({ barcode: '2900000001640', code_match: 'barcode' });
+    expect(matchCaption(codeCards([barcode])[0]!, '2900000001640')).toBe('Штрихкод 2900000001640');
+    expect(matchCaption(codeCards([dressB])[0]!, 'к7')).toBe('Код продажу K7');
+  });
+
+  it('say what went into the receipt', () => {
+    expect(addedLine(bodi)).toBe('Додано: Боді «Зайчик» · 86 (арт. 0000164)');
+    expect(addedLine(makeCatalogItem({ product_name: 'Шапка', label: '', sku: null }))).toBe('Додано: Шапка');
+  });
+
+  it('mark a grid tile whose article holds the word, and only while searching one', () => {
+    const tile = [makeCatalogItem({ sku: '00001640' })];
+    expect(tileArticleNote(tile, '0000164')).toBe('арт. 00001640');
+    expect(tileArticleNote(tile, '')).toBeUndefined();
+    expect(tileArticleNote(tile, 'зайчик 86')).toBeUndefined();
+    expect(tileArticleNote(tile, 'сукня')).toBeUndefined();
+  });
+});
