@@ -666,9 +666,12 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
     const picture = imageUrl(ctx, item.thumb_url ?? item.image_url);
+    // ЕФ9, Е6: «Прибрати» asks once more (a <details>, no script) and posts as
+    // a plain form button, so it works where the page's script does not.
+    const remove = html`<details class="live-remove" data-live-remove-box><summary>Прибрати</summary><button type="submit" class="remove" formaction="${ctx.root}/l/${token}/remove/${String(item.claim_id)}" formmethod="post" formnovalidate data-live-remove>Так, прибрати</button></details>`;
     return html`<li><span class="line-main">${picture ? html`<img src="${picture}" alt="" width="56" height="56" loading="lazy">` : ''}<span>${item.name}${
       item.label ? html` <span class="muted">· ${item.label}</span>` : ''
-    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}</span></span><span>${
+    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}${remove}</span></span><span>${
       item.compare_at_cents ? html`<s class="muted">${uah(item.compare_at_cents * item.quantity)}</s> ` : ''
     }${uah(item.price_cents * item.quantity)}</span></li>`;
   })}</ul>

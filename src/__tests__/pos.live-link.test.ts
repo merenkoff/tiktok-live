@@ -489,4 +489,33 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     expect(rows[0].n).toBe(1);
     expect(await freeOf(hat)).toBe(0);
   });
+
+  it('lets the buyer take one hold out of the cart; the goods go to the queue at once (ЕФ9, Е6)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims } = await buyerWithCart(broadcast.id);
+    const waiting = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: buyer(), comment: 'K7' });
+    expect(waiting).toMatchObject({ status: 'waitlist' });
+    const remove = (claimId: number, tok = token, slug = store.slug) =>
+      app.inject({ method: 'POST', url: `/api/pos/public/shop/${slug}/live/${tok}/claims/${claimId}/remove` });
+
+    const res = await remove(claims[1]);
+    expect(res.statusCode).toBe(200);
+    // The cart as it is now: the hat is gone, the dresses stay.
+    expect(res.json().items.map((i: { claim_id: number }) => i.claim_id)).toEqual([claims[0]]);
+    const { rows } = await pool.query(`SELECT id, status, reason FROM pos_live_claims WHERE id = ANY($1::bigint[]) ORDER BY id`, [
+      [claims[1], waiting!.id],
+    ]);
+    expect(rows).toEqual([
+      { id: String(claims[1]), status: 'cancelled', reason: 'buyer_removed' },
+      { id: String(waiting!.id), status: 'held', reason: null },
+    ]);
+
+    // Again, or a claim that is not the buyer's: the cart changed — nothing written.
+    expect((await remove(claims[1])).json()).toMatchObject({ code: 'stale_cart' });
+    expect((await remove(waiting!.id)).statusCode).toBe(409);
+    expect((await remove(claims[0], 'A'.repeat(24))).statusCode).toBe(404);
+    expect((await remove(claims[0], token, other.slug)).statusCode).toBe(404);
+    expect((await cart(token)).json().items).toHaveLength(1);
+  });
 });
+

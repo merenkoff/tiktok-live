@@ -17,6 +17,7 @@ import {
   claimStatusText,
   claimSubject,
   claimTone,
+  noteText,
   filterClaims,
   type ClaimFilter,
   type ClaimTone,
@@ -26,12 +27,15 @@ import type { LiveClaim, LiveFrame } from '../types';
 /** Complete class strings — Tailwind reads them from the source as written. */
 const DOT: Record<ClaimTone, string> = {
   held: 'bg-sq-success',
+  // ЕФ9, Е13: a «лише після оплати» claim holds nothing — never the hold's green.
+  soft: 'bg-sq-warning',
   queue: 'bg-sq-muted',
   action: 'bg-sq-danger',
   closed: 'bg-sq-empty ring-1 ring-sq-divider',
 };
 const STATUS: Record<ClaimTone, string> = {
   held: 'text-sq-success-ink',
+  soft: 'text-sq-warning',
   queue: 'text-sq-secondary',
   action: 'text-sq-danger',
   closed: 'text-sq-muted',
@@ -206,7 +210,7 @@ export function ClaimRow({
               {claim.source === 'frame' && ' · на товар у кадрі'}
             </p>
           )}
-          {claim.note && <p className="mt-0.5 text-sm text-sq-warning">{claim.note}</p>}
+          {noteText(claim) && <p className="mt-0.5 text-sm text-sq-warning">{noteText(claim)}</p>}
 
           {claim.status === 'needs_size' && (
             <div className={large ? 'mt-3' : 'mt-2'}>

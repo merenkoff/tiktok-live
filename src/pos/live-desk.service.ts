@@ -140,8 +140,8 @@ export async function readLiveSettings(client: DbClient, storeId: number): Promi
             COALESCE(ls.path_link, TRUE) AS path_link,
             COALESCE(ls.path_reserves, TRUE) AS path_reserves,
             COALESCE(ls.path_bot, TRUE) AS path_bot,
-            COALESCE(ls.frame_claims, FALSE) AS frame_claims,
-            COALESCE(ls.hoarder_lapses, 0) AS hoarder_lapses,
+            COALESCE(ls.frame_claims, TRUE) AS frame_claims,
+            COALESCE(ls.hoarder_lapses, 3) AS hoarder_lapses,
             COALESCE(NULLIF(s.timezone, ''), 'Europe/Kyiv') AS timezone
        FROM pos_stores s
        LEFT JOIN pos_live_settings ls ON ls.store_id = s.id
@@ -154,8 +154,8 @@ export async function readLiveSettings(client: DbClient, storeId: number): Promi
     night_pause: row.night_pause !== false,
     waitlist_limit: Number(row.waitlist_limit ?? 10),
     paths: { link: row.path_link !== false, reserves: row.path_reserves !== false, bot: row.path_bot !== false },
-    frame_claims: row.frame_claims === true,
-    hoarder_lapses: Number(row.hoarder_lapses ?? 0),
+    frame_claims: row.frame_claims !== false,
+    hoarder_lapses: Number(row.hoarder_lapses ?? 3),
     timezone: typeof row.timezone === 'string' ? row.timezone : 'Europe/Kyiv',
   };
 }
@@ -599,6 +599,8 @@ async function promoteWaitlist(client: DbClient, storeId: number, variantIds: re
         [claim.id, free, expires]
       );
       promoted.push(Number(claim.id));
+      const rest = await queueRemainderTx(client, storeId, Number(claim.id));
+      if (rest !== null) promoted.push(rest);
     }
   }
   return promoted;
@@ -627,6 +629,12 @@ export interface LiveClaimView {
   waitlist_position: number | null;
   /** ЕФ8: the buyer is «лише після оплати» — this claim holds nothing; the first to order takes the goods. */
   soft: boolean;
+  /**
+   * ЕФ9, Е8: for a `waitlist` claim, how many of its variant are free on the
+   * shelf right now (stock less every reserve) — the desk offers «Віддати
+   * черзі» when it is above 0. Null for any other claim.
+   */
+  free_now: number | null;
   buyer: {
     id: number;
     tiktok_user_id: string;
@@ -666,7 +674,12 @@ async function claimViews(
                  AND (NOT w.soft OR w.id = c.id)
                  AND (w.expires_at IS NULL OR w.expires_at > NOW())
                  AND (w.created_at, w.id) <= (c.created_at, c.id)
-            ) END AS waitlist_position
+            ) END AS waitlist_position,
+            CASE WHEN c.status = 'waitlist' AND c.variant_id IS NOT NULL THEN GREATEST(
+              COALESCE((SELECT s.quantity FROM pos_stock s WHERE s.variant_id = c.variant_id), 0)
+              - COALESCE((SELECT r.reserved FROM pos_stock_reserved r
+                           WHERE r.variant_id = c.variant_id AND r.store_id = c.store_id), 0), 0)::int
+            END AS free_now
        FROM pos_live_claims c
        LEFT JOIN pos_live_buyers b ON b.id = c.buyer_id
        LEFT JOIN pos_products p ON p.id = c.product_id
@@ -696,6 +709,7 @@ async function claimViews(
     online_order_id: row.online_order_id == null ? null : Number(row.online_order_id),
     waitlist_position: row.waitlist_position == null ? null : Number(row.waitlist_position),
     soft: row.soft === true,
+    free_now: row.free_now == null ? null : Number(row.free_now),
     buyer:
       row.buyer_id == null
         ? null
@@ -801,6 +815,54 @@ async function holdOrQueue(
   };
 }
 
+/**
+ * ЕФ9, Е7: a claim that holds less than it asked («A12 98 x2», one free)
+ * queues the rest as a claim of its own — the same buyer, comment and size,
+ * keeping the first claim's place in the queue (its `created_at`) — and the
+ * first one asks for what it holds. Nothing for a soft claim (no queue place,
+ * ЕФ8), a full queue (the rest is simply not taken) or a claim that holds all.
+ * The caller holds the variant's shelf lock. Returns the queued claim's id.
+ */
+async function queueRemainderTx(client: DbClient, storeId: number, claimId: number): Promise<number | null> {
+  const { rows } = await client.query(
+    `SELECT * FROM pos_live_claims WHERE id = $1 AND store_id = $2 FOR UPDATE`,
+    [claimId, storeId]
+  );
+  const claim = rows[0];
+  if (!claim || claim.status !== 'held' || claim.soft === true || claim.variant_id == null) return null;
+  const rest = Number(claim.requested) - Number(claim.quantity);
+  if (rest <= 0) return null;
+  const variantId = Number(claim.variant_id);
+  const settings = await readLiveSettings(client, storeId);
+  await client.query(`UPDATE pos_live_claims SET requested = quantity, updated_at = NOW() WHERE id = $1`, [claimId]);
+  if ((await waitlistLength(client, storeId, variantId)) >= settings.waitlist_limit) return null;
+  const broadcastId = claim.broadcast_id == null ? null : Number(claim.broadcast_id);
+  const expires = await expiryFor(client, storeId, broadcastId, 'waitlist');
+  const inserted = await client.query(
+    `INSERT INTO pos_live_claims
+       (store_id, broadcast_id, buyer_id, comment, code, product_id, variant_id, quantity, requested,
+        size_text, status, reason, note, source, expires_at, created_by, soft, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, 'waitlist', NULL, 'remainder', $10, $11, $12, FALSE, $13)
+     RETURNING id`,
+    [
+      storeId,
+      broadcastId,
+      claim.buyer_id,
+      claim.comment ?? '',
+      claim.code,
+      claim.product_id,
+      variantId,
+      rest,
+      claim.size_text,
+      claim.source,
+      expires,
+      claim.created_by,
+      claim.created_at,
+    ]
+  );
+  return Number(inserted.rows[0].id);
+}
+
 interface CodeSetRow {
   product_id: number;
   variants: Array<{ id: number; label: string; attributes: Record<string, unknown> }>;
@@ -838,8 +900,8 @@ async function frameForClaims(storeId: number, broadcastId: number | null): Prom
   const { rows } = await pool.query(
     `SELECT b.frame_product_id, b.frame_code
        FROM pos_live_broadcasts b
-       JOIN pos_live_settings ls ON ls.store_id = b.store_id AND ls.frame_claims
-      WHERE b.id = $1 AND b.store_id = $2 AND b.ended_at IS NULL AND b.frame_product_id IS NOT NULL`,
+       LEFT JOIN pos_live_settings ls ON ls.store_id = b.store_id
+      WHERE COALESCE(ls.frame_claims, TRUE) AND b.id = $1 AND b.store_id = $2 AND b.ended_at IS NULL AND b.frame_product_id IS NOT NULL`,
     [broadcastId, storeId]
   );
   const row = rows[0];
@@ -946,7 +1008,9 @@ export async function recordComment(input: RecordCommentInput): Promise<LiveClai
     if (!old || !validateOrder(old)) return null;
   }
 
+  const extra: number[] = [];
   const id = await inTransaction(async (client) => {
+    extra.length = 0;
     const buyer = await upsertBuyer(client, input.storeId, input.buyer);
     const base: NewClaim = {
       storeId: input.storeId,
@@ -1000,18 +1064,22 @@ export async function recordComment(input: RecordCommentInput): Promise<LiveClai
           parse.quantity,
           variantFree
         );
-        return insertClaim(client, {
+        const claimId = await insertClaim(client, {
           ...withProduct,
           variantId: resolution.variant_id,
           ...outcome,
           note: resolution.status === 'held' ? resolution.note : null,
         });
+        const rest = await queueRemainderTx(client, input.storeId, claimId);
+        if (rest !== null) extra.push(rest);
+        return claimId;
       }
     }
     return insertClaim(client, base);
   });
   const [view] = await claimViews(pool, input.storeId, { ids: [id] });
   if (view) emit({ storeId: input.storeId, kind: 'claim', claim: view });
+  await emitClaims(input.storeId, extra);
   return view ?? null;
 }
 
@@ -1077,12 +1145,13 @@ export async function chooseClaimVariant(
         WHERE id = $1`,
       [claimId, variant.product_id, variant.id, outcome.status, outcome.quantity, requested, outcome.reason, outcome.expiresAt]
     );
+    const rest = await queueRemainderTx(client, storeId, claimId);
     // A queued claim that moved to another size leaves room in its old queue.
     const promoted =
       claim.status === 'waitlist' && claim.variant_id != null && Number(claim.variant_id) !== variant.id
         ? await promoteWaitlist(client, storeId, [Number(claim.variant_id)])
         : [];
-    return [claimId, ...promoted];
+    return [claimId, ...(rest !== null ? [rest] : []), ...promoted];
   });
   await emitClaims(storeId, changed.slice(1));
   const [view] = await claimViews(pool, storeId, { ids: [claimId] });
@@ -1122,6 +1191,53 @@ export async function cancelClaim(storeId: number, claimId: number): Promise<Liv
 }
 
 /**
+ * ЕФ9, Е6: the buyer takes one hold out of their own cart («Прибрати»). Only
+ * a claim of this buyer that holds now (a soft one too); it closes as
+ * `buyer_removed` and the goods go to the queue in the same transaction. The
+ * caller holds the buyer's row (the cart's order: buyer → claim → shelf).
+ * Returns the claims that changed, or null when the claim is not the buyer's
+ * or no longer holds.
+ */
+export async function removeBuyerClaimTx(
+  client: DbClient,
+  storeId: number,
+  buyerId: number,
+  claimId: number
+): Promise<number[] | null> {
+  const { rows } = await client.query(
+    `SELECT id, status, variant_id, soft FROM pos_live_claims
+      WHERE id = $1 AND store_id = $2 AND buyer_id = $3 FOR UPDATE`,
+    [claimId, storeId, buyerId]
+  );
+  const claim = rows[0];
+  if (!claim || claim.status !== 'held') return null;
+  const variantId = claim.variant_id == null ? null : Number(claim.variant_id);
+  if (variantId !== null) await lockAndReadFree(client, storeId, [variantId]);
+  await client.query(
+    `UPDATE pos_live_claims SET status = 'cancelled', reason = 'buyer_removed', closed_at = NOW(), updated_at = NOW()
+      WHERE id = $1`,
+    [claimId]
+  );
+  const promoted = variantId !== null && claim.soft !== true ? await promoteWaitlist(client, storeId, [variantId]) : [];
+  return [claimId, ...promoted];
+}
+
+/**
+ * ЕФ9, Е8: goods came back to the shelf (a receipt, a return) and a size has a
+ * queue — the desk's «Віддати черзі» holds what is free for the oldest in it,
+ * never by itself. Returns the claims that now hold (none when nothing is
+ * free or nobody waits).
+ */
+export async function promoteWaitlistNow(storeId: number, variantId: unknown): Promise<number[]> {
+  const promoted = await inTransaction(async (client) => {
+    const variant = await variantOfStore(client, storeId, variantId);
+    return promoteWaitlist(client, storeId, [variant.id]);
+  });
+  await emitClaims(storeId, promoted);
+  return promoted;
+}
+
+/**
  * The desk's «+»: a buyer from the chat takes a variant the comment did not
  * name in so many words (§3.4, П3 — by hand only). Joins the store's current
  * broadcast while it is live, else stands alone with a term from now.
@@ -1153,7 +1269,7 @@ export async function addManualClaim(
     const outcome = buyer.blocked
       ? { status: 'cancelled' as const, quantity: requested, reason: 'blocked', expiresAt: null }
       : await holdOrQueue(client, storeId, broadcastId, variant.id, requested, free);
-    return insertClaim(client, {
+    const claimId = await insertClaim(client, {
       storeId,
       broadcastId,
       buyerId: buyer.id,
@@ -1169,9 +1285,12 @@ export async function addManualClaim(
       soft: buyer.firstPaid,
       ...outcome,
     });
+    const rest = await queueRemainderTx(client, storeId, claimId);
+    return { claimId, rest };
   });
-  const [view] = await claimViews(pool, storeId, { ids: [id] });
+  const [view] = await claimViews(pool, storeId, { ids: [id.claimId] });
   emit({ storeId, kind: 'claim', claim: view });
+  if (id.rest !== null) await emitClaims(storeId, [id.rest]);
   return view;
 }
 
@@ -1355,8 +1474,8 @@ async function markHoardersTx(client: DbClient, storeId: number, buyerIds: reado
   const { rows } = await client.query(
     `SELECT b.id
        FROM pos_live_buyers b
-       JOIN pos_live_settings ls ON ls.store_id = b.store_id AND ls.hoarder_lapses > 0
-      WHERE b.store_id = $1 AND b.id = ANY($2::bigint[]) AND NOT b.first_paid AND b.blocked_at IS NULL
+       LEFT JOIN pos_live_settings ls ON ls.store_id = b.store_id
+      WHERE COALESCE(ls.hoarder_lapses, 3) > 0 AND b.store_id = $1 AND b.id = ANY($2::bigint[]) AND NOT b.first_paid AND b.blocked_at IS NULL
         AND (SELECT COUNT(*) FROM pos_live_claims c
               WHERE c.buyer_id = b.id AND c.status = 'expired' AND c.held_at IS NOT NULL AND NOT c.soft
                 AND c.created_at > COALESCE(
@@ -1364,7 +1483,7 @@ async function markHoardersTx(client: DbClient, storeId: number, buyerIds: reado
                     WHERE o.live_buyer_id = b.id AND o.status NOT IN ('cancelled', 'expired')),
                   '-infinity'::timestamptz)
                 AND c.closed_at > COALESCE(b.first_paid_cleared_at, '-infinity'::timestamptz)
-            ) >= ls.hoarder_lapses
+            ) >= COALESCE(ls.hoarder_lapses, 3)
       ORDER BY b.id
       FOR UPDATE OF b`,
     [storeId, [...new Set(buyerIds)]]
