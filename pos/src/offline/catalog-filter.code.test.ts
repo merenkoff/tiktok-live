@@ -50,9 +50,18 @@ describe('a code from the snapshot', () => {
     expect(said(findCode(ITEMS, tags, { code: 'т52', tag_id: 1 }))).toEqual(['D:series']);
   });
 
-  it('puts the rows in catalogue order before ranking them', () => {
-    const order = (rows: CatalogItem[]) => [...rows].reverse();
-    expect(findCode(ITEMS, [], { code: '52' }, order).map((r) => KEY.get(r.variant_id))).toEqual(['D', 'C']);
+  it('keeps a card’s variants in the order `order` gives them', () => {
+    const sizes = ['86', '92', '98'].map((size, i) =>
+      makeCatalogItem({ variant_id: 300 + i, product_id: 300, label: size, sku: `M-${size}`, sale_codes: ['M1'] })
+    );
+    const reversed = (rows: CatalogItem[]) => [...rows].reverse();
+    expect(findCode(sizes, [], { code: 'm1' }, reversed).map((r) => r.label)).toEqual(['98', '92', '86']);
+    expect(findCode(sizes, [], { code: 'm1' }).map((r) => r.label)).toEqual(['86', '92', '98']);
+  });
+
+  it('orders cards of one rank by article, not by the order they came in', () => {
+    const reversed = (rows: CatalogItem[]) => [...rows].reverse();
+    expect(findCode(ITEMS, [], { code: '52' }, reversed).map((r) => KEY.get(r.variant_id))).toEqual(['C', 'D']);
   });
 
   it('lets a barcode win over a code', () => {

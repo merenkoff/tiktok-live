@@ -27,8 +27,11 @@ function saleCodeOf(word: string): string {
 /** A code is one word; a longer «word» is pasted text, not a code. */
 export const MAX_CODE_LENGTH = 64;
 
-/** At most this many variants are shown as «Точний збіг». */
-export const MAX_CODE_HITS = 20;
+/**
+ * At most this many cards are shown as «Точний збіг», each WHOLE: a card cut
+ * in half would hide sizes the cashier came for.
+ */
+export const MAX_CODE_CARDS = 10;
 
 /** Non-digits, then digits: the shape an article series has (`sku-series.ts`). */
 const SERIES_RE = /^([^0-9]*)([0-9]+)$/;
@@ -233,10 +236,17 @@ export function codeNote(item: CodeTarget, hit: CodeHit): string | undefined {
   return hit.corrected && item.sku ? `шукаю ${item.sku}` : undefined;
 }
 
+/** Code-point order: the same on the server and the till, unlike the names' collations. */
+function byCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
- * The hits, best reading first, a card's variants kept together (the till's
- * rows are cards), at most `MAX_CODE_HITS` variants. `rows` come in catalogue
- * order; each gets `code_match` and, where a letter was corrected, `code_note`.
+ * The hits, best reading first, a card's variants kept together and in the
+ * order they came (the catalogue's size order), at most `MAX_CODE_CARDS`
+ * cards. Cards of one rank go by their best-matching article, then by id —
+ * never by name, which Postgres and the till's collator sort differently.
+ * Each row gets `code_match` and, where a letter was corrected, `code_note`.
  */
 export function orderCodeHits<T extends CodeTarget & { product_id: number }>(
   rows: readonly T[],
@@ -247,21 +257,24 @@ export function orderCodeHits<T extends CodeTarget & { product_id: number }>(
     const hit = matchesCode(row, cq);
     if (hit) hits.push({ row, hit, at });
   });
-  const best = new Map<number, number>();
+  const cards = new Map<number, { rank: number; sku: string }>();
   for (const { row, hit } of hits) {
     const rank = rankOf(hit);
-    best.set(row.product_id, Math.min(best.get(row.product_id) ?? rank, rank));
+    const sku = fold(row.sku);
+    const card = cards.get(row.product_id);
+    if (!card || rank < card.rank || (rank === card.rank && byCodePoint(sku, card.sku) < 0)) {
+      cards.set(row.product_id, { rank, sku });
+    }
   }
-  const firstAt = new Map<number, number>();
-  for (const { row, at } of hits) if (!firstAt.has(row.product_id)) firstAt.set(row.product_id, at);
-  hits.sort(
-    (a, b) =>
-      best.get(a.row.product_id)! - best.get(b.row.product_id)! ||
-      firstAt.get(a.row.product_id)! - firstAt.get(b.row.product_id)! ||
-      a.at - b.at
-  );
-  return hits.slice(0, MAX_CODE_HITS).map(({ row, hit }) => {
-    const note = codeNote(row, hit);
-    return { ...row, code_match: hit.match, ...(note ? { code_note: note } : {}) };
-  });
+  const order = [...cards.entries()]
+    .sort(([idA, a], [idB, b]) => a.rank - b.rank || byCodePoint(a.sku, b.sku) || idA - idB)
+    .slice(0, MAX_CODE_CARDS);
+  const place = new Map(order.map(([id], i) => [id, i]));
+  return hits
+    .filter(({ row }) => place.has(row.product_id))
+    .sort((a, b) => place.get(a.row.product_id)! - place.get(b.row.product_id)! || a.at - b.at)
+    .map(({ row, hit }) => {
+      const note = codeNote(row, hit);
+      return { ...row, code_match: hit.match, ...(note ? { code_note: note } : {}) };
+    });
 }

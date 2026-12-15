@@ -1550,7 +1550,9 @@ export async function getCatalog(
     // The series and the code are judged on the rows the till may sell — the
     // same rows the offline till holds — by the same pure functions, so both
     // find the same thing. One store's articles are a few thousand short
-    // strings, and this runs for one word only.
+    // strings, and this runs for one word only — what can never be a code
+    // (empty, two words, a pasted paragraph) reads nothing at all.
+    if (!codeQuery(opts.code, [])) return [];
     const where = conditions.join(' AND ');
     const scope = params.slice();
     const base = await pool.query<{ id: string; sku: string | null; barcode: string | null }>(

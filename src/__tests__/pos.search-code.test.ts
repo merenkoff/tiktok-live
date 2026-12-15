@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import cases from './fixtures/catalog-code-cases.json';
 import {
   codeQuery,
-  MAX_CODE_HITS,
+  MAX_CODE_CARDS,
   orderCodeHits,
   seriesOf,
   type CodeMatch,
@@ -78,17 +78,39 @@ describe('a word read as a code', () => {
     expect(orderCodeHits(ROWS, codeQuery('т00052', series)!)[0]).not.toHaveProperty('code_note');
   });
 
-  it('keeps a card’s variants together and at most twenty rows', () => {
-    const many = Array.from({ length: 30 }, (_, i) => ({
-      key: String(i),
-      product_id: 1 + (i % 3),
+  it('keeps each card whole, in the order its variants came, and at most ten cards', () => {
+    // A whole model under one code: thirty variants of one card, interleaved
+    // with eleven other cards — none of it may be cut in half.
+    const big = Array.from({ length: 30 }, (_, i) => ({
+      key: `big${i}`,
+      product_id: 99,
+      sku: `т${String(500 - i).padStart(5, '0')}`,
+      barcode: null,
+      sale_codes: ['K9'],
+    }));
+    const small = Array.from({ length: 11 }, (_, i) => ({
+      key: `s${i}`,
+      product_id: 1 + i,
       sku: `т${String(100 + i).padStart(5, '0')}`,
       barcode: null,
       sale_codes: ['K9'],
     }));
-    const hits = orderCodeHits(many, codeQuery('k9', [])!);
-    expect(hits).toHaveLength(MAX_CODE_HITS);
-    const cards = hits.map((h) => h.product_id);
-    expect(cards).toEqual([...cards].sort((a, b) => a - b));
+    const rows = [...small.slice(0, 5), ...big, ...small.slice(5)];
+    const hits = orderCodeHits(rows, codeQuery('k9', [])!);
+    const cards = [...new Set(hits.map((h) => h.product_id))];
+    expect(cards).toHaveLength(MAX_CODE_CARDS);
+    // Cards of one rank by their best article — never by name.
+    expect(cards).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // A card that made it is there whole and in the order it came.
+    const kept = orderCodeHits([...big, ...small.slice(0, 2)], codeQuery('k9', [])!);
+    expect(kept.filter((h) => h.product_id === 99).map((h) => h.key)).toEqual(big.map((b) => b.key));
+  });
+
+  it('orders cards of one rank by article, whatever order the rows came in', () => {
+    const read = codeQuery('52', series)!;
+    const forward = orderCodeHits(ROWS, read).map((h) => h.key);
+    const backward = orderCodeHits([...ROWS].reverse(), read).map((h) => h.key);
+    expect(forward).toEqual(['C', 'D']);
+    expect(backward).toEqual(forward);
   });
 });

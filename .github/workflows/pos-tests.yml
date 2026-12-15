@@ -12,6 +12,10 @@ on:
       - '.github/releases/**'
       - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
+      # pos/src/lib/searchCode.test.ts holds the till's copy to the server's
+      # file and both tills' cases to the server's table (track ТП).
+      - 'src/pos/searchCode.ts'
+      - 'src/__tests__/fixtures/catalog-code-cases.json'
   pull_request:
     paths:
       - 'pos/**'
@@ -22,6 +26,8 @@ on:
       - '.github/releases/**'
       - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
+      - 'src/pos/searchCode.ts'
+      - 'src/__tests__/fixtures/catalog-code-cases.json'
 
 jobs:
   unit:
