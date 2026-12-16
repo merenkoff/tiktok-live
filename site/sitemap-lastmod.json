@@ -8,12 +8,12 @@
     "hash": "26f36f5d51cdb295"
   },
   "/pos": {
-    "lastmod": "2026-12-11",
-    "hash": "70e9069d94e8bc45"
+    "lastmod": "2026-12-15",
+    "hash": "7e9db21eda5fe3f6"
   },
   "/pos/odyah": {
-    "lastmod": "2026-12-11",
-    "hash": "26d628cb511c122a"
+    "lastmod": "2026-12-16",
+    "hash": "bc8ca16e4232f5c9"
   },
   "/pos/kvity": {
     "lastmod": "2026-12-11",
@@ -36,20 +36,24 @@
     "hash": "f5f6f3b3767a67e5"
   },
   "/dovidka": {
-    "lastmod": "2026-12-11",
-    "hash": "727b073fe2f20363"
+    "lastmod": "2026-12-16",
+    "hash": "be9e7cef8152a0ff"
   },
   "/about": {
     "lastmod": "2026-12-09",
     "hash": "721e835ca1cc65cd"
+  },
+  "/privacy": {
+    "lastmod": "2026-12-14",
+    "hash": "b146b7d4e5d06c89"
   },
   "/dovidka/vlasnyk-pochatok": {
     "lastmod": "2026-12-11",
     "hash": "5f43bef3922f4da6"
   },
   "/dovidka/kasyr": {
-    "lastmod": "2026-12-10",
-    "hash": "df7c6bd9312baac9"
+    "lastmod": "2026-12-16",
+    "hash": "261d5406c0740bfd"
   },
   "/dovidka/restoran-ta-kafe": {
     "lastmod": "2026-12-10",
@@ -88,8 +92,8 @@
     "hash": "d0c993072f594f3f"
   },
   "/dovidka/oblik-odyagu-za-rozmiramy-i-koloramy": {
-    "lastmod": "2026-10-26",
-    "hash": "7ca38b451f7c0463"
+    "lastmod": "2026-12-16",
+    "hash": "6704f9101d357dae"
   },
   "/dovidka/yak-vidkryty-magazyn-odyagu-fop-kved-prro": {
     "lastmod": "2026-11-03",

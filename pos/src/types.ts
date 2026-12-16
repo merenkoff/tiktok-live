@@ -613,6 +613,13 @@ export interface CatalogItem {
    */
   popular_rank?: number | null;
   /**
+   * Only in an answer to `code` (track ТП, `lib/searchCode.ts`): why this row
+   * is a «Точний збіг», and — when a series letter was corrected — what was
+   * looked for («шукаю т00052»).
+   */
+  code_match?: 'barcode' | 'article' | 'series' | 'sale_code';
+  code_note?: string;
+  /**
    * On the day's manual stop-list («сьогодні не робимо», migration 050). The
    * row stays in the answer so the tile greys with a caption instead of
    * vanishing; `stop_listed_on` is the raw store-local day, so a snapshot
@@ -1031,6 +1038,12 @@ export interface Product {
   menu_hidden?: boolean;
   /** «Не показувати на сайті» (migration 131, the online store). Absent on an older payload → false. */
   online_hidden?: boolean;
+  /**
+   * The name the website shows (migration 153, the online store); null — the
+   * till's `name`. The till, receipts and price tags never read it. Absent on
+   * an older payload → none.
+   */
+  online_name?: string | null;
   /** On the till's home screen (migration 112). Absent on an older payload → false. */
   till_home?: boolean;
   /**

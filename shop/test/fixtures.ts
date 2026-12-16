@@ -1,6 +1,14 @@
 // A fake POS storefront API: answers by path, records every request.
 
+import type { TemplateRegistry } from '../src/templates/types.js';
 import type { Shop, ShopProduct } from '../src/types.js';
+
+/**
+ * No store has a template of its own. The fixtures' store is `evelin`, which
+ * draws with its own template in the real registry (track ПШ) — a test of the
+ * BASE pages passes this one, a test of that template passes none.
+ */
+export const NO_TEMPLATES: TemplateRegistry = { byStore: {}, looks: {} };
 
 export const SHOP: Shop = {
   code: 'evelin',

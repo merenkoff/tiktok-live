@@ -63,6 +63,11 @@ export interface VariantDraft {
 
 export interface ProductDraft {
   name: string;
+  /**
+   * The name the website shows (migration 153); '' = the till's name. Asked
+   * only where the store sells online; the till never reads it.
+   */
+  onlineName: string;
   description: string;
   composition: string;
   allergens: string[];
@@ -142,6 +147,7 @@ export function variantDraftOf(v: ProductVariant): VariantDraft {
 export function draftOf(product: Product): ProductDraft {
   return {
     name: product.name,
+    onlineName: product.online_name ?? '',
     description: product.description ?? '',
     composition: product.composition ?? '',
     allergens: [...(product.allergens ?? [])],
@@ -169,6 +175,7 @@ export function draftOf(product: Product): ProductDraft {
 export function emptyDraft(): ProductDraft {
   return {
     name: '',
+    onlineName: '',
     description: '',
     composition: '',
     allergens: [],
@@ -201,6 +208,7 @@ export function emptyDraft(): ProductDraft {
 export function createDirty(draft: ProductDraft, variantsTyped: boolean): boolean {
   return (
     draft.name.trim() !== '' ||
+    draft.onlineName.trim() !== '' ||
     draft.description.trim() !== '' ||
     draft.composition.trim() !== '' ||
     draft.allergens.length > 0 ||
@@ -375,6 +383,8 @@ export function variantPayload(
 export function detailsOf(d: ProductDraft) {
   return {
     name: d.name.trim(),
+    // Blank = the till's name on the website too.
+    online_name: d.onlineName.trim() || null,
     description: d.description,
     composition: d.composition,
     allergens: d.allergens,
@@ -398,18 +408,20 @@ export function detailsOf(d: ProductDraft) {
 }
 
 /**
- * What an EDIT sends: `detailsOf` without the two sets the card did not
- * change. The server reads an absent `menu_labels` / `allergens` as «leave»,
- * so a tab opened before someone else ticked «Рекомендуємо» (or an allergen)
- * cannot write the old set back by saving a new description. A create sends
+ * What an EDIT sends: `detailsOf` without the two sets and the website's name
+ * the card did not change. The server reads an absent `menu_labels` /
+ * `allergens` / `online_name` as «leave», so a tab opened before someone else
+ * ticked «Рекомендуємо» (or an allergen, or wrote the website's names in bulk)
+ * cannot write the old value back by saving a new price. A create sends
  * `detailsOf` whole.
  */
 export function detailsPatch(before: ProductDraft, current: ProductDraft) {
-  const { menu_labels, allergens, ...rest } = detailsOf(current);
+  const { menu_labels, allergens, online_name, ...rest } = detailsOf(current);
   return {
     ...rest,
     ...(sameStrings(before.menuLabels, current.menuLabels) ? {} : { menu_labels }),
     ...(sameStrings(before.allergens, current.allergens) ? {} : { allergens }),
+    ...(before.onlineName.trim() === current.onlineName.trim() ? {} : { online_name }),
   };
 }
 
@@ -457,6 +469,7 @@ export function diffProduct(snapshot: ProductDraft, draft: ProductDraft): Produc
   return {
     details:
       snapshot.name.trim() !== draft.name.trim() ||
+      snapshot.onlineName.trim() !== draft.onlineName.trim() ||
       snapshot.description !== draft.description ||
       snapshot.composition !== draft.composition ||
       !sameStrings(snapshot.allergens, draft.allergens) ||

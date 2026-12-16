@@ -172,6 +172,13 @@ export async function createServer(): Promise<FastifyInstance> {
     return reply.type('text/html; charset=utf-8').send(html);
   });
 
+  // The privacy policy (dist/privacy/index.html) — the address the Microsoft
+  // Store listing points at.
+  fastify.get('/privacy', async (_request, reply) => {
+    const html = await readFile(join(siteDistDir, 'privacy', 'index.html'), 'utf-8');
+    return reply.type('text/html; charset=utf-8').send(html);
+  });
+
   fastify.get('/pos', async (_request, reply) => {
     const html = await readFile(join(siteDistDir, 'pos.html'), 'utf-8');
     return reply.type('text/html; charset=utf-8').send(html);

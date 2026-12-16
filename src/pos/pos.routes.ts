@@ -29,6 +29,7 @@ import { registerDeviceRoutes } from './routes/devices.routes.js';
 import { registerDeliveryRoutes } from './routes/delivery.routes.js';
 import { registerLiveDeskRoutes } from './routes/live-desk.routes.js';
 import { registerOnlineStoreRoutes } from './routes/online-store.routes.js';
+import { registerOnlinePayRoutes } from './routes/online-pay.routes.js';
 import { registerPrinterProfileRoutes } from './routes/printer-profiles.routes.js';
 import { registerTablesRoutes } from './routes/tables.routes.js';
 import { registerFiscalRoutes } from './routes/fiscal.routes.js';
@@ -107,6 +108,9 @@ export const POS_ROUTE_GROUPS: PosRouteGroup[] = [
   // The online store (track ІМ): its module arrives through `module_remotes`,
   // so it is core for the reason above; every route checks the store's key.
   { moduleId: null, register: registerOnlineStoreRoutes },
+  // Card payment on the website (track ОП): the same reason, gated by the
+  // `online-pay` key with the online store it pays for.
+  { moduleId: null, register: registerOnlinePayRoutes },
   // Shared printer profiles (TechDocs/POS_PRINTER_PROFILES.md): every store
   // prints, so a core group — the till reports, and reads what was approved.
   { moduleId: null, register: registerPrinterProfileRoutes },

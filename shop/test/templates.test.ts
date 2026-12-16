@@ -2,9 +2,9 @@
 // link, linked to its own files, held to the hooks `shop.js` reads, and the
 // store's own «not found» page instead of Fastify's JSON.
 
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
@@ -132,6 +132,36 @@ describe('the policy and the files', () => {
     }
     // The generated theme is still there.
     expect((await server.inject({ url: '/assets/theme/evelin.css' })).statusCode).toBe(200);
+  });
+
+  it('keeps every stylesheet whole: a comment ends where it was meant to, and every file it names is there', () => {
+    const sheets = (readdirSync(BASE_PUBLIC, { recursive: true }) as string[]).filter((name) => name.endsWith('.css'));
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const name of sheets) {
+      const file = join(BASE_PUBLIC, name);
+      const rules = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      // A comment that holds «*/» (a path like fonts/*/x) ends there: its tail then stands before the next rule as
+      // part of that rule's selector, and a browser drops the rule — a font face, once, and the text fell to another font.
+      expect(rules.includes('*/'), `${name}: a comment ends early`).toBe(false);
+      // An address in double quotes, in single quotes, or in none: each its own group.
+      for (const [, double, single, bare] of rules.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/g)) {
+        const target = (double ?? single ?? bare ?? '').trim();
+        if (!target || /^(data:|https?:|\/)/.test(target)) continue;
+        const path = join(dirname(file), target.replace(/[?#].*$/, ''));
+        expect(existsSync(path), `${name} names ${relative(BASE_PUBLIC, path)}`).toBe(true);
+      }
+    }
+  });
+
+  it('keeps the ribbon of a broadcast on the screen of the narrowest phone', () => {
+    // «Зараз ефір у TikTok» and «Мої резерви» stand on one line that never wraps, 315 px of pills and 32 of margins:
+    // on a phone 320 wide — or a bigger one with its text set large — the whole page scrolled sideways while a
+    // broadcast was on. Measured in a browser: the smaller pills fit from 310 px up, and under that they go one
+    // over the other.
+    const book = readFileSync(join(BASE_PUBLIC, 't/evelin/kazka-knyzhka.css'), 'utf8');
+    expect(book).toContain('.ev-v-knyzhka .ev-air-row{flex-wrap:nowrap;');
+    expect(book).toContain('@media(max-width:349px){\n.ev-v-knyzhka .ev-air a,.ev-v-knyzhka .ev-air strong{gap:6px;padding:0 10px;font-size:13px}\n}');
+    expect(book).toContain('@media(max-width:309px){\n.ev-v-knyzhka .ev-air-row{flex-wrap:wrap;justify-content:center}\n}');
   });
 });
 

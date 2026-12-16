@@ -5,7 +5,8 @@
 // The «Відбір» panel under the product list's search box: a row per article
 // series the shop numbers its goods in («від 200», «від 52»), and the days the
 // goods were entered. The owner types bare numbers — the series is the row, so
-// neither the zeros nor the letter in front have to be typed.
+// neither the zeros nor the letter in front have to be typed. Above them,
+// «Точний артикул»: articles matched whole, which the search box cannot do.
 
 import {
   dayBefore,
@@ -44,6 +45,23 @@ export function ListNarrowPanel({
 
   return (
     <div className="rounded-xl bg-sq-sidebar px-3 py-3 space-y-3" data-testid="list-narrow">
+      <div className="space-y-2">
+        <p className={captionClass}>Точний артикул</p>
+        <input
+          type="search"
+          className="sq-input !bg-sq-surface w-full max-w-md"
+          aria-label="Точний артикул"
+          placeholder="Напр. 0000164 або 0000164, т00052"
+          autoComplete="off"
+          spellCheck={false}
+          value={narrow.exact ?? ''}
+          onChange={(e) => onChange({ ...narrow, exact: e.target.value })}
+        />
+        <p className="text-[13px] text-sq-muted leading-snug">
+          Лише товари з таким самим артикулом, не з частиною його. Кілька — через кому або пробіл.
+        </p>
+      </div>
+
       {rows.length > 0 && (
         <div className="space-y-2">
           <p className={captionClass}>Артикул</p>

@@ -158,6 +158,46 @@ describe('«Відбір» by article', () => {
   });
 });
 
+describe('«Відбір» by the exact article', () => {
+  it('keeps exactly the variants named, not every article that holds the number', async () => {
+    const user = userEvent.setup();
+    getProducts.mockResolvedValue([
+      card(1, 'Боді старе', ['0000164', '0000165']),
+      card(2, 'Боді інше', ['00001640']),
+      card(3, 'Футболка нова', ['т00052', 'т00053']),
+    ]);
+    open('/admin/products');
+    await screen.findByText('Боді старе');
+    await user.click(screen.getByTestId('narrow-toggle'));
+    await user.type(screen.getByLabelText('Точний артикул'), '0000164, т00053');
+
+    expect(screen.getByText('Боді старе')).toBeInTheDocument();
+    expect(screen.getByText('Футболка нова')).toBeInTheDocument();
+    expect(screen.queryByText('Боді інше')).toBeNull();
+    expect(screen.getByTestId('narrow-summary')).toHaveTextContent('За відбором: 2 товари, 2 варіанти.');
+    expect(screen.getByTestId('where')).toHaveTextContent('?sku=0000164,+т00053');
+
+    await user.click(screen.getByRole('button', { name: /Обрати всі показані \(2\)/ }));
+    await user.click(screen.getByRole('button', { name: /Друк цінників/ }));
+    expect(tagsDialog).toHaveBeenLastCalledWith([
+      { name: 'Боді старе', skus: ['0000164'] },
+      { name: 'Футболка нова', skus: ['т00053'] },
+    ]);
+  });
+
+  it('is offered to a shop whose articles are no numbered series', async () => {
+    const user = userEvent.setup();
+    getProducts.mockResolvedValue([card(1, 'Сукня', ['SK-RED']), card(2, 'Шарф', ['SC-BLUE'])]);
+    open('/admin/products');
+    await screen.findByText('Сукня');
+    await user.click(screen.getByTestId('narrow-toggle'));
+    expect(screen.queryByText('Артикул')).toBeNull();
+    await user.type(screen.getByLabelText('Точний артикул'), 'sk-red');
+    expect(screen.getByText('Сукня')).toBeInTheDocument();
+    expect(screen.queryByText('Шарф')).toBeNull();
+  });
+});
+
 describe('«Відбір» by the day the goods were entered', () => {
   it('keeps what was entered from that day on', async () => {
     open('/admin/products?made=2026-12-01..');

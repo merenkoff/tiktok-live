@@ -39,6 +39,7 @@ export default defineConfig(
       'src/pos/fiscal/providers/checkbox/sandbox-offline.ts',
       'src/pos/fiscal/providers/checkbox/sandbox-rounding.ts',
       'src/pos/fiscal/providers/cashalot/sandbox.ts',
+      'src/pos/acquiring/providers/liqpay/sandbox.ts',
       'src/__tests__/helpers/fake-cashalot-server.ts',
     ],
     rules: { 'no-console': 'off' },

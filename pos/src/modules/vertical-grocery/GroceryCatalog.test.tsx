@@ -8,13 +8,20 @@
 
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCatalogItem } from '@host/test/utils';
 import type { CatalogItem } from '@host/types';
 
 const rows: CatalogItem[] = [];
 const lookupBarcode = vi.fn(async (): Promise<CatalogItem[]> => []);
 const getCatalog = vi.fn(async (_opts?: { barcode?: string }): Promise<CatalogItem[]> => []);
+/**
+ * The hook's lookup of a 2.11.3+ host (track ТП). Absent by default: the tests
+ * above the «host that reads codes» block are a host from 2.11.1/2.11.2, which
+ * is platform 27 too and has only the plain barcode lookup.
+ */
+type CodeLookup = { items: CatalogItem[]; several: boolean };
+let lookupCode: ((code: string) => Promise<CodeLookup>) | undefined;
 
 vi.mock('@pos/platform', async () => {
   const real = await vi.importActual<typeof import('@pos/platform')>('@pos/platform');
@@ -35,6 +42,7 @@ vi.mock('@pos/platform', async () => {
       selectCatalogBarTag: () => undefined,
       goBackOne: () => undefined,
       lookupBarcode,
+      ...(lookupCode ? { lookupCode } : {}),
       refresh: async () => undefined,
     };
   }
@@ -197,5 +205,65 @@ describe('the grocery catalog', () => {
     render(<GroceryCatalog active={false} stockEpoch={0} />);
     await user.keyboard('4820003000012{Enter}');
     expect(getCatalog).not.toHaveBeenCalled();
+  });
+});
+
+describe('GroceryCatalog on a host that reads codes (ТП4-0)', () => {
+  const lookup = vi.fn(async (_code: string): Promise<CodeLookup> => ({ items: [], several: false }));
+
+  beforeEach(() => {
+    lookup.mockReset();
+    lookup.mockResolvedValue({ items: [], several: false });
+    lookupCode = lookup;
+    getCatalog.mockClear();
+  });
+
+  afterEach(() => {
+    lookupCode = undefined;
+  });
+
+  it('asks the host, rings what it found and leaves the tiles alone', async () => {
+    lookup.mockResolvedValueOnce({ items: [milk], several: false });
+    const user = userEvent.setup();
+    render(<GroceryCatalog active stockEpoch={0} />);
+    await user.keyboard('MLK-25{Enter}');
+
+    await vi.waitFor(() => expect(useCartStore.getState().lines).toHaveLength(1));
+    expect(lookup).toHaveBeenCalledWith('MLK-25');
+    // The direct barcode read is the older host's path only.
+    expect(getCatalog).not.toHaveBeenCalled();
+    expect(screen.getByTestId('grocery-tile-7')).toBeInTheDocument();
+    expect(screen.getByTestId('grocery-tile-9')).toBeInTheDocument();
+  });
+
+  it('opens the weight pad for a weighed good the host found', async () => {
+    lookup.mockResolvedValueOnce({ items: [gouda], several: false });
+    const user = userEvent.setup();
+    render(<GroceryCatalog active stockEpoch={0} />);
+    await user.keyboard('2900000000070{Enter}');
+    expect(await screen.findByTestId('weight-pad')).toBeInTheDocument();
+    expect(useCartStore.getState().lines).toHaveLength(0);
+  });
+
+  it('says why it rang nothing: an unknown code, an article of several goods, a failed lookup', async () => {
+    const user = userEvent.setup();
+    render(<GroceryCatalog active stockEpoch={0} />);
+    await user.keyboard('4820000000000{Enter}');
+    await vi.waitFor(() =>
+      expect(useCartStore.getState().banner).toBe('Не знайдено ні штрихкоду, ні артикулу «4820000000000»')
+    );
+
+    lookup.mockResolvedValueOnce({ items: [], several: true });
+    await user.keyboard('MLK-1{Enter}');
+    await vi.waitFor(() =>
+      expect(useCartStore.getState().banner).toBe('Знайдено кілька товарів — наберіть у пошуку')
+    );
+
+    lookup.mockRejectedValueOnce(new Error('network down'));
+    await user.keyboard('4820003000012{Enter}');
+    await vi.waitFor(() =>
+      expect(useCartStore.getState().banner).toBe('Не вдалося знайти штрихкод — спробуйте ще раз')
+    );
+    expect(useCartStore.getState().lines).toHaveLength(0);
   });
 });

@@ -304,12 +304,22 @@ lucide, на цьому хості працює як і був — жоден й
 Зміна сенсу: модуль термінала, зібраний під 27, на хості 26 не має ні гнізд, ні команди, тож мусить чекати хоста 27.
 Модулі, зібрані під 26, вантажаться як були.
 
-### 28 (2026-12-11) — термінал Ingenico (B-POS Light)
+### 28 (2026-12-16) — поле пошуку читає код у кожній вертикалі
 
-Барель експортує `bposTerminal` / `bposTerminalInterrupt` (обгортки команд Tauri `bpos_terminal` /
-`bpos_terminal_interrupt`) і типи `BposTerminalOp`, `BposTerminalReply`, `BposFields`
-([POS_CARD_TERMINAL_UKRSIBBANK.md](POS_CARD_TERMINAL_UKRSIBBANK.md)). Гнізда ті самі, що в 27.
+Трек ТП, фаза ТП4-А ([POS_TILL_SEARCH.md](POS_TILL_SEARCH.md) §12). `@pos/platform/ui` експортує смугу «Точний збіг»
+`CodeStrip` (з `CodeRowState`, `CLOTHING_AMBIGUOUS` / `DEFAULT_AMBIGUOUS`) і поле пошуку навколо неї — хук
+`useCodeSearch` (з `CLOTHING_WORDS` / `DEFAULT_WORDS` і типами), а також `codeCards` / `isCodeWord` /
+`tileArticleNote`. Каса одягу перейшла на них першою, без зміни поведінки (крім ТП-Д12: аркуш ваги, відкритий зі
+смуги, лишає слово в полі до «Додати»).
 
-Лише додавання: модулі, зібрані під 27, вантажаться як були. `ukrsib-terminal`, зібраний під 28, на хості 27 не має
-команди, тож мусить чекати хоста 28.
+Зміна сенсу, якої знімок назв не бачить: смуга читає поля, які `useSalesCatalog` отримав лише в 2.11.3 (опція
+`code`, `codeHits`, `gridQuery`, `gridFailedFor`, `lookupCode`), а 2.11.1 і 2.11.2 — теж платформа 27, але без них.
+Модуль вертикалі зі смугою мусить чекати хоста 28. Сам хук читає каталог без цих полів як «смуги немає». Модулі,
+зібрані під 27, вантажаться як були. Модулі банківських терміналів (#611, #612) теж збиралися піднімати до 28:
+хто з них зіллється після цього, дописує свою причину до 28, доки збірку з 28 не опубліковано.
+
+Туди ж, тим самим номером (збірки з 28 ще не було): термінал Ingenico за протоколом «B-POS Light». Барель експортує
+`bposTerminal` / `bposTerminalInterrupt` (обгортки команд Tauri `bpos_terminal` / `bpos_terminal_interrupt`) і типи
+`BposTerminalOp`, `BposTerminalReply`, `BposFields` ([POS_CARD_TERMINAL_UKRSIBBANK.md](POS_CARD_TERMINAL_UKRSIBBANK.md)).
+Гнізда ті самі, що в 27. `ukrsib-terminal`, зібраний під 28, на хості 27 не має команди, тож мусить чекати хоста 28.
 

@@ -63,6 +63,7 @@ import {
   VERIFY_TTL_MINUTES,
 } from './live-verify.service.js';
 import { OnlineOrderError } from './online-store/orders.service.js';
+import { SHOP_NAME_SQL } from './online-store/sql.js';
 import { formatUahGuestCompact } from './public-menu/format.js';
 
 /** Codes one chat may ask for in an hour. */
@@ -520,11 +521,18 @@ interface Delivery {
   noticeIds: number[];
 }
 
+/**
+ * What the buyer holds, by the name the cart page the message links to shows:
+ * the website's (migration 153) in a store that runs the online store, the
+ * till's where there is no website to read another one on.
+ */
 async function holdsOf(storeId: number, buyerId: number): Promise<HoldLine[]> {
   const { rows } = await pool.query(
     `SELECT c.id, c.quantity, c.expires_at, c.promoted_at, c.held_at,
-            p.name AS product_name, v.label, v.price_cents
+            CASE WHEN s.module_remotes ? 'online-store' THEN ${SHOP_NAME_SQL} ELSE p.name END AS product_name,
+            v.label, v.price_cents
        FROM pos_live_claims c
+       JOIN pos_stores s ON s.id = c.store_id
        JOIN pos_variants v ON v.id = c.variant_id
        JOIN pos_products p ON p.id = v.product_id
       WHERE c.store_id = $1 AND c.buyer_id = $2 AND c.status = 'held' AND NOT c.soft

@@ -22,6 +22,7 @@
     "fiscal:sandbox:weighed": "tsx src/pos/fiscal/providers/checkbox/sandbox-weighed.ts",
     "fiscal:sandbox:prepayment": "tsx src/pos/fiscal/providers/checkbox/sandbox-prepayment.ts",
     "fiscal:sandbox:cashalot": "tsx src/pos/fiscal/providers/cashalot/sandbox.ts",
+    "acquiring:sandbox:liqpay": "tsx src/pos/acquiring/providers/liqpay/sandbox.ts",
     "docker:build": "docker build -t tiktok-live-automation .",
     "docker:run": "docker run -it --env-file .env tiktok-live-automation",
     "docker:deps": "docker compose up -d postgres redis"
@@ -43,7 +44,7 @@
     "@fastify/websocket": "^11.3.8",
     "axios": "^1.22.0",
     "bcryptjs": "^3.0.3",
-    "bullmq": "^5.81.6",
+    "bullmq": "^6.7.14",
     "dotenv": "^16.3.1",
     "fastify": "^5.12.8",
     "ioredis": "^5.3.2",

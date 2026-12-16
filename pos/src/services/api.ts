@@ -346,14 +346,19 @@ class PosApi {
     /** A page of CARDS — `limit` products from the `offset`-th, every variant of each. */
     limit?: number;
     offset?: number;
+    /** ONE word read as a code — the «Точний збіг» hits only (track ТП, `lib/searchCode.ts`). */
+    code?: string;
+    /** With `code`: the scanner's path — a barcode and a whole article only. */
+    scan?: boolean;
   }): Promise<CatalogItem[]> {
-    const { snapshot, include_unsellable, home, ...rest } = params ?? {};
+    const { snapshot, include_unsellable, home, scan, ...rest } = params ?? {};
     const { data } = await this.client.get<CatalogItem[]>('/catalog', {
       params: {
         ...rest,
         ...(snapshot ? { all: '1' } : {}),
         ...(include_unsellable ? { include_unsellable: '1' } : {}),
         ...(home ? { home: '1' } : {}),
+        ...(scan ? { scan: '1' } : {}),
       },
     });
     return data;

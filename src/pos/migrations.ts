@@ -321,6 +321,14 @@ export const POS_MIGRATIONS = [
   // The two extras the site prices since СК7 — «Мережа магазинів» and
   // «Віддалена кухня» — join the operator's price list ONCE (track СК, Д24).
   '150_pos_billing_group_prices.sql',
+  // Card payment on the website (track ОП, ОП2, TechDocs/POS_ONLINE_PAYMENT.md
+  // §15.1): the store's acquirer keys, every attempt to pay, every message.
+  '151_pos_online_payments.sql',
+  // The service row «Сайт» that sells what the website was paid for (ОП-Д12).
+  '152_pos_site_seller.sql',
+  // A product's own name for the website; the till keeps its name (track ІМ,
+  // TechDocs/POS_ONLINE_STORE.md).
+  '153_pos_online_name.sql',
 ] as const;
 
 export function readMigration(file: string): string {

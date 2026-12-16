@@ -181,6 +181,8 @@ export const SUPPORT_CLOSED_READS: ReadonlySet<string> = new Set([
   'GET /store-group/transfers/goods',
   'GET /store-group/transfers/stores/:storeId/goods',
   'GET /store-group/transfers/:id',
+  // The acquirer's settings are money (track ОП, §15.4): not a visit's to read either.
+  'GET /online-pay/settings',
 ]);
 
 /** `METHOD /path` of the route a request matched — `routeUrl` as Fastify registered it. */

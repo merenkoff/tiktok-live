@@ -26,7 +26,8 @@ export const CTA = {
   stickyPos: 'sticky-pos',
   pricingFixPrice: 'pricing-fix-price',
   pricingCard: 'pricing-card',
-  download: (os: 'windows' | 'mac' | 'linux') => `download-${os}`,
+  // `store` is the Microsoft Store badge on the Windows card.
+  download: (os: 'windows' | 'mac' | 'linux' | 'store') => `download-${os}`,
   verticalCard: (slug: string) => `vertical-card-${slug}`,
   demoMenu: (slug: string) => `demo-menu-${slug}`,
   compareJump: 'compare-jump',

@@ -512,6 +512,15 @@ describe.skipIf(!hasDb)('the menu from store to store (СК4)', () => {
     expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
     expect((await product(b.storeId, `Чернетка ${run}`)).description).toBe('Наш опис');
 
+    // The website's own name (153) comes over with the card, and a re-run from
+    // a card that has none keeps B's rather than wiping it.
+    await pool.query(`UPDATE pos_products SET online_name = 'Чернетка для сайту' WHERE id = $1`, [draft.id]);
+    expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
+    expect(await product(b.storeId, `Чернетка ${run}`)).toMatchObject({ online_name: 'Чернетка для сайту' });
+    await pool.query(`UPDATE pos_products SET online_name = NULL WHERE id = $1`, [draft.id]);
+    expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
+    expect(await product(b.storeId, `Чернетка ${run}`)).toMatchObject({ online_name: 'Чернетка для сайту' });
+
     await pool.query(`UPDATE pos_products SET one_off = TRUE WHERE id = $1`, [draft.id]);
     expect((await copy('preview', { product_ids: [draft.id] })).statusCode).toBe(404);
   });

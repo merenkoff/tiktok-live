@@ -92,10 +92,15 @@ export function isOpenGroup(g: BuyerGroup): boolean {
   return g.held.length + g.queue.length + g.action.length > 0;
 }
 
-/** «Сукня A12 · 98 ×2» — the goods in the buyer's words, not the code alone. */
-export function itemText(claim: LiveClaim): string {
+/**
+ * «Сукня A12 · 98 ×2» — the goods in words, not the code alone. The desk reads
+ * the till's name; `forBuyer` the website's own where there is one (migration
+ * 153), so a message the buyer gets names the goods as the cart page it links
+ * to does.
+ */
+export function itemText(claim: LiveClaim, options: { forBuyer?: boolean } = {}): string {
   const parts: string[] = [];
-  if (claim.product) parts.push(claim.product.name);
+  if (claim.product) parts.push((options.forBuyer && claim.product.site_name) || claim.product.name);
   else if (claim.code) parts.push(claim.code);
   if (claim.variant?.label) parts.push(claim.variant.label);
   const head = parts.join(' · ') || claimSubject(claim) || 'товар';
@@ -122,12 +127,17 @@ export interface MessageOptions {
   reminder?: boolean;
 }
 
+/** A message the buyer reads calls the goods by the website's name. */
+const BUYER = { forBuyer: true } as const;
+
 /**
  * The message the host sends one buyer from the review — into Viber, Telegram
  * or Instagram, by hand, because she knows whom she writes to (§7, path (в)).
  * With the buyer's link it sends them to their cart for delivery and payment;
  * without one it asks for the details in words. Goods already ordered are not
- * listed again. Null when there is nothing to tell them.
+ * listed again. The goods go by the website's name where the store has one
+ * (migration 153), as the cart page says them. Null when there is nothing to
+ * tell them.
  */
 export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: MessageOptions = {}): string | null {
   const holding = holdingClaims(g);
@@ -145,7 +155,7 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
     for (const c of holding) {
       const cents = claimCents(c);
       sum += cents;
-      lines.push(`• ${itemText(c)}${cents > 0 ? ` — ${money(cents)}` : ''}`);
+      lines.push(`• ${itemText(c, BUYER)}${cents > 0 ? ` — ${money(cents)}` : ''}`);
     }
     if (holding.length > 1 && sum > 0) lines.push(`Разом: ${money(sum)}.`);
     if (g.holdUntil) lines.push(`Тримаємо до ${whenText(g.holdUntil, now)}.`);
@@ -155,8 +165,8 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
   if (g.queue.length > 0) {
     lines.push(
       g.queue.length === 1
-        ? `У черзі: ${itemText(g.queue[0]!)}${g.queue[0]!.waitlist_position ? ` (ви ${g.queue[0]!.waitlist_position}-і)` : ''} — напишемо, щойно звільниться.`
-        : `У черзі: ${g.queue.map((c) => itemText(c)).join('; ')} — напишемо, щойно звільниться.`
+        ? `У черзі: ${itemText(g.queue[0]!, BUYER)}${g.queue[0]!.waitlist_position ? ` (ви ${g.queue[0]!.waitlist_position}-і)` : ''} — напишемо, щойно звільниться.`
+        : `У черзі: ${g.queue.map((c) => itemText(c, BUYER)).join('; ')} — напишемо, щойно звільниться.`
     );
   }
   if (holding.length > 0) {

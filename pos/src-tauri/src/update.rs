@@ -39,6 +39,10 @@ pub struct UpdateInfo {
     /// Linux `.deb` install, which only root may replace. The UI says so
     /// beside the button, so the cashier is not surprised by the dialog.
     pub asks_admin_password: bool,
+    /// The Microsoft Store build: the Store installs its updates, so the till
+    /// neither checks GitHub nor knows whether a newer version exists. The UI
+    /// says so instead of «актуальна версія», which it cannot vouch for.
+    pub store_managed: bool,
 }
 
 /// How this install can take an update.
@@ -64,6 +68,7 @@ fn no_update(current_version: &Version) -> UpdateInfo {
         notes: None,
         can_self_update: how != SelfUpdate::ByHand,
         asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
+        store_managed: store_package(),
     }
 }
 
@@ -131,6 +136,9 @@ fn self_update() -> SelfUpdate {
 
     #[cfg(target_os = "windows")]
     {
+        if store_package() {
+            return SelfUpdate::ByHand;
+        }
         windows_self_update(tauri::utils::platform::bundle_type())
     }
 
@@ -138,6 +146,41 @@ fn self_update() -> SelfUpdate {
     {
         SelfUpdate::ByHand
     }
+}
+
+/// Whether this process runs from an MSIX package — the Microsoft Store
+/// build (`pos/msix/`, `pos-msix.yml`). Such a till is updated by the Store
+/// alone: Store policy forbids an app replacing its own code, and the package
+/// folder (`WindowsApps`) is read-only anyway. So it neither offers the button
+/// nor says that a newer `setup.exe` exists — `check_for_update` answers «no
+/// update» before asking GitHub at all, with `store_managed` set so the UI
+/// says who updates this till rather than claiming it is up to date.
+///
+/// `GetCurrentPackageFullName` (kernel32, Windows 8+) answers
+/// `APPMODEL_ERROR_NO_PACKAGE` for a process without a package identity — the
+/// `setup.exe` and `.msi` installs — and `ERROR_INSUFFICIENT_BUFFER` for a
+/// packaged one, since we pass no buffer. Declared by hand so the crate gains
+/// no `windows` dependency for one call.
+#[cfg(target_os = "windows")]
+fn store_package() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(
+            package_full_name_length: *mut u32,
+            package_full_name: *mut u16,
+        ) -> i32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+    let mut length: u32 = 0;
+    // SAFETY: a valid pointer to a zero length and a null buffer is the
+    // documented way to ask only for the length; nothing is written past it.
+    let rc = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    rc != APPMODEL_ERROR_NO_PACKAGE
+}
+
+#[cfg(not(target_os = "windows"))]
+fn store_package() -> bool {
+    false
 }
 
 /// The Windows half of [`self_update`]: only the per-user `setup.exe` updates
@@ -206,6 +249,11 @@ fn pick_asset(assets: &[GhAsset]) -> Option<String> {
 pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, String> {
     let current_version = app.package_info().version.clone();
 
+    // The Microsoft Store build is updated by the Store (see `store_package`).
+    if store_package() {
+        return Ok(no_update(&current_version));
+    }
+
     let client = match reqwest::Client::builder()
         .user_agent(format!("liveshop-pos/{current_version}"))
         .timeout(std::time::Duration::from_secs(10))
@@ -246,6 +294,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, Strin
         notes: release.body,
         can_self_update: how != SelfUpdate::ByHand,
         asks_admin_password: how == SelfUpdate::InPlaceWithPassword,
+        store_managed: store_package(),
     })
 }
 

@@ -77,7 +77,7 @@ describe('RegisterPage as the sell-screen frame', () => {
   it('renders the bundled clothing catalog for a clothing store', async () => {
     signIn('clothing');
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
   });
 
   it("renders the store vertical's own catalog when its module is loaded", async () => {
@@ -103,7 +103,7 @@ describe('RegisterPage as the sell-screen frame', () => {
   it('mounts no wedge input at all on the tablet with the bundled clothing catalog', async () => {
     signIn('clothing');
     const { container } = renderWithProviders(<RegisterPage />, { shell: 'tablet' });
-    await screen.findByPlaceholderText(/^Пошук/);
+    await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/);
     expect(container.querySelector('input.sr-only')).toBeNull();
     expect(document.activeElement).toBe(document.body);
   });
@@ -125,7 +125,7 @@ describe('RegisterPage as the sell-screen frame', () => {
     // and the shop still has to be able to sell.
     signIn('flowers');
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
   });
 
   it('falls back when the vertical catalog throws while rendering', async () => {
@@ -134,7 +134,7 @@ describe('RegisterPage as the sell-screen frame', () => {
       throw new Error('boom');
     });
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    await waitFor(() => expect(screen.getByPlaceholderText(/^Пошук/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument());
   });
 });
 
@@ -162,7 +162,7 @@ describe('RegisterPage with a café line', () => {
     signIn('cafe');
     ringOatLatte();
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     expect(screen.getAllByText('M · вівсяне').length).toBeGreaterThan(0);
     expect(screen.getAllByTestId('cart-line-note')[0]).toHaveTextContent('гарячіше');
@@ -176,7 +176,7 @@ describe('RegisterPage with a café line', () => {
     const parkCart = vi.spyOn(api, 'parkCart').mockResolvedValue({ id: 1, label: 'Оксана', items: [] } as never);
     vi.spyOn(api, 'listParkedCarts').mockResolvedValue([]);
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByTestId('park-cart')[0]);
     const sheet = await screen.findByTestId('park-cart-sheet');
@@ -223,7 +223,7 @@ describe('RegisterPage success screen — the order number (К3d)', () => {
       makeSaleDetail({ order_no: null, local_order_no: 1, receipt_number: 'OFF-ABCD1234' })
     );
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     expect(await screen.findByTestId('order-no')).toHaveTextContent('К1');
@@ -238,7 +238,7 @@ describe('RegisterPage success screen — the order number (К3d)', () => {
       makeSaleDetail({ order_no: 42, receipt_number: 'ЧК-000042' })
     );
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     expect(await screen.findByTestId('order-no')).toHaveTextContent('42');
@@ -252,7 +252,7 @@ describe('RegisterPage success screen — the order number (К3d)', () => {
       makeSaleDetail({ order_no: null, local_order_no: 1, receipt_number: 'OFF-ABCD1234' })
     );
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     // The receipt number first: the sell screen has its own «Чек» heading too.
@@ -284,7 +284,7 @@ describe('RegisterPage success screen — the kitchen ticket (К3e)', () => {
     const sold = makeSaleDetail({ order_no: 42, receipt_number: 'ЧК-000042', client_uuid: 'u-42' });
     vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(sold);
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     expect(await screen.findByTestId('kitchen-status')).toHaveTextContent('Тікет надіслано на кухню');
@@ -301,7 +301,7 @@ describe('RegisterPage success screen — the kitchen ticket (К3e)', () => {
     vi.mocked(printKitchenTickets).mockResolvedValueOnce('no-printer');
     vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(makeSaleDetail({ order_no: 42 }));
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     expect(await screen.findByTestId('order-no')).toHaveTextContent('42');
@@ -314,7 +314,7 @@ describe('RegisterPage success screen — the kitchen ticket (К3e)', () => {
     ringEspresso();
     vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(makeSaleDetail({ receipt_number: 'ЧК-000001' }));
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     await payCash();
     expect(await screen.findByText('ЧК-000001')).toBeInTheDocument();
@@ -344,7 +344,7 @@ describe('RegisterPage — clearing the cart', () => {
       ],
     });
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Меню чека' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Очистити кошик' }));
@@ -366,7 +366,7 @@ describe('RegisterPage — clearing the cart', () => {
       ],
     });
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Меню чека' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Очистити кошик' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
@@ -399,7 +399,7 @@ describe('RegisterPage — a weighed line at checkout (TechDocs/grocery/G4_WEIGH
     ringCheese();
     const completeSale = vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(makeSaleDetail());
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     // 0,350 кг × 189,90 = 66,47 — the button says the same sum the server files.
     fireEvent.click(screen.getAllByRole('button', { name: 'Оплатити 66,47 ₴' })[0]);
@@ -418,7 +418,7 @@ describe('RegisterPage — a weighed line at checkout (TechDocs/grocery/G4_WEIGH
     const parkCart = vi.spyOn(api, 'parkCart').mockResolvedValue({ id: 1, label: 'Оксана', items: [] } as never);
     vi.spyOn(api, 'listParkedCarts').mockResolvedValue([]);
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByTestId('park-cart')[0]);
     const sheet = await screen.findByTestId('park-cart-sheet');
@@ -453,7 +453,7 @@ describe('RegisterPage — a dish from the remote kitchen (TechDocs/POS_REMOTE_K
     ringPizza();
     useCartStore.getState().setCheckoutHold('remote-kitchen', 'Страви з кухні: спершу запитайте кухню, коли буде готово.');
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Оплатити 200,00 ₴' })[0]);
     expect(await screen.findByText('Страви з кухні: спершу запитайте кухню, коли буде готово.')).toBeInTheDocument();
@@ -466,7 +466,7 @@ describe('RegisterPage — a dish from the remote kitchen (TechDocs/POS_REMOTE_K
     useCartStore.getState().setRemoteOrderId(5);
     const completeSale = vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(makeSaleDetail());
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Оплатити 200,00 ₴' })[0]);
     const dialog = await screen.findByRole('dialog', { name: 'Оплата' });
@@ -484,7 +484,7 @@ describe('RegisterPage — a dish from the remote kitchen (TechDocs/POS_REMOTE_K
     ringPizza();
     const completeSale = vi.spyOn(cashierApi, 'completeSale').mockResolvedValue(makeSaleDetail());
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-    expect(await screen.findByPlaceholderText(/^Пошук/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Оплатити 200,00 ₴' })[0]);
     const dialog = await screen.findByRole('dialog', { name: 'Оплата' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Готівка' }));

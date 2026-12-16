@@ -27,6 +27,7 @@ export function Footer() {
           {link('/yaku-kasu-obraty', 'Порівняння кас')}
           {link('/dovidka', 'Довідка')}
           {link('/about', 'Про сервіс')}
+          {link('/privacy', 'Конфіденційність')}
         </nav>
         <p className="text-xs text-faint max-w-sm">
           {'Власник сайту та сервіс — '}

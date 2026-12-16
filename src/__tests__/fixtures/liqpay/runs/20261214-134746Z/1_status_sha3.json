@@ -1,0 +1,16 @@
+{
+  "step": "1_status_sha3",
+  "at": "2026-12-14T13:47:47.129Z",
+  "request": {
+    "action": "status",
+    "order_id": "sb-20261214-134746z-probe",
+    "alg": "sha3-256"
+  },
+  "answer": {
+    "code": "payment_not_found",
+    "err_code": "payment_not_found",
+    "err_description": "Платіж не знайдено",
+    "result": "error",
+    "status": "error"
+  }
+}

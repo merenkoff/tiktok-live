@@ -17,12 +17,14 @@
  *
  * A scan does not replace the grid: the cashier alternates scanning packs and
  * tapping loose vegetables, so the tiles they tap stay where they were. This
- * catalog was the first to do that — the lookup goes through
+ * catalog was the first to do that — the lookup went through
  * `cashierApi.getCatalog` directly, at a time when the hook's `lookupBarcode`
- * showed the scanned product alone; since 2026-11-20 `lookupBarcode` is the
- * same pure lookup and every catalog behaves this way. What still differs from
- * the bundled catalog: a weighed tile keeps its markdown («229,90 → 189,90
- * ₴/кг», `groceryTile`).
+ * showed the scanned product alone; since 2026-11-20 the hook's lookup is the
+ * same pure lookup. Since ТП4-0 (TechDocs/POS_TILL_SEARCH.md §12) a host that
+ * has `lookupCode` (2.11.3+) is asked through it, so a code that is no
+ * barcode is looked up as a whole article of one product; an older host keeps
+ * the direct barcode lookup. What still differs from the bundled catalog: a
+ * weighed tile keeps its markdown («229,90 → 189,90 ₴/кг», `groceryTile`).
  *
  * The weight pad, the cart and the arithmetic are the host's (`WeightPad`,
  * `addWeighed`, `lineAmountCents` — platform 21); nothing here prices a line.
@@ -88,15 +90,28 @@ function GroceryCatalogBody({ active, stockEpoch }: SalesCatalogProps) {
   async function handleBarcode(code: string): Promise<void> {
     const barcode = code.trim();
     if (!barcode) return;
+    // The host's lookup (2.11.3+, track ТП) tries the barcode, then a whole
+    // article — of one product only — and says why it found nothing. It is
+    // probed per call: a platform-27 host from 2.11.1/2.11.2 lacks it, and
+    // then the scan stays the plain barcode lookup it always was.
+    const byCode = typeof catalog.lookupCode === 'function';
     let items: CatalogItem[];
+    let several = false;
     try {
-      items = await cashierApi.getCatalog({ barcode });
+      if (byCode) ({ items, several } = await catalog.lookupCode(barcode));
+      else items = await cashierApi.getCatalog({ barcode });
     } catch {
       setBanner('Не вдалося знайти штрихкод — спробуйте ще раз');
       return;
     }
     if (items.length === 0) {
-      setBanner('Штрихкод не знайдено');
+      setBanner(
+        several
+          ? 'Знайдено кілька товарів — наберіть у пошуку'
+          : byCode
+            ? `Не знайдено ні штрихкоду, ні артикулу «${barcode}»`
+            : 'Штрихкод не знайдено'
+      );
       return;
     }
     if (items.length === 1) ring(items[0]);

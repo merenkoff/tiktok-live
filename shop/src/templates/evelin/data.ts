@@ -1,7 +1,7 @@
 // What the «Evelin» pages read besides their own data (track ПШ3): the home
 // page's shelves and the goods of the product's first category for «Схожі
 // речі» — the storefront API's public reads. Whether a broadcast is on is the
-// frame's own read, before every page (`looks.ts`, `api.liveNow`).
+// frame's own read, before every page (`template.ts`, `api.liveNow`).
 
 import type { StorefrontApi } from '../../api.js';
 import type { Shop, ShopPage, ShopProduct } from '../../types.js';
@@ -24,7 +24,8 @@ export async function shelfOf(
   code: string,
   ask: { label: 'recommended' | 'hit' } | { sale: true }
 ): Promise<ShopPage | null> {
-  const page = await api.catalog(code, { ...ask, sort: 'new', available: true });
+  // Every view of the home page reads its three shelves: kept as long as the page may be (`catalogKept`).
+  const page = await api.catalogKept(code, { ...ask, sort: 'new', available: true });
   if (!page?.applied?.available) return null;
   if ('label' in ask && page.applied.label !== ask.label) return null;
   if ('sale' in ask && !page.applied.sale) return null;

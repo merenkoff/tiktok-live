@@ -103,7 +103,12 @@ export interface LiveClaim {
    */
   soft?: boolean;
   buyer: LiveClaimBuyer | null;
-  product: { id: number; name: string } | null;
+  /**
+   * `name` is the till's, what the desk shows. `site_name` (migration 153) is
+   * the website's own where the store sells online — what a message to the
+   * buyer calls the goods. Absent from an older server.
+   */
+  product: { id: number; name: string; site_name?: string | null } | null;
   variant: { id: number; label: string; price_cents: number } | null;
 }
 

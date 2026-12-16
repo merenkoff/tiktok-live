@@ -32,8 +32,21 @@ import { logger } from '../../logger.js';
 import { nextCounterValue } from '../core/counters.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
+  cardPaymentView,
+  FAILED_WATCH_MINUTES,
+  markPaymentAttentionSeenTx,
+  orderPayments,
+  PAID_UNSOLD_SQL,
+  PAYMENT_ATTENTION_EXISTS_SQL,
+  PAYMENT_ATTENTION_SQL,
+  paymentAttentionOf,
+  type CardPaymentView,
+  type OrderPaymentRow,
+  type PaymentAttention,
+} from '../acquiring/order-payment.js';
+import {
   DELIVERY_METHODS,
-  PAID_ON_HANDOVER,
+  PAID_BY_TRANSFER,
   type DeliveryMethod,
   type PaymentMethod,
   type ShopStore,
@@ -62,6 +75,12 @@ const PHONE_WINDOW_MS = 60 * 60 * 1000;
  * back (a restart mid-call), which is in doubt, not in progress.
  */
 export const WAYBILL_PENDING_MS = 3 * 60 * 1000;
+
+/**
+ * How long a card order holds its goods, and each «Оплатити» gives the buyer
+ * (track ОП, ОП-Д15): the reserve and LiqPay's `expired_date` are one time.
+ */
+export const CARD_HOLD_MINUTES = 30;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REF_RE = UUID_RE;
@@ -176,7 +195,10 @@ export interface OrderDelivery {
 export interface OnlineOrderItem {
   id: number;
   variant_id: number | null;
+  /** The till's name: what the shop packs the parcel and rings the sale by. */
   product_name: string;
+  /** The website's name the buyer read when ordering (migration 153); null — the same as `product_name`. */
+  online_name: string | null;
   variant_label: string;
   quantity: number;
   unit_price_cents: number;
@@ -236,10 +258,17 @@ export interface OnlineOrder {
    * pressed «Зрозуміло»; until then it is on «Потребують уваги».
    */
   sold_after_close: { at: string; seen: boolean } | null;
+  /**
+   * Card payments of this order that wait for the owner (track ОП, ОП2-В) —
+   * each with its sentence; empty once «Зрозуміло» was pressed.
+   */
+  payment_attention: PaymentAttention[];
   created_at: string;
   updated_at: string;
   items: OnlineOrderItem[];
   events?: OnlineOrderEvent[];
+  /** One order's card only: every attempt to pay it by card on the website (track ОП, §15.4). */
+  payments?: OrderPaymentRow[];
 }
 
 /** What the buyer's own «Дякуємо» page reads, by the order's uuid. No phone, nothing of the shop's staff. */
@@ -258,6 +287,12 @@ export interface BuyerOrderView {
   delivery: { method: DeliveryMethod; city_name: string | null; warehouse_name: string | null };
   ttn: string | null;
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
+  /**
+   * An order paid by card on the website (track ОП, ОП2-Б): where its payment
+   * stands, read from what LiqPay told the server — never from the buyer
+   * coming back to the page. Null for every other way of paying.
+   */
+  card_payment: CardPaymentView | null;
 }
 
 function iso(value: unknown): string | null {
@@ -282,6 +317,7 @@ function mapItem(row: Record<string, unknown>): OnlineOrderItem {
     id: Number(row.id),
     variant_id: row.variant_id == null ? null : Number(row.variant_id),
     product_name: String(row.product_name),
+    online_name: (row.online_name as string | null) ?? null,
     variant_label: String(row.variant_label ?? ''),
     quantity: Number(row.quantity),
     unit_price_cents: Number(row.unit_price_cents),
@@ -291,7 +327,8 @@ function mapItem(row: Record<string, unknown>): OnlineOrderItem {
 
 const ORDER_COLUMNS = `o.*, ${HELD_SQL} AS reserve_held,
   (SELECT json_build_object('id', lb.id, 'handle', lb.handle, 'nickname', lb.nickname)
-     FROM pos_live_buyers lb WHERE lb.id = o.live_buyer_id) AS live_buyer`;
+     FROM pos_live_buyers lb WHERE lb.id = o.live_buyer_id) AS live_buyer,
+  ${PAYMENT_ATTENTION_SQL} AS payment_attention`;
 
 function liveBuyerOf(raw: unknown): OnlineOrder['live_buyer'] {
   if (!raw || typeof raw !== 'object') return null;
@@ -338,6 +375,7 @@ function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): Onlin
       row.sold_after_close_at == null
         ? null
         : { at: iso(row.sold_after_close_at)!, seen: row.attention_seen_at != null },
+    payment_attention: paymentAttentionOf(row.payment_attention),
     created_at: iso(row.created_at)!,
     updated_at: iso(row.updated_at)!,
     items,
@@ -497,7 +535,7 @@ export async function buyerView(client: DbClient, store: ShopStore, row: Record<
     hold_until: status === 'new' && row.reserve_held === true ? iso(row.reserved_until) : null,
     total_cents: Number(row.total_cents),
     payment: row.payment as PaymentMethod,
-    prepay_details: PAID_ON_HANDOVER.includes(row.payment as PaymentMethod) ? null : store.settings.prepay_details,
+    prepay_details: PAID_BY_TRANSFER.includes(row.payment as PaymentMethod) ? store.settings.prepay_details : null,
     delivery: {
       method: delivery.method,
       city_name: delivery.city_name ?? null,
@@ -505,11 +543,25 @@ export async function buyerView(client: DbClient, store: ShopStore, row: Record<
     },
     ttn: status === 'shipped' || status === 'done' ? ((row.ttn as string | null) ?? null) : null,
     items: items.map((item) => ({
-      name: item.product_name,
+      name: item.online_name ?? item.product_name,
       label: item.variant_label,
       quantity: item.quantity,
       unit_price_cents: item.unit_price_cents,
     })),
+    card_payment:
+      row.payment === 'card_online'
+        ? await cardPaymentView(
+            client,
+            {
+              id: Number(row.id),
+              status: String(row.status),
+              sale_id: row.sale_id,
+              reserve_released_at: row.reserve_released_at,
+              reserved_until: row.reserved_until,
+            },
+            store.settings.payment_methods.includes('card_online')
+          )
+        : null,
   };
 }
 
@@ -549,7 +601,10 @@ export async function customerFor(client: DbClient, storeId: number, name: strin
 
 export interface FreeRow {
   variant_id: number;
+  /** The till's name. */
   product_name: string;
+  /** The website's own name (migration 153), or null: a buyer then reads `product_name`. */
+  online_name: string | null;
   label: string;
   price_cents: number;
   compare_at_cents: number | null;
@@ -573,7 +628,7 @@ async function lockAndReadFree(
     [storeId, variantIds]
   );
   const rows = await client.query(
-    `SELECT v.id AS variant_id, p.name AS product_name, v.label, v.price_cents, v.compare_at_cents,
+    `SELECT v.id AS variant_id, p.name AS product_name, p.online_name, v.label, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_variants v
      JOIN pos_products p ON p.id = v.product_id
@@ -588,6 +643,7 @@ async function lockAndReadFree(
       {
         variant_id: Number(row.variant_id),
         product_name: String(row.product_name),
+        online_name: row.online_name ?? null,
         label: String(row.label ?? ''),
         price_cents: Number(row.price_cents),
         compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
@@ -648,7 +704,9 @@ export async function writeOrderTx(
       clean.payment,
       clean.comment,
       total,
-      String(store.settings.hold_minutes),
+      // A card order holds its goods for the half hour the buyer has to pay
+      // (ОП-Д3, ОП-Д15) — each «Оплатити» then gives another 30 minutes.
+      String(clean.payment === 'card_online' ? CARD_HOLD_MINUTES : store.settings.hold_minutes),
       options.source,
       options.liveBuyerId ?? null,
     ]
@@ -659,8 +717,8 @@ export async function writeOrderTx(
     await client.query(
       `INSERT INTO pos_online_order_items
          (store_id, order_id, variant_id, quantity, unit_price_cents, compare_at_cents,
-          product_name, variant_label, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          product_name, variant_label, sort_order, online_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         store.id,
         orderId,
@@ -671,6 +729,8 @@ export async function writeOrderTx(
         row.product_name,
         row.label,
         index,
+        // What the buyer read, only where it is not the till's word.
+        row.online_name !== row.product_name ? row.online_name : null,
       ]
     );
   }
@@ -706,7 +766,8 @@ export async function createOnlineOrder(
         });
       }
       if (row.free < line.quantity) {
-        const words = caption(row.product_name, row.label);
+        // Said to the buyer, so by the name on the page they ordered from.
+        const words = caption(row.online_name ?? row.product_name, row.label);
         throw conflict(
           row.free === 0 ? `Уже немає в наявності: ${words}.` : `Немає стільки в наявності: ${words}. Зменште кількість.`,
           'out_of_stock',
@@ -764,6 +825,7 @@ export async function getOnlineOrder(storeId: number, orderId: number): Promise<
   return {
     ...order,
     waybill: { ...order.waybill, payment_control: contract.rows[0]?.on === true },
+    payments: await orderPayments(pool, storeId, orderId),
     events: events.rows.map((e) => ({
       kind: String(e.kind),
       staff_id: e.staff_id == null ? null : Number(e.staff_id),
@@ -785,8 +847,11 @@ const LIST_FILTERS: Record<string, readonly string[]> = {
   expired: ['expired'],
 };
 
-/** «Потребують уваги» (Д27): sold after it was closed, and nobody said «Зрозуміло» yet. */
-const ATTENTION_SQL = `(o.sold_after_close_at IS NOT NULL AND o.attention_seen_at IS NULL)`;
+/**
+ * «Потребують уваги» (Д27): sold after it was closed, or a card payment of it
+ * waits for the owner (ОП2-В), and nobody said «Зрозуміло» yet.
+ */
+const ATTENTION_SQL = `((o.sold_after_close_at IS NOT NULL AND o.attention_seen_at IS NULL) OR ${PAYMENT_ATTENTION_EXISTS_SQL})`;
 
 export async function listOnlineOrders(
   storeId: number,
@@ -1082,6 +1147,16 @@ export async function expireOnlineOrders(): Promise<number> {
      SET status = 'expired', updated_at = NOW()
      WHERE status = 'new' AND sale_id IS NULL AND reserve_released_at IS NULL
        AND reserved_until IS NOT NULL AND reserved_until <= NOW()
+       -- ОП2-В: an order whose card attempt is still open waits for the
+       -- reconcile to close it — a payment on the 29th minute whose word
+       -- comes on the 31st must find the order still new.
+       -- So does one whose attempt was declined a moment ago: LiqPay's page
+       -- still takes the card for FAILED_WATCH_MINUTES (§13.7, step 7).
+       AND NOT EXISTS (SELECT 1 FROM pos_online_payments p
+                        WHERE p.order_id = pos_online_orders.id
+                          AND (p.state IN ('created', 'pending')
+                               OR (p.state = 'failed'
+                                   AND p.expires_at > NOW() - make_interval(mins => ${FAILED_WATCH_MINUTES}))))
      RETURNING id, store_id`
   );
   for (const row of rows.rows) {
@@ -1114,7 +1189,7 @@ export async function lockedOrderLines(
   client: DbClient,
   storeId: number,
   orderId: number,
-  options: { offlineReplay?: boolean } = {}
+  options: { offlineReplay?: boolean; paidOnline?: boolean } = {}
 ): Promise<OrderSaleLines> {
   const row = await readOrder(client, storeId, orderId, true);
   const status = row.status as OrderStatus;
@@ -1123,7 +1198,10 @@ export async function lockedOrderLines(
   // cancelled or ran out. The goods left with the buyer hours ago, so the sale
   // stands — refusing it would lose a receipt, not the goods — and the order
   // is marked for the owner instead.
-  const afterClose = options.offlineReplay === true && (status === 'cancelled' || status === 'expired');
+  // ОП-Д4: so does an order the buyer paid by card on the website — the money
+  // is taken, and the sale is what records it (the owner returns it, ОП6).
+  const afterClose =
+    (options.offlineReplay === true || options.paidOnline === true) && (status === 'cancelled' || status === 'expired');
   if (!afterClose && !(LIVE as readonly string[]).includes(status)) {
     throw conflict(`Замовлення ${STATUS_WORDS[status]} — продати його не можна.`, 'closed');
   }
@@ -1169,15 +1247,22 @@ export async function markOrderSoldTx(
   });
 }
 
-/** «Зрозуміло» on an order sold after it was closed (Д27): it leaves «Потребують уваги». */
+/**
+ * «Зрозуміло» on an order sold after it was closed (Д27), or whose card
+ * payment waited for the owner (ОП2-В): it leaves «Потребують уваги».
+ */
 export async function markAttentionSeen(storeId: number, orderId: number, staffId: number): Promise<OnlineOrder> {
   await inTransaction(async (client) => {
     const row = await readOrder(client, storeId, orderId, true);
-    if (row.sold_after_close_at == null || row.attention_seen_at != null) return;
-    await client.query(`UPDATE pos_online_orders SET attention_seen_at = NOW(), updated_at = NOW() WHERE id = $1`, [
-      orderId,
-    ]);
-    await addEvent(client, storeId, orderId, 'attention_seen', staffId);
+    const closedSale = row.sold_after_close_at != null && row.attention_seen_at == null;
+    if (closedSale) {
+      await client.query(`UPDATE pos_online_orders SET attention_seen_at = NOW(), updated_at = NOW() WHERE id = $1`, [
+        orderId,
+      ]);
+    }
+    const payments = await markPaymentAttentionSeenTx(client, orderId);
+    if (!closedSale && payments.length === 0) return;
+    await addEvent(client, storeId, orderId, 'attention_seen', staffId, payments.length ? { payment_attention: payments } : {});
   });
   return getOnlineOrder(storeId, orderId);
 }
@@ -1196,7 +1281,10 @@ export async function onSaleVoidedTx(
   const rows = await client.query(
     `UPDATE pos_online_orders
      SET sale_id = NULL, paid_at = NULL, updated_at = NOW(),
-         reserved_until = CASE WHEN status = 'new'
+         reserved_until = CASE
+           -- Paid by card on the website (ОП-Д19): held until the till sells it again.
+           WHEN ${PAID_UNSOLD_SQL} THEN NULL
+           WHEN status = 'new'
            THEN NOW() + make_interval(mins => COALESCE(
              (SELECT hold_minutes FROM pos_online_store WHERE store_id = $1), 1440))
            ELSE reserved_until END

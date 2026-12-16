@@ -1,9 +1,11 @@
-// «Evelin Kids» — the home page, the lists and the product card (track ПШ).
-// One markup for every variant of «Казкова шафа»; a variant (`variants.ts`)
-// puts the home page's sections in its own order and draws in the places the
-// product card and the lists leave for it. Every block is drawn only from what
-// the store's data says: no delivery promise, discount or review the shop did
-// not give.
+// «Evelin Kids» — the home page, the lists and the product card (track ПШ);
+// the cart, the checkout and the rest are the base pages in this template's
+// frame. Every block is drawn only from what the store's data says: no
+// delivery promise, discount or review the shop did not give.
+//
+// The home page is the book's opening: a cover (the broadcast takes it while
+// one is on), then numbered chapters — the broadcasts and the groups, the ages
+// and heights, the shelves, the catalogue, delivery and payment.
 //
 // The product card keeps every hook `shop.js` reads — `[data-product]` with
 // `data-name` / `data-image`, the `[data-pick]` form, the size inputs with
@@ -30,10 +32,9 @@ import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters
 import type { PageSet } from '../types.js';
 import type { Shop, ShopCategory, ShopPage, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
-import { channels } from './channels.js';
-import { BRAND, airOf } from './frame.js';
-import { channelsBlock } from './parts.js';
-import type { HeroWords, HomeSections, PageInfo, Variant } from './variant.js';
+import { CHANNEL_ICON, channels, type Channel } from './channels.js';
+import { BRAND, airOf, type Air } from './frame.js';
+import { DOT } from './parts.js';
 
 /** The folders the home page lays out as tiles, by their name in the till (a client's taxonomy, kept here). */
 export const AGE_FOLDER = 'Вік';
@@ -170,16 +171,6 @@ function trust(shop: Shop): string[] {
   return lines;
 }
 
-function tiles(ctx: PageCtx, title: string, list: ShopCategory[], label: (c: ShopCategory) => string, unit?: string): Html | string {
-  if (!list.length) return '';
-  return html`<section class="ev-section ev-by${unit ? ' ev-by-sizes' : ''}">
-  <h2>${title}</h2>
-  <ul class="ev-tiles">${list.map(
-    (c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span>${unit && /^\d/.test(c.name) ? html`<small>${unit}</small>` : ''}</a></li>`
-  )}</ul>
-</section>`;
-}
-
 /** One row of tiles under a small caption — two of them make «За віком і зростом» under one heading. */
 function tileRow(ctx: PageCtx, caption: string, list: ShopCategory[], label: (c: ShopCategory) => string): Html | string {
   if (!list.length) return '';
@@ -209,61 +200,135 @@ function shelf(ctx: PageCtx, list: ShopLabel | 'sale', block: unknown): Html | s
 }
 
 /** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. */
-function catalogHead(page: ShopPage, first: boolean, title = 'Каталог'): Html {
-  return html`<h2>${first ? title : `Каталог — сторінка ${page.page}`}</h2>${
+function catalogHead(page: ShopPage, first: boolean): Html {
+  return html`<h2>${first ? 'Каталог' : `Каталог — сторінка ${page.page}`}</h2>${
     page.applied?.sort === 'new' ? html`<p class="ev-found">Спочатку нові надходження, продане — в кінці.</p>` : ''
   }`;
 }
 
-/** The home page's opening: the words, the button to the catalogue, the brand's two drawn garments. */
-function hero(ctx: PageCtx, words: HeroWords = {}): Html {
-  const [plain, accent] = words.title ?? ['Одяг, у якому дитині', 'затишно'];
-  return html`<section class="ev-hero">
-  <div class="ev-hero-text">
-    <p class="ev-kicker">${words.kicker ?? 'магазин дитячого одягу'}</p>
-    <h1>${plain} <span class="ev-accent">${accent}</span></h1>
-    <p class="ev-lede">${words.lede ?? 'Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.'}</p>
-    ${words.actions ?? html`<a class="ev-btn" href="#catalog">${words.call ?? 'До каталогу'}</a>`}
-    ${words.after ?? ''}
+/** The cover: the shop's words, the two drawn garments small beside them, and the way straight to the goods. */
+function cover(ctx: PageCtx): Html {
+  return html`<section class="ev-cover">
+  <div class="ev-cover-text">
+    <p class="ev-kicker">магазин дитячого одягу</p>
+    <h1>Одяг, у якому дитині <span class="ev-accent">затишно</span></h1>
+    <p class="ev-lede">Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.</p>
+    <p class="ev-cover-skip"><a href="#catalog">Одразу до каталогу ↓</a></p>
   </div>
-  <div class="ev-hero-art" aria-hidden="true">
+  <div class="ev-cover-art" aria-hidden="true">
     <img class="ev-dress" src="${ctx.asset(`${BRAND}/dress.webp`)}" alt="" width="607" height="700">
     <img class="ev-romper" src="${ctx.asset(`${BRAND}/romper.webp`)}" alt="" width="634" height="736">
   </div>
 </section>`;
 }
 
+/** While a broadcast is on it takes the cover: the shop's own heading stays, small, as the running head. */
+function coverOnAir(ctx: PageCtx, air: Air): Html {
+  return html`<section class="ev-cover ev-cover-air" aria-label="Ефір">
+  <h1 class="ev-running">Одяг, у якому дитині затишно</h1>
+  <div class="ev-cover-page">
+    <span class="ev-lyasse" aria-hidden="true"></span>
+    <p class="ev-kicker">казка наживо</p>
+    <h2>${DOT} Зараз ефір у TikTok</h2>
+    <p>Пишіть у чаті ефіру код речі — і ми тримаємо її за вами. Свої речі знайдете в резервах.</p>
+    <div class="ev-live-links">
+      ${air.room ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>` : ''}
+      ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви з ефіру</a>` : ''}
+    </div>
+  </div>
+</section>`;
+}
+
+/** What a group or a page is, in the two words its small card has room for. */
+const MINI: Partial<Record<Channel['key'], string>> = {
+  telegram: 'новини й оголошення',
+  viber: 'відгуки покупців',
+  instagram: 'наша сторінка',
+  facebook: 'наша сторінка',
+};
+
+/** Chapter one: the broadcast's own card — what an «ефір» is, whether one is on, how to get in — and the groups beside it. */
+function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
+  const tiktok = links.find((l) => l.key === 'tiktok');
+  const rest = links.filter((l) => l.key !== 'tiktok');
+  if (!tiktok && !rest.length) return '';
+  return html`<section class="ev-section ev-community" id="community">
+  <h2>Ефіри й спільнота</h2>
+  ${tiktok
+    ? html`<div class="ev-tt${air.on ? ' is-on' : ''}">
+    <span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span>
+    <div class="ev-tt-text">
+      <h3>Ефіри в TikTok</h3>
+      <p>Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.</p>
+      <p class="ev-status">${air.on ? html`${DOT} Ефір іде зараз` : html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`}</p>
+      <div class="ev-live-links">
+        ${air.on && air.room
+          ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
+          : html`<a class="ev-btn" href="${tiktok.href}" rel="noopener">Підписатися</a>`}
+        ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви</a>` : ''}
+      </div>
+    </div>
+  </div>`
+    : ''}
+  ${rest.length
+    ? html`<ul class="ev-minis">${rest.map(
+        (l) => html`<li><a class="ev-mini" href="${l.href}" rel="noopener"><span class="ev-channel-sign">${CHANNEL_ICON[l.key]}</span><strong>${l.name}</strong><small>${MINI[l.key] ?? l.short}</small></a></li>`
+      )}</ul>`
+    : ''}
+</section>`;
+}
+
 const SHELF_BLOCK: Record<ShopLabel | 'sale', string> = { recommended: 'picks', hit: 'hits', new: 'news', sale: 'sale' };
 
-export function homePage(ctx: PageCtx, page: ShopPage, variant: Variant): Html {
+/**
+ * The home page's first page, in the book's order: the cover, the broadcasts
+ * and the groups, the ages and heights under one heading, the shelves (each
+ * only from four goods in stock), the whole catalogue, and what the shop's
+ * settings say about getting an order.
+ */
+function opening(ctx: PageCtx, catalog: Html): Html {
+  const { shop } = ctx;
+  const air = airOf(ctx);
+  const phone = shop.phone?.replace(/[^\d+]/g, '') ?? '';
+  const where = [shop.address, shop.phone ? html`<a href="tel:${phone}">${shop.phone}</a>` : ''].filter(Boolean);
+  const ages = tileRow(ctx, 'Вік', children(shop, AGE_FOLDER), (c) => ageTile(c.name));
+  const sizes = tileRow(ctx, 'Зріст, см', children(shop, SIZE_FOLDER), (c) => c.name);
+  const lines = trust(shop);
+  const terms = lines.length ? html`<section class="ev-trust" aria-label="Доставка й оплата"><ul>${lines.map((l) => html`<li>${l}</li>`)}</ul></section>` : '';
+  const shelfOf = (list: ShopLabel | 'sale') => shelf(ctx, list, ctx.blocks[SHELF_BLOCK[list]]);
+  return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}
+${community(ctx, air, channels(shop))}
+${ages || sizes ? html`<section class="ev-section ev-by"><h2>За віком і зростом</h2>${ages}${sizes}</section>` : ''}
+${shelfOf('recommended')}
+${shelfOf('hit')}
+${shelfOf('sale')}
+${catalog}
+${terms || where.length
+  ? html`<section class="ev-section ev-terms">
+  <h2>Доставка й оплата</h2>
+  ${terms}
+  ${where.length ? html`<p class="ev-shop-line">Магазин: ${where.map((w, i) => (i ? [raw(' · '), w] : w))}</p>` : ''}
+</section>`
+  : ''}`;
+}
+
+export function homePage(ctx: PageCtx, page: ShopPage): Html {
   const { shop } = ctx;
   const first = page.page === 1;
-  const lines = trust(shop);
-  const info: PageInfo = { air: airOf(ctx), links: channels(shop) };
-  const sections: HomeSections = {
-    hero: (words) => hero(ctx, words),
-    shelf: (list) => shelf(ctx, list, ctx.blocks[SHELF_BLOCK[list]]),
-    ages: (title) => tiles(ctx, title ?? 'За віком', children(shop, AGE_FOLDER), (c) => ageTile(c.name)),
-    sizes: (title) => tiles(ctx, title ?? 'За розміром', children(shop, SIZE_FOLDER), (c) => c.name, 'см'),
-    ageRow: (caption) => tileRow(ctx, caption, children(shop, AGE_FOLDER), (c) => ageTile(c.name)),
-    sizeRow: (caption) => tileRow(ctx, caption, children(shop, SIZE_FOLDER), (c) => c.name),
-    catalog: (title) => html`<section class="ev-section" id="catalog">
-  ${catalogHead(page, first, title)}
+  // The whole catalogue, newest first — the page's anchor `#catalog`.
+  const catalog = html`<section class="ev-section" id="catalog">
+  ${catalogHead(page, first)}
   ${page.products.length ? cards(ctx, page.products) : html`<p class="ev-empty">Товари скоро з’являться.</p>`}
   ${pager(ctx, page, '/')}
-</section>`,
-    trust: () =>
-      lines.length ? html`<section class="ev-trust" aria-label="Доставка й оплата"><ul>${lines.map((l) => html`<li>${l}</li>`)}</ul></section>` : '',
-    channels: (words) => channelsBlock(info.links, info.air, words),
-  };
+</section>`;
   return frameOf(ctx)(ctx, {
     title: page.page > 1 ? `${shop.name} — сторінка ${page.page}` : `${shop.name} — магазин дитячого одягу`,
     description: `${shop.name}: дитячий одяг — каталог, ціни й наявність. Доставка Новою Поштою.`,
     path: page.page > 1 ? `/?page=${page.page}` : '/',
     kind: 'home',
     jsonLd: [storeJsonLd(ctx)],
-    // The sections are the first page's; page 2 on is the catalogue going on.
-    body: first ? variant.home(ctx, sections, info) : sections.catalog(),
+    // The chapters are the first page's; page 2 on is the catalogue going on.
+    body: first ? opening(ctx, catalog) : catalog,
   });
 }
 
@@ -291,8 +356,7 @@ function deliveryBlock(ctx: PageCtx): Html {
 </div>`;
 }
 
-export function productPage(ctx: PageCtx, product: ShopProduct, variant: Variant): Html {
-  const info: PageInfo = { air: airOf(ctx), links: channels(ctx.shop) };
+export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
   const copies = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
@@ -343,10 +407,8 @@ export function productPage(ctx: PageCtx, product: ShopProduct, variant: Variant
       </div>
       <p class="added" data-added hidden>Додано. <a href="${ctx.root}/cart">Перейти в кошик</a></p>
     </form>
-    ${variant.product?.underBuy?.(ctx, product, info) ?? ''}
     ${product.description ? html`<div class="ev-desc">${paragraphs(product.description)}</div>` : ''}
     ${deliveryBlock(ctx)}
-    ${variant.product?.afterInfo?.(ctx, product, info) ?? ''}
   </div>
 </article>
 ${similar.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar)}</section>` : ''}`,
@@ -432,8 +494,7 @@ function filterForm(
 
 /**
  * The sizes in stock as a row of links above a list — one tap instead of
- * «open the filters, tick, Показати» — for a variant that asks for it. A tap
- * shows that size alone; a tap on the chosen one shows every size again. The
+ * «open the filters, tick, Показати». A tap shows that size alone; a tap on the chosen one shows every size again. The
  * rest of what the buyer chose (the order, the price, «лише в наявності») stays.
  */
 function sizeTabs(
@@ -471,7 +532,6 @@ function sizeTabs(
  */
 function listBody(
   ctx: PageCtx,
-  variant: Variant,
   page: ShopPage,
   path: string,
   keep: Record<string, string>,
@@ -482,15 +542,14 @@ function listBody(
   const params = listing ? listParams(listing, def) : new URLSearchParams();
   for (const [k, v] of Object.entries(keep)) params.set(k, v);
   const filtered = listing ? isFiltered(listing, def) : false;
-  const info: PageInfo = { air: airOf(ctx), links: channels(ctx.shop) };
-  return html`${variant.list?.top?.(ctx, info) ?? ''}${variant.list?.sizeTabs ? sizeTabs(ctx, page, path, keep, listing) : ''}${filterForm(ctx, page, path, keep, listing)}
+  return html`${sizeTabs(ctx, page, path, keep, listing)}${filterForm(ctx, page, path, keep, listing)}
 ${page.products.length
   ? cards(ctx, page.products)
   : html`<p class="ev-empty">${filtered ? 'Нічого не знайшлося — спробуйте зняти частину фільтрів.' : empty}</p>`}
-${pager(ctx, page, path, params)}${variant.list?.bottom?.(ctx, info) ?? ''}`;
+${pager(ctx, page, path, params)}`;
 }
 
-export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPage, variant: Variant): Html {
+export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPage): Html {
   const path = `/c/${category.id}`;
   const crumbs = breadcrumbs(
     ctx,
@@ -512,7 +571,7 @@ export function categoryPage(ctx: PageCtx, category: ShopCategory, page: ShopPag
     body: html`${crumbs.markup}
 <h1>${label}</h1>
 ${sub.length ? html`<ul class="chips">${sub.map((c) => html`<li><a href="${ctx.root}/c/${c.id}">${spoken(ctx.shop, c)}</a></li>`)}</ul>` : ''}
-${listBody(ctx, variant, page, path, {}, 'У цій категорії поки порожньо.')}`,
+${listBody(ctx, page, path, {}, 'У цій категорії поки порожньо.')}`,
   });
 }
 
@@ -521,7 +580,7 @@ ${listBody(ctx, variant, page, path, {}, 'У цій категорії поки 
  * (`?label=hit`, `?sale=1`): titled as the shelf is, its tick kept as what the
  * page is rather than counted as a filter.
  */
-export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null, variant: Variant): Html {
+export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html {
   const listing = ctx.listing;
   const list: ShopLabel | 'sale' | null = !q && listing ? (listing.label ?? (listing.sale ? 'sale' : null)) : null;
   let keep: Record<string, string> = q ? { q } : {};
@@ -548,7 +607,6 @@ export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null, varia
 ${page
   ? html`<p class="ev-found">${list ? goodsCount(page.total) : `Знайдено: ${goodsCount(page.total)}`}</p>${listBody(
       ctx,
-      variant,
       page,
       '/search',
       keep,
@@ -559,12 +617,5 @@ ${page
   });
 }
 
-/** The pages one variant draws itself; the cart, the checkout and the rest are the base ones in its frame. */
-export function evelinPages(variant: Variant): Partial<PageSet> {
-  return {
-    homePage: (ctx, page) => homePage(ctx, page, variant),
-    productPage: (ctx, product) => productPage(ctx, product, variant),
-    categoryPage: (ctx, category, page) => categoryPage(ctx, category, page, variant),
-    searchPage: (ctx, q, page) => searchPage(ctx, q, page, variant),
-  };
-}
+/** The pages the template draws itself; the cart, the checkout and the rest are the base ones in its frame. */
+export const EVELIN_PAGES: Partial<PageSet> = { homePage, productPage, categoryPage, searchPage };
