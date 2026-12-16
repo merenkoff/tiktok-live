@@ -29,7 +29,7 @@
 //   POS_API=https://the-live.shop POS_STORE=<store code> POS_PIN=<owner pin> \
 //     node scripts/apply-catalog-texts.mjs --file=texts.json            # the plan
 //   … --file=texts.json --apply                                         # write
-//   … --file=texts.json --revert=<out>/before.json [--apply]            # undo
+//   … --file=texts.json --revert=<out>/before.json [--apply]            # undo (reads <out>/after.json too)
 //
 // Flags
 //   --file=PATH      the table (required)
@@ -38,14 +38,18 @@
 //   --out=DIR        where before/after snapshots go (default: a temp dir — they
 //                    are the store's data, never the repository)
 //   --revert=FILE    put back the site name, description and tags a run changed,
-//                    from that run's before.json (the folder and its tags stay)
+//                    from that run's before.json; a value is put back only while
+//                    it is still what the run wrote (its after.json, beside it) —
+//                    one edited since is kept and named. The folder and its tags stay
 //   --selftest       check the pure helpers offline and exit
 //
 // A re-run is safe: a row already as the table says writes nothing. The first
-// refusal stops the run. After writing, the catalogue is read again and
-// compared with the snapshot: only `online_name`, `description`, the tags,
-// `needs_review` (an edit clears it) and `updated_at` may differ — anything
-// else is reported and the exit code is 1.
+// refusal stops the run. After writing, the catalogue is read again and the
+// products the run wrote are compared with the snapshot: only `online_name`,
+// `description`, the tags, `needs_review` (an edit clears it) and `updated_at`
+// may differ — besides what selling and receiving move meanwhile (stock, the
+// purchase price, the stop list) — anything else is reported and the exit
+// code is 1. The run signs its owner session out at the end, whatever happened.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,17 +96,40 @@ export function planRow(item, product, { typeTagIds, allTypeTags }) {
   };
 }
 
-/** What a revert asks: the snapshot's values where the product now differs. */
-export function revertRow(was, now) {
-  if (!was || !now) return null;
+const tagSet = (p) => JSON.stringify([...(p?.tag_ids ?? [])].sort((a, b) => a - b));
+
+/**
+ * What a revert asks. `was` is the product before the run, `wrote` after it,
+ * `now` today: a value goes back to `was` only while it is still what the run
+ * left — one the owner changed since is theirs, kept and named in `kept`.
+ */
+export function revertRow(was, wrote, now) {
+  if (!was || !wrote || !now) return null;
   const patch = {};
-  if ((now.online_name ?? null) !== (was.online_name ?? null)) patch.online_name = was.online_name ?? null;
-  if (text(now.description) !== text(was.description)) patch.description = was.description ?? null;
-  const sameTags = JSON.stringify([...(now.tag_ids ?? [])].sort()) === JSON.stringify([...(was.tag_ids ?? [])].sort());
-  return { id: now.id, name: text(now.name), patch, tagIds: sameTags ? null : [...(was.tag_ids ?? [])] };
+  const kept = [];
+  const nowName = now.online_name ?? null;
+  const wroteName = wrote.online_name ?? null;
+  const wasName = was.online_name ?? null;
+  if (nowName !== wasName) {
+    if (nowName === wroteName) patch.online_name = wasName;
+    else kept.push('назва на сайті');
+  }
+  if (text(now.description) !== text(was.description)) {
+    if (text(now.description) === text(wrote.description)) patch.description = was.description ?? null;
+    else kept.push('опис');
+  }
+  let tagIds = null;
+  if (tagSet(now) !== tagSet(was)) {
+    if (tagSet(now) === tagSet(wrote)) tagIds = [...(was.tag_ids ?? [])];
+    else kept.push('мітки');
+  }
+  return { id: now.id, name: text(now.name), patch, tagIds, kept };
 }
 
 const MAY_CHANGE = new Set(['online_name', 'description', 'tag_ids', 'needs_review', 'updated_at']);
+/** What the shop's own day moves while the script runs: a sale, a receipt, the stop list. */
+const LIVE_PRODUCT = new Set(['stop_listed_on']);
+const LIVE_VARIANT = new Set(['updated_at', 'quantity', 'cost_cents', 'cost_milli']);
 
 function strip(value, drop) {
   if (Array.isArray(value)) return value.map((v) => strip(v, drop));
@@ -114,20 +141,26 @@ function strip(value, drop) {
   return value;
 }
 
-/** What changed beyond the fields this tool writes — products by id, variants without `updated_at`. */
-export function unexpectedChanges(before, after) {
+/**
+ * What changed beyond the fields this tool writes, on the products it wrote
+ * (`written`, ids) — a card the run never touched is someone else's business.
+ * Stock, the purchase price and the stop list move with the shop's own day and
+ * are not compared.
+ */
+export function unexpectedChanges(before, after, written) {
   const problems = [];
   const now = new Map(after.map((p) => [p.id, p]));
+  const only = written ? new Set(written) : null;
   for (const p0 of before) {
+    if (only && !only.has(p0.id)) continue;
     const p1 = now.get(p0.id);
     if (!p1) {
       problems.push(`товар ${p0.id} зник`);
       continue;
     }
     for (const key of new Set([...Object.keys(p0), ...Object.keys(p1)])) {
-      if (MAY_CHANGE.has(key)) continue;
-      const drop = new Set(['updated_at']);
-      if (JSON.stringify(strip(p0[key], drop)) !== JSON.stringify(strip(p1[key], drop))) {
+      if (MAY_CHANGE.has(key) || LIVE_PRODUCT.has(key)) continue;
+      if (JSON.stringify(strip(p0[key], LIVE_VARIANT)) !== JSON.stringify(strip(p1[key], LIVE_VARIANT))) {
         problems.push(`товар ${p0.id}: змінилось «${key}»`);
       }
     }
@@ -154,13 +187,22 @@ function selftest() {
   check(planRow({ id: 1, old_name: 'Бодік', name: '', description: '' }, product, types).patch.description === undefined, 'empty description leaves the card');
   check(planRow({ id: 1, old_name: 'Бодік', name: 'Бодік' }, { ...product, online_name: 'X' }, types).patch.online_name === null, 'same as till: cleared');
   check(planRow({ id: 9 }, undefined, types).skip === 'товару з таким id немає', 'missing');
-  const back = revertRow({ ...product }, { ...product, online_name: 'Y', description: 'Z', tag_ids: [3, 11] });
+  const wrote = { ...product, online_name: 'Y', description: 'Z', tag_ids: [3, 11] };
+  const back = revertRow({ ...product }, wrote, wrote);
   check(back.patch.online_name === null && back.patch.description === 'блакитний', 'revert words');
   check(JSON.stringify(back.tagIds) === JSON.stringify([3, 12]), 'revert tags');
+  const edited = revertRow({ ...product }, wrote, { ...wrote, description: 'власник переписав', tag_ids: [3, 11, 40] });
+  check(edited.patch.description === undefined && edited.tagIds === null, 'revert keeps a later edit');
+  check(edited.patch.online_name === null && edited.kept.join() === 'опис,мітки', 'revert names what it kept');
+  check(revertRow({ ...product }, wrote, undefined) === null, 'revert: gone from the store');
   const before = [{ id: 1, name: 'a', online_name: null, description: null, tag_ids: [], updated_at: 1, variants: [{ id: 5, price_cents: 100, updated_at: 1 }] }];
   check(unexpectedChanges(before, [{ ...before[0], online_name: 'b', updated_at: 2 }]).length === 0, 'allowed changes');
   check(unexpectedChanges(before, [{ ...before[0], name: 'b' }]).length === 1, 'till name guarded');
   check(unexpectedChanges(before, [{ ...before[0], variants: [{ id: 5, price_cents: 200, updated_at: 2 }] }]).length === 1, 'price guarded');
+  const sold = [{ ...before[0], stop_listed_on: '2026-12-16', variants: [{ id: 5, price_cents: 100, quantity: 2, cost_milli: 9000, updated_at: 2 }] }];
+  const stocked = [{ ...before[0], variants: [{ id: 5, price_cents: 100, quantity: 3, cost_milli: 8000, updated_at: 1 }] }];
+  check(unexpectedChanges(stocked, sold).length === 0, 'a sale, a receipt or the stop list is no change of ours');
+  check(unexpectedChanges(before, [{ ...before[0], name: 'b' }], []).length === 0, 'a card the run did not write is not judged');
   console.log('selftest: ok');
 }
 
@@ -238,8 +280,20 @@ async function login(api, store) {
       });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.token) throw new Error(`вхід → ${res.status} ${data.error ?? ''}`.trim());
-  if (data.staff?.role !== 'owner') throw new Error('потрібен вхід власника: товари змінює лише він');
+  if (data.staff?.role !== 'owner') {
+    await logout(api, data.token);
+    throw new Error('потрібен вхід власника: товари змінює лише він');
+  }
   return data.token;
+}
+
+/** The session this run opened ends with it: no owner token is left alive behind a script. */
+async function logout(api, token) {
+  try {
+    await fetch(`${api}/api/pos/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    // Nothing to do: the session will still end at its own expiry.
+  }
 }
 
 // ── run ─────────────────────────────────────────────────────────────────
@@ -304,7 +358,31 @@ async function main() {
   const table = JSON.parse(fs.readFileSync(flags.file, 'utf8'));
   const items = table.items ?? [];
 
-  const call = client({ api, token: await login(api, store) });
+  // A revert reads its snapshots before anything is written, and never from the
+  // folder this run writes its own into.
+  let undo = null;
+  if (flags.revert) {
+    const revertDir = path.dirname(path.resolve(flags.revert));
+    const afterFile = path.join(revertDir, 'after.json');
+    if (!fs.existsSync(afterFile)) {
+      throw new Error(`немає ${afterFile}: той прогін нічого не записав (без --apply) — повертати нічого`);
+    }
+    if (flags.out && path.resolve(flags.out) === revertDir) {
+      throw new Error('--out для повернення має бути іншою папкою, ніж та, з якої повертаємо');
+    }
+    const byIdOf = (file) => new Map(JSON.parse(fs.readFileSync(file, 'utf8')).map((p) => [p.id, p]));
+    undo = { was: byIdOf(flags.revert), wrote: byIdOf(afterFile) };
+  }
+
+  const token = await login(api, store);
+  try {
+    await run({ flags, api, store, items, table, undo, call: client({ api, token }) });
+  } finally {
+    await logout(api, token);
+  }
+}
+
+async function run({ flags, api, store, items, table, undo, call }) {
   const before = await call('GET', '/products');
   // A server older than migration 153 answers 200 to a write it does not know
   // and stores nothing: stop before anything is written.
@@ -318,9 +396,14 @@ async function main() {
 
   let rows;
   let made = [];
-  if (flags.revert) {
-    const was = new Map(JSON.parse(fs.readFileSync(flags.revert, 'utf8')).map((p) => [p.id, p]));
-    rows = items.map((item) => revertRow(was.get(item.id), byId.get(item.id)) ?? { id: item.id, skip: 'немає в знімку або в магазині' });
+  if (undo) {
+    rows = items.map(
+      (item) =>
+        revertRow(undo.was.get(item.id), undo.wrote.get(item.id), byId.get(item.id)) ?? {
+          id: item.id,
+          skip: 'немає в знімках або в магазині',
+        }
+    );
   } else {
     const types = await typeTags(call, table, flags.folder, flags.apply);
     made = types.made;
@@ -343,6 +426,11 @@ async function main() {
     for (const r of skipped) console.log(`  №${r.id}: ${r.skip}`);
   }
   if (made.length) console.log(`Створено мітки: ${made.join(', ')}`);
+  const kept = rows.filter((r) => r.kept?.length);
+  if (kept.length) {
+    console.log(`Змінено вже після того прогону — лишається як є (${kept.length}):`);
+    for (const r of kept) console.log(`  №${r.id} «${r.name}»: ${r.kept.join(', ')}`);
+  }
   if (!flags.apply) {
     console.log(`\nНічого не записано. Щоб записати — додайте --apply. Знімок: ${outDir}`);
     return;
@@ -358,12 +446,18 @@ async function main() {
 
   const after = await call('GET', '/products');
   fs.writeFileSync(path.join(outDir, 'after.json'), JSON.stringify(after, null, 2));
-  const problems = unexpectedChanges(before, after);
+  const problems = unexpectedChanges(
+    before,
+    after,
+    work.map((r) => r.id)
+  );
   console.log(`\nЗаписано: ${done}. Знімки «до» і «після»: ${outDir}`);
   if (problems.length) {
     console.error(`Змінилось те, чого цей скрипт не пише (${problems.length}):`);
     for (const p of problems.slice(0, 50)) console.error(`  ${p}`);
-    process.exit(1);
+    // Not process.exit: the session is signed out on the way out.
+    process.exitCode = 1;
+    return;
   }
   console.log('Перевірка: змінились лише назва на сайті, опис і мітки.');
 }

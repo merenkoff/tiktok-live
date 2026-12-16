@@ -498,6 +498,12 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
       const { token, claims } = await buyerWithCart(broadcast.id);
       const page = (await cart(token)).json();
       expect(page.items.map((i: { name: string }) => i.name)).toEqual(['Сукня з ромашками', 'Шапка']);
+      // The desk keeps the till's name; the website's rides beside it for the
+      // message the seller sends the buyer from «Розбір».
+      const desk = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) });
+      const seen = desk.json().claims as Array<{ id: number; product: { name: string; site_name: string | null } }>;
+      expect(seen.find((c) => c.id === claims[0])!.product).toMatchObject({ name: 'Сукня «Ромашка»', site_name: 'Сукня з ромашками' });
+      expect(seen.find((c) => c.id === claims[1])!.product).toMatchObject({ name: 'Шапка', site_name: null });
 
       const placed = await place(token, form({ claim_ids: claims }));
       expect(placed.statusCode, placed.body).toBe(201);

@@ -637,7 +637,13 @@ export interface LiveClaimView {
     first_paid_auto: boolean;
     blocked: boolean;
   } | null;
-  product: { id: number; name: string } | null;
+  /**
+   * `name` is the till's — what the desk and the seller say. `site_name` is the
+   * website's own (migration 153), only where the store runs the online store
+   * and it differs: what a message to the BUYER calls the goods, as the cart
+   * page and the bot do.
+   */
+  product: { id: number; name: string; site_name: string | null } | null;
   variant: { id: number; label: string; price_cents: number } | null;
 }
 
@@ -660,6 +666,7 @@ async function claimViews(
   const { rows } = await client.query(
     `SELECT c.*, b.tiktok_user_id, b.handle, b.nickname, b.first_paid, b.first_paid_auto, b.blocked_at,
             p.name AS product_name, v.label AS variant_label, v.price_cents,
+            CASE WHEN s.module_remotes ? 'online-store' THEN p.online_name END AS site_name,
             CASE WHEN c.status = 'waitlist' THEN (
               SELECT COUNT(*)::int FROM pos_live_claims w
                WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
@@ -668,6 +675,7 @@ async function claimViews(
                  AND (w.created_at, w.id) <= (c.created_at, c.id)
             ) END AS waitlist_position
        FROM pos_live_claims c
+       JOIN pos_stores s ON s.id = c.store_id
        LEFT JOIN pos_live_buyers b ON b.id = c.buyer_id
        LEFT JOIN pos_products p ON p.id = c.product_id
        LEFT JOIN pos_variants v ON v.id = c.variant_id
@@ -708,7 +716,14 @@ async function claimViews(
             first_paid_auto: row.first_paid_auto === true,
             blocked: row.blocked_at != null,
           },
-    product: row.product_id == null ? null : { id: Number(row.product_id), name: String(row.product_name ?? '') },
+    product:
+      row.product_id == null
+        ? null
+        : {
+            id: Number(row.product_id),
+            name: String(row.product_name ?? ''),
+            site_name: row.site_name && row.site_name !== row.product_name ? String(row.site_name) : null,
+          },
     variant:
       row.variant_id == null
         ? null
