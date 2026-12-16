@@ -218,3 +218,8 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-filter-actions{display:flex;gap:10px;flex-wrap:wrap}
 .ev-found{color:var(--ev-sub)}
 @media(min-width:900px){.ev-filter-form{grid-template-columns:auto 1fr;align-items:start}.ev-sizes,.ev-filter-actions{grid-column:1/-1}}
+
+.ev-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:700px){.ev-types{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.ev-types a{min-width:0;padding:0 6px;text-align:center}
+.ev-types .ev-tile-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:16px;line-height:1.2}
