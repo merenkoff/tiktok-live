@@ -35,15 +35,7 @@ import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.j
 import { CHANNEL_ICON, channels, type Channel } from './channels.js';
 import { BRAND, airOf, type Air } from './frame.js';
 import { DOT } from './parts.js';
-
-/** The folders the home page lays out as tiles, by their name in the till (a client's taxonomy, kept here). */
-export const AGE_FOLDER = 'Вік';
-export const SIZE_FOLDER = 'Розмір';
-
-export function children(shop: Shop, name: string): ShopCategory[] {
-  const parent = shop.categories.find((c) => c.parent_id == null && c.name.trim().toLowerCase() === name.toLowerCase());
-  return parent ? shop.categories.filter((c) => c.parent_id === parent.id) : [];
-}
+import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
 /**
  * An age folder named by a bare number reads as completed years — the way this
@@ -171,12 +163,12 @@ function trust(shop: Shop): string[] {
   return lines;
 }
 
-/** One row of tiles under a small caption — two of them make «За віком і зростом» under one heading. */
-function tileRow(ctx: PageCtx, caption: string, list: ShopCategory[], label: (c: ShopCategory) => string): Html | string {
+/** One row of tiles under a small caption. */
+function tileRow(ctx: PageCtx, caption: string, list: ShopCategory[], label: (c: ShopCategory) => string, grid = false): Html | string {
   if (!list.length) return '';
   return html`<div class="ev-by-row">
   <p class="ev-by-cap">${caption}</p>
-  <ul class="ev-tiles">${list.map((c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span></a></li>`)}</ul>
+  <ul class="ev-tiles${grid ? ' ev-types' : ''}">${list.map((c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span></a></li>`)}</ul>
 </div>`;
 }
 
@@ -291,6 +283,7 @@ function opening(ctx: PageCtx, catalog: Html): Html {
   const air = airOf(ctx);
   const phone = shop.phone?.replace(/[^\d+]/g, '') ?? '';
   const where = [shop.address, shop.phone ? html`<a href="tel:${phone}">${shop.phone}</a>` : ''].filter(Boolean);
+  const types = tileRow(ctx, TYPE_FOLDER, children(shop, TYPE_FOLDER), (c) => c.name, true);
   const ages = tileRow(ctx, 'Вік', children(shop, AGE_FOLDER), (c) => ageTile(c.name));
   const sizes = tileRow(ctx, 'Зріст, см', children(shop, SIZE_FOLDER), (c) => c.name);
   const lines = trust(shop);
@@ -298,7 +291,7 @@ function opening(ctx: PageCtx, catalog: Html): Html {
   const shelfOf = (list: ShopLabel | 'sale') => shelf(ctx, list, ctx.blocks[SHELF_BLOCK[list]]);
   return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}
 ${community(ctx, air, channels(shop))}
-${ages || sizes ? html`<section class="ev-section ev-by"><h2>За віком і зростом</h2>${ages}${sizes}</section>` : ''}
+${types || ages || sizes ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${types}${ages}${sizes}</section>` : ''}
 ${shelfOf('recommended')}
 ${shelfOf('hit')}
 ${shelfOf('sale')}
@@ -361,14 +354,13 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const copies = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
   const only = product.variants.length === 1;
-  const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
+  const { tag: primaryTag, type } = leadTag(ctx.shop, product);
   const crumbs = breadcrumbs(ctx, [
-    ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: labelOf(ctx.shop, c), path: `/c/${c.id}` })) : []),
+    ...(primaryTag ? trail(ctx.shop, primaryTag.id).map((c) => ({ name: labelOf(ctx.shop, c), path: `/c/${c.id}` })) : []),
     { name: product.name, path: `/p/${product.id}` },
   ]);
-  const similar = ((ctx.blocks.similar as ShopPage | null | undefined)?.products ?? [])
-    .filter((p) => p.id !== product.id)
-    .slice(0, 8);
+  const similar = ctx.blocks.similar as ShopPage | null | undefined;
+  const ld = productJsonLd(ctx, product);
   return frameOf(ctx)(ctx, {
     title: `${product.name} — ${ctx.shop.name}`,
     description:
@@ -378,8 +370,8 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     image,
     ogType: 'product',
     kind: 'product',
-    activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
-    jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    activeTag: primaryTag ? trail(ctx.shop, primaryTag.id)[0]?.id : undefined,
+    jsonLd: [type ? { ...(ld as object), category: type.name } : ld, crumbs.ld],
     preload: copies ? { picture: copies, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
@@ -411,7 +403,9 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ${deliveryBlock(ctx)}
   </div>
 </article>
-${similar.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar)}</section>` : ''}`,
+${similar?.products.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar.products)}
+${type ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/c/${type.id}?available=1">Усі ${type.name.toLowerCase()} — ${similar.total} →</a></p>` : ''}
+</section>` : ''}`,
   });
 }
 

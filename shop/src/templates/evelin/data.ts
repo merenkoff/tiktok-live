@@ -1,15 +1,30 @@
 // What the «Evelin» pages read besides their own data (track ПШ3): the home
-// page's shelves and the goods of the product's first category for «Схожі
+// page's shelves and related goods for «Схожі
 // речі» — the storefront API's public reads. Whether a broadcast is on is the
 // frame's own read, before every page (`template.ts`, `api.liveNow`).
 
 import type { StorefrontApi } from '../../api.js';
 import type { Shop, ShopPage, ShopProduct } from '../../types.js';
+import { AGE_FOLDER, children, leadTag } from './categories.js';
 
-/** The first page of the product's first category, or null when it has none. */
-export function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct): Promise<ShopPage | null> {
-  const tag = product.tag_ids.find((id) => shop.categories.some((c) => c.id === id));
-  return tag ? api.catalog(shop.code, { tag }) : Promise.resolve(null);
+export async function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct): Promise<ShopPage | null> {
+  const { tag, type } = leadTag(shop, product);
+  if (!tag) return null;
+  const ages = type ? children(shop, AGE_FOLDER).filter((c) => product.tag_ids.includes(c.id)).map((c) => c.id) : [];
+  const read = (ids: number[]) => api.catalogKept(shop.code, { tag: ids, sort: 'new', available: true });
+  const [all, matched] = await Promise.all([read([tag.id]), ages.length ? read([tag.id, ...ages]) : null]);
+  if (!all?.applied?.available || (ages.length && !matched?.applied?.available)) return null;
+
+  const picks = new Map<number, ShopProduct>();
+  function add(items: ShopProduct[]) {
+    for (const item of items) {
+      if (picks.size === 8) break;
+      if (item.available && item.id !== product.id && !picks.has(item.id)) picks.set(item.id, item);
+    }
+  }
+  if (matched) add(matched.products);
+  if (picks.size < 4) add(all.products);
+  return { ...all, products: [...picks.values()] };
 }
 
 /**

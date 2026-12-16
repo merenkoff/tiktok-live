@@ -502,3 +502,70 @@ describe('what every view of the home page reads', () => {
     expect(fake.calls.filter((c) => c.url.includes('label=hit'))).toHaveLength(2);
   });
 });
+
+describe('Evelin product types', () => {
+  const shop = {
+    ...SHOP,
+    categories: [
+      ...SHOP.categories,
+      { id: 3, parent_id: null, name: 'Тип' },
+      { id: 4, parent_id: 3, name: 'Боді' },
+      { id: 5, parent_id: null, name: 'Вік' },
+      { id: 6, parent_id: 5, name: '2' },
+      { id: 8, parent_id: 5, name: '3' },
+    ],
+  };
+  function setup(count = 1, typed = true) {
+    const answer = (ids: number[]) => ({
+      status: 200,
+      body: {
+        applied: { available: true }, total: 24,
+        products: ids.map((id) => ({ ...DRESS, id, available: id !== 99 })),
+      },
+    });
+    const fake = fakeApi({
+      [API]: { status: 200, body: shop },
+      [`${API}/products/7`]: { status: 200, body: { ...DRESS, tag_ids: typed ? [2, 6, 4, 8] : [2, 6] } },
+      [`${API}/catalog?tag=4&tag=6&tag=8&sort=new&available=1`]: count < 0
+        ? { status: 503, body: {} }
+        : answer([7, ...[11, 12, 13, 14].slice(0, count)]),
+      [`${API}/catalog?tag=4&sort=new&available=1`]: answer([7, 99, 10, 11, 15, 16, 17, 18, 19, 20, 21]),
+      [`${API}/catalog?tag=2&sort=new&available=1`]: answer([10]),
+    });
+    return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+  }
+
+  it('puts types before ages only when there are types', async () => {
+    const home = await page(setup(), '/evelin/');
+    expect(home).toMatch(/Що шукаєте.*ev-types.*Боді.*Вік/s);
+    expect(await page(app(false), '/evelin/')).not.toContain('ev-types');
+  });
+
+  it('uses the type for navigation, structured data and age-first recommendations', async () => {
+    const body = await page(setup(), '/evelin/p/7');
+    expect(body).toContain('href="/evelin/c/3" aria-current="page"');
+    expect(body).toMatch(/BreadcrumbList.*?\/c\/3.*?\/c\/4.*?\/p\/7/s);
+    expect(body).toContain('"category":"Боді"');
+    const related = body.split('Схожі речі')[1]!;
+    expect(related.match(/href="\/evelin\/p\/\d+"/g)).toEqual(
+      [11, 10, 15, 16, 17, 18, 19, 20].map((id) => `href="/evelin/p/${id}"`)
+    );
+    expect(related).toContain('href="/evelin/c/4?available=1">Усі боді — 24 →');
+  });
+
+  it('stops at four matches and drops a failed block without losing the product', async () => {
+    const body = await page(setup(4), '/evelin/p/7');
+    expect(body).toContain('/p/14"');
+    expect(body).not.toContain('/p/10"');
+    const failed = await page(setup(-1), '/evelin/p/7');
+    expect(failed).toContain('data-product');
+    expect(failed).not.toContain('Схожі речі');
+  });
+
+  it('keeps first-tag navigation and in-stock suggestions without a type', async () => {
+    const body = await page(setup(0, false), '/evelin/p/7');
+    expect(body).toContain('href="/evelin/c/1" aria-current="page"');
+    expect(body).toContain('/p/10"');
+    expect(body).not.toContain('"category":');
+  });
+});
