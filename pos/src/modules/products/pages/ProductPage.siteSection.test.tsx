@@ -9,7 +9,7 @@
 // beer, alcohol or tobacco (a café, a grocery), never on a children's dress —
 // unless the card already is excise goods.
 
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../../test/utils';
@@ -30,6 +30,7 @@ const GROCERY = { ...CLOTHING, id: 'grocery', title: 'Продукти', exciseG
 let vertical: Record<string, unknown> = CLOTHING;
 let remotes: Record<string, unknown> = {};
 let product: Product;
+const updateProduct = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve({})));
 
 vi.mock('@pos/platform', async () => {
   const real = await vi.importActual<typeof import('@pos/platform')>('@pos/platform');
@@ -43,7 +44,7 @@ vi.mock('@pos/platform', async () => {
       getTags: () => Promise.resolve([]),
       listModifierGroups: () => Promise.resolve([]),
       posRequest: () => Promise.resolve([]),
-      updateProduct: () => Promise.resolve({}),
+      updateProduct,
       updateVariant: () => Promise.resolve({}),
       setProductTags: () => Promise.resolve([]),
       setProductModifierGroups: () => Promise.resolve([]),
@@ -84,6 +85,7 @@ async function openCard() {
 }
 
 beforeEach(() => {
+  updateProduct.mockClear();
   vertical = CLOTHING;
   remotes = { 'online-store': { url: 'https://example.test/remote-entry.js' } };
   product = dress();
@@ -117,6 +119,42 @@ describe('a clothing card in a shop that sells online', () => {
     product = dress({ fiscal_excise: true, fiscal_uktzed: '2208601100' } as Partial<Product>);
     await openCard();
     expect(screen.getByTestId('product-excise-flag')).toBeChecked();
+  });
+});
+
+describe('the website’s own name (migration 153)', () => {
+  it('is asked beside the till’s name, and «Опис» says the buyers read it', async () => {
+    product = dress({ online_name: 'Сукня «Свято» з мереживом' } as Partial<Product>);
+    await openCard();
+    expect(screen.getByLabelText('Назва на касі')).toHaveValue('Сукня Свято');
+    expect(screen.getByLabelText('Назва на сайті')).toHaveValue('Сукня «Свято» з мереживом');
+    expect(screen.getByLabelText('Опис').tagName).toBe('TEXTAREA');
+    expect(screen.getByText('Його бачать покупці на сторінці товару на сайті.')).toBeInTheDocument();
+  });
+
+  it('is not there in a store that does not sell online — its card is as it was', async () => {
+    remotes = {};
+    await openCard();
+    expect(screen.getByLabelText('Назва')).toHaveValue('Сукня Свято');
+    expect(screen.queryByLabelText('Назва на сайті')).toBeNull();
+    expect(screen.getByLabelText('Опис').tagName).toBe('INPUT');
+  });
+
+  it('is saved when typed, and a save that did not touch it leaves it to the server', async () => {
+    await openCard();
+    fireEvent.change(screen.getByLabelText('Назва на сайті'), { target: { value: 'Сукня «Свято»' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await vi.waitFor(() => expect(updateProduct).toHaveBeenCalledTimes(1));
+    expect(updateProduct.mock.calls[0]![1]).toMatchObject({ name: 'Сукня Свято', online_name: 'Сукня «Свято»' });
+  });
+
+  it('is not sent with another change, so a stale tab cannot wipe it', async () => {
+    await openCard();
+    fireEvent.change(screen.getByLabelText('Опис'), { target: { value: 'Святкова сукня' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+    await vi.waitFor(() => expect(updateProduct).toHaveBeenCalledTimes(1));
+    expect(updateProduct.mock.calls[0]![1]).toMatchObject({ description: 'Святкова сукня' });
+    expect(updateProduct.mock.calls[0]![1]).not.toHaveProperty('online_name');
   });
 });
 

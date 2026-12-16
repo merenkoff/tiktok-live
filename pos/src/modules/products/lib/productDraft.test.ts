@@ -363,7 +363,28 @@ describe('detailsPatch — what an edit sends about the card itself', () => {
 
   it('is everything else detailsOf sends', () => {
     const d = { ...emptyDraft(), name: 'Сукня' };
-    const { menu_labels: _l, allergens: _a, ...rest } = detailsOf(d);
+    const { menu_labels: _l, allergens: _a, online_name: _o, ...rest } = detailsOf(d);
     expect(detailsPatch(d, d)).toEqual(rest);
+  });
+
+  it('sends the website’s name only when this card changed it (migration 153)', () => {
+    // A tab opened before the names were written for the website must not
+    // write its empty box back with the next price change.
+    const before = { ...emptyDraft(), name: 'Чоловічок' };
+    expect(detailsPatch(before, { ...before, description: 'Фліс' })).not.toHaveProperty('online_name');
+    expect(detailsPatch(before, { ...before, onlineName: ' Комбінезон «Хмаринка» ' }).online_name).toBe(
+      'Комбінезон «Хмаринка»'
+    );
+    const written = { ...before, onlineName: 'Комбінезон' };
+    expect(detailsPatch(written, { ...written, onlineName: '  ' }).online_name).toBeNull();
+    expect(diffProduct(written, { ...written, onlineName: 'Комбінезон ' }).details).toBe(false);
+    expect(diffProduct(written, { ...written, onlineName: 'Боді' }).details).toBe(true);
+  });
+
+  it('reads the website’s name off the card, and a new card with one is typed into', () => {
+    expect(draftOf(product({ online_name: 'Комбінезон' })).onlineName).toBe('Комбінезон');
+    expect(draftOf(product({})).onlineName).toBe('');
+    expect(createDirty({ ...emptyDraft(), onlineName: 'Боді' }, false)).toBe(true);
+    expect(detailsOf({ ...emptyDraft(), name: 'Боді' }).online_name).toBeNull();
   });
 });

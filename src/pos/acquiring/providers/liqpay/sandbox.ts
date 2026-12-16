@@ -44,6 +44,7 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { LIQPAY_API_VERSION, apiRequest, decodeData, signatureMatches, type LiqPaySignatureAlg } from './client.js';
 import { centsToAmount, eventOf, expiredDate, liqpayProvider } from './index.js';
+import { PERSONAL_FIELDS } from '../../personal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(__dirname, '..', '..', '..', '..', '__tests__', 'fixtures', 'liqpay');
@@ -79,12 +80,11 @@ if (!publicKey.startsWith('sandbox_') || !privateKey.startsWith('sandbox_')) {
 const creds = { public_key: publicKey, private_key: privateKey };
 
 /** What LiqPay says about the person who paid: never kept in a fixture (the repository is public). */
-const PERSONAL = new Set(['ip', 'sender_first_name', 'sender_last_name', 'sender_phone', 'sender_email']);
 const mask = (value: unknown): unknown => {
   if (typeof value === 'string') return value.split(publicKey).join('sandbox_…').split(privateKey).join('•••');
   if (Array.isArray(value)) return value.map(mask);
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, PERSONAL.has(k) && v != null ? '•••' : mask(v)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, PERSONAL_FIELDS.has(k) && v != null ? '•••' : mask(v)]));
   }
   return value;
 };

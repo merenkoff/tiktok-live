@@ -16,6 +16,8 @@ type Kind = 'text' | 'money' | 'bool' | 'list' | 'allergens' | 'labels' | 'kind'
 
 const FIELDS: Record<string, { label: string; kind: Kind }> = {
   name: { label: 'Назва', kind: 'text' },
+  // The website's own name (migration 153); the till keeps `name`.
+  online_name: { label: 'Назва на сайті', kind: 'text' },
   description: { label: 'Опис', kind: 'text' },
   composition: { label: 'Склад', kind: 'text' },
   allergens: { label: 'Алергени', kind: 'allergens' },

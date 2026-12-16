@@ -27,7 +27,7 @@ import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import { primaryDomainOf } from '../store-domains.service.js';
 import type { ShopStore } from './settings.service.js';
-import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+import { FREE_QTY_SQL, SHOP_NAME_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   appliedOf,
   CatalogQueryError,
@@ -65,6 +65,7 @@ export interface PublicShopVariant {
 
 export interface PublicShopProduct {
   id: number;
+  /** The website's own name of the goods (migration 153), else the till's. */
   name: string;
   description: string | null;
   image_url: string | null;
@@ -222,6 +223,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
 
 interface VariantRow {
   product_id: number;
+  /** What the buyer reads: the website's own name, else the till's (`SHOP_NAME_SQL`). */
   product_name: string;
   description: string | null;
   needs_review: boolean;
@@ -281,7 +283,8 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
 async function readVariants(storeId: number, productIds: number[]): Promise<VariantRow[]> {
   if (productIds.length === 0) return [];
   const result = await pool.query(
-    `SELECT p.id AS product_id, p.name AS product_name, p.description, p.needs_review, p.image_url, p.menu_labels,
+    `SELECT p.id AS product_id, ${SHOP_NAME_SQL} AS product_name, p.description, p.needs_review,
+            p.image_url, p.menu_labels,
             v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_products p
@@ -289,7 +292,7 @@ async function readVariants(storeId: number, productIds: number[]): Promise<Vari
      LEFT JOIN pos_stock s ON s.variant_id = v.id
      LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
      WHERE p.store_id = $1 AND p.id = ANY($2::bigint[]) AND ${SHOP_VISIBLE_SQL}
-     ORDER BY p.name, p.id, v.label, v.id`,
+     ORDER BY ${SHOP_NAME_SQL}, p.id, v.label, v.id`,
     [storeId, productIds]
   );
   return result.rows.map((row) => ({
@@ -344,7 +347,10 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
   for (const token of searchTokens(typeof query.q === 'string' ? query.q : '')) {
     params.push(`%${escapeLike(foldSeparators(token.text))}%`);
     const n = params.length;
+    // Both names: a buyer types the one they read here or the one they heard
+    // from the sellers in a broadcast. The page shows the website's.
     words.push(`(translate(LOWER(p.name), '–—/', '---') LIKE $${n}
+                 OR translate(LOWER(p.online_name), '–—/', '---') LIKE $${n}
                  OR translate(LOWER(v.label), '–—/', '---') LIKE $${n})`);
   }
 
@@ -358,7 +364,7 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
        LEFT JOIN pos_stock s ON s.variant_id = v.id
        LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
        WHERE p.store_id = $1 AND ${SHOP_VISIBLE_SQL}${words.length ? ` AND ${words.join(' AND ')}` : ''}
-       ORDER BY p.name, p.id, v.id`,
+       ORDER BY ${SHOP_NAME_SQL}, p.id, v.id`,
       params
     ),
     pool.query(

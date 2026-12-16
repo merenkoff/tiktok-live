@@ -5,6 +5,10 @@
 
 export const SITE_URL = 'https://the-live.shop';
 export const RELEASES_URL = 'https://github.com/merenkoff/tiktok-live/releases/latest';
+// «LiveShop POS» in the Microsoft Store (Store ID 9N6R32NDZHTB). `cid` is the
+// campaign Partner Center reports the visits under; the listing is Ukrainian.
+export const MS_STORE_URL =
+  'https://apps.microsoft.com/detail/9n6r32ndzhtb?cid=DevShareMTGPCS&hl=uk-UA&gl=UA';
 // The owner's company site. Its Organization (https://technologies.llc/#organization) is the
 // same legal entity as ORG below: the footer links it and the JSON-LD lists it in sameAs.
 export const COMPANY_URL = 'https://technologies.llc/';

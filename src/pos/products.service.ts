@@ -24,9 +24,11 @@ import { loadStoreVertical, normalizeVariant, searchableAttributeKeys } from './
 import type { VerticalDefinition } from './verticals/types.js';
 import { sortVariantRuns } from './verticals/variantOrder.js';
 import { escapeLike, searchTokens } from './searchTokens.js';
+import { codeQuery, matchesCode, orderCodeHits, seriesOf, type CodeQuery } from './searchCode.js';
 import { storeClock } from './core/storeClock.js';
 import { normalizeAllergens, normalizeComposition } from './allergens.js';
 import { normalizeMenuLabels } from './menu-labels.js';
+import { normalizeOnlineName } from './online-name.js';
 import { normalizeKcal, normalizePrepMinutes, normalizeStrengthTenths } from './dish-facts.js';
 import {
   CompositeError,
@@ -182,6 +184,12 @@ export interface CreateProductInput {
    * website; the till, the shelf and the documents still see it.
    */
   online_hidden?: boolean;
+  /**
+   * The name the WEBSITE shows (migration 153, track ІМ); null or blank = the
+   * till's `name`. The till, the receipts and the price tags never read it.
+   * See `online-name.ts`.
+   */
+  online_name?: string | null;
   /**
    * On the till's home screen (migration 112): the cashier sees it before any
    * folder. Nothing ticked means the home screen is what sells most.
@@ -512,6 +520,8 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[],
     sellable: p.sellable !== false,
     menu_hidden: p.menu_hidden === true,
     online_hidden: p.online_hidden === true,
+    // What the website calls it; null = the till's name (153).
+    online_name: (p.online_name as string | null) ?? null,
     till_home: p.till_home === true,
     fiscal_register: p.fiscal_register == null ? null : Number(p.fiscal_register),
     fiscal_excise: p.fiscal_excise === true,
@@ -644,9 +654,9 @@ export async function createProductInTx(
        (store_id, name, description, image_url, needs_review, created_from_document_id,
         kind, stock_mode, one_off, sellable, composition, allergens, menu_hidden, menu_labels,
         kcal, strength_tenths, prep_minutes, fiscal_register, fiscal_excise, excise_per_unit, fiscal_uktzed,
-        till_home, online_hidden)
+        till_home, online_hidden, online_name)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], $13, $14::text[], $15, $16, $17,
-             $18, $19, $20, $21, $22, $23)
+             $18, $19, $20, $21, $22, $23, $24)
      RETURNING id`,
     [
       storeId,
@@ -672,6 +682,7 @@ export async function createProductInTx(
       normalizeUktzed(input.fiscal_uktzed),
       input.till_home === true,
       input.online_hidden === true,
+      normalizeOnlineName(input.online_name),
     ]
   );
   const productId = Number(productResult.rows[0].id);
@@ -841,6 +852,7 @@ export async function updateProduct(
       | 'sellable'
       | 'menu_hidden'
       | 'online_hidden'
+      | 'online_name'
       | 'till_home'
       | 'fiscal_register'
       | 'fiscal_excise'
@@ -926,6 +938,12 @@ export async function updateProduct(
     if (input.online_hidden !== undefined) {
       sets.push(`online_hidden = $${i++}`);
       values.push(Boolean(input.online_hidden));
+    }
+    // The website's name (153): absent = leave, blank = «the till's name». It
+    // clears no review flag — it says nothing about the card itself.
+    if (input.online_name !== undefined) {
+      sets.push(`online_name = $${i++}`);
+      values.push(normalizeOnlineName(input.online_name));
     }
     if (input.till_home !== undefined) {
       sets.push(`till_home = $${i++}`);
@@ -1504,6 +1522,15 @@ export async function getCatalog(
      */
     limit?: number;
     offset?: number;
+    /**
+     * ONE word read as a code (track ТП, `searchCode.ts`): a barcode, a whole
+     * article, a number in one of the store's series, a corrected series
+     * letter, a «код продажу». Only the hits, best reading first, each with
+     * `code_match`; `barcode` wins over it and it wins over `q`.
+     */
+    code?: string;
+    /** The scanner's path: only a barcode and a whole article (`codeQuery`'s `scan`). */
+    scan?: boolean;
   } = {}
 ): Promise<CatalogItem[]> {
   // One read for the vertical and «today»: the stop-list below is a day.
@@ -1532,9 +1559,41 @@ export async function getCatalog(
     );
   }
 
+  let code: CodeQuery | null = null;
   if (!snapshot && opts.barcode?.trim()) {
     params.push(opts.barcode.trim());
     conditions.push(`v.barcode = $${params.length}`);
+  } else if (!snapshot && opts.code != null) {
+    // The series and the code are judged on the rows the till may sell — the
+    // same rows the offline till holds — by the same pure functions, so both
+    // find the same thing. One store's articles are a few thousand short
+    // strings, and this runs for one word only — what can never be a code
+    // (empty, two words, a pasted paragraph) reads nothing at all.
+    if (!codeQuery(opts.code, [])) return [];
+    const where = conditions.join(' AND ');
+    const scope = params.slice();
+    const base = await pool.query<{ id: string; sku: string | null; barcode: string | null }>(
+      `SELECT v.id, v.sku, v.barcode
+         FROM pos_variants v
+         JOIN pos_products p ON p.id = v.product_id
+        WHERE ${where}`,
+      scope
+    );
+    code = codeQuery(opts.code, seriesOf(base.rows.map((row) => row.sku)), { scan: opts.scan });
+    if (!code) return [];
+    const read = code;
+    const ids = base.rows.filter((row) => matchesCode(row, read) !== null).map((row) => Number(row.id));
+    if (read.saleCode !== '') {
+      const bySale = await pool.query<{ id: string }>(
+        `SELECT v.id FROM pos_variants v JOIN pos_products p ON p.id = v.product_id
+          WHERE ${where} AND ${saleCodeMatchSql(scope.length + 1)}`,
+        [...scope, read.saleCode]
+      );
+      ids.push(...bySale.rows.map((row) => Number(row.id)));
+    }
+    if (ids.length === 0) return [];
+    params.push(ids);
+    conditions.push(`v.id = ANY($${params.length}::bigint[])`);
   } else if (!snapshot && searchTokens(opts.q).length > 0) {
     // Every WORD has to match something about the variant (`searchTokens`), in
     // any order: «зайчик 86» is a product and a size, and no single field holds
@@ -1592,13 +1651,15 @@ export async function getCatalog(
   // Read for the two answers a till builds its home screen from — the
   // snapshot and `home` — and left out of every other (a scan, a folder), so
   // a scan costs no aggregate over 30 days of sales.
-  const ranks = snapshot || opts.home ? await popularRanks(storeId, clock) : new Map<number, number>();
-  if (!snapshot && opts.home) {
+  // A code's hits are never the home screen nor a page of it.
+  const home = Boolean(opts.home) && !code;
+  const ranks = snapshot || home ? await popularRanks(storeId, clock) : new Map<number, number>();
+  if (!snapshot && home) {
     params.push([...ranks.keys()]);
     conditions.push(`(p.till_home OR p.id = ANY($${params.length}::bigint[]))`);
   }
 
-  const paged = !snapshot && !opts.home && opts.limit != null;
+  const paged = !snapshot && !home && !code && opts.limit != null;
   if (paged) {
     const pageSize = Math.min(Math.max(Math.trunc(Number(opts.limit)) || 1, 1), CATALOG_PAGE_MAX);
     const offset = Math.max(Math.trunc(Number(opts.offset ?? 0)) || 0, 0);
@@ -1618,7 +1679,9 @@ export async function getCatalog(
     conditions.push(`p.id = ANY($${params.length}::bigint[])`);
   }
 
-  const limit = snapshot || opts.home || paged ? 10000 : 200;
+  // A code's hits are ranked and cut to whole cards by `orderCodeHits` below,
+  // so the 200-row cap — which cuts by NAME — must not reach them first.
+  const limit = snapshot || home || paged || code ? 10000 : 200;
 
   const result = await pool.query(
     `SELECT
@@ -1753,7 +1816,7 @@ export async function getCatalog(
     return found.length === 1 ? found[0] : effectiveRegister(row.fiscal_register as number | null, activeExtra);
   };
 
-  return sortVariantRuns(
+  const items: CatalogItem[] = sortVariantRuns(
     result.rows,
     (r) => Number(r.product_id),
     (r) => String(r.label ?? '')
@@ -1840,6 +1903,9 @@ export async function getCatalog(
       : {}),
     tag_ids: Array.isArray(row.tag_ids) ? row.tag_ids.map((id: string | number) => Number(id)) : [],
   }));
+  // A code's hits: best reading first, each saying why it is there — judged
+  // again on the whole row (its sale codes included), the offline till's way.
+  return code ? orderCodeHits(items, code) : items;
 }
 
 /**
