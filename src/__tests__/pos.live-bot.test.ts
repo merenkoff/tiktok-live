@@ -552,4 +552,29 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toMatch(/^Тримаємо для вас/);
   });
+
+  it('names the goods as the cart page it links to does — the website’s name where the shop sells online (153)', async () => {
+    const dressId = (await pool.query(`SELECT product_id FROM pos_sale_codes WHERE store_id = $1 AND code = 'A12'`, [store.storeId]))
+      .rows[0].product_id;
+    await pool.query(`UPDATE pos_products SET online_name = 'Сукня «Ромашка»' WHERE id = $1`, [dressId]);
+    try {
+      const broadcast = await openBroadcast(store.storeId, null);
+      await tie();
+      await sweepLiveBot({ storeId: store.storeId });
+      sent.length = 0;
+      await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+      await sweepLiveBot({ storeId: store.storeId });
+      expect(sent[0]!.text).toContain('• Сукня «Ромашка» · біла / 98 — 690 ₴');
+
+      // No online store: no website to read another name on, so the till's.
+      await pool.query(`UPDATE pos_stores SET module_remotes = module_remotes - 'online-store' WHERE id = $1`, [store.storeId]);
+      sent.length = 0;
+      await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+      await sweepLiveBot({ storeId: store.storeId });
+      expect(sent.map((s) => s.text).join('\n')).toContain('• Сукня · біла / 98 — 690 ₴');
+    } finally {
+      await pool.query(`UPDATE pos_products SET online_name = NULL WHERE id = $1`, [dressId]);
+      await pool.query(`UPDATE pos_stores SET module_remotes = $2::jsonb WHERE id = $1`, [store.storeId, JSON.stringify(LIVE)]);
+    }
+  });
 });

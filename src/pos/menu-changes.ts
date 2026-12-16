@@ -60,6 +60,7 @@ export const PRODUCT_FIELDS = [
   'image_url',
   'menu_hidden',
   'online_hidden',
+  'online_name',
   'till_home',
   'sellable',
   'kind',

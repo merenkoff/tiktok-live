@@ -489,4 +489,27 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     expect(rows[0].n).toBe(1);
     expect(await freeOf(hat)).toBe(0);
   });
+
+  it('calls the goods by the website’s name on the page and in the order, the shop’s card by the till’s (153)', async () => {
+    const dressProduct = (await pool.query(`SELECT product_id FROM pos_variants WHERE id = $1`, [dress])).rows[0].product_id;
+    await pool.query(`UPDATE pos_products SET online_name = 'Сукня з ромашками' WHERE id = $1`, [dressProduct]);
+    try {
+      const broadcast = await openBroadcast(store.storeId, null);
+      const { token, claims } = await buyerWithCart(broadcast.id);
+      const page = (await cart(token)).json();
+      expect(page.items.map((i: { name: string }) => i.name)).toEqual(['Сукня з ромашками', 'Шапка']);
+
+      const placed = await place(token, form({ claim_ids: claims }));
+      expect(placed.statusCode, placed.body).toBe(201);
+      expect(placed.json().items.map((i: { name: string }) => i.name)).toEqual(['Сукня з ромашками', 'Шапка']);
+      const orderId = (await pool.query(`SELECT online_order_id FROM pos_live_claims WHERE id = $1`, [claims[0]])).rows[0].online_order_id;
+      const card = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${orderId}`, headers: auth(store.sellerToken) });
+      expect(card.json().items).toEqual([
+        expect.objectContaining({ product_name: 'Сукня «Ромашка»', online_name: 'Сукня з ромашками' }),
+        expect.objectContaining({ product_name: 'Шапка', online_name: null }),
+      ]);
+    } finally {
+      await pool.query(`UPDATE pos_products SET online_name = NULL WHERE id = $1`, [dressProduct]);
+    }
+  });
 });

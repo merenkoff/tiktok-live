@@ -833,6 +833,7 @@ async function createCard(
       sellable: options.sellable,
       menu_hidden: card.menu_hidden === true,
       online_hidden: card.online_hidden === true,
+      online_name: card.online_name,
       fiscal_excise: card.fiscal_excise === true,
       excise_per_unit: card.excise_per_unit === true,
       fiscal_uktzed: card.fiscal_uktzed ?? null,
@@ -863,6 +864,7 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
             image_url = COALESCE($11, image_url), sellable = $12,
             menu_hidden = $14, online_hidden = $15,
             fiscal_excise = $16, excise_per_unit = $17, fiscal_uktzed = $18,
+            online_name = COALESCE($19, online_name),
             updated_at = NOW()
       WHERE id = $1 AND store_id = $2`,
     [
@@ -885,6 +887,9 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
       card.fiscal_excise === true,
       card.excise_per_unit === true,
       card.fiscal_uktzed ?? null,
+      // Like the photo: the website's name comes over only when A has one, so a
+      // store that sells online loses none to one that does not (migration 153).
+      card.online_name,
     ]
   );
   const claimed = new Set<string>();

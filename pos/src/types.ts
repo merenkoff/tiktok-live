@@ -1038,6 +1038,12 @@ export interface Product {
   menu_hidden?: boolean;
   /** «Не показувати на сайті» (migration 131, the online store). Absent on an older payload → false. */
   online_hidden?: boolean;
+  /**
+   * The name the website shows (migration 153, the online store); null — the
+   * till's `name`. The till, receipts and price tags never read it. Absent on
+   * an older payload → none.
+   */
+  online_name?: string | null;
   /** On the till's home screen (migration 112). Absent on an older payload → false. */
   till_home?: boolean;
   /**

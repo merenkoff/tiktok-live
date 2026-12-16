@@ -326,6 +326,9 @@ export const POS_MIGRATIONS = [
   '151_pos_online_payments.sql',
   // The service row «Сайт» that sells what the website was paid for (ОП-Д12).
   '152_pos_site_seller.sql',
+  // A product's own name for the website; the till keeps its name (track ІМ,
+  // TechDocs/POS_ONLINE_STORE.md).
+  '153_pos_online_name.sql',
 ] as const;
 
 export function readMigration(file: string): string {
