@@ -550,7 +550,7 @@ describe('Evelin product types', () => {
     expect(related.match(/href="\/evelin\/p\/\d+"/g)).toEqual(
       [11, 10, 15, 16, 17, 18, 19, 20].map((id) => `href="/evelin/p/${id}"`)
     );
-    expect(related).toContain('href="/evelin/c/4">Усі боді — 24 →');
+    expect(related).toContain('href="/evelin/c/4?available=1">Усі боді — 24 →');
   });
 
   it('stops at four matches and drops a failed block without losing the product', async () => {
