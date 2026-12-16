@@ -209,7 +209,21 @@ export const POS_API_CLIENT_VERSION = 2;
 //     `printLabel`) and the types `CardTerminal` / `TerminalOutcome` /
 //     `TerminalLastOperation` / `PrivatTerminal*`. A 26 host neither draws the
 //     slots nor has the commands, so it must not load a terminal module.
-export const PLATFORM_VERSION = 27;
+// 28 (2026-12-16): the till's search box reads a code in every vertical
+//     (track ТП, phase ТП4-А, TechDocs/POS_TILL_SEARCH.md §12).
+//     `@pos/platform/ui` exports «Точний збіг» — `CodeStrip` (with
+//     `CodeRowState`, `CLOTHING_AMBIGUOUS` / `DEFAULT_AMBIGUOUS`) — and the box
+//     around it, `useCodeSearch` (with `CLOTHING_WORDS` / `DEFAULT_WORDS` and
+//     its types), plus `codeCards` / `isCodeWord` / `tileArticleNote`. The
+//     change of meaning the name snapshot cannot see: they read the fields
+//     `useSalesCatalog` gained in 2.11.3 (the option `code`, `codeHits`,
+//     `gridQuery`, `gridFailedFor`, `lookupCode`), and 2.11.1 / 2.11.2 are
+//     platform 27 without them — so a module drawing the strip must not load
+//     there. The hook still reads a catalog without them as «no strip».
+//     Track ДК's terminal modules (#611, #612) were to bump to 28 as well:
+//     whichever merges first bumps, the others add their reason here under
+//     the same number while no 28 build is published.
+export const PLATFORM_VERSION = 28;
 
 /**
  * Build version of this bundle — the host web/cashier build, or a module-remote
