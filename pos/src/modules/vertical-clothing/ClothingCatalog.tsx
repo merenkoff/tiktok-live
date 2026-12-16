@@ -16,44 +16,27 @@
  * at all.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera, Search, X } from '@pos/platform/ui';
-import { displayUnit, isWeighed, useCartStore, useSalesCatalog } from '@pos/platform';
+import { displayUnit, isWeighed, useAuthStore, useCartStore, useSalesCatalog } from '@pos/platform';
 import type { CatalogItem, SalesCatalogProps } from '@pos/platform';
 import {
   BarcodeScanner,
   CatalogTagBar,
+  CodeStrip,
   ProductTile,
   ScanWedge,
   TagFolderTile,
   VariantPicker,
   WeightPad,
+  useCodeSearch,
   useDragScroll,
+  CLOTHING_WORDS,
+  DEFAULT_WORDS,
+  type StripRing,
 } from '@pos/platform/ui';
 import { tileCompareAt } from './lib/tilePrice';
-import { CodeStrip } from './CodeStrip';
 import { useProgressiveList } from '../../hooks/useProgressiveList';
-import {
-  addedLine,
-  cardAction,
-  enterAction,
-  enterRow,
-  freshCards,
-  isAmbiguous,
-  isCodeWord,
-  tileArticleNote,
-  type CodeCard,
-  type EnterAction,
-} from '../../lib/codeStrip';
-import { ukPlural } from '../../lib/plural';
-
-/** How long «Додано: …» stays under the box. */
-const ADDED_MS = 2000;
-/** How long Enter waits for the code reading of the word in the box. */
-const ENTER_WAIT_MS = 3000;
-/** How long «Відповідь не прийшла…» stays under the box. */
-const NO_ANSWER_MS = 4000;
-const NO_ANSWER = 'Відповідь не прийшла — натисніть Enter ще раз';
 
 export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   // The home screen (migration 112): folders and the owner's cards first,
@@ -65,29 +48,6 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   const setBanner = useCartStore((s) => s.setBanner);
   const gridRef = useDragScroll<HTMLDivElement>();
 
-  // ── «Точний збіг» ─────────────────────────────────────────
-  const searchRef = useRef<HTMLInputElement>(null);
-  const query = catalog.query;
-  const cards = useMemo(() => freshCards(query, catalog.codeHits), [query, catalog.codeHits]);
-  const strip = !!cards && cards.length > 0;
-  /**
-   * The grid without the strip's own products: each is on screen once, and
-   * «Ще схоже» counts only what the words found besides.
-   */
-  const shownGrouped = useMemo(() => {
-    if (!cards || cards.length === 0) return catalog.grouped;
-    const inStrip = new Set(cards.map((card) => card.productId));
-    return catalog.grouped.filter(([productId]) => !inStrip.has(productId));
-  }, [catalog.grouped, cards]);
-
-  // A screenful of tiles at a time: a shop's whole catalog in one grid was
-  // what made a till with a few hundred photographed products crawl.
-  const tiles = useProgressiveList(
-    shownGrouped,
-    `${catalog.query}|${String(catalog.catalogBarActiveId)}|${catalog.backLabel ?? ''}|${catalog.folderTiles.length}`,
-    { root: gridRef }
-  );
-
   const [cameraOpen, setCameraOpen] = useState(false);
   const [picker, setPicker] = useState<CatalogItem[] | null>(null);
   /** The weighed variant whose weight is being typed (Г4). */
@@ -95,28 +55,28 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   /** The picker came from the strip: what is picked is rung the strip's way. */
   const [pickerFromStrip, setPickerFromStrip] = useState(false);
 
-  /** The strip's row the arrows are on; any new word or answer starts afresh. */
-  const [selected, setSelected] = useState<number | null>(null);
-  useEffect(() => setSelected(null), [cards]);
-  /** The grid on screen and the search it answered — maybe the last word's, while this one's is read. */
-  const grid = useMemo(
-    () => ({
-      productIds: catalog.grouped.map(([productId]) => productId),
-      query: catalog.gridQuery,
-      failedFor: catalog.gridFailedFor,
-    }),
-    [catalog.grouped, catalog.gridQuery, catalog.gridFailedFor]
+  // ── «Точний збіг» (track ТП, `useCodeSearch`) ─────────────
+  // This catalog is every vertical's fallback, so a short number is a size
+  // only where the store sells clothes (ТП-Д11): over a café's dishes or a
+  // grocery's packs it is «Назва чи артикул?».
+  const vertical = useAuthStore((s) => s.auth?.store.vertical?.id ?? 'clothing');
+  const search = useCodeSearch(catalog, {
+    ring: ringFromStrip,
+    pick: (variants) => {
+      setPickerFromStrip(true);
+      setPicker(variants);
+    },
+    words: vertical === 'clothing' ? CLOTHING_WORDS : DEFAULT_WORDS,
+  });
+  const query = catalog.query;
+
+  // A screenful of tiles at a time: a shop's whole catalog in one grid was
+  // what made a till with a few hundred photographed products crawl.
+  const tiles = useProgressiveList(
+    search.shownGrouped,
+    `${catalog.query}|${String(catalog.catalogBarActiveId)}|${catalog.backLabel ?? ''}|${catalog.folderTiles.length}`,
+    { root: gridRef }
   );
-  const ambiguous = !!cards && cards.length > 0 && isAmbiguous(query, grid, cards);
-  /** Enter came before the word's code reading: it is done when the reading lands. */
-  const [pendingEnter, setPendingEnter] = useState(false);
-  /** The line under the box: what went in, or that the answer never came. */
-  const [statusLine, setStatusLine] = useState<{ text: string; ms: number } | null>(null);
-  useEffect(() => {
-    if (!statusLine) return undefined;
-    const timer = setTimeout(() => setStatusLine(null), statusLine.ms);
-    return () => clearTimeout(timer);
-  }, [statusLine]);
 
   // A sale (or a cancelled one) moved stock: re-read what is on screen so the
   // tiles stop offering the last item of something that just left the shop.
@@ -159,89 +119,19 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   }
 
   /**
-   * A product rung from «Точний збіг»: in the receipt, the box empties and
-   * keeps the focus for the next article, and a line says what went in. A
-   * refusal (sold out) leaves the box as it was, the banner saying why.
+   * A product rung from «Точний збіг». A piece goes in at once — unless the
+   * cart refused it (sold out), the banner saying why and the box keeping the
+   * word; a weighed one waits for its weight, and the box keeps the word until
+   * the weight pad's «Додати» (ТП-Д12).
    */
-  function ringFromStrip(item: CatalogItem): void {
+  function ringFromStrip(item: CatalogItem): StripRing {
     if (isWeighed(item.price_per)) {
       setWeighing(item);
-      catalog.setQuery('');
-      return;
+      return 'deferred';
     }
     addItem(item);
-    if (useCartStore.getState().banner !== null) return;
-    setStatusLine({ text: addedLine(item), ms: ADDED_MS });
-    catalog.setQuery('');
-    searchRef.current?.focus();
+    return useCartStore.getState().banner !== null ? 'refused' : 'added';
   }
-
-  function doAction(action: EnterAction): void {
-    if (action.kind === 'ring') ringFromStrip(action.item);
-    else if (action.kind === 'pick') {
-      setPickerFromStrip(true);
-      setPicker(action.variants);
-    }
-  }
-
-  function pickCard(card: CodeCard): void {
-    doAction(cardAction(card));
-  }
-
-  function onSearchEnter(): void {
-    const action = enterAction({ query, hits: catalog.codeHits, grid, selected });
-    if (action.kind === 'wait') setPendingEnter(true);
-    else doAction(action);
-  }
-
-  // Enter pressed before the word was read: done as soon as the reading lands
-  // for that same word — and dropped, said so, if it does not land soon, or
-  // silently if the word changes, rather than ringing something the cashier
-  // did not wait for.
-  useEffect(() => {
-    if (!pendingEnter) return undefined;
-    const action = enterAction({ query, hits: catalog.codeHits, grid, selected });
-    if (action.kind !== 'wait') {
-      setPendingEnter(false);
-      doAction(action);
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      setPendingEnter(false);
-      setStatusLine({ text: NO_ANSWER, ms: NO_ANSWER_MS });
-    }, ENTER_WAIT_MS);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingEnter, catalog.codeHits, grid]);
-  useEffect(() => setPendingEnter(false), [query]);
-
-  function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>): void {
-    const count = cards?.length ?? 0;
-    if (e.key === 'ArrowDown' && count > 0) {
-      e.preventDefault();
-      setSelected((s) => (s == null ? 0 : Math.min(s + 1, count - 1)));
-    } else if (e.key === 'ArrowUp' && count > 0) {
-      e.preventDefault();
-      setSelected((s) => (s == null || s === 0 ? null : s - 1));
-    } else if (e.key === 'Escape') {
-      // The first Esc empties the box; the second lets go of it, and the
-      // scanner then takes what is typed with no box in focus.
-      e.preventDefault();
-      if (query) catalog.setQuery('');
-      else searchRef.current?.blur();
-    }
-  }
-
-  const codeWordTyped = isCodeWord(query);
-  /** One word whose code reading is still out: «nothing found» would be said too soon. */
-  const codePending = codeWordTyped && cards === null;
-  const stripId = 'till-code-strip';
-  const activeOption = strip && selected != null ? `${stripId}-${selected}` : undefined;
-  /** The row Enter would take now — the only one marked «↵ Додати». */
-  const enterIndex = strip ? enterRow(enterAction({ query, hits: catalog.codeHits, grid, selected }), selected) : null;
-  const status = pendingEnter ? 'Ще шукаю…' : (statusLine?.text ?? '');
-  /** «Ще схоже · 60+» while the grid has more pages than it read. */
-  const shownCount = `${shownGrouped.length}${catalog.hasMore ? '+' : ''}`;
 
   return (
     <section className="flex flex-col min-h-0 bg-white">
@@ -251,41 +141,22 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
         <div className="flex items-center gap-2">
           {/* A form, so «Перейти» on a tablet's keyboard is Enter too. A
               scanner's Enter never reaches it: the wedge stops that one. */}
-          <form
-            role="search"
-            className="relative flex-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSearchEnter();
-            }}
-          >
+          <form {...search.formProps} className="relative flex-1">
             <Search
               size={20}
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sq-muted pointer-events-none"
             />
             <input
-              ref={searchRef}
+              {...search.inputProps}
               className="pos-field text-[15px] !pl-11 !pr-11 !bg-sq-empty !border-transparent !rounded-xl"
               placeholder="Назва, розмір, артикул або штрихкод"
-              aria-label="Пошук"
-              enterKeyHint="go"
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => catalog.setQuery(e.target.value)}
-              onKeyDown={onSearchKey}
-              aria-controls={strip ? stripId : undefined}
-              aria-activedescendant={activeOption}
             />
             {query && (
               <button
                 type="button"
                 aria-label="Очистити пошук"
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-10 min-w-10 grid place-items-center rounded-lg text-sq-muted hover:text-sq-text"
-                onClick={() => {
-                  catalog.setQuery('');
-                  searchRef.current?.focus();
-                }}
+                onClick={search.clear}
               >
                 <X size={18} />
               </button>
@@ -305,23 +176,13 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
             said in it: empty, it is only out of sight (never display:none). */}
         <p
           role="status"
-          className={status ? 'px-1 text-[13px] text-sq-secondary' : 'sr-only'}
+          className={search.status ? 'px-1 text-[13px] text-sq-secondary' : 'sr-only'}
           data-testid="search-status"
         >
-          {status}
+          {search.status}
         </p>
 
-        {strip && (
-          <CodeStrip
-            id={stripId}
-            cards={cards!}
-            query={query}
-            selected={selected}
-            enterRow={enterIndex}
-            ambiguous={ambiguous}
-            onPick={pickCard}
-          />
-        )}
+        {search.strip && <CodeStrip {...search.stripProps} />}
 
         {!catalog.query.trim() && (
           <CatalogTagBar
@@ -356,11 +217,9 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           )}
 
           {/* Under «Точний збіг» the grid is what the words found besides. */}
-          {strip && shownGrouped.length > 0 && (
+          {search.gridTitle && (
             <h2 className="col-span-full pt-1 text-[13px] font-semibold text-sq-secondary" data-testid="search-grid-title">
-              {ambiguous
-                ? `Розмір ${query.trim()} · ${shownCount} ${ukPlural(shownGrouped.length, 'товар', 'товари', 'товарів')}`
-                : `Ще схоже · ${shownCount}`}
+              {search.gridTitle}
             </h2>
           )}
 
@@ -386,7 +245,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
                 thumbUrl={first.thumb_url}
                 stock={weighed.length > 0 ? undefined : stock}
                 disabled={weighed.length === 0 && stock <= 0}
-                note={tileArticleNote(variants, query)}
+                note={search.tileNote(variants)}
                 onClick={() => onProductTap(variants)}
               />
             );
@@ -406,10 +265,10 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
             </button>
           </div>
         )}
-        {!catalog.loading && !codePending && catalog.folderTiles.length === 0 && catalog.grouped.length === 0 && !strip && (
+        {!catalog.loading && !search.codePending && catalog.folderTiles.length === 0 && catalog.grouped.length === 0 && !search.strip && (
           <div className="rounded-sq border border-dashed border-sq-divider p-8 text-center text-sq-muted text-sm mt-4">
             {query.trim() ? `Нічого не знайдено за «${query.trim()}»` : 'Порожньо'}
-            {codeWordTyped && /\d/.test(query) && (
+            {search.codeWordTyped && /\d/.test(query) && (
               <p className="mt-1">Артикул пишіть повністю або хвостом з літерою серії (т52).</p>
             )}
           </div>
@@ -432,12 +291,12 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           variants={picker}
           onPick={(item) => {
             setPicker(null);
-            if (pickerFromStrip) ringFromStrip(item);
+            if (pickerFromStrip) search.ringFromStrip(item);
             else ring(item);
           }}
           onClose={() => {
             setPicker(null);
-            if (pickerFromStrip) searchRef.current?.focus();
+            search.cancelled();
           }}
         />
       )}
@@ -451,9 +310,14 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           priceCents={weighing.price_cents}
           stock={weighing.quantity}
           onConfirm={(quantity, source) => {
-            if (addWeighed(weighing, quantity, source) === null) setWeighing(null);
+            if (addWeighed(weighing, quantity, source) !== null) return;
+            setWeighing(null);
+            search.done(weighing);
           }}
-          onClose={() => setWeighing(null)}
+          onClose={() => {
+            setWeighing(null);
+            search.cancelled();
+          }}
         />
       )}
     </section>

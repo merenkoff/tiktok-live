@@ -249,3 +249,65 @@ describe('a scan with no such barcode', () => {
     );
   });
 });
+
+describe('«Точний збіг» since ТП4-А (one hook for every catalog)', () => {
+  const cheese = makeCatalogItem({
+    variant_id: 9,
+    product_id: 9,
+    product_name: 'Сир Гауда',
+    label: '',
+    unit: 'г',
+    price_per: 1000,
+    price_cents: 18990,
+    sku: 'SYR-1',
+    barcode: null,
+    quantity: 0,
+  });
+
+  it('keeps the word in the box while the weight pad it opened is open, and empties it on «Додати» (ТП-Д12)', async () => {
+    codeAnswer = (word) => (word.toLowerCase() === 'syr-1' ? [{ ...cheese, code_match: 'article' }] : []);
+    const { user, box } = await typeIntoSearch('syr-1');
+    await screen.findByTestId('code-strip');
+    await user.keyboard('{Enter}');
+    const pad = await screen.findByTestId('weight-pad');
+    expect(box).toHaveValue('syr-1');
+    expect(useCartStore.getState().lines).toHaveLength(0);
+
+    for (const key of ['1', 'comma', '5']) await user.click(within(pad).getByTestId(`weight-pad-key-${key}`));
+    await user.click(within(pad).getByTestId('weight-pad-confirm'));
+    expect(useCartStore.getState().lines).toMatchObject([{ variant_id: 9, quantity: 1500 }]);
+    expect(box).toHaveValue('');
+    expect(screen.getByTestId('search-status')).toHaveTextContent('Додано: Сир Гауда (арт. SYR-1)');
+  });
+
+  it('a weight pad closed without a weight leaves the word for another try', async () => {
+    codeAnswer = (word) => (word.toLowerCase() === 'syr-1' ? [{ ...cheese, code_match: 'article' }] : []);
+    const { user, box } = await typeIntoSearch('syr-1');
+    await screen.findByTestId('code-strip');
+    await user.keyboard('{Enter}');
+    await screen.findByTestId('weight-pad');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('weight-pad')).toBeNull());
+    expect(box).toHaveValue('syr-1');
+    expect(useCartStore.getState().lines).toHaveLength(0);
+  });
+
+  it('speaks of a short number as a name, not a size, when it is the fallback of a café (ТП-Д11)', async () => {
+    useAuthStore.setState({
+      auth: makeAuthResponse({
+        store: {
+          vertical: { id: 'cafe', title: 'Кав’ярня', attributes: [], units: ['шт'], defaultUnit: 'шт' } as NonNullable<
+            ReturnType<typeof makeAuthResponse>['store']['vertical']
+          >,
+        },
+      }),
+      isAuthenticated: true,
+    });
+    await typeIntoSearch('164');
+    const strip = await screen.findByTestId('code-strip');
+    await waitFor(() => expect(strip).toHaveTextContent('Назва чи артикул? Торкніться потрібного.'));
+    expect(strip).not.toHaveTextContent('Розмір чи артикул?');
+    expect(screen.getByTestId('search-grid-title')).toHaveTextContent('Знайдено за «164» · 1');
+  });
+});
+
