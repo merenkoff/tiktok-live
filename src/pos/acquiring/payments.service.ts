@@ -16,6 +16,9 @@
 //                     A real `paid` sells the order in the same transaction —
 //                     unless the receipt is the till's at handover (ОП-Д19) —
 //                     and a test one (`sandbox_` keys) only marks it (ОП-Д13).
+//   reconcilePayments
+//                   — the cron's look at LiqPay for what it did not tell us,
+//                     and the close of attempts whose time ran out (ОП2-В).
 //   fiscalizeOnlineSale / fiscalizePaidSales
 //                   — the receipt, after the commit, never undoing the sale:
 //                     the money is taken (ОП-Д16). The cron catches what the
@@ -47,7 +50,7 @@ import { decodeData } from './providers/liqpay/client.js';
 import { AcquiringError } from './errors.js';
 import { stripPersonal } from './personal.js';
 import { acquiringForStore, storedAcquiring } from './settings.service.js';
-import { MAX_PRESSES } from './order-payment.js';
+import { FAILED_WATCH_MINUTES, MAX_PRESSES } from './order-payment.js';
 import type { AcquiringCheckout, AcquiringEvent } from './types.js';
 import type { AttemptState } from './order-payment.js';
 
@@ -710,6 +713,190 @@ async function sellTx(
     );
     return null;
   }
+}
+
+// ── the reconcile (ОП2-В) ───────────────────────────────────────────
+
+/** An attempt younger than this waits for LiqPay's own notification first. */
+const RECONCILE_MIN_AGE_MS = 2 * 60 * 1000;
+/** One attempt is asked about at most this often. */
+const RECHECK_MS = 4 * 60 * 1000;
+/** After its time ran out an open attempt gets one more look before it is closed. */
+const EXPIRY_GRACE_MS = 2 * 60 * 1000;
+/**
+ * LiqPay silent — or still saying «in progress» — this long past an attempt's
+ * end: closed, and the owner looks. A closed attempt is still asked about for
+ * as long (`EXPIRED_WATCH_MS`), so a payment that went through after all, its
+ * notification lost, is found.
+ */
+const UNREACHABLE_MS = 2 * 60 * 60 * 1000;
+const EXPIRED_WATCH_MS = UNREACHABLE_MS;
+/** A declined attempt may still be paid on LiqPay's open page (§13.7, step 7): asked about this long past its end. */
+const FAILED_WATCH_MS = FAILED_WATCH_MINUTES * 60 * 1000;
+/** Attempts one pass asks about. */
+const RECONCILE_BATCH = 50;
+const STATUS_TIMEOUT_MS = 10_000;
+/**
+ * Days a payment taken by card on the website may wait for the till's sale at
+ * handover (ОП-Д19) before the order is on «Потребує уваги».
+ */
+export const HANDOVER_ATTENTION_DAYS = 3; // ОП-Д20, the owner's word of 2026-12-16
+
+export interface ReconcileResult {
+  /** Attempts LiqPay was asked about. */
+  checked: number;
+  /** Those whose state the answer moved. */
+  applied: number;
+  /** Attempts closed because their time ran out unpaid. */
+  expired: number;
+  /** Sales the answers made — their receipts are the caller's to register. */
+  sales: Array<{ storeId: number; saleId: number }>;
+}
+
+/** Close an attempt that is still open: nobody paid it in its time. */
+async function expireAttempt(
+  attempt: { id: number; storeId: number; ref: string },
+  attention: string | null
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `UPDATE pos_online_payments
+        SET state = 'expired',
+            attention = CASE WHEN $2::text IS NOT NULL AND attention IS NULL THEN $2 ELSE attention END,
+            attention_seen_at = CASE WHEN $2::text IS NOT NULL AND attention IS NULL THEN NULL ELSE attention_seen_at END,
+            updated_at = NOW()
+      WHERE id = $1 AND state IN ('created', 'pending')
+      RETURNING id`,
+    [attempt.id, attention]
+  );
+  if (rows.length === 0) return false;
+  await recordEvent(pool, {
+    paymentId: attempt.id,
+    storeId: attempt.storeId,
+    ref: attempt.ref,
+    source: 'status',
+    signature: 'none',
+    providerStatus: null,
+    data: {},
+    outcome: attention ? `expired_${attention}` : 'expired',
+  });
+  return true;
+}
+
+/**
+ * The cron (every five minutes, §15.3 step 5): what LiqPay says about the attempts it did
+ * not tell us about — `try_again` sends no notification, a notification can
+ * be lost, a store's keys can be missing when one comes — applied by the same
+ * `applyEvent`; and an attempt whose time ran out unpaid is closed, which is
+ * what lets `expireOnlineOrders` close its order. An attempt asked with keys
+ * other than the ones it was made with would be asked about another
+ * merchant's payment, so it is not asked: past its end it is closed and the
+ * owner looks.
+ */
+export async function reconcilePayments(opts: { storeId?: number; minAgeMs?: number } = {}): Promise<ReconcileResult> {
+  const result: ReconcileResult = { checked: 0, applied: 0, expired: 0, sales: [] };
+  const { rows } = await pool.query(
+    `SELECT id, store_id, ref, state, expires_at, public_key
+       FROM pos_online_payments
+      WHERE state IN ('created', 'pending', 'failed', 'expired')
+        AND created_at < NOW() - ($1 || ' milliseconds')::interval
+        AND (checked_at IS NULL OR checked_at < NOW() - ($2 || ' milliseconds')::interval)
+        -- A declined attempt can still be paid on LiqPay's open page, and a
+        -- closed one may have gone through with its notification lost: both
+        -- are asked about for a while past their end.
+        AND (state <> 'failed' OR expires_at > NOW() - ($3 || ' milliseconds')::interval)
+        AND (state <> 'expired' OR expires_at > NOW() - ($5 || ' milliseconds')::interval)
+        AND ($4::bigint IS NULL OR store_id = $4::bigint)
+      ORDER BY checked_at NULLS FIRST, id
+      LIMIT ${RECONCILE_BATCH}`,
+    [
+      String(opts.minAgeMs ?? RECONCILE_MIN_AGE_MS),
+      String(RECHECK_MS),
+      String(FAILED_WATCH_MS),
+      opts.storeId ?? null,
+      String(EXPIRED_WATCH_MS),
+    ]
+  );
+  const keysOf = new Map<number, Awaited<ReturnType<typeof storedAcquiring>>>();
+  for (const row of rows) {
+    // One attempt's failure never stops the pass: the others and the
+    // handover marks below still go.
+    try {
+      await reconcileOne(row, keysOf, result);
+    } catch (error) {
+      logger.error('Online pay: an attempt could not be reconciled', {
+        paymentId: Number(row.id),
+        storeId: Number(row.store_id),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  // ОП-Д19: money taken on the website that no till sale has taken for days.
+  await pool.query(
+    `UPDATE pos_online_payments
+        SET attention = 'handover_waiting', attention_seen_at = NULL, updated_at = NOW()
+      WHERE state = 'paid' AND NOT testing AND sale_id IS NULL AND attention IS NULL
+        AND paid_at < NOW() - make_interval(days => $1)
+        AND ($2::bigint IS NULL OR store_id = $2::bigint)`,
+    [HANDOVER_ATTENTION_DAYS, opts.storeId ?? null]
+  );
+  return result;
+}
+
+/** One attempt of `reconcilePayments`: ask LiqPay, apply, close what ran out. */
+async function reconcileOne(
+  row: Record<string, any>,
+  keysOf: Map<number, Awaited<ReturnType<typeof storedAcquiring>>>,
+  result: ReconcileResult
+): Promise<void> {
+  const attempt = { id: Number(row.id), storeId: Number(row.store_id), ref: String(row.ref) };
+  const open = row.state === 'created' || row.state === 'pending';
+  const pastEnd = Date.now() - new Date(row.expires_at).getTime();
+  // Asked now, whatever the answer: the next pass takes the others first.
+  await pool.query(`UPDATE pos_online_payments SET checked_at = NOW() WHERE id = $1`, [attempt.id]);
+
+  if (!keysOf.has(attempt.storeId)) keysOf.set(attempt.storeId, await storedAcquiring(attempt.storeId));
+  const stored = keysOf.get(attempt.storeId) ?? null;
+  const sameKeys = stored != null && (row.public_key == null || row.public_key === stored.creds.public_key);
+  if (!sameKeys) {
+    if (open && pastEnd > EXPIRY_GRACE_MS && (await expireAttempt(attempt, 'unchecked'))) result.expired += 1;
+    return;
+  }
+
+  let event: AcquiringEvent | null;
+  try {
+    event = await stored.provider.status(
+      { creds: stored.creds, signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) },
+      attempt.ref
+    );
+    result.checked += 1;
+  } catch (error) {
+    logger.warn('Online pay: LiqPay did not answer about an attempt', {
+      storeId: attempt.storeId,
+      paymentId: attempt.id,
+      kind: error instanceof AcquiringError ? error.kind : 'unknown',
+    });
+    if (open && pastEnd > UNREACHABLE_MS && (await expireAttempt(attempt, 'unchecked'))) result.expired += 1;
+    return;
+  }
+
+  if (event && event.ref === attempt.ref) {
+    const applied = await applyEvent(attempt.id, event, 'status');
+    if (applied.outcome !== 'duplicate' && applied.outcome !== 'stale') result.applied += 1;
+    if (applied.saleId != null) result.sales.push({ storeId: attempt.storeId, saleId: applied.saleId });
+  }
+  if (!open) return;
+  // LiqPay says the payment is still in progress (3DS, a code, the bank
+  // thinking): the attempt stays open — and its order held — until LiqPay
+  // decides, or until it has said nothing else for `UNREACHABLE_MS`.
+  if (event && event.ref === attempt.ref && event.state === 'pending') {
+    if (pastEnd > UNREACHABLE_MS && (await expireAttempt(attempt, 'unchecked'))) result.expired += 1;
+    return;
+  }
+  // Still open after its end and LiqPay's answer: nobody is paying it. It is
+  // still asked about for `EXPIRED_WATCH_MS`, and a payment that comes after
+  // all wins (`moves`: paid beats expired).
+  if (pastEnd > EXPIRY_GRACE_MS && (await expireAttempt(attempt, null))) result.expired += 1;
 }
 
 // ── the receipt ─────────────────────────────────────────────────────
