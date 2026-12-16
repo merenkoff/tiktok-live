@@ -1,4 +1,4 @@
-"""Сторінка «було → стане» для назв і описів товарів (трек ПШ, фаза ПШ5-А).
+"""Сторінка «на касі → на сайті» для назв і описів товарів (трек ПШ, фаза ПШ5-А).
 
 Читає таблицю `design/evelin/content/catalog-texts.json` і складає ОДИН файл HTML,
 який відкривається на телефоні без мережі: мініатюри фото вшито в сам файл.
@@ -47,8 +47,8 @@ def card(item, folder):
     ] if x)
     parts = [
         f'<article id="t{item["id"]}"><a class="ph" href="{SHOP}/p/{item["id"]}" target="_blank" rel="noopener">{photo}<b>№ {item["id"]}</b></a><div class="tx">',
-        f'<p class="was">Було: {esc(item["old_name"])}</p>',
-        f'<h3>{esc(item["name"])}</h3>',
+        f'<p class="was">На касі лишається: {esc(item["old_name"])}</p>',
+        f'<h3><span class="site">На сайті:</span> {esc(item["name"])}</h3>',
         f'<p class="desc">{esc(item["description"])}</p>' if item['description'] else '<p class="none">Опису немає: потрібне фото.</p>',
         f'<p class="facts">{esc(facts)}</p>' if facts else '',
         f'<p class="q">Питання: {esc(item["question"])}</p>' if item.get('question') else '',
@@ -87,7 +87,8 @@ article{display:flex;gap:12px;background:#fff;border-radius:14px;padding:10px;ma
 .nophoto{background:#EFE6D6;color:#6B6480;font-size:13px;line-height:132px}
 .ph b{display:block;margin-top:4px;font-size:13px;color:#6B6480;font-weight:600}
 .tx{min-width:0;flex:1}
-.was{margin:0;color:#6B6480;font-size:14px;text-decoration:line-through}
+.was{margin:0;color:#6B6480;font-size:14px}
+.site{font-weight:400;color:#6B6480;font-size:14px}
 h3{margin:2px 0 4px;font-size:17px;line-height:1.25}
 .desc{margin:0 0 4px}
 .none{margin:0 0 4px;color:#6B6480;font-style:italic}
@@ -99,13 +100,15 @@ ul.plain li{margin:4px 0}
 </style></head><body><main>''']
     out.append('<h1>Evelin Kids — нові назви й описи товарів</h1>')
     out.append('<div class="lead"><p><b>Це чернетка. У магазині ще нічого не змінено.</b></p>'
+               '<p><b>Назви на касі не змінюються</b>: касир, чек, цінник і пульт ефіру лишаються такими, як є. '
+               'Нові назви й описи бачать лише покупці на сайті.</p>'
                '<p>Назви й описи написано за фото кожного товару. Того, чого на фото не видно й чого не було у вашій назві, '
                'в описах немає: ні складу тканини, ні розмірів, ні обіцянок.</p>'
                '<p>Перегляньте, будь ласка. Якщо все добре — достатньо сказати «так». Якщо щось не так — '
                'назвіть номер товару й що виправити. Дотик до фото відкриває товар на сайті.</p></div>')
     out.append('<div class="nums">'
                f'<div><b>{len(items)}</b>товарів у списку</div>'
-               f'<div><b>{names_before} → {names_after}</b>різних назв</div>'
+               f'<div><b>{names_before} → {names_after}</b>різних назв (каса → сайт)</div>'
                f'<div><b>{sum(1 for i in items if i["description"])}</b>описів написано</div>'
                f'<div><b>{len(asked)}</b>питань до вас</div></div>')
     out.append('<nav>' + (f'<a href="#asked">Питання · {len(asked)}</a>' if asked else '')
