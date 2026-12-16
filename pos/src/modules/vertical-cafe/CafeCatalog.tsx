@@ -100,9 +100,15 @@ function CafeCatalogBody({ active, stockEpoch }: SalesCatalogProps) {
   }
 
   async function handleBarcode(code: string): Promise<void> {
-    const items = await catalog.lookupBarcode(code);
+    // The host's lookup says why it found nothing (2.11.3+, track ТП): an
+    // article that several products share rings none of them. An older host
+    // has only the rows.
+    const { items, several } =
+      typeof catalog.lookupCode === 'function'
+        ? await catalog.lookupCode(code)
+        : { items: await catalog.lookupBarcode(code), several: false };
     if (items.length === 0) {
-      setBanner('Штрихкод не знайдено');
+      setBanner(several ? 'Знайдено кілька товарів — наберіть у пошуку' : 'Штрихкод не знайдено');
       return;
     }
     // What the tile would refuse, a scan refuses too: a dish on the stop

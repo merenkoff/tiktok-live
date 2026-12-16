@@ -85,3 +85,64 @@ describe('useSalesCatalog', () => {
     expect(result.current.grouped.map(([id]) => id)).toEqual([3]);
   });
 });
+
+// The scanner's fallback to a code (track ТП, ТП2): a barcode no variant
+// carries is read as a whole article — only one product's, and only from an
+// API that says why each row is there.
+describe('useSalesCatalog — a scan with no such barcode', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ auth: makeAuthResponse(), isAuthenticated: true });
+    vi.spyOn(cashierApi, 'getTags').mockResolvedValue([]);
+  });
+
+  function answering(code: (opts: { code: string; scan?: boolean }) => CatalogItem[]) {
+    return vi.spyOn(cashierApi, 'getCatalog').mockImplementation(async (opts) => {
+      if (opts?.barcode) return [];
+      if (opts?.code != null) return code({ code: opts.code, scan: opts.scan });
+      return [];
+    });
+  }
+
+  it('asks for the article the scanner’s way and rings one product', async () => {
+    const row = makeCatalogItem({ variant_id: 7, product_id: 7, sku: 'TEE-BLK-L', code_match: 'article' });
+    const getCatalog = answering(() => [row]);
+    const { result } = renderHook(() => useSalesCatalog());
+    await expect(result.current.lookupCode('TEE-BLK-L')).resolves.toEqual({ items: [row], several: false });
+    expect(getCatalog).toHaveBeenCalledWith(expect.objectContaining({ code: 'TEE-BLK-L', scan: true }));
+    await expect(result.current.lookupBarcode('TEE-BLK-L')).resolves.toEqual([row]);
+  });
+
+  it('rings nothing an older API sent back without saying why', async () => {
+    answering(() => [makeCatalogItem({ variant_id: 1, product_id: 1 }), makeCatalogItem({ variant_id: 2, product_id: 2 })]);
+    const { result } = renderHook(() => useSalesCatalog());
+    await expect(result.current.lookupCode('TEE-BLK-L')).resolves.toEqual({ items: [], several: false });
+  });
+
+  it('rings nothing when the code is several products’, and says so', async () => {
+    answering(() => [
+      makeCatalogItem({ variant_id: 1, product_id: 1, code_match: 'article' }),
+      makeCatalogItem({ variant_id: 2, product_id: 2, code_match: 'article' }),
+    ]);
+    const { result } = renderHook(() => useSalesCatalog());
+    await expect(result.current.lookupCode('t00052')).resolves.toEqual({ items: [], several: true });
+    await expect(result.current.lookupBarcode('t00052')).resolves.toEqual([]);
+  });
+
+  it('keeps only the newest word’s code reading', async () => {
+    let releaseFirst: (rows: CatalogItem[]) => void = () => undefined;
+    vi.spyOn(cashierApi, 'getCatalog').mockImplementation(async (opts) => {
+      if (opts?.code === '0000') return new Promise<CatalogItem[]>((resolve) => (releaseFirst = resolve));
+      if (opts?.code === '0000164') return [makeCatalogItem({ variant_id: 1, sku: '0000164', code_match: 'article' })];
+      return [];
+    });
+    const { result } = renderHook(() => useSalesCatalog({ code: true }));
+    act(() => result.current.setQuery('0000'));
+    await new Promise((r) => setTimeout(r, 200));
+    act(() => result.current.setQuery('0000164'));
+    await waitFor(() => expect(result.current.codeHits?.query).toBe('0000164'));
+    // The first word's answer lands late and is dropped.
+    act(() => releaseFirst([makeCatalogItem({ variant_id: 9, code_match: 'article' })]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(result.current.codeHits?.rows.map((r) => r.variant_id)).toEqual([1]);
+  });
+});
