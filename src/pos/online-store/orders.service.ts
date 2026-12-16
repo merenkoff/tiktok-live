@@ -195,7 +195,10 @@ export interface OrderDelivery {
 export interface OnlineOrderItem {
   id: number;
   variant_id: number | null;
+  /** The till's name: what the shop packs the parcel and rings the sale by. */
   product_name: string;
+  /** The website's name the buyer read when ordering (migration 153); null — the same as `product_name`. */
+  online_name: string | null;
   variant_label: string;
   quantity: number;
   unit_price_cents: number;
@@ -314,6 +317,7 @@ function mapItem(row: Record<string, unknown>): OnlineOrderItem {
     id: Number(row.id),
     variant_id: row.variant_id == null ? null : Number(row.variant_id),
     product_name: String(row.product_name),
+    online_name: (row.online_name as string | null) ?? null,
     variant_label: String(row.variant_label ?? ''),
     quantity: Number(row.quantity),
     unit_price_cents: Number(row.unit_price_cents),
@@ -539,7 +543,7 @@ export async function buyerView(client: DbClient, store: ShopStore, row: Record<
     },
     ttn: status === 'shipped' || status === 'done' ? ((row.ttn as string | null) ?? null) : null,
     items: items.map((item) => ({
-      name: item.product_name,
+      name: item.online_name ?? item.product_name,
       label: item.variant_label,
       quantity: item.quantity,
       unit_price_cents: item.unit_price_cents,
@@ -597,7 +601,10 @@ export async function customerFor(client: DbClient, storeId: number, name: strin
 
 export interface FreeRow {
   variant_id: number;
+  /** The till's name. */
   product_name: string;
+  /** The website's own name (migration 153), or null: a buyer then reads `product_name`. */
+  online_name: string | null;
   label: string;
   price_cents: number;
   compare_at_cents: number | null;
@@ -621,7 +628,7 @@ async function lockAndReadFree(
     [storeId, variantIds]
   );
   const rows = await client.query(
-    `SELECT v.id AS variant_id, p.name AS product_name, v.label, v.price_cents, v.compare_at_cents,
+    `SELECT v.id AS variant_id, p.name AS product_name, p.online_name, v.label, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_variants v
      JOIN pos_products p ON p.id = v.product_id
@@ -636,6 +643,7 @@ async function lockAndReadFree(
       {
         variant_id: Number(row.variant_id),
         product_name: String(row.product_name),
+        online_name: row.online_name ?? null,
         label: String(row.label ?? ''),
         price_cents: Number(row.price_cents),
         compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
@@ -709,8 +717,8 @@ export async function writeOrderTx(
     await client.query(
       `INSERT INTO pos_online_order_items
          (store_id, order_id, variant_id, quantity, unit_price_cents, compare_at_cents,
-          product_name, variant_label, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          product_name, variant_label, sort_order, online_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         store.id,
         orderId,
@@ -721,6 +729,8 @@ export async function writeOrderTx(
         row.product_name,
         row.label,
         index,
+        // What the buyer read, only where it is not the till's word.
+        row.online_name !== row.product_name ? row.online_name : null,
       ]
     );
   }
@@ -756,7 +766,8 @@ export async function createOnlineOrder(
         });
       }
       if (row.free < line.quantity) {
-        const words = caption(row.product_name, row.label);
+        // Said to the buyer, so by the name on the page they ordered from.
+        const words = caption(row.online_name ?? row.product_name, row.label);
         throw conflict(
           row.free === 0 ? `Уже немає в наявності: ${words}.` : `Немає стільки в наявності: ${words}. Зменште кількість.`,
           'out_of_stock',

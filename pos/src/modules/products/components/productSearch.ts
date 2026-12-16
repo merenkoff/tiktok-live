@@ -26,6 +26,8 @@ interface SearchableVariant {
 
 interface SearchableProduct {
   name: string;
+  /** The website's name (migration 153): the owner finds a card by either. */
+  online_name?: string | null;
   variants: ReadonlyArray<SearchableVariant>;
 }
 
@@ -38,6 +40,9 @@ export function productMatchesQuery(product: SearchableProduct, query: string): 
   const variants = product.variants.filter((v) => v.is_active !== false);
   return tokens.every((token) => {
     if (matchesToken({ product_name: product.name, label: '', sku: null, barcode: null }, token, [])) return true;
+    if (product.online_name && matchesToken({ product_name: product.online_name, label: '', sku: null, barcode: null }, token, [])) {
+      return true;
+    }
     return variants.some((v) =>
       matchesToken(
         {

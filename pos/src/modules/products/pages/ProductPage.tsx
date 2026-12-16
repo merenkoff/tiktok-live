@@ -630,6 +630,9 @@ function ProductCard({ id }: { id: string | undefined }) {
                     onPatch={patchDraft}
                     showShape={showShape}
                     showDishFacts={showDishFacts}
+                    // The website's own name and its buyers' «Опис» (migration
+                    // 153) — only where the store sells online.
+                    online={sellsOnline}
                     // The marketer writes the guest's composition with the
                     // recipe's words at hand — names only (МР5).
                     recipeWords={menuOnly ? recipeWordsOf : undefined}

@@ -28,6 +28,7 @@ import { codeQuery, matchesCode, orderCodeHits, seriesOf, type CodeQuery } from 
 import { storeClock } from './core/storeClock.js';
 import { normalizeAllergens, normalizeComposition } from './allergens.js';
 import { normalizeMenuLabels } from './menu-labels.js';
+import { normalizeOnlineName } from './online-name.js';
 import { normalizeKcal, normalizePrepMinutes, normalizeStrengthTenths } from './dish-facts.js';
 import {
   CompositeError,
@@ -183,6 +184,12 @@ export interface CreateProductInput {
    * website; the till, the shelf and the documents still see it.
    */
   online_hidden?: boolean;
+  /**
+   * The name the WEBSITE shows (migration 153, track ІМ); null or blank = the
+   * till's `name`. The till, the receipts and the price tags never read it.
+   * See `online-name.ts`.
+   */
+  online_name?: string | null;
   /**
    * On the till's home screen (migration 112): the cashier sees it before any
    * folder. Nothing ticked means the home screen is what sells most.
@@ -513,6 +520,8 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[],
     sellable: p.sellable !== false,
     menu_hidden: p.menu_hidden === true,
     online_hidden: p.online_hidden === true,
+    // What the website calls it; null = the till's name (153).
+    online_name: (p.online_name as string | null) ?? null,
     till_home: p.till_home === true,
     fiscal_register: p.fiscal_register == null ? null : Number(p.fiscal_register),
     fiscal_excise: p.fiscal_excise === true,
@@ -645,9 +654,9 @@ export async function createProductInTx(
        (store_id, name, description, image_url, needs_review, created_from_document_id,
         kind, stock_mode, one_off, sellable, composition, allergens, menu_hidden, menu_labels,
         kcal, strength_tenths, prep_minutes, fiscal_register, fiscal_excise, excise_per_unit, fiscal_uktzed,
-        till_home, online_hidden)
+        till_home, online_hidden, online_name)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], $13, $14::text[], $15, $16, $17,
-             $18, $19, $20, $21, $22, $23)
+             $18, $19, $20, $21, $22, $23, $24)
      RETURNING id`,
     [
       storeId,
@@ -673,6 +682,7 @@ export async function createProductInTx(
       normalizeUktzed(input.fiscal_uktzed),
       input.till_home === true,
       input.online_hidden === true,
+      normalizeOnlineName(input.online_name),
     ]
   );
   const productId = Number(productResult.rows[0].id);
@@ -842,6 +852,7 @@ export async function updateProduct(
       | 'sellable'
       | 'menu_hidden'
       | 'online_hidden'
+      | 'online_name'
       | 'till_home'
       | 'fiscal_register'
       | 'fiscal_excise'
@@ -927,6 +938,12 @@ export async function updateProduct(
     if (input.online_hidden !== undefined) {
       sets.push(`online_hidden = $${i++}`);
       values.push(Boolean(input.online_hidden));
+    }
+    // The website's name (153): absent = leave, blank = «the till's name». It
+    // clears no review flag — it says nothing about the card itself.
+    if (input.online_name !== undefined) {
+      sets.push(`online_name = $${i++}`);
+      values.push(normalizeOnlineName(input.online_name));
     }
     if (input.till_home !== undefined) {
       sets.push(`till_home = $${i++}`);
