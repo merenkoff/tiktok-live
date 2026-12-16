@@ -8,6 +8,7 @@ import { ComparePage, FAQ_ITEMS as COMPARE_FAQ } from './pages/ComparePage';
 import { ArticlePage } from './pages/ArticlePage';
 import { DovidkaIndexPage } from './pages/DovidkaIndexPage';
 import { AboutPage } from './pages/AboutPage';
+import { PrivacyPage, PRIVACY_UPDATED } from './pages/PrivacyPage';
 import { VerticalPage } from './pages/VerticalPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ARTICLES, findArticle } from './content/dovidka';
@@ -172,6 +173,22 @@ export const ROUTES: SiteRoute[] = [
     },
     jsonLd: [org, aboutPageJsonLd(), breadcrumbJsonLd([{ name: 'Про сервіс', path: '/about' }])],
     updatedAt: '2026-09-23',
+    sitemap: true,
+  },
+  {
+    path: '/privacy',
+    template: 'dovidka.html',
+    out: 'privacy/index.html',
+    Component: PrivacyPage,
+    head: {
+      title: 'Політика конфіденційності — LiveShop',
+      description:
+        'Які персональні дані збирають сайт the-live.shop, каса LiveShop POS і продажі в TikTok LIVE, навіщо, кому передаються і як їх виправити чи видалити.',
+      path: '/privacy',
+      ogImage: '/og/home.png',
+    },
+    jsonLd: [org, breadcrumbJsonLd([{ name: 'Політика конфіденційності', path: '/privacy' }])],
+    updatedAt: PRIVACY_UPDATED,
     sitemap: true,
   },
   ...ARTICLES.map((article): SiteRoute => {

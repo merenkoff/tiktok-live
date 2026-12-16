@@ -1,5 +1,5 @@
-/* «Книжка-казка» — variant 2 of «Казкова шафа» (track ПШ): a picture book read
-   top to bottom. Navy does the ordinary work (buttons, links); plum is kept for
+/* «Книжка-казка» — the variant of «Казкова шафа» the owner chose (track ПШ): a
+   picture book read top to bottom. Navy does the ordinary work (buttons, links); plum is kept for
    the rubric — chapter numerals, the handwritten line — and for the broadcast,
    which is the one loud thing on a calm parchment page. Loaded after kazka.css.
    Marck Script is OFL (fonts/marck-script/OFL.txt). */
@@ -10,7 +10,7 @@
 .ev-v-knyzhka{
   --ev-bg:#F7EFE3;--ev-surface:#FFFDF9;--ev-rule:#E8DCCB;--ev-sub:#5E6580;
   --ev-accent:var(--ev-navy);--ev-second:var(--ev-navy);--ev-hit:var(--ev-plum);
-  --ev-script:"Marck Script","Bad Script",cursive;
+  --ev-script:"Marck Script",cursive;
 }
 .ev-v-knyzhka .ev-kicker{color:var(--ev-plum);font-size:22px}
 .ev-v-knyzhka .ev-accent{color:var(--ev-plum)}
@@ -25,13 +25,20 @@
 .ev-v-knyzhka .ev-section>h2{padding-left:40px}
 .ev-v-knyzhka .ev-section>h2::before{width:30px;height:30px;margin-top:-15px;border-radius:50%;background:radial-gradient(circle,var(--ev-plum) 0 2.5px,var(--ev-surface) 3px);box-shadow:inset 0 0 0 1.5px var(--ev-plum);outline:1px dashed color-mix(in srgb,var(--ev-plum) 55%,transparent);outline-offset:-5px}
 .ev-v-knyzhka.ev-k-home .ev-main{counter-reset:ev-ch}
-.ev-v-knyzhka.ev-k-home .ev-section>h2{counter-increment:ev-ch}
-.ev-v-knyzhka.ev-k-home .ev-section>h2::before{content:counter(ev-ch);display:flex;align-items:center;justify-content:center;background:var(--ev-surface);font:600 14px/1 var(--ev-head);color:var(--ev-plum)}
+.ev-v-knyzhka.ev-k-home .ev-main .ev-section>h2{counter-increment:ev-ch}
+.ev-v-knyzhka.ev-k-home .ev-main .ev-section>h2::before{content:counter(ev-ch);display:flex;align-items:center;justify-content:center;background:var(--ev-surface);font:600 14px/1 var(--ev-head);color:var(--ev-plum)}
 
 /* ── the bookmark: a broadcast is on (inside the header, so it stays with it) ── */
 .ev-v-knyzhka .ev-air{position:relative}
 .ev-v-knyzhka .ev-air-row{flex-wrap:nowrap;justify-content:space-between;padding-top:5px;padding-bottom:5px}
 .ev-v-knyzhka .ev-air::after{content:"";position:absolute;right:26px;top:100%;width:16px;height:22px;background:var(--ev-plum);clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%);pointer-events:none}
+/* The narrowest phones (320 wide, or a bigger one with its text set large): both pills still fit on one line, and under 310 they stand one over the other — the page never scrolls sideways. */
+@media(max-width:349px){
+.ev-v-knyzhka .ev-air a,.ev-v-knyzhka .ev-air strong{gap:6px;padding:0 10px;font-size:13px}
+}
+@media(max-width:309px){
+.ev-v-knyzhka .ev-air-row{flex-wrap:wrap;justify-content:center}
+}
 @media(min-width:900px){
 .ev-v-knyzhka .ev-air{position:absolute;left:0;right:0;bottom:4px;background:none;pointer-events:none}
 .ev-v-knyzhka .ev-air::after{display:none}
@@ -98,23 +105,25 @@
 .ev-mini small{font-size:13px}
 }
 
-/* ── the last pages: terms, and the footer's own first lines ── */
+/* ── the last pages: terms, then «Ми в мережах» before the footer ── */
 .ev-terms .ev-trust ul{margin:0 0 12px}
 .ev-shop-line{margin:0;font-size:15px;color:var(--ev-sub)}
 .ev-v-knyzhka .pager a[rel=next]{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;background:var(--ev-navy);color:#FEFEFD;font-weight:700;text-decoration:none}
-.ev-last{margin-bottom:24px;padding-bottom:22px;border-bottom:1.5px dashed var(--ev-wood)}
-.ev-signoff{margin:0 0 14px;font-family:var(--ev-script);font-size:25px;line-height:1.2;color:var(--ev-plum)}
-.ev-last-links{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
-@media(min-width:800px){.ev-last-links{grid-template-columns:repeat(4,minmax(0,1fr))}}
-.ev .ev-last-links a{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 10px;border-radius:14px;background:var(--ev-bg);color:var(--ev-text);font-size:14px;line-height:1.2;text-decoration:none}
-.ev-last-links svg{flex:none;width:22px;height:22px;color:var(--ev-navy)}
-.ev-v-knyzhka .ev-foot-links{display:none}
+/* «Ми в мережах» closes every page: a panel of cards in this book's own colours — the blue of chapter one, navy
+   signs, plum only for a broadcast that is on — and the book's handwritten line under the cards. */
+/* In step with the page's own column (the frame's is a little wider), so the panel stands under what the page drew. */
+.ev-v-knyzhka .ev-before-foot{max-width:1120px}
+.ev-v-knyzhka .ev-social{padding:20px 14px 18px;background:var(--ev-sky-soft)}
+.ev-v-knyzhka .ev-social .ev-channel{height:100%;box-shadow:none}
+.ev-v-knyzhka .ev-social a.ev-channel-live{box-shadow:inset 0 0 0 2px var(--ev-plum)}
+.ev-v-knyzhka .ev-social .ev-channel-live small{color:var(--ev-plum);font-weight:700}
+.ev-social .ev-signoff{margin:16px 2px 0;font-family:var(--ev-script);font-size:25px;line-height:1.2;color:var(--ev-plum);text-wrap:balance}
+@media(min-width:800px){.ev-v-knyzhka .ev-social{padding:26px 24px 22px}}
+.ev-v-knyzhka .ev-foot{border-top:1.5px dashed var(--ev-wood)}
 .ev-menu-net-words ul{grid-template-columns:minmax(0,1fr)}
 
-/* ── what the cart, «Дякуємо» and «Мої резерви» get at their end ── */
+/* ── what the cart and «Мої резерви» get at their end ── */
 .ev-note-lyasse{padding-right:58px}
-.ev-next{margin-bottom:8px}
-.ev-next .ev-signoff{margin:18px 0 0}
 .ev-steps ol{list-style:none;margin:0 0 16px;padding:0;counter-reset:ev-step;display:grid;gap:10px}
 .ev-steps li{counter-increment:ev-step;display:flex;align-items:center;gap:12px}
 .ev-steps li::before{content:counter(ev-step);flex:none;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--ev-surface);box-shadow:inset 0 0 0 1.5px var(--ev-plum);font:600 14px/1 var(--ev-head);color:var(--ev-plum)}

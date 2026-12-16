@@ -1,0 +1,16 @@
+{
+  "step": "1_status_sha1",
+  "at": "2026-12-14T13:47:47.398Z",
+  "request": {
+    "action": "status",
+    "order_id": "sb-20261214-134746z-probe",
+    "alg": "sha1"
+  },
+  "answer": {
+    "code": "invalid_signature",
+    "err_code": "invalid_signature",
+    "err_description": "Помилка при формуванні запиту до API LiqPay. Невірний підпис signature",
+    "result": "error",
+    "status": "error"
+  }
+}

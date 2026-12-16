@@ -28,6 +28,7 @@ import { pruneDevices } from './pos/devices.service.js';
 import { refreshModuleToken, refreshModuleTokenOnBoot } from './pos/license/moduleToken.js';
 import { expireParkedCarts } from './pos/parked-carts.service.js';
 import { expireOnlineOrders } from './pos/online-store/orders.service.js';
+import { fiscalizeOnlineSale, fiscalizePaidSales, reconcilePayments } from './pos/acquiring/payments.service.js';
 import { expireLiveClaims } from './pos/live-desk.service.js';
 import { pruneLiveVerifications } from './pos/live-verify.service.js';
 import { pruneLiveBotNotices, startLiveBotKicks, sweepLiveBot } from './pos/live-bot.service.js';
@@ -318,6 +319,35 @@ async function main(): Promise<void> {
         }
       } catch (error) {
         logger.error('Fiscal retry cron error', { error });
+      }
+    });
+
+    // The website's card payments (track ОП). First what LiqPay did not tell
+    // us — `try_again` sends no notification, one can be lost — and the close
+    // of attempts whose time ran out (ОП2-В), which is what lets the order
+    // expiry above close their orders; a sale an answer made registers its
+    // receipt right here. Then the receipts the moment of payment could not
+    // register — the ПРРО was down, no shift could open (ОП2-Б). Never voids a
+    // sale: the money is taken.
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const reconciled = await reconcilePayments();
+        if (reconciled.applied + reconciled.expired > 0) {
+          logger.info('💳 Online pay reconciled', {
+            checked: reconciled.checked,
+            applied: reconciled.applied,
+            expired: reconciled.expired,
+          });
+        }
+        for (const sale of reconciled.sales) await fiscalizeOnlineSale(sale.storeId, sale.saleId);
+      } catch (error) {
+        logger.error('Online pay reconcile cron error', { error });
+      }
+      try {
+        const done = await fiscalizePaidSales();
+        if (done > 0) logger.info(`🧾 Online pay receipts registered: ${done}`);
+      } catch (error) {
+        logger.error('Online pay receipts cron error', { error });
       }
     });
 

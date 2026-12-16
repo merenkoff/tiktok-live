@@ -56,6 +56,7 @@
     ".github/workflows/admin-tests.yml",
     ".github/workflows/backend-tests.yml",
     ".github/workflows/module-release.yml",
+    ".github/workflows/pos-msix.yml",
     ".github/workflows/pos-release.yml",
     ".github/workflows/pos-tests.yml",
     ".github/workflows/site-build.yml",
@@ -114,9 +115,11 @@
     "TechDocs/POS_POST_MVP.md",
     "TechDocs/POS_PRINTER_PROFILES.md",
     "TechDocs/POS_PWA.md",
+    "TechDocs/POS_RELEASE_CHANNELS.md",
     "TechDocs/POS_SINGLE_INSTANCE.md",
     "TechDocs/POS_STAFF_SECTIONS.md",
     "TechDocs/POS_SUPER_ADMIN.md",
+    "TechDocs/POS_TILL_SEARCH.md",
     "TechDocs/RAILWAY_POS.md"
   ],
 
@@ -146,6 +149,7 @@
     "TechDocs/POS_FLORIST_BENCH.md",
     "TechDocs/POS_LIVE_DESK.md",
     "TechDocs/POS_LIVE_SELLING_MODULE.md",
+    "TechDocs/POS_ONLINE_PAYMENT.md",
     "TechDocs/POS_ONLINE_STORE.md",
     "TechDocs/POS_ONLINE_STORE_COMMUNITY.md",
     "TechDocs/POS_ONLINE_STORE_PREMIUM.md",

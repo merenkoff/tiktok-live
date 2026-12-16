@@ -246,6 +246,29 @@ describe('HardwarePage in-place update', () => {
     expect(screen.getByText(/спитає пароль адміністратора/)).toBeInTheDocument();
   });
 
+  it('a Microsoft Store till says who updates it and never claims to be up to date', async () => {
+    updateState.info = {
+      ...available,
+      latest_version: null,
+      update_available: false,
+      release_url: null,
+      can_self_update: false,
+      store_managed: true,
+    };
+    signIn('clothing');
+    renderWithProviders(<HardwarePage />, { shell: 'cashier' });
+    expect(await screen.findByText(/Оновлення встановлює Microsoft Store/)).toBeInTheDocument();
+    expect(screen.queryByText(/актуальна версія/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /оновлення/i })).toBeNull();
+  });
+
+  it('a till outside the Store still says its version is current', async () => {
+    updateState.info = { ...available, latest_version: null, update_available: false, can_self_update: false };
+    signIn('clothing');
+    renderWithProviders(<HardwarePage />, { shell: 'cashier' });
+    expect(await screen.findByText(/актуальна версія/)).toBeInTheDocument();
+  });
+
   it('says nothing about a password where the update needs none (macOS, AppImage, an older desktop)', async () => {
     updateState.info = available;
     signIn('clothing');

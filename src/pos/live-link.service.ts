@@ -28,6 +28,9 @@
 //   a hold on an archived, excise, weighed, unpriced or must-ask product is
 //   not ordered from the page — the page names it apart, the seller settles it.
 //   Hidden from the site's catalogue is no reason: the seller sold it on air.
+// - **The page calls the goods as the website does** (`online_name`, migration
+//   153); the desk, the order the shop packs and the receipt keep the till's
+//   name.
 // - **At most `CART_MAX_CLAIMS` at once, the oldest**: the page shows them
 //   and says more follow; the order takes exactly those, the rest keep holding
 //   and the page shows them next.
@@ -45,7 +48,7 @@ import { logger } from '../logger.js';
 import { emitClaims, LiveDeskError, readLiveSettings } from './live-desk.service.js';
 import { safeImageUrl } from './public-menu/menu.service.js';
 import { primaryDomainOf } from './store-domains.service.js';
-import { SHOP_ORDERABLE_SQL } from './online-store/sql.js';
+import { SHOP_NAME_SQL, SHOP_ORDERABLE_SQL } from './online-store/sql.js';
 import { thumbUrlOf } from './uploads.service.js';
 import {
   buyerView,
@@ -347,7 +350,7 @@ interface HeldRow extends FreeRow {
 async function heldClaims(client: DbClient, storeId: number, buyerId: number, lock = false): Promise<HeldRow[]> {
   const { rows } = await client.query(
     `SELECT c.id AS claim_id, c.variant_id, c.quantity, c.expires_at,
-            p.id AS product_id, p.name AS product_name, p.image_url,
+            p.id AS product_id, p.name AS product_name, p.online_name, p.image_url,
             v.label, v.price_cents, v.compare_at_cents
        FROM pos_live_claims c
        JOIN pos_variants v ON v.id = c.variant_id
@@ -367,6 +370,7 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
     quantity: Number(row.quantity),
     expires_at: iso(row.expires_at),
     product_name: String(row.product_name),
+    online_name: row.online_name ?? null,
     label: String(row.label ?? ''),
     price_cents: Number(row.price_cents),
     compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
@@ -402,7 +406,7 @@ const SOFT_FREE_SQL = `(
  */
 async function takenClaims(storeId: number, buyerId: number): Promise<Array<{ name: string; label: string }>> {
   const { rows } = await pool.query(
-    `SELECT p.name AS product_name, v.label
+    `SELECT ${SHOP_NAME_SQL} AS product_name, v.label
        FROM pos_live_claims c
        JOIN pos_variants v ON v.id = c.variant_id
        JOIN pos_products p ON p.id = v.product_id
@@ -442,7 +446,7 @@ async function lockSoftShelves(client: DbClient, storeId: number, buyerId: numbe
 /** The buyer's holds the page cannot order — named, never priced or ordered. */
 async function otherHolds(storeId: number, buyerId: number): Promise<Array<{ name: string; label: string }>> {
   const { rows } = await pool.query(
-    `SELECT p.name AS product_name, v.label
+    `SELECT ${SHOP_NAME_SQL} AS product_name, v.label
        FROM pos_live_claims c
        JOIN pos_variants v ON v.id = c.variant_id
        JOIN pos_products p ON p.id = v.product_id
@@ -466,7 +470,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
   const taken = await takenClaims(store.id, buyer.id);
   const marks = await pool.query(`SELECT first_paid FROM pos_live_buyers WHERE id = $1`, [buyer.id]);
   const waiting = await pool.query(
-    `SELECT p.name AS product_name, v.label,
+    `SELECT ${SHOP_NAME_SQL} AS product_name, v.label,
             (SELECT COUNT(*)::int FROM pos_live_claims w
               WHERE w.store_id = c.store_id AND w.variant_id = c.variant_id AND w.status = 'waitlist'
                 AND (NOT w.soft OR w.id = c.id)
@@ -495,7 +499,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
       claim_id: row.claim_id,
       product_id: row.product_id,
       variant_id: row.variant_id,
-      name: row.product_name,
+      name: row.online_name ?? row.product_name,
       label: row.label,
       quantity: row.quantity,
       price_cents: row.price_cents,

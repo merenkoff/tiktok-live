@@ -1,9 +1,8 @@
-// «Evelin Kids» — where the shop's buyers are (track ПШ, the «Казка» variants):
-// the broadcast first, then the groups and pages. One list for the header, the
-// home page, the footer and whatever a variant adds, so a channel reads the
-// same wherever it is met — its name, what a buyer finds there (a statement of
-// what the channel IS, never a promise of a schedule or a discount), and its
-// little drawn sign.
+// «Evelin Kids» — where the shop's buyers are (track ПШ): the broadcast first,
+// then the groups and pages. One list for the menu, the home page and the last
+// page of every page, so a channel reads the same wherever it is met — its
+// name, what a buyer finds there (a statement of what the channel IS, never a
+// promise of a schedule or a discount), and its little drawn sign.
 //
 // Only what the owner filled in at the till is here: a channel with no address
 // is not drawn at all.
@@ -23,8 +22,6 @@ export interface Channel {
   what: string;
   /** The same in a word or two, for a tight row: «ефіри». */
   short: string;
-  /** The words on its button: «Підписатися». */
-  call: string;
 }
 
 const svg = (body: string) =>
@@ -52,14 +49,14 @@ export function tiktokOf(shop: Shop): { page: string; room: string } | null {
 /** The shop's channels in the order its buyers come: the broadcast, the groups, the pages. */
 export function channels(shop: Shop): Channel[] {
   const handle = (prefix: string, value: string | null) => (value ? `${prefix}${encodeURIComponent(value)}` : null);
-  const all: Array<[ChannelKey, string, string | null, string, string, string]> = [
-    ['tiktok', 'TikTok', tiktokOf(shop)?.page ?? null, 'Ефіри: показуємо речі, ви бронюєте в чаті', 'ефіри', 'Підписатися'],
-    ['telegram', 'Telegram', messengerLink(shop.telegram), 'Група магазину: новини й оголошення', 'новини', 'Приєднатися'],
-    ['viber', 'Viber', messengerLink(shop.viber), 'Група з відгуками покупців', 'відгуки', 'Читати відгуки'],
-    ['instagram', 'Instagram', handle('https://instagram.com/', shop.instagram), 'Наша сторінка з фото', 'фото', 'Підписатися'],
-    ['facebook', 'Facebook', handle('https://facebook.com/', shop.facebook), 'Наша сторінка', 'сторінка', 'Підписатися'],
+  const all: Array<[ChannelKey, string, string | null, string, string]> = [
+    ['tiktok', 'TikTok', tiktokOf(shop)?.page ?? null, 'Ефіри: показуємо речі, ви бронюєте в чаті', 'ефіри'],
+    ['telegram', 'Telegram', messengerLink(shop.telegram), 'Група магазину: новини й оголошення', 'новини'],
+    ['viber', 'Viber', messengerLink(shop.viber), 'Група з відгуками покупців', 'відгуки'],
+    ['instagram', 'Instagram', handle('https://instagram.com/', shop.instagram), 'Наша сторінка з фото', 'фото'],
+    ['facebook', 'Facebook', handle('https://facebook.com/', shop.facebook), 'Наша сторінка', 'сторінка'],
   ];
   return all
-    .filter((c): c is [ChannelKey, string, string, string, string, string] => !!c[2])
-    .map(([key, name, href, what, short, call]) => ({ key, name, href, what, short, call }));
+    .filter((c): c is [ChannelKey, string, string, string, string] => !!c[2])
+    .map(([key, name, href, what, short]) => ({ key, name, href, what, short }));
 }

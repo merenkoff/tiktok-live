@@ -1,0 +1,13 @@
+{
+  "step": "4_result_url",
+  "at": "2026-12-14T14:02:12.155Z",
+  "returns": [
+    {
+      "at": "2026-12-14T13:52:21.769Z",
+      "method": "GET",
+      "contentType": null,
+      "body": "",
+      "query": ""
+    }
+  ]
+}

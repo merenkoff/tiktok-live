@@ -15,6 +15,8 @@ import type { CatalogItem } from '@host/types';
 const rows: CatalogItem[] = [];
 const lookupBarcode = vi.fn(async (_code: string): Promise<CatalogItem[]> => []);
 const setQuery = vi.fn();
+/** A 2.11.3+ host's lookup with its reason; absent, the host is older. */
+const host: { lookupCode?: (code: string) => Promise<{ items: CatalogItem[]; several: boolean }> } = {};
 
 vi.mock('@pos/platform', async () => {
   const real = await vi.importActual<typeof import('@pos/platform')>('@pos/platform');
@@ -35,6 +37,7 @@ vi.mock('@pos/platform', async () => {
       selectCatalogBarTag: () => undefined,
       goBackOne: () => undefined,
       lookupBarcode,
+      lookupCode: host.lookupCode,
       refresh: async () => undefined,
     };
   }
@@ -66,6 +69,7 @@ beforeEach(() => {
   rows.splice(0, rows.length, rose);
   lookupBarcode.mockReset();
   setQuery.mockClear();
+  delete host.lookupCode;
   useCartStore.getState().clear();
 });
 
@@ -84,5 +88,27 @@ describe('the florist’s catalog and the scanner', () => {
     expect(setQuery).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /Троянда/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Стрічка/ })).toBeNull();
+  });
+
+  it('says the code is several products’ rather than «not found» on a host that knows (track ТП)', async () => {
+    host.lookupCode = vi.fn(async () => ({ items: [], several: true }));
+    const user = userEvent.setup();
+    render(<FlowersCatalog active stockEpoch={0} />);
+    await screen.findByRole('button', { name: /Троянда/ });
+
+    await user.keyboard('ART-52{Enter}');
+    await vi.waitFor(() => expect(useCartStore.getState().banner).toBe('Знайдено кілька товарів — наберіть у пошуку'));
+    expect(useCartStore.getState().lines).toHaveLength(0);
+    expect(lookupBarcode).not.toHaveBeenCalled();
+  });
+
+  it('on an older host says «not found», as before', async () => {
+    const user = userEvent.setup();
+    render(<FlowersCatalog active stockEpoch={0} />);
+    await screen.findByRole('button', { name: /Троянда/ });
+
+    await user.keyboard('ART-52{Enter}');
+    await vi.waitFor(() => expect(useCartStore.getState().banner).toBe('Штрихкод не знайдено'));
+    expect(lookupBarcode).toHaveBeenCalledWith('ART-52');
   });
 });

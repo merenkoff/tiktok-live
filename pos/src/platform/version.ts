@@ -209,15 +209,28 @@ export const POS_API_CLIENT_VERSION = 2;
 //     `printLabel`) and the types `CardTerminal` / `TerminalOutcome` /
 //     `TerminalLastOperation` / `PrivatTerminal*`. A 26 host neither draws the
 //     slots nor has the commands, so it must not load a terminal module.
-// 28 (2026-12-11): SSI's «ECR JSON» protocol for the card terminal slot
-//     (TechDocs/POS_CARD_TERMINAL_SSI.md) — the payment application on
-//     monobank's, PUMB's (Verifone X990, Newland 950), Pivdennyi's,
-//     Ukreximbank's and A-Bank's Android terminals. The barrel exports
-//     `ssiTerminal` / `ssiTerminalInterrupt` (the Tauri commands
-//     `ssi_terminal` / `ssi_terminal_interrupt`) and the types
-//     `SsiTerminalOp` / `SsiTerminalReply` / `SsiTerminalMessage`. Additive: a
-//     module built for 27 loads here unchanged; the `ssi-terminal` module,
-//     built for 28, must not load on a 27 host, which has no such command.
+// 28 (2026-12-16): the till's search box reads a code in every vertical
+//     (track ТП, phase ТП4-А, TechDocs/POS_TILL_SEARCH.md §12).
+//     `@pos/platform/ui` exports «Точний збіг» — `CodeStrip` (with
+//     `CodeRowState`, `CLOTHING_AMBIGUOUS` / `DEFAULT_AMBIGUOUS`) — and the box
+//     around it, `useCodeSearch` (with `CLOTHING_WORDS` / `DEFAULT_WORDS` and
+//     its types), plus `codeCards` / `isCodeWord` / `tileArticleNote`. The
+//     change of meaning the name snapshot cannot see: they read the fields
+//     `useSalesCatalog` gained in 2.11.3 (the option `code`, `codeHits`,
+//     `gridQuery`, `gridFailedFor`, `lookupCode`), and 2.11.1 / 2.11.2 are
+//     platform 27 without them — so a module drawing the strip must not load
+//     there. The hook still reads a catalog without them as «no strip».
+//     Track ДК's terminal modules (#611, #612) were to bump to 28 as well:
+//     whichever merges first bumps, the others add their reason here under
+//     the same number while no 28 build is published.
+//     Also in 28 (#612, still no 28 build published): SSI's «ECR JSON»
+//     protocol for the card terminal slot (TechDocs/POS_CARD_TERMINAL_SSI.md)
+//     — monobank's, PUMB's (Verifone X990, Newland 950), Pivdennyi's,
+//     Ukreximbank's and A-Bank's terminals. The barrel exports `ssiTerminal` /
+//     `ssiTerminalInterrupt` (the Tauri commands `ssi_terminal` /
+//     `ssi_terminal_interrupt`) and the types `SsiTerminalOp` /
+//     `SsiTerminalReply` / `SsiTerminalMessage`. Additive: the `ssi-terminal`
+//     module, built for 28, must not load on a 27 host, which has no command.
 export const PLATFORM_VERSION = 28;
 
 /**

@@ -161,7 +161,7 @@ describe('the scanner on the sell screen', () => {
     });
     renderWithProviders(<RegisterPage />, { shell: 'cashier' });
     await screen.findByText('Джинси slim');
-    const search = screen.getByPlaceholderText('Пошук або скан штрихкоду');
+    const search = screen.getByRole('textbox', { name: 'Пошук' });
     await user.click(search);
     await user.type(search, 'дж', { delay: 150 });
     await waitFor(() => expect(tiles(/Сорочка/)).toHaveLength(0));
