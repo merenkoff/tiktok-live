@@ -73,6 +73,10 @@ const ANSWERS = {
     body: listing(four(TICKED).slice(0, 3), { label: 'hit', available: true }),
   },
   '/api/pos/public/shop/evelin/catalog?sort=new&sale=1&available=1': { status: 200, body: listing([], { sale: true, available: true }) },
+  '/api/pos/public/shop/evelin/catalog?tag=2&sort=new&available=1': {
+    status: 200,
+    body: listing([DRESS, { ...DRESS, id: 10, name: 'Сукня «Весна»' }], { tag: [2], available: true }),
+  },
   '/api/pos/public/shop/evelin/catalog?tag=1&sort=price_asc&size=74&available=1': {
     status: 200,
     body: listing([DRESS], { sort: 'price_asc', size: ['74'], tag: [1], available: true }),
