@@ -13,6 +13,7 @@ import {
   cardAction,
   codeCards,
   enterAction,
+  enterRow,
   freshCards,
   isCodeWord,
   isShortNumber,
@@ -78,8 +79,8 @@ describe('the strip’s cards', () => {
 
 describe('Enter', () => {
   const base = { selected: null };
-  /** A grid that answered `query` with `cards` cards. */
-  const grid = (query: string | null, cards = 0) => ({ cards, query });
+  /** A grid that answered `query` with the products `ids`. */
+  const grid = (query: string | null, ids: number[] = []) => ({ productIds: ids, query });
 
   it('rings one exact hit', () => {
     expect(enterAction({ ...base, query: '0000164', hits: hits('0000164', [bodi]), grid: grid('0000164') })).toEqual({ kind: 'ring', item: bodi });
@@ -111,18 +112,40 @@ describe('Enter', () => {
 
   it('asks between a size and an article — but a lone reading rings', () => {
     const one = hits('164', [bodi]);
-    expect(enterAction({ query: '164', hits: one, grid: grid('164', 12), selected: null })).toEqual({ kind: 'ambiguous' });
-    expect(enterAction({ query: '164', hits: one, grid: grid('164', 12), selected: 0 })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', [5]), selected: null })).toEqual({ kind: 'ambiguous' });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', [5]), selected: 0 })).toEqual({ kind: 'ring', item: bodi });
     // No goods of size 164: the article is the only reading.
-    expect(enterAction({ query: '164', hits: one, grid: grid('164', 0), selected: null })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164'), selected: null })).toEqual({ kind: 'ring', item: bodi });
     // The grid on screen is still the last word's: wait for this one's, never guess.
-    expect(enterAction({ query: '164', hits: one, grid: grid('16', 0), selected: null })).toEqual({ kind: 'wait' });
+    expect(enterAction({ query: '164', hits: one, grid: grid('16'), selected: null })).toEqual({ kind: 'wait' });
     expect(enterAction({ query: '164', hits: one, grid: grid(null), selected: null })).toEqual({ kind: 'wait' });
     // Four digits are no size.
-    expect(enterAction({ query: '1640', hits: hits('1640', [bodi]), grid: grid('1640', 3), selected: null })).toEqual({
+    expect(enterAction({ query: '1640', hits: hits('1640', [bodi]), grid: grid('1640', [5, 6, 7]), selected: null })).toEqual({
       kind: 'ring',
       item: bodi,
     });
+  });
+
+  it('is no size when the grid holds only the strip’s own product (an article that IS the number)', () => {
+    const one = hits('164', [bodi]);
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', [1]), selected: null })).toEqual({ kind: 'ring', item: bodi });
+    expect(enterAction({ query: '164', hits: one, grid: grid('164', [1, 5]), selected: null })).toEqual({ kind: 'ambiguous' });
+  });
+
+  it('does not wait for a grid whose read failed', () => {
+    const one = hits('164', [bodi]);
+    const failed = { productIds: [5], query: '16', failedFor: '164' };
+    expect(enterAction({ query: '164', hits: one, grid: failed, selected: null })).toEqual({ kind: 'ring', item: bodi });
+    // A failure of another word changes nothing.
+    expect(enterAction({ query: '164', hits: one, grid: { ...failed, failedFor: '16' }, selected: null })).toEqual({ kind: 'wait' });
+  });
+
+  it('marks «↵ Додати» only on the row Enter would take now', () => {
+    expect(enterRow({ kind: 'ring', item: bodi }, null)).toBe(0);
+    expect(enterRow({ kind: 'pick', variants: [dressA, dressB] }, 1)).toBe(1);
+    expect(enterRow({ kind: 'wait' }, null)).toBeNull();
+    expect(enterRow({ kind: 'ambiguous' }, null)).toBeNull();
+    expect(enterRow({ kind: 'choose' }, null)).toBeNull();
   });
 
   it('a tap on a card does what Enter on it would', () => {

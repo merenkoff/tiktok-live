@@ -73,7 +73,9 @@ describe('«Точний збіг»', () => {
     const { user, box } = await typeIntoSearch('0000164');
     const strip = await screen.findByTestId('code-strip');
     expect(within(strip).getByTestId('code-strip-row')).toHaveTextContent('Артикул 0000164');
-    expect(await screen.findByTestId('search-grid-title')).toHaveTextContent('Ще схоже · 2');
+    // «Ще схоже» is what the words found besides: the exact product is in the strip alone.
+    expect(await screen.findByTestId('search-grid-title')).toHaveTextContent('Ще схоже · 1');
+    expect(screen.queryByText('Боді Зайчик')).toBeNull();
     // The grid's own fragment says why it is there.
     expect(screen.getByText('арт. 00001640')).toBeInTheDocument();
 
@@ -85,12 +87,19 @@ describe('«Точний збіг»', () => {
   });
 
   it('waits for the reading when Enter comes first', async () => {
-    const user = userEvent.setup();
-    render(<ClothingCatalog active stockEpoch={0} />);
-    const box = screen.getByRole('textbox', { name: 'Пошук' });
-    await user.click(box);
-    await user.type(box, '0000164{Enter}');
-    await waitFor(() => expect(useCartStore.getState().lines).toHaveLength(1));
+    // A slow reading; Enter slower than a scanner's, so the box (not the
+    // scanner's fallback) is what rings.
+    const answer = vi.mocked(cashierApi.getCatalog).getMockImplementation()!;
+    vi.mocked(cashierApi.getCatalog).mockImplementation(async (opts) => {
+      if (opts?.code === '0000164') await new Promise((r) => setTimeout(r, 300));
+      return answer(opts);
+    });
+    const { user } = await typeIntoSearch('0000164');
+    await new Promise((r) => setTimeout(r, 200));
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('search-status')).toHaveTextContent('Ще шукаю…');
+    await waitFor(() => expect(useCartStore.getState().lines).toMatchObject([{ variant_id: 1 }]));
+    expect(vi.mocked(cashierApi.getCatalog)).not.toHaveBeenCalledWith(expect.objectContaining({ scan: true }));
   });
 
   it('understands a series letter typed on the other layout, and says what it looked for', async () => {
@@ -120,7 +129,9 @@ describe('«Точний збіг»', () => {
       return answer(opts);
     });
     const { user } = await typeIntoSearch('164');
-    await screen.findByTestId('code-strip');
+    const row = await screen.findByTestId('code-strip-row');
+    // Enter would wait, so the row does not promise it.
+    expect(row).not.toHaveTextContent('↵');
     await user.keyboard('{Enter}');
     expect(useCartStore.getState().lines).toHaveLength(0);
     expect(screen.getByTestId('search-status')).toHaveTextContent('Ще шукаю…');
@@ -128,6 +139,56 @@ describe('«Точний збіг»', () => {
     releaseGrid([jacket]);
     expect(await screen.findByText('Розмір чи артикул? Торкніться потрібного.')).toBeInTheDocument();
     expect(useCartStore.getState().lines).toHaveLength(0);
+  });
+
+  it('rings an article that IS the short number: its own grid tile is no size', async () => {
+    const tee = makeCatalogItem({ variant_id: 6, product_id: 6, product_name: 'Футболка', label: 'M', sku: '52', quantity: 2 });
+    codeAnswer = (word) => (word === '52' ? [{ ...tee, code_match: 'article' }] : []);
+    wordsAnswer = (q) => (q === '52' ? [tee] : []);
+    const { user } = await typeIntoSearch('52');
+    expect(await screen.findByTestId('code-strip-row')).toHaveTextContent('↵ Додати');
+    await waitFor(() => expect(screen.queryByText(/Розмір чи артикул/)).toBeNull());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(useCartStore.getState().lines).toMatchObject([{ variant_id: 6 }]));
+  });
+
+  it('does not wait for a short number’s grid whose read failed', async () => {
+    const answer = vi.mocked(cashierApi.getCatalog).getMockImplementation()!;
+    vi.mocked(cashierApi.getCatalog).mockImplementation(async (opts) => {
+      if (opts?.q === '164') throw new Error('network');
+      return answer(opts);
+    });
+    const { user } = await typeIntoSearch('164');
+    await screen.findByTestId('code-strip');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(useCartStore.getState().lines).toMatchObject([{ variant_id: 1 }]));
+  });
+
+  it('says so when the reading Enter waited for never came', async () => {
+    codeAnswer = () => [];
+    const answer = vi.mocked(cashierApi.getCatalog).getMockImplementation()!;
+    vi.mocked(cashierApi.getCatalog).mockImplementation(async (opts) => {
+      if (opts?.code === '0000777') return new Promise<CatalogItem[]>(() => undefined);
+      return answer(opts);
+    });
+    const { user } = await typeIntoSearch('0000777');
+    // Slower than a scanner's Enter, so the box gets it.
+    await new Promise((r) => setTimeout(r, 200));
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('search-status')).toHaveTextContent('Ще шукаю…');
+    await waitFor(
+      () => expect(screen.getByTestId('search-status')).toHaveTextContent('Відповідь не прийшла — натисніть Enter ще раз'),
+      { timeout: 4500 }
+    );
+    expect(useCartStore.getState().lines).toHaveLength(0);
+  }, 8000);
+
+  it('keeps the status line where a screen reader hears it, empty or not', async () => {
+    await typeIntoSearch('сукня');
+    const status = screen.getByTestId('search-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveClass('sr-only');
+    expect(status).not.toHaveClass('hidden');
   });
 
   it('says nothing about «nothing found» while the word is still being read as a code', async () => {

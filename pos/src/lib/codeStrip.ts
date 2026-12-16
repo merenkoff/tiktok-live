@@ -14,6 +14,7 @@
 
 import { foldSeparators } from './searchTokens';
 import { saleCodeKey } from './saleCode';
+import { MAX_CODE_LENGTH } from './searchCode';
 import type { CatalogItem } from '../types';
 
 export type CodeMatch = NonNullable<CatalogItem['code_match']>;
@@ -34,10 +35,7 @@ export interface CodeHits {
   rows: CatalogItem[];
 }
 
-/** The longest word read as a code — the server's `MAX_CODE_LENGTH`. */
-const MAX_CODE_LENGTH = 64;
-
-/** A box holding one word the till may read as a code. */
+/** A box holding one word the till may read as a code (`MAX_CODE_LENGTH` is the server's, pinned by `searchCode`). */
 export function isCodeWord(query: string): boolean {
   const word = query.trim();
   return word !== '' && word.length <= MAX_CODE_LENGTH && !/\s/.test(word);
@@ -100,10 +98,15 @@ export function cardAction(card: CodeCard): EnterAction {
     : { kind: 'pick', variants: card.variants };
 }
 
-/** What the grid on screen is: how many cards, and for which search ('' — no search; null — none yet). */
+/**
+ * What the grid on screen is: the products it holds and the search it answered
+ * ('' — no search; null — none yet). `failedFor` is a search whose read failed:
+ * the grid on screen is then an older one, and nothing is known of sizes.
+ */
 export interface GridState {
-  cards: number;
+  productIds: readonly number[];
   query: string | null;
+  failedFor?: string | null;
 }
 
 /** The grid answered the word now in the box (not the previous one, still on screen). */
@@ -111,20 +114,30 @@ export function gridIsFor(query: string, grid: GridState): boolean {
   return grid.query === query.trim();
 }
 
+/** The word's grid could not be read: Enter may not wait for it. */
+function gridFailedFor(query: string, grid: GridState): boolean {
+  return grid.failedFor != null && grid.failedFor === query.trim();
+}
+
 /**
- * A short number whose own grid holds goods: a size as much as an article
- * (ТП-Д4). Judged only on the grid that answered THIS word — the last word's
- * grid stays on screen while this one's is read.
+ * A short number whose own grid holds goods besides the strip's: a size as
+ * much as an article (ТП-Д4). Judged only on the grid that answered THIS word
+ * — the last word's grid stays on screen while this one's is read — and never
+ * on the strip's own products: an article that IS «52» is found by the words
+ * too, and that is no size.
  */
-export function isAmbiguous(query: string, grid: GridState): boolean {
-  return isShortNumber(query) && gridIsFor(query, grid) && grid.cards > 0;
+export function isAmbiguous(query: string, grid: GridState, cards: readonly CodeCard[]): boolean {
+  if (!isShortNumber(query) || !gridIsFor(query, grid)) return false;
+  const strip = new Set(cards.map((card) => card.productId));
+  return grid.productIds.some((id) => !strip.has(id));
 }
 
 /**
  * What Enter in the search box does. `grid` is what the words found — a short
- * number with goods in its own grid is a size too, and until that grid is in
- * Enter waits rather than guess; `selected` is the row the cashier moved to
- * with the arrows, which Enter always takes.
+ * number with goods of its own grid besides the strip's is a size too, and
+ * until that grid is in (or its read failed) Enter waits rather than guess;
+ * `selected` is the row the cashier moved to with the arrows, which Enter
+ * always takes.
  */
 export function enterAction(input: {
   query: string;
@@ -137,10 +150,18 @@ export function enterAction(input: {
   if (cards === null) return { kind: 'wait' };
   if (cards.length === 0) return { kind: 'none' };
   if (input.selected != null && cards[input.selected]) return cardAction(cards[input.selected]!);
-  if (isShortNumber(input.query) && !gridIsFor(input.query, input.grid)) return { kind: 'wait' };
-  if (isAmbiguous(input.query, input.grid)) return { kind: 'ambiguous' };
+  if (isShortNumber(input.query) && !gridIsFor(input.query, input.grid) && !gridFailedFor(input.query, input.grid)) {
+    return { kind: 'wait' };
+  }
+  if (isAmbiguous(input.query, input.grid, cards)) return { kind: 'ambiguous' };
   if (cards.length > 1) return { kind: 'choose' };
   return cardAction(cards[0]!);
+}
+
+/** The strip's row Enter would take now, or null — what «↵ Додати» marks. */
+export function enterRow(action: EnterAction, selected: number | null): number | null {
+  if (action.kind !== 'ring' && action.kind !== 'pick') return null;
+  return selected ?? 0;
 }
 
 /** The words on a card's row: what it was found by. */

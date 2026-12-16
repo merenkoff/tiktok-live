@@ -37,6 +37,7 @@ import {
   addedLine,
   cardAction,
   enterAction,
+  enterRow,
   freshCards,
   isAmbiguous,
   isCodeWord,
@@ -49,7 +50,10 @@ import { ukPlural } from '../../lib/plural';
 /** How long «Додано: …» stays under the box. */
 const ADDED_MS = 2000;
 /** How long Enter waits for the code reading of the word in the box. */
-const ENTER_WAIT_MS = 1500;
+const ENTER_WAIT_MS = 3000;
+/** How long «Відповідь не прийшла…» stays under the box. */
+const NO_ANSWER_MS = 4000;
+const NO_ANSWER = 'Відповідь не прийшла — натисніть Enter ще раз';
 
 export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   // The home screen (migration 112): folders and the owner's cards first,
@@ -60,10 +64,26 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   const addWeighed = useCartStore((s) => s.addWeighed);
   const setBanner = useCartStore((s) => s.setBanner);
   const gridRef = useDragScroll<HTMLDivElement>();
+
+  // ── «Точний збіг» ─────────────────────────────────────────
+  const searchRef = useRef<HTMLInputElement>(null);
+  const query = catalog.query;
+  const cards = useMemo(() => freshCards(query, catalog.codeHits), [query, catalog.codeHits]);
+  const strip = !!cards && cards.length > 0;
+  /**
+   * The grid without the strip's own products: each is on screen once, and
+   * «Ще схоже» counts only what the words found besides.
+   */
+  const shownGrouped = useMemo(() => {
+    if (!cards || cards.length === 0) return catalog.grouped;
+    const inStrip = new Set(cards.map((card) => card.productId));
+    return catalog.grouped.filter(([productId]) => !inStrip.has(productId));
+  }, [catalog.grouped, cards]);
+
   // A screenful of tiles at a time: a shop's whole catalog in one grid was
   // what made a till with a few hundred photographed products crawl.
   const tiles = useProgressiveList(
-    catalog.grouped,
+    shownGrouped,
     `${catalog.query}|${String(catalog.catalogBarActiveId)}|${catalog.backLabel ?? ''}|${catalog.folderTiles.length}`,
     { root: gridRef }
   );
@@ -75,27 +95,28 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   /** The picker came from the strip: what is picked is rung the strip's way. */
   const [pickerFromStrip, setPickerFromStrip] = useState(false);
 
-  // ── «Точний збіг» ─────────────────────────────────────────
-  const searchRef = useRef<HTMLInputElement>(null);
-  const query = catalog.query;
-  const cards = useMemo(() => freshCards(query, catalog.codeHits), [query, catalog.codeHits]);
   /** The strip's row the arrows are on; any new word or answer starts afresh. */
   const [selected, setSelected] = useState<number | null>(null);
   useEffect(() => setSelected(null), [cards]);
   /** The grid on screen and the search it answered — maybe the last word's, while this one's is read. */
   const grid = useMemo(
-    () => ({ cards: catalog.grouped.length, query: catalog.gridQuery }),
-    [catalog.grouped.length, catalog.gridQuery]
+    () => ({
+      productIds: catalog.grouped.map(([productId]) => productId),
+      query: catalog.gridQuery,
+      failedFor: catalog.gridFailedFor,
+    }),
+    [catalog.grouped, catalog.gridQuery, catalog.gridFailedFor]
   );
-  const ambiguous = !!cards && cards.length > 0 && isAmbiguous(query, grid);
+  const ambiguous = !!cards && cards.length > 0 && isAmbiguous(query, grid, cards);
   /** Enter came before the word's code reading: it is done when the reading lands. */
   const [pendingEnter, setPendingEnter] = useState(false);
-  const [added, setAdded] = useState<string | null>(null);
+  /** The line under the box: what went in, or that the answer never came. */
+  const [statusLine, setStatusLine] = useState<{ text: string; ms: number } | null>(null);
   useEffect(() => {
-    if (!added) return undefined;
-    const timer = setTimeout(() => setAdded(null), ADDED_MS);
+    if (!statusLine) return undefined;
+    const timer = setTimeout(() => setStatusLine(null), statusLine.ms);
     return () => clearTimeout(timer);
-  }, [added]);
+  }, [statusLine]);
 
   // A sale (or a cancelled one) moved stock: re-read what is on screen so the
   // tiles stop offering the last item of something that just left the shop.
@@ -150,7 +171,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
     }
     addItem(item);
     if (useCartStore.getState().banner !== null) return;
-    setAdded(addedLine(item));
+    setStatusLine({ text: addedLine(item), ms: ADDED_MS });
     catalog.setQuery('');
     searchRef.current?.focus();
   }
@@ -174,8 +195,9 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
   }
 
   // Enter pressed before the word was read: done as soon as the reading lands
-  // for that same word — and dropped if it does not land soon, or the word
-  // changes, rather than ringing something the cashier did not wait for.
+  // for that same word — and dropped, said so, if it does not land soon, or
+  // silently if the word changes, rather than ringing something the cashier
+  // did not wait for.
   useEffect(() => {
     if (!pendingEnter) return undefined;
     const action = enterAction({ query, hits: catalog.codeHits, grid, selected });
@@ -184,7 +206,10 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
       doAction(action);
       return undefined;
     }
-    const timer = setTimeout(() => setPendingEnter(false), ENTER_WAIT_MS);
+    const timer = setTimeout(() => {
+      setPendingEnter(false);
+      setStatusLine({ text: NO_ANSWER, ms: NO_ANSWER_MS });
+    }, ENTER_WAIT_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingEnter, catalog.codeHits, grid]);
@@ -207,12 +232,16 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
     }
   }
 
-  const strip = !!cards && cards.length > 0;
   const codeWordTyped = isCodeWord(query);
   /** One word whose code reading is still out: «nothing found» would be said too soon. */
   const codePending = codeWordTyped && cards === null;
   const stripId = 'till-code-strip';
   const activeOption = strip && selected != null ? `${stripId}-${selected}` : undefined;
+  /** The row Enter would take now — the only one marked «↵ Додати». */
+  const enterIndex = strip ? enterRow(enterAction({ query, hits: catalog.codeHits, grid, selected }), selected) : null;
+  const status = pendingEnter ? 'Ще шукаю…' : (statusLine?.text ?? '');
+  /** «Ще схоже · 60+» while the grid has more pages than it read. */
+  const shownCount = `${shownGrouped.length}${catalog.hasMore ? '+' : ''}`;
 
   return (
     <section className="flex flex-col min-h-0 bg-white">
@@ -272,9 +301,14 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           </button>
         </div>
 
-        {/* Always mounted, so a screen reader hears what is said in it. */}
-        <p role="status" className="px-1 text-[13px] text-sq-secondary empty:hidden" data-testid="search-status">
-          {pendingEnter ? 'Ще шукаю…' : (added ?? '')}
+        {/* Always in the accessibility tree, so a screen reader hears what is
+            said in it: empty, it is only out of sight (never display:none). */}
+        <p
+          role="status"
+          className={status ? 'px-1 text-[13px] text-sq-secondary' : 'sr-only'}
+          data-testid="search-status"
+        >
+          {status}
         </p>
 
         {strip && (
@@ -283,6 +317,7 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
             cards={cards!}
             query={query}
             selected={selected}
+            enterRow={enterIndex}
             ambiguous={ambiguous}
             onPick={pickCard}
           />
@@ -321,11 +356,11 @@ export function ClothingCatalog({ active, stockEpoch }: SalesCatalogProps) {
           )}
 
           {/* Under «Точний збіг» the grid is what the words found besides. */}
-          {strip && catalog.grouped.length > 0 && (
+          {strip && shownGrouped.length > 0 && (
             <h2 className="col-span-full pt-1 text-[13px] font-semibold text-sq-secondary" data-testid="search-grid-title">
               {ambiguous
-                ? `Розмір ${query.trim()} · ${catalog.grouped.length} ${ukPlural(catalog.grouped.length, 'товар', 'товари', 'товарів')}`
-                : `Ще схоже · ${catalog.grouped.length}`}
+                ? `Розмір ${query.trim()} · ${shownCount} ${ukPlural(shownGrouped.length, 'товар', 'товари', 'товарів')}`
+                : `Ще схоже · ${shownCount}`}
             </h2>
           )}
 

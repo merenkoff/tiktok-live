@@ -135,6 +135,12 @@ export interface SalesCatalog {
    * whether the grid is THIS word's (track ТП, ТП-Д4).
    */
   gridQuery: string | null;
+  /**
+   * The search whose newest grid read failed (the grid on screen is then an
+   * older one), or null. Enter on a short number does not wait for a grid
+   * that is not coming.
+   */
+  gridFailedFor: string | null;
   /** Re-read the current view (after a sale changed stock, say). */
   refresh: () => Promise<void>;
   /** On the home screen: which one and its heading. Null anywhere else. */
@@ -164,6 +170,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
   const [tagPath, setTagPath] = useState<PosTag[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [gridQuery, setGridQuery] = useState<string | null>(null);
+  const [gridFailedFor, setGridFailedFor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   /** At the root: the home screen or «Усі товари». */
@@ -204,10 +211,18 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
       const seq = ++requestSeq.current;
       setLoading(true);
       try {
-        const items = await cashierApi.getCatalog({ ...opts, searchKeys });
+        let items: CatalogItem[];
+        try {
+          items = await cashierApi.getCatalog({ ...opts, searchKeys });
+        } catch (err) {
+          // The grid stays as it was; say whose read failed.
+          if (seq === requestSeq.current && !append) setGridFailedFor(opts?.q?.trim() ?? '');
+          throw err;
+        }
         if (seq === requestSeq.current) {
           setCatalog((prev) => (append ? [...prev, ...items] : items));
           setGridQuery(opts?.q?.trim() ?? '');
+          setGridFailedFor(null);
           const cards = countCards(items);
           cardsLoaded.current = (append ? cardsLoaded.current : 0) + cards;
           setHasMore(opts?.limit != null && cards >= opts.limit);
@@ -409,6 +424,7 @@ export function useSalesCatalog(options: SalesCatalogOptions = {}): SalesCatalog
     lookupCode,
     codeHits,
     gridQuery,
+    gridFailedFor,
     refresh: async () => {
       // A sale moved stock: the strip's rows say «є 3» too.
       if (codeOn) setCodeEpoch((n) => n + 1);

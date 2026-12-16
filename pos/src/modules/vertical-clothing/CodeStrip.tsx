@@ -19,6 +19,7 @@ export function CodeStrip({
   cards,
   query,
   selected,
+  enterRow,
   ambiguous,
   onPick,
 }: {
@@ -28,6 +29,8 @@ export function CodeStrip({
   query: string;
   /** The row the arrows are on, or null. */
   selected: number | null;
+  /** The row Enter takes now (`enterRow` in lib/codeStrip), or null: only it says «↵ Додати». */
+  enterRow: number | null;
   /** A short number that is a size too: say so instead of «Точний збіг». */
   ambiguous: boolean;
   onPick: (card: CodeCard) => void;
@@ -37,8 +40,6 @@ export function CodeStrip({
     : cards.length > 1
       ? `Точний збіг · ${cards.length} — оберіть (↑↓, Enter)`
       : 'Точний збіг';
-  // Enter takes the only row, or the one the arrows are on.
-  const enterRow = selected ?? (!ambiguous && cards.length === 1 ? 0 : null);
 
   return (
     <div className="rounded-xl border border-sq-blue/30 bg-sq-selected/60 p-2 space-y-1.5" data-testid="code-strip">
