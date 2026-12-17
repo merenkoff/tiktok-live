@@ -46,6 +46,8 @@ export interface SsiTerminalReply {
   response: SsiTerminalMessage | null;
   error: string | null;
   uid: string | null;
+  /** Amount saved with this uid by the till, independent of the terminal's answer. */
+  asked_cents?: number | null;
 }
 
 /**

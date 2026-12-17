@@ -93,6 +93,8 @@ pub struct TerminalReply {
     pub response: Option<Value>,
     pub error: Option<String>,
     pub uid: Option<String>,
+    /// Original amount for a lookup by uid, never taken from the bank's response.
+    pub asked_cents: Option<u64>,
 }
 
 impl TerminalReply {
@@ -102,6 +104,7 @@ impl TerminalReply {
             response: None,
             error: Some(error.into()),
             uid: None,
+            asked_cents: None,
         }
     }
     fn lost(error: impl Into<String>, uid: Option<String>) -> Self {
@@ -110,6 +113,7 @@ impl TerminalReply {
             response: None,
             error: Some(error.into()),
             uid,
+            asked_cents: None,
         }
     }
     fn answer(response: Value, uid: Option<String>) -> Self {
@@ -118,6 +122,7 @@ impl TerminalReply {
             response: Some(response),
             error: None,
             uid,
+            asked_cents: None,
         }
     }
 }
@@ -294,6 +299,11 @@ struct Link {
 impl Link {
     /// Send one request and wait for its answer.
     fn ask(&mut self, request: &Value, method: &str, pause: Duration) -> Result<Value, Lost> {
+        let bytes = self.prepare(request, pause)?;
+        self.exchange(&bytes, method)
+    }
+
+    fn prepare(&mut self, request: &Value, pause: Duration) -> Result<Vec<u8>, Lost> {
         if let Some(at) = self.last_answer {
             let since = at.elapsed();
             if since < pause {
@@ -302,8 +312,12 @@ impl Link {
         }
         let bytes = frame(request).map_err(Lost::NotSent)?;
         self.drop_stale();
+        Ok(bytes)
+    }
+
+    fn exchange(&mut self, bytes: &[u8], method: &str) -> Result<Value, Lost> {
         self.stream
-            .write_all(&bytes)
+            .write_all(bytes)
             .map_err(|e| Lost::Sent(format!("Зв'язок з терміналом обірвався: {e}")))?;
         let answer = read_answer(self, method, ANSWER_DEADLINE).map_err(Lost::Sent)?;
         self.last_answer = Some(Instant::now());
@@ -350,8 +364,8 @@ impl Lost {
 /// requests one by one, so a second writer on the socket would steal answers.
 pub struct Terminal {
     link: Mutex<Option<Link>>,
-    /// The `transactionUid` of the last purchase sent, for `LastResult`.
-    last_uid: Mutex<Option<String>>,
+    /// Keep the uid and requested amount together across a reconnect.
+    last_purchase: Mutex<Option<(String, u64)>>,
     paying: AtomicBool,
     stop: AtomicBool,
     pause: Duration,
@@ -362,7 +376,7 @@ impl Terminal {
     pub const fn new(pause: Duration, poll: Duration) -> Self {
         Terminal {
             link: Mutex::new(None),
-            last_uid: Mutex::new(None),
+            last_purchase: Mutex::new(None),
             paying: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             pause,
@@ -433,7 +447,26 @@ impl Terminal {
                 return TerminalReply::not_sent("Термінал ще виконує попередню операцію")
             }
         };
-        let link = match self.ready_link(&mut guard, addr) {
+        let purchase = matches!(op, TerminalOp::Purchase { .. });
+        if purchase {
+            self.stop.store(false, Ordering::SeqCst);
+            self.paying.store(true, Ordering::SeqCst);
+        }
+        let reply = self.run_locked(&mut guard, addr, op);
+        if purchase {
+            self.paying.store(false, Ordering::SeqCst);
+            self.stop.store(false, Ordering::SeqCst);
+        }
+        reply
+    }
+
+    fn run_locked(
+        &self,
+        guard: &mut Option<Link>,
+        addr: SocketAddr,
+        op: &TerminalOp,
+    ) -> TerminalReply {
+        let link = match self.ready_link(guard, addr) {
             Ok(link) => link,
             Err(e) => {
                 *guard = None;
@@ -451,14 +484,7 @@ impl Terminal {
             TerminalOp::Purchase {
                 amount_cents,
                 merchant_id,
-            } => {
-                self.stop.store(false, Ordering::SeqCst);
-                self.paying.store(true, Ordering::SeqCst);
-                let reply = self.purchase(link, *amount_cents, merchant_id.as_deref());
-                self.paying.store(false, Ordering::SeqCst);
-                self.stop.store(false, Ordering::SeqCst);
-                reply
-            }
+            } => self.purchase(link, *amount_cents, merchant_id.as_deref()),
         };
         if reply.sent && reply.response.is_none() {
             // A link that lost an answer is not trusted for the next one.
@@ -525,6 +551,9 @@ impl Terminal {
         amount_cents: u64,
         merchant: Option<&str>,
     ) -> TerminalReply {
+        if self.stop.load(Ordering::SeqCst) {
+            return TerminalReply::not_sent("cancelled");
+        }
         let merchant = match self.merchant(link, merchant) {
             Ok(m) => m,
             // Only a read happened; nothing was asked of the card.
@@ -540,8 +569,17 @@ impl Terminal {
             params["merchantId"] = Value::String(m);
         }
         let request = json!({ "method": "Purchase", "params": params });
-        *self.last_uid.lock().unwrap_or_else(|p| p.into_inner()) = Some(uid.clone());
-        let ack = match link.ask(&request, "Purchase", self.pause) {
+        let bytes = match link.prepare(&request, self.pause) {
+            Ok(bytes) => bytes,
+            Err(e) => return TerminalReply::not_sent(e.text()),
+        };
+        // Cancellation can arrive during the merchant lookup or the mandatory pause.
+        if self.stop.load(Ordering::SeqCst) {
+            return TerminalReply::not_sent("cancelled");
+        }
+        *self.last_purchase.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((uid.clone(), amount_cents));
+        let ack = match link.exchange(&bytes, "Purchase") {
             Ok(a) => a,
             Err(Lost::NotSent(e)) => return TerminalReply::not_sent(e),
             Err(Lost::Sent(e)) => return TerminalReply::lost(e, Some(uid)),
@@ -576,6 +614,13 @@ impl Terminal {
                     Ok(a) => a,
                     Err(e) => return TerminalReply::lost(e.text(), Some(uid)),
                 };
+                // Unknown is a refusal of GetLastResult here, not of Purchase.
+                if result["method"] != "GetLastResult" {
+                    return TerminalReply::lost(
+                        "Термінал не розпізнав запит результату оплати",
+                        Some(uid),
+                    );
+                }
                 if uid_of(&result) == uid || seen_busy || started.elapsed() >= IDLE_GRACE {
                     return TerminalReply::answer(result, Some(uid));
                 }
@@ -620,13 +665,15 @@ impl Terminal {
                     "Термінал ще проводить операцію (стан {status}) — зачекайте й перевірте ще раз"
                 )),
                 uid: None,
+                asked_cents: None,
             };
         }
-        let uid = self
-            .last_uid
+        let (uid, asked_cents) = self
+            .last_purchase
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .clone();
+            .clone()
+            .unzip();
         let (request, method) = match &uid {
             Some(u) => (
                 json!({ "method": "GetResultByUid", "params": { "transactionUid": u } }),
@@ -635,7 +682,10 @@ impl Terminal {
             None => (json!({ "method": "GetLastResult" }), "GetLastResult"),
         };
         match link.ask(&request, method, self.pause) {
-            Ok(a) => TerminalReply::answer(a, uid),
+            Ok(a) => TerminalReply {
+                asked_cents,
+                ..TerminalReply::answer(a, uid)
+            },
             Err(Lost::NotSent(e)) => TerminalReply::not_sent(e),
             Err(Lost::Sent(e)) => TerminalReply::lost(e, uid),
         }
@@ -1029,6 +1079,68 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_during_setup_never_sends_a_purchase() {
+        for cancel_at in ["PingDevice", "GetMerchantList"] {
+            let terminal = std::sync::Arc::new(quick());
+            let cancelling = terminal.clone();
+            let (addr, rx) = fake_terminal(move |req| {
+                let method = req["method"].as_str().unwrap();
+                if method == cancel_at {
+                    cancelling.interrupt().unwrap();
+                }
+                match method {
+                    "PingDevice" | "GetMerchantList" => Some(ok(method)),
+                    _ => None,
+                }
+            });
+            let reply = terminal.run(
+                addr,
+                &TerminalOp::Purchase {
+                    amount_cents: 22000,
+                    merchant_id: None,
+                },
+            );
+            assert!(!reply.sent);
+            assert_eq!(reply.error.as_deref(), Some("cancelled"));
+            assert!(rx.try_iter().all(|req| req["method"] != "Purchase"));
+            assert!(terminal.interrupt().is_err());
+            assert!(terminal.last_purchase.lock().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn unreadable_result_request_after_ack_keeps_the_purchase_for_reconciliation() {
+        let mut busy = true;
+        let (addr, _) = fake_terminal(move |req| {
+            Some(match req["method"].as_str().unwrap() {
+                "PingDevice" => ok("PingDevice"),
+                "Purchase" => ok("Purchase"),
+                "GetStatus" if busy => {
+                    busy = false;
+                    status("S02")
+                }
+                "GetStatus" => status("S00"),
+                "GetLastResult" => json!({"method":"Unknown", "error":true, "errorCode":"E03"}),
+                _ => return None,
+            })
+        });
+        let terminal = quick();
+        let reply = terminal.run(
+            addr,
+            &TerminalOp::Purchase {
+                amount_cents: 22000,
+                merchant_id: Some("M1".into()),
+            },
+        );
+        assert!(reply.sent && reply.response.is_none());
+        assert_eq!(
+            *terminal.last_purchase.lock().unwrap(),
+            Some((reply.uid.unwrap(), 22000))
+        );
+        assert!(terminal.interrupt().is_err());
+    }
+
+    #[test]
     fn an_interrupt_is_sent_by_the_purchase_loop_while_the_card_is_awaited() {
         let (go_tx, go_rx) = mpsc::channel::<()>();
         let stopped = std::sync::Arc::new(AtomicBool::new(false));
@@ -1186,6 +1298,7 @@ mod tests {
         // Before any purchase: the terminal's last operation.
         let first = t.run(addr, &TerminalOp::LastResult);
         assert_eq!(first.response.unwrap()["method"], "GetLastResult");
+        assert_eq!(first.asked_cents, None);
         let paid = t.run(
             addr,
             &TerminalOp::Purchase {
@@ -1196,6 +1309,7 @@ mod tests {
         let uid = paid.uid.unwrap();
         let again = t.run(addr, &TerminalOp::LastResult);
         assert_eq!(again.uid.as_deref(), Some(uid.as_str()));
+        assert_eq!(again.asked_cents, Some(100));
         assert_eq!(
             again.response.unwrap()["params"]["transactionUid"],
             uid.as_str()

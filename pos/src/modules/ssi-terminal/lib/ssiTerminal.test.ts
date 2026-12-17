@@ -71,6 +71,7 @@ const reply = (response: unknown, sent = true, error: string | null = null, uid:
   response: response as SsiTerminalReply['response'],
   error,
   uid,
+  asked_cents: uid ? 22050 : null,
 });
 
 describe('ssi-terminal settings', () => {
@@ -136,8 +137,14 @@ describe('classifyPurchase', () => {
     expect(out.kind).toBe('unknown');
   });
 
-  it('a result with no uid (older firmware) is trusted on its own', () => {
-    expect(classifyPurchase(reply(withParams({ transactionUid: '' })), 22050).kind).toBe('approved');
+  it.each(['', undefined])('never accepts an old same-amount result without a uid (%s)', (transactionUid) => {
+    expect(classifyPurchase(reply(withParams({ transactionUid })), 22050).kind).toBe('unknown');
+  });
+
+  it.each([undefined, '', '220.50', 'invalid'])('requires a readable amount (%s) even with a matching uid', (transAmount) => {
+    const answer = withParams({ transAmount });
+    expect(classifyPurchase(reply(answer), 22050).kind).toBe('unknown');
+    expect(readLastOperation(reply({ ...answer, method: 'GetResultByUid' }))).toHaveProperty('error');
   });
 
   it('a refused request charged nothing; E22 and a lost result may have', () => {
@@ -158,6 +165,7 @@ describe('classifyPurchase', () => {
   });
 
   it('nothing sent, busy, or sent and lost', () => {
+    expect(classifyPurchase(reply(null, false, 'cancelled', null), 100)).toEqual({ kind: 'cancelled' });
     expect(classifyPurchase(reply(null, false, 'Термінал ще виконує попередню операцію'), 100)).toEqual({ kind: 'busy' });
     expect(classifyPurchase(reply(null, false, 'Термінал не відповідає'), 100)).toEqual({
       kind: 'unreachable',
@@ -171,6 +179,17 @@ describe('classifyPurchase', () => {
 });
 
 describe('readLastOperation', () => {
+  it('keeps the checkout hold on a partial payment after a lost answer', () => {
+    const partial = reply({ ...withParams({ transAmount: '20000' }), method: 'GetResultByUid' });
+    expect(readLastOperation(partial)).toEqual({ error: expect.stringMatching(/200.*220.*скасуйте/) });
+    expect(readLastOperation({ ...partial, asked_cents: null })).toHaveProperty('error');
+  });
+
+  it.each(['', 'OLD', undefined])('does not treat an unverified approval as an empty lookup (%s)', (transactionUid) => {
+    const answer = { ...withParams({ transactionUid }), method: 'GetResultByUid' };
+    expect(readLastOperation(reply(answer))).toHaveProperty('error');
+  });
+
   it('by the till’s own uid: the approved purchase it may file', () => {
     const got = readLastOperation(reply({ ...RESULT, method: 'GeResultByUid' }));
     expect(got).toMatchObject({

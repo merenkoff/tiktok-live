@@ -189,9 +189,16 @@ function errorText(m: SsiTerminalMessage): string {
   return ERROR_CODES[code] ?? (text(m.errorDescription).trim() || (code ? `Помилка термінала ${code}` : 'Оплату не проведено'));
 }
 
+function wrongAmount(took: number, asked: number): string {
+  return `Термінал провів ${formatUah(took)} замість ${formatUah(asked)} — скасуйте цю операцію на терміналі й проведіть знову`;
+}
+
+const UNCONFIRMED_AMOUNT = 'Термінал не підтвердив суму оплати — перевірте операцію на терміналі';
+
 /** The terminal's answer to a purchase — the refusal of the request, or its result — read for the payment screen. */
 export function classifyPurchase(reply: SsiTerminalReply, askedCents: number): TerminalOutcome {
   if (!reply.sent) {
+    if (reply.error === 'cancelled') return { kind: 'cancelled' };
     // Rust's own refusal while another operation holds the terminal.
     if (reply.error?.includes('попередню')) return { kind: 'busy' };
     return { kind: 'unreachable', message: reply.error ?? 'Термінал недоступний' };
@@ -212,7 +219,7 @@ export function classifyPurchase(reply: SsiTerminalReply, askedCents: number): T
   }
   const p = m.params ?? {};
   const uid = text(p.transactionUid);
-  if (reply.uid && uid && uid !== reply.uid) {
+  if (!reply.uid || uid !== reply.uid) {
     return { kind: 'unknown', message: 'Термінал показав іншу операцію — перевірте останню операцію' };
   }
   const verdict = verdictOf(p);
@@ -225,12 +232,9 @@ export function classifyPurchase(reply: SsiTerminalReply, askedCents: number): T
     return { kind: 'declined', message: RESULT_TEXT[verdict] ?? (rc ? `Відмова, код ${rc}` : 'Оплату не проведено') };
   }
   const took = minorUnits(p.transAmount);
-  if (took != null && took !== askedCents) {
-    return {
-      kind: 'mismatch',
-      amountCents: took,
-      message: `Термінал провів ${formatUah(took)} замість ${formatUah(askedCents)} — скасуйте цю операцію на терміналі й проведіть знову`,
-    };
+  if (took === null) return { kind: 'unknown', message: UNCONFIRMED_AMOUNT };
+  if (took !== askedCents) {
+    return { kind: 'mismatch', amountCents: took, message: wrongAmount(took, askedCents) };
   }
   return { kind: 'approved', amountCents: askedCents, providerRef: providerRefOf(p), summary: cardSummary(p) };
 }
@@ -250,7 +254,9 @@ export function readLastOperation(reply: SsiTerminalReply): TerminalLastOperatio
   const p = m.params ?? {};
   const uid = text(p.transactionUid);
   const byUid = Boolean(reply.uid);
-  if (byUid && uid !== reply.uid) {
+  // Only an explicitly empty lookup means no charge. A different or missing
+  // uid on a populated result must keep the checkout hold.
+  if (byUid && p.transactionUid === '' && Object.values(p).every((v) => v === '' || v == null)) {
     return {
       approvedPurchase: false,
       amountCents: null,
@@ -258,9 +264,15 @@ export function readLastOperation(reply: SsiTerminalReply): TerminalLastOperatio
       providerRef: null,
     };
   }
+  if (byUid && uid !== reply.uid) return { error: 'Термінал не підтвердив ідентифікатор цієї оплати' };
   const verdict = verdictOf(p);
   const amount = minorUnits(p.transAmount);
   const ok = APPROVED.has(verdict);
+  if (byUid) {
+    if (!ok) return { error: 'Термінал не підтвердив результат цієї оплати' };
+    if (amount === null || reply.asked_cents == null) return { error: UNCONFIRMED_AMOUNT };
+    if (amount !== reply.asked_cents) return { error: wrongAmount(amount, reply.asked_cents) };
+  }
   const name = text(p.originalTrnName);
   const purchase = byUid || /purchase|оплат|покуп/i.test(name);
   const summary = [
