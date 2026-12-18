@@ -95,6 +95,21 @@ describe.skipIf(!hasDb)('ПШ4-Б: product galleries', () => {
     expect((await patch(id, { images_version: 2, images: photos })).statusCode).toBe(400);
   });
 
+  it('keeps receiving notes private through cover changes, gallery edits and retries', async () => {
+    const { id } = (await create({ needs_review: true, description: 'Створено з приходу ПР-12' })).json();
+    const clear = { images: [], images_version: 0, expected_cover: photos[0].url };
+    const gallery = { images: photos, images_version: 1, image_url: photos[0].url };
+    for (const change of [{ image_url: photos[0].url }, clear, gallery, gallery]) {
+      const res = await patch(id, change);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().needs_review).toBe(true);
+      expect((await shop(id)).json().description).toBeNull();
+    }
+    const edited = await patch(id, { description: 'Бавовна', images: [], images_version: 2 });
+    expect(edited.json().needs_review).toBe(false);
+    expect((await shop(id)).json().description).toBe('Бавовна');
+  });
+
   it('protects the first edit, old clients, simultaneous editors, clearing and migration replay', async () => {
     const { id } = (await create({})).json();
     expect((await get(id)).json()).toMatchObject({ images: [], images_version: 0 });

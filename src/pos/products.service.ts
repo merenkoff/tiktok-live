@@ -985,11 +985,9 @@ export async function updateProduct(
       input.kcal !== undefined ||
       input.strength_tenths !== undefined ||
       input.strength_percent !== undefined ||
-      input.prep_minutes !== undefined ||
-      input.image_url !== undefined ||
-      input.images !== undefined
+      input.prep_minutes !== undefined
     ) {
-      // First meaningful edit clears review flag
+      // A cover or gallery edit alone must not publish internal receiving notes.
       sets.push(`needs_review = FALSE`);
     }
 
