@@ -595,6 +595,55 @@ describe('gallery on the product card', () => {
     expect(updateProduct.mock.calls[0][1].images).toEqual(Array.from({ length: 7 }, (_, i) => ({ url: '/' + (i + 2), color: null })));
   });
 
+  it('retries only photos and pending tags if the gallery write and reload both fail', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ image_url: a.url, images: [a], images_version: 1 })];
+    const save = await openCard();
+    await user.type(screen.getByPlaceholderText('Назва'), ' Люкс');
+    await user.clear(price('блакитний / 86'));
+    await user.type(price('блакитний / 86'), '450');
+    await user.click(screen.getByRole('checkbox', { name: /Новинки/ }));
+    await user.click(button('Прибрати фото 1'));
+    const write = updateProduct.getMockImplementation()!;
+    updateProduct.mockImplementationOnce(write).mockRejectedValueOnce(new Error('timeout'));
+    getProducts.mockRejectedValueOnce(new Error('offline'));
+    await user.click(save);
+    await screen.findByText(/Варіанти збережено/);
+    expect(setProductTags).not.toHaveBeenCalled();
+
+    // Another editor changed the price before the connection came back.
+    catalog[0].variants[0].price_cents = 47000;
+    await user.click(save);
+    await screen.findByText('Збережено');
+    expect(updateVariant).toHaveBeenCalledTimes(1);
+    expect(price('блакитний / 86')).toHaveValue('470');
+    expect(updateProduct).toHaveBeenCalledTimes(3);
+    expect(updateProduct).toHaveBeenLastCalledWith(7, { images: [], images_version: 1 });
+    expect(setProductTags).toHaveBeenCalledWith(7, [1]);
+  });
+
+  it('allows retrying a failed variant after the single-photo editor saved the cover', async () => {
+    const user = userEvent.setup();
+    store = { module_remotes: { 'online-store': 'url' } };
+    catalog = [card({ image_url: a.url, images: [a], images_version: 0 })];
+    const save = await openCard();
+    await user.click(button('Прибрати'));
+    await user.type(price('блакитний / 86'), '1');
+    updateProduct.mockImplementationOnce(async (_id, patch) => {
+      catalog[0] = { ...catalog[0], ...patch, images: [] };
+      return catalog[0];
+    });
+    updateVariant.mockRejectedValueOnce(new Error('timeout'));
+    await user.click(save);
+    await screen.findByText(/^блакитний \/ 86: /);
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await screen.findByText('Збережено');
+    expect(updateProduct).toHaveBeenCalledTimes(1);
+    expect(updateProduct).toHaveBeenCalledWith(7, expect.objectContaining({ image_url: null }));
+    expect(updateVariant).toHaveBeenCalledTimes(2);
+  });
+
   it('requires explicit reconciliation after a competing edit and never resends the price', async () => {
     const user = userEvent.setup();
     catalog = [card({ image_url: a.url, images: [a], images_version: 0 })];

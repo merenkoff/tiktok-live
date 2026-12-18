@@ -512,6 +512,14 @@ function ProductCard({ id }: { id: string | undefined }) {
       setHistoryVersion((v) => v + 1);
     } catch (err) {
       if (writingPhotos) {
+        // Details and variants were acknowledged before the gallery PATCH.
+        // Keep that progress even if the connection is still down on reload.
+        setSnapshot({
+          ...draft,
+          photos: snapshot.photos,
+          tagIds: snapshot.tagIds,
+          groupIds: snapshot.groupIds,
+        });
         const prefix = diff.variants.length ? 'Варіанти збережено. ' : '';
         setError(prefix + requestErrorMessage(err, 'Не вдалося підтвердити збереження фото'));
       } else if (err instanceof RowFailure) {
@@ -543,8 +551,12 @@ function ProductCard({ id }: { id: string | undefined }) {
               groupIds: diff.groups ? draft.groupIds : latest.groupIds,
             });
           }
-          if (!gallery && draft.imageUrl === snapshot.imageUrl) {
-            patchDraft({ imageUrl: latest.imageUrl, photos: latest.photos });
+          if (!gallery) {
+            // Only imageUrl is editable here. The API may also mirror it in images.
+            patchDraft({
+              photos: latest.photos,
+              imageUrl: draft.imageUrl === snapshot.imageUrl ? latest.imageUrl : draft.imageUrl,
+            });
           }
           if (gallery) {
             const matched = latest.hasImages && samePhotos(latest.photos, draft.photos);
@@ -563,7 +575,7 @@ function ProductCard({ id }: { id: string | undefined }) {
           }
         }
       } catch {
-        /* the old snapshot stands; the next save compares against it */
+        /* keep the last confirmed state for the next save */
       }
     } finally {
       setSaving(false);
