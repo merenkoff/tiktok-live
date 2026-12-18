@@ -210,6 +210,7 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
         sizes: [384, 768, 1280].map((width, k) => ({ url: `/pos-uploads/${sizeNameOf(photo.filename, IMAGE_SIZES[k])}`, width })),
       });
       expect(product.image_url).toBe(photo.url);
+    expect(product.images).toEqual([{ url: photo.url, color: null, image: product.image, thumb_url: product.thumb_url }]);
 
       const demo = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${other.productId}` });
       const demoProduct = demo.json();

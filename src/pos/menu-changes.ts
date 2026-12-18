@@ -58,6 +58,7 @@ export const PRODUCT_FIELDS = [
   'strength_tenths',
   'prep_minutes',
   'image_url',
+  'images',
   'menu_hidden',
   'online_hidden',
   'online_name',

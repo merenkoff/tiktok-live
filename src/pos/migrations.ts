@@ -329,6 +329,7 @@ export const POS_MIGRATIONS = [
   // A product's own name for the website; the till keeps its name (track ІМ,
   // TechDocs/POS_ONLINE_STORE.md).
   '153_pos_online_name.sql',
+  '154_pos_product_images.sql',
 ] as const;
 
 export function readMigration(file: string): string {
