@@ -4,6 +4,7 @@
 
 // src/pos/products.service.ts
 
+import { editorImages, GALLERY_ENABLED_SQL, GALLERY_SQL, writeImages, type GalleryInput } from './product-images.js';
 import { thumbUrlOf } from './uploads.service.js';
 import { pool } from '../db.js';
 import { buildInternalBarcode } from './gtin/internal-code.js';
@@ -126,7 +127,7 @@ function strengthTenthsOf(input: Pick<CreateProductInput, 'strength_tenths' | 's
     : normalizeStrengthTenths(input.strength_tenths);
 }
 
-export interface CreateProductInput {
+export interface CreateProductInput extends GalleryInput {
   name: string;
   description?: string | null;
   /**
@@ -152,7 +153,6 @@ export interface CreateProductInput {
   /** The owner's form sends the PERCENT as typed («4,5»); it wins over `strength_tenths` when both are sent. */
   strength_percent?: number | string | null;
   prep_minutes?: number | string | null;
-  image_url?: string | null;
   variants: VariantInput[];
   needs_review?: boolean;
   created_from_document_id?: number | null;
@@ -408,7 +408,9 @@ function normalizeCompareAt(
 export async function listProducts(storeId: number, onlyIds?: readonly number[], db: DbClient = pool) {
   const ids = onlyIds ? [...onlyIds] : null;
   const products = await db.query(
-    `SELECT * FROM pos_products
+    `SELECT p.*, ${GALLERY_ENABLED_SQL} AS gallery_enabled,
+            CASE WHEN p.images_version > 0 THEN ${GALLERY_SQL} ELSE '[]'::jsonb END AS gallery
+     FROM pos_products p
      WHERE store_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))
      ORDER BY name ASC`,
     [storeId, ids]
@@ -509,6 +511,7 @@ export async function listProducts(storeId: number, onlyIds?: readonly number[],
     strength_tenths: p.strength_tenths == null ? null : Number(p.strength_tenths),
     prep_minutes: p.prep_minutes == null ? null : Number(p.prep_minutes),
     image_url: p.image_url,
+    ...editorImages(p),
     is_active: p.is_active,
     needs_review: Boolean(p.needs_review),
     created_from_document_id:
@@ -759,7 +762,8 @@ export async function createProduct(storeId: number, input: CreateProductInput) 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { productId } = await createProductInTx(client, storeId, input);
+    const { productId } = await createProductInTx(client, storeId, { ...input, image_url: null });
+    await writeImages(client, storeId, productId, input, true);
     await client.query('COMMIT');
     return getProduct(storeId, productId);
   } catch (error) {
@@ -846,7 +850,6 @@ export async function updateProduct(
       | 'strength_tenths'
       | 'strength_percent'
       | 'prep_minutes'
-      | 'image_url'
       | 'kind'
       | 'stock_mode'
       | 'sellable'
@@ -859,7 +862,7 @@ export async function updateProduct(
       | 'excise_per_unit'
       | 'fiscal_uktzed'
     >
-  > & {
+  > & GalleryInput & {
     is_active?: boolean;
     needs_review?: boolean;
   }
@@ -919,10 +922,7 @@ export async function updateProduct(
       sets.push(`prep_minutes = $${i++}`);
       values.push(normalizePrepMinutes(input.prep_minutes));
     }
-    if (input.image_url !== undefined) {
-      sets.push(`image_url = $${i++}`);
-      values.push(emptyToNull(input.image_url));
-    }
+    await writeImages(client, storeId, productId, input);
     if (input.is_active !== undefined) {
       sets.push(`is_active = $${i++}`);
       values.push(input.is_active);
@@ -985,10 +985,9 @@ export async function updateProduct(
       input.kcal !== undefined ||
       input.strength_tenths !== undefined ||
       input.strength_percent !== undefined ||
-      input.prep_minutes !== undefined ||
-      input.image_url !== undefined
+      input.prep_minutes !== undefined
     ) {
-      // First meaningful edit clears review flag
+      // A cover or gallery edit alone must not publish internal receiving notes.
       sets.push(`needs_review = FALSE`);
     }
 

@@ -18,6 +18,7 @@
 // stamp is scanned at the till) and a one-off showcase card are not offered:
 // the order's reserve is then exactly its lines.
 
+import { GALLERY_SQL, visibleImages, type ProductImage } from '../product-images.js';
 import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
 import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
@@ -76,6 +77,8 @@ export interface PublicShopProduct {
    * `image_url`, as before.
    */
   image: ImageSet | null;
+  /** Detail only. Lists keep the cover projection. */
+  images?: Array<ProductImage & { thumb_url: string | null; image: ImageSet | null }>;
   /** The owner's site ticks — «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А); never a café's dish labels. */
   labels: ShopLabel[];
   tag_ids: number[];
@@ -222,6 +225,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
 }
 
 interface VariantRow {
+  gallery: ProductImage[];
   product_id: number;
   /** What the buyer reads: the website's own name, else the till's (`SHOP_NAME_SQL`). */
   product_name: string;
@@ -280,11 +284,13 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
   return out;
 }
 
-async function readVariants(storeId: number, productIds: number[]): Promise<VariantRow[]> {
+async function readVariants(storeId: number, productIds: number[], detail = false): Promise<VariantRow[]> {
   if (productIds.length === 0) return [];
   const result = await pool.query(
     `SELECT p.id AS product_id, ${SHOP_NAME_SQL} AS product_name, p.description, p.needs_review,
             p.image_url, p.menu_labels,
+            ${detail ? `CASE WHEN row_number() OVER (PARTITION BY p.id ORDER BY v.label, v.id) = 1
+                         THEN ${GALLERY_SQL} END` : 'NULL'} AS gallery,
             v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_products p
@@ -301,6 +307,7 @@ async function readVariants(storeId: number, productIds: number[]): Promise<Vari
     description: row.description ?? null,
     needs_review: row.needs_review === true,
     image_url: row.image_url ?? null,
+    gallery: row.gallery ?? [],
     menu_labels: row.menu_labels,
     variant_id: Number(row.variant_id),
     label: String(row.label ?? ''),
@@ -421,6 +428,19 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
 export async function getShopProduct(store: ShopStore, rawId: unknown): Promise<PublicShopProduct | null> {
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) return null;
-  const [rows, tags] = await Promise.all([readVariants(store.id, [id]), readTags([id])]);
-  return projectProducts(rows, tags)[0] ?? null;
+  const [rows, tags] = await Promise.all([readVariants(store.id, [id], true), readTags([id])]);
+  const product = projectProducts(rows, tags)[0];
+  if (!product) return null;
+  const colors = new Set(product.variants.map(v => v.color));
+  product.images = visibleImages(rows[0]).flatMap(photo => {
+    const url = safeImageUrl(photo.url);
+    if (!url) return [];
+    return [{
+      url,
+      color: colors.has(photo.color) ? photo.color : null,
+      thumb_url: thumbUrlOf(url),
+      image: imageSetOf(url),
+    }];
+  });
+  return product;
 }

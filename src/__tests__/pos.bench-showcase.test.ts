@@ -4,6 +4,9 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import 'dotenv/config';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import { POS_UPLOADS_DIR, thumbNameOf } from '../pos/uploads.service.js';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import type { FastifyInstance } from 'fastify';
@@ -634,6 +637,20 @@ describe.skipIf(!hasDb)('POS florist bench — assembling for the showcase', () 
   });
 
   describe('the bouquet\'s photo', () => {
+    let photo: { url: string; filename: string };
+    beforeAll(async () => {
+      const res = await app.inject({
+        method: 'POST', url: '/api/pos/bench/photo',
+        headers: { ...auth(store.sellerToken), 'content-type': 'multipart/form-data; boundary=pos' },
+        payload: '--pos\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\ndata\r\n--pos--\r\n',
+      });
+      expect(res.statusCode).toBe(201);
+      photo = res.json();
+    });
+    afterAll(async () => {
+      if (!photo) return;
+      for (const file of [photo.filename, thumbNameOf(photo.filename)]) await rm(path.join(POS_UPLOADS_DIR, file), { force: true });
+    });
     async function imageOf(productId: number): Promise<string | null> {
       const row = await pool.query(`SELECT image_url FROM pos_products WHERE id = $1`, [productId]);
       return row.rows[0].image_url;
@@ -645,10 +662,10 @@ describe.skipIf(!hasDb)('POS florist bench — assembling for the showcase', () 
         staffId,
         clientUuid: randomUUID(),
         components: bouquet(),
-        imageUrl: '/pos-uploads/abc-123.jpg',
+        imageUrl: photo.url,
       });
 
-      expect(await imageOf(made.product_id)).toBe('/pos-uploads/abc-123.jpg');
+      expect(await imageOf(made.product_id)).toBe(photo.url);
     });
 
     it('is optional — a bouquet still has its printed tag', async () => {
@@ -673,10 +690,10 @@ describe.skipIf(!hasDb)('POS florist bench — assembling for the showcase', () 
       await setShowcasePhoto({
         storeId,
         variantId: made.variant_id,
-        imageUrl: '/pos-uploads/later.png',
+        imageUrl: photo.url,
       });
 
-      expect(await imageOf(made.product_id)).toBe('/pos-uploads/later.png');
+      expect(await imageOf(made.product_id)).toBe(photo.url);
     });
 
     it('refuses a catalogue card — the till may not repaint the catalogue', async () => {
@@ -687,7 +704,7 @@ describe.skipIf(!hasDb)('POS florist bench — assembling for the showcase', () 
       const variantId = (product!.variants[0] as { id: number }).id;
 
       await expect(
-        setShowcasePhoto({ storeId, variantId, imageUrl: '/pos-uploads/x.jpg' })
+        setShowcasePhoto({ storeId, variantId, imageUrl: photo.url })
       ).rejects.toThrow(/лише букету з вітрини/);
       expect(await imageOf(product!.id)).toBeNull();
     });
@@ -727,16 +744,16 @@ describe.skipIf(!hasDb)('POS florist bench — assembling for the showcase', () 
         method: 'POST',
         url: '/api/pos/bench/showcase/photo',
         headers: auth(store.sellerToken),
-        payload: { variant_id: made.variant_id, image_url: '/pos-uploads/ok.webp' },
+        payload: { variant_id: made.variant_id, image_url: photo.url },
       });
       expect(ok.statusCode).toBe(200);
-      expect(await imageOf(made.product_id)).toBe('/pos-uploads/ok.webp');
+      expect(await imageOf(made.product_id)).toBe(photo.url);
 
       const stem = await app.inject({
         method: 'POST',
         url: '/api/pos/bench/showcase/photo',
         headers: auth(store.sellerToken),
-        payload: { variant_id: roseId, image_url: '/pos-uploads/ok.webp' },
+        payload: { variant_id: roseId, image_url: photo.url },
       });
       expect(stem.statusCode).toBe(400);
     });

@@ -13,7 +13,7 @@
 //     variant that already has one, and every SKU, is left alone;
 //   · pictures — a schematic flat garment (`lib/kids-garments.mjs`, the look of
 //     the demo store) rendered to PNG, `POST /uploads`, `PATCH /products/:id
-//     { image_url }`. A product that already has a photo keeps it.
+//     { image_url }`. Keep existing photos and explicitly cleared galleries.
 //
 // Nothing here is store-specific and NOTHING secret lives in the repository: the
 // API, the store slug and the owner's PIN come from the environment.
@@ -32,7 +32,8 @@
 //
 // After writing, the catalogue is read again and compared with the snapshot
 // taken before: the only fields allowed to differ are a variant's `barcode`
-// (and `updated_at`) and a product's `image_url` (and `updated_at`). Anything
+// (and `updated_at`) and a product's `image_url` (including its version-zero
+// projection in `images` and `updated_at`). Anything
 // else is reported and the exit code is 1.
 
 import fs from 'node:fs';
@@ -155,6 +156,18 @@ async function openRenderer() {
 const PRODUCT_MAY_CHANGE = new Set(['image_url', 'updated_at']);
 const VARIANT_MAY_CHANGE = new Set(['barcode', 'updated_at']);
 
+// A cleared gallery has a positive version and cannot be filled by a legacy PATCH.
+function needsPicture(p) {
+  return !p.image_url && (p.images_version == null || p.images_version === 0);
+}
+
+function addedCoverOnly(before, after) {
+  return before.images_version === 0 && after.images_version === 0 &&
+    !before.image_url && Array.isArray(before.images) && before.images.length === 0 &&
+    !!after.image_url && Array.isArray(after.images) && after.images.length === 1 &&
+    after.images[0]?.url === after.image_url && after.images[0].color === null;
+}
+
 function diffFields(before, after, allowed) {
   const out = [];
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -174,7 +187,10 @@ export function unexpectedChanges(before, after) {
   for (const [id, p0] of b) {
     const p1 = a.get(id);
     if (!p1) continue;
-    for (const f of diffFields(p0, p1, PRODUCT_MAY_CHANGE)) problems.push(`product ${id}: «${f}» changed`);
+    for (const f of diffFields(p0, p1, PRODUCT_MAY_CHANGE)) {
+      if (f === 'images' && addedCoverOnly(p0, p1)) continue;
+      problems.push(`product ${id}: «${f}» changed`);
+    }
     const v0 = new Map((p0.variants ?? []).map((v) => [v.id, v]));
     const v1 = new Map((p1.variants ?? []).map((v) => [v.id, v]));
     for (const vid of v0.keys()) if (!v1.has(vid)) problems.push(`variant ${vid} disappeared`);
@@ -241,6 +257,17 @@ function selftest() {
     variants: [{ id: 10, label: 'x', barcode: null, sku: 's', price_cents: 100, updated_at: 't0', ...vover }], ...over,
   });
   eq('guard: clean', unexpectedChanges([p()], [p({ image_url: '/u.png', updated_at: 't1' }, { barcode: '29', updated_at: 't1' })]), []);
+  const empty = p({ images_version: 0, images: [] });
+  const cover = { url: '/u.png', color: null };
+  const filled = p({ images_version: 0, image_url: cover.url, images: [cover] });
+  eq('guard: derived cover', unexpectedChanges([empty], [filled]), []);
+  for (const change of [[{ ...cover, color: 'синій' }], [{ ...cover, url: '/other.png' }], [cover, { url: '/extra.png', color: null }]]) {
+    eq('guard: unexpected gallery', unexpectedChanges([empty], [{ ...filled, images: change }]), ['product 1: «images» changed']);
+  }
+  eq('guard: versioned gallery', unexpectedChanges([{ ...empty, images_version: 1 }], [{ ...filled, images_version: 1 }]),
+    ['product 1: «images» changed']);
+  eq('pictures: legacy, empty, filled, cleared', [p(), empty, filled, { ...empty, images_version: 1 }].map(needsPicture),
+    [true, true, false, false]);
   eq('guard: sku', unexpectedChanges([p()], [p({}, { sku: 'other' })]), ['variant 10: «sku» changed']);
   eq('guard: name', unexpectedChanges([p()], [p({ name: 'B' })]), ['product 1: «name» changed']);
   eq('guard: price', unexpectedChanges([p()], [p({}, { price_cents: 101 })]), ['variant 10: «price_cents» changed']);
@@ -293,7 +320,7 @@ async function main() {
   const doPictures = flags.only !== 'barcodes';
 
   const needBarcode = before.flatMap((p) => (p.variants ?? []).filter((v) => !v.barcode).map((v) => ({ p, v })));
-  const needPicture = before.filter((p) => !p.image_url);
+  const needPicture = before.filter(needsPicture);
   const barcodeWork = needBarcode.slice(0, flags.limit);
   const pictureWork = needPicture.slice(0, flags.limit);
 
@@ -374,7 +401,7 @@ async function main() {
   const dup = barcodes.length - new Set(barcodes).size;
   const badEan = barcodes.filter((b) => /^29\d{11}$/.test(b) && !isValidEan13(b));
   const stillNoBarcode = after.flatMap((p) => p.variants ?? []).filter((v) => !v.barcode).length;
-  const stillNoPicture = after.filter((p) => !p.image_url).length;
+  const stillNoPicture = after.filter(needsPicture).length;
   console.log(`після: без штрихкоду ${stillNoBarcode}, без фото ${stillNoPicture}, дублів штрихкодів ${dup}, хибних контрольних цифр ${badEan.length}`);
   if (problems.length || dup || badEan.length) {
     console.error(`ПОМИЛКА ПЕРЕВІРКИ:\n  ${[...problems, dup ? `${dup} duplicate barcodes` : '', ...badEan.map((b) => `bad EAN ${b}`)].filter(Boolean).join('\n  ')}`);
