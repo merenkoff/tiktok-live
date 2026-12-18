@@ -25,6 +25,9 @@ const setVertical = (id: 'clothing' | 'flowers') => {
       : { id, ...base, attributes: [], productKinds: ['simple', 'composite'], dishFacts: false };
 };
 
+let role = 'owner';
+let store: Record<string, unknown> = {};
+const upload = vi.fn();
 let catalog: Product[] = [];
 const getProducts = vi.fn(() => Promise.resolve(catalog));
 const updateProduct = vi.fn();
@@ -38,8 +41,9 @@ vi.mock('@pos/platform', async () => {
   return {
     ...real,
     useVertical: () => vertical,
-    useAuthStore: () => null,
+    useAuthStore: (select: (s: unknown) => unknown) => select({ auth: { staff: { role }, store } }),
     api: {
+      uploadProductImage: upload,
       getProducts: () => getProducts(),
       getTags: () => Promise.resolve([{ id: 1, name: 'Новинки', parent_id: null, color: null, show_in_catalog_bar: false }]),
       listModifierGroups: () => Promise.resolve([]),
@@ -108,6 +112,9 @@ function serveWrites() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store = {};
+  role = 'owner';
+  upload.mockReset();
   setVertical('clothing');
   catalog = [card()];
   serveWrites();
@@ -518,5 +525,122 @@ describe('Скасувати', () => {
     await user.click(screen.getByTestId('confirm-sheet-ok'));
     expect(screen.getByPlaceholderText('Назва')).toHaveValue('Костюмчик Зайчик');
     expect(save).toBeDisabled();
+  });
+});
+
+describe('gallery on the product card', () => {
+  const a = { url: '/a', color: null };
+  const b = { url: '/b', color: null };
+  const file = new File(['photo'], 'test.jpg', { type: 'image/jpeg' });
+  const button = (name: string) => screen.getByRole('button', { name });
+  beforeEach(() => {
+    store = { product_gallery: true, module_remotes: { 'online-store': 'url' } };
+    catalog = [card({ images_version: 0, images: [], image_url: null })];
+  });
+
+  it.each([{ product_gallery: true }, { module_remotes: { 'online-store': 'url' } }])(
+    'keeps a single photo without both signals (%o)', async config => {
+      store = config;
+      await openCard();
+      expect(screen.queryByLabelText('Файли фото')).toBeNull();
+      expect(document.querySelector('input[type=file]')).toBeTruthy();
+    }
+  );
+
+  it.each([{ images_version: 2 }, { images_version: 1, images_conflict: true, images: [a] }])(
+    'locks the cover of an unavailable series (%o)', async data => {
+      catalog = [card({ image_url: '/a', ...data })];
+      await openCard();
+      expect(screen.getByAltText('Обкладинка')).toBeInTheDocument();
+      expect(document.querySelector('input[type=file]')).toBeNull();
+    }
+  );
+
+  it('lets a marketer retry only the failed file, reorder, undo, and save the first version', async () => {
+    role = 'marketer';
+    const user = userEvent.setup();
+    const save = await openCard();
+    upload.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(b).mockResolvedValueOnce(a);
+    await user.upload(screen.getByLabelText('Файли фото'), [file, file]);
+    await screen.findByText('Повторити');
+    expect(save).toBeDisabled();
+    await user.click(button('Повторити'));
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(button('Праворуч · фото 1'));
+    await user.click(button('Прибрати фото 1'));
+    await user.click(button('Скасувати видалення'));
+    await user.click(save);
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(updateProduct).toHaveBeenCalledWith(7, { images: [b, a], images_version: 0, expected_cover: null });
+  });
+
+  it('queues camera and picker, ignores a removed upload, caps selection at eight', async () => {
+    const user = userEvent.setup();
+    const save = await openCard();
+    let finish!: (photo: typeof a) => void;
+    upload.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockImplementation(async () => ({ url: '/' + upload.mock.calls.length }));
+    const camera = screen.getByLabelText('Фото з камери');
+    expect(camera).toHaveAttribute('capture', 'environment');
+    await user.upload(camera, file);
+    await user.upload(screen.getByLabelText('Файли фото'), Array(9).fill(file));
+    expect(button('Камера')).toBeDisabled();
+    expect(save).toBeDisabled();
+    expect(upload).toHaveBeenCalledTimes(1);
+    await user.click(button('Прибрати фото 1'));
+    finish(a);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(upload).toHaveBeenCalledTimes(8);
+    await user.click(save);
+    expect(updateProduct.mock.calls[0][1].images).toEqual(Array.from({ length: 7 }, (_, i) => ({ url: '/' + (i + 2), color: null })));
+  });
+
+  it('requires explicit reconciliation after a competing edit and never resends the price', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ image_url: a.url, images: [a], images_version: 0 })];
+    const save = await openCard();
+    await user.clear(price('блакитний / 86'));
+    await user.type(price('блакитний / 86'), '450');
+    await user.click(button('Прибрати фото 1'));
+    updateProduct.mockImplementationOnce(async () => {
+      catalog[0] = { ...catalog[0], image_url: b.url, images_version: 1, images: [b] };
+      throw { response: { status: 409, data: { error: 'Фото змінилися' } } };
+    });
+    await user.click(save);
+    await screen.findByText(/Варіанти збережено/);
+    expect(save).toBeDisabled();
+    expect(updateProduct).toHaveBeenCalledWith(7, { images: [], images_version: 0, expected_cover: a.url });
+    await user.click(button('Залишити мої фото'));
+    await user.click(save);
+    expect(updateVariant).toHaveBeenCalledTimes(1);
+    expect(updateProduct).toHaveBeenLastCalledWith(7, { images: [], images_version: 1 });
+  });
+
+  it('reconciles a lost acknowledgement without a second PATCH', async () => {
+    const user = userEvent.setup();
+    const save = await openCard();
+    upload.mockResolvedValueOnce(a);
+    await user.upload(screen.getByLabelText('Фото з камери'), file);
+    updateProduct.mockImplementationOnce(async () => {
+      catalog = [card({ image_url: a.url, images_version: 1, images: [a] })];
+      throw new Error('timeout');
+    });
+    await user.click(save);
+    await screen.findByText('Фото збережено');
+    expect(save).toBeDisabled();
+    expect(updateProduct).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows price edits with a stale color but requires fixing it to edit photos', async () => {
+    const user = userEvent.setup();
+    catalog = [card({ image_url: a.url, images_version: 1, images: [{ ...a, color: 'синій' }, b] })];
+    const save = await openCard();
+    await screen.findByText(/Колір змінився/);
+    await user.type(price('блакитний / 86'), '1');
+    expect(save).toBeEnabled();
+    await user.click(button('Ліворуч · фото 2'));
+    expect(save).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Колір фото 2'), '');
+    expect(save).toBeEnabled();
   });
 });
