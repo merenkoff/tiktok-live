@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { api, uahInputToCents, useAuthStore, useVertical } from '@pos/platform';
+import { api, assetUrl, uahInputToCents, useAuthStore, useVertical } from '@pos/platform';
 import type { ModifierGroup, PosTag, Product } from '@pos/platform';
 import { Package, PageHeader, QrCode, SectionHead } from '@pos/platform/ui';
 import { ConfirmSheet } from '../../../components/cashier/ConfirmSheet';
@@ -28,6 +28,8 @@ import { AddVariantsDialog } from '../components/AddVariantsDialog';
 import { ArchivedVariants } from '../components/ArchivedVariants';
 import { archiveQuestion, archivedVariantsOf } from '../lib/archivedVariants';
 import { NewVariantFields } from '../components/NewVariantFields';
+import { ProductGallery } from '../components/ProductGallery';
+import { galleryProblem, photoPayload, samePhotos, type Photo } from '../lib/gallery';
 import { ProductFields } from '../components/ProductFields';
 import { ProductModifiers } from '../components/ProductModifiers';
 import { RecipeSection } from '../components/RecipeSection';
@@ -142,6 +144,10 @@ function ProductCard({ id }: { id: string | undefined }) {
   const [flash, setFlash] = useState<string | null>(state?.flash ?? null);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
+  const galleryApi = useAuthStore(s => s.auth?.store.product_gallery);
+  const [galleryEpoch, resetGallery] = useState(0);
+  const [conflict, setConflict] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [saved, setSaved] = useState(false);
   // Bumped after every write, so the card's history under the form reads again.
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -197,6 +203,17 @@ function ProductCard({ id }: { id: string | undefined }) {
     : singleTyped(single, vertical.defaultUnit);
   const dirty =
     mode === 'create' ? (draft ? createDirty(draft, variantsTyped) : false) : diff ? isDirty(diff) : false;
+
+  const gallery = sellsOnline && galleryApi && !snapshot?.imagesConflict &&
+    (mode === 'create' || (snapshot?.hasImages && typeof snapshot.imagesVersion === 'number'));
+  const locked = snapshot?.imagesConflict || (!gallery && (snapshot?.imagesVersion ?? 0) > 0);
+  const colors = mode === 'create' && useMatrix ? matrix?.colors ?? [] :
+    [...new Set((mode === 'create' ? [single] : draft?.variants ?? [])
+      .map(v => v.attributes.color).filter((c): c is string => typeof c === 'string' && !!c))];
+  const photoProblem = conflict ? 'Оберіть версію фото' :
+    draft && (diff?.gallery || mode === 'create') && draft.photos.length
+      ? galleryProblem(draft.photos, colors) : null;
+  const blocked = !!photoProblem || uncertain || (!!diff?.gallery && !gallery);
 
   const reload = useCallback(async (): Promise<Product | undefined> => {
     const [plist, tlist, glist, cards] = await Promise.all([
@@ -260,6 +277,23 @@ function ProductCard({ id }: { id: string | undefined }) {
   useLeaveGuard(dirty, onLeave);
 
   const patchDraft = (patch: Partial<ProductDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  function changePhotos(update: (photos: Photo[]) => Photo[]) {
+    setDraft(d => d && { ...d, photos: update(d.photos) });
+    setSaved(false);
+  }
+
+  function resolvePhotos(keepMine: boolean) {
+    if (!snapshot || !draft) return;
+    patchDraft({
+      imageUrl: snapshot.imageUrl,
+      imagesVersion: snapshot.imagesVersion,
+      photos: keepMine ? draft.photos : snapshot.photos,
+    });
+    if (!keepMine) resetGallery(n => n + 1);
+    setConflict(false);
+    setError(null);
+  }
+
   const patchVariant = (variantId: number, patch: Partial<VariantDraft>) =>
     setDraft((d) =>
       d ? { ...d, variants: d.variants.map((v) => (v.id === variantId ? { ...v, ...patch } : v)) } : d
@@ -357,7 +391,7 @@ function ProductCard({ id }: { id: string | undefined }) {
    * second «Створити» used to make a duplicate.
    */
   async function createNew() {
-    if (!draft || saving) return;
+    if (!draft || saving || blocked) return;
     setError(null);
     if (draft.name.trim() === '') {
       setError('Вкажіть назву');
@@ -376,11 +410,25 @@ function ProductCard({ id }: { id: string | undefined }) {
     try {
       const created = await api.createProduct({
         ...detailsOf(draft),
+        ...(gallery ? { image_url: undefined, images: photoPayload(draft.photos) } : {}),
         ...(draft.shape ? { kind: 'composite' as const, stock_mode: draft.shape } : {}),
         variants: useMatrix
           ? matrix!.variants
           : [newVariantInput(single, draft.shape, isWeighedUnit(vertical, single.unit), menuOnly)],
+      }).catch(async (err: unknown) => {
+        // An uploaded URL identifies this creation even if the POST reply was lost.
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (!gallery || (status && status < 500)) throw err;
+        const list = await api.getProducts().catch(() => []);
+        const matches = list.filter(p => draft.photos.length && p.name === draft.name.trim() &&
+          !products.some(old => old.id === p.id) && samePhotos(draft.photos, draftOf(p).photos));
+        if (matches.length === 1) return matches[0];
+        setUncertain(true);
+        setError('Не отримано відповіді. Перевірте список товарів перед повторним створенням.');
+        setSaving(false);
+        return null;
       });
+      if (!created) return;
       const undone: string[] = [];
       if (draft.groupIds.length) {
         await api.setProductModifierGroups(created.id, draft.groupIds).catch(() => undone.push('модифікатори'));
@@ -396,7 +444,7 @@ function ProductCard({ id }: { id: string | undefined }) {
         state: { list: listSearch, ...(flashText ? { flash: flashText } : {}) },
       });
     } catch (err) {
-      setError(batchErrorMessage(err, 'Не вдалося створити товар'));
+      setError(requestErrorMessage(err, batchErrorMessage(err, 'Не вдалося створити товар')));
       setSaving(false);
     }
   }
@@ -412,7 +460,7 @@ function ProductCard({ id }: { id: string | undefined }) {
 
   /** `confirmed` — the owner has already agreed to erase the articles this save clears. */
   async function saveEdits(confirmed: boolean) {
-    if (!draft || !snapshot || !diff || saving || !dirty) return;
+    if (!draft || !snapshot || !diff || saving || blocked || !dirty) return;
     setError(null);
     setFlash(null);
     setRowErrors({});
@@ -438,8 +486,18 @@ function ProductCard({ id }: { id: string | undefined }) {
     }
 
     setSaving(true);
+    let writingPhotos = false;
     try {
       await saveShapeAndVariants(draft, snapshot);
+      if (diff.gallery) {
+        writingPhotos = true;
+        await api.updateProduct(productId, {
+          images: photoPayload(draft.photos),
+          images_version: draft.imagesVersion,
+          ...(draft.imagesVersion === 0 ? { expected_cover: draft.imageUrl } : {}),
+        });
+        writingPhotos = false;
+      }
       if (diff.tags) await api.setProductTags(productId, draft.tagIds);
       // Sent whole, like tags: an empty list is how a question is taken away.
       if (diff.groups) await api.setProductModifierGroups(productId, draft.groupIds);
@@ -449,13 +507,27 @@ function ProductCard({ id }: { id: string | undefined }) {
         setSnapshot(d);
         setDraft(d);
       }
+      resetGallery(n => n + 1);
       setSaved(true);
       setHistoryVersion((v) => v + 1);
     } catch (err) {
-      if (err instanceof RowFailure) {
+      if (writingPhotos) {
+        // Details and variants were acknowledged before the gallery PATCH.
+        // Keep that progress even if the connection is still down on reload.
+        setSnapshot({
+          ...draft,
+          photos: snapshot.photos,
+          tagIds: snapshot.tagIds,
+          groupIds: snapshot.groupIds,
+        });
+        const prefix = diff.variants.length ? 'Варіанти збережено. ' : '';
+        setError(prefix + requestErrorMessage(err, 'Не вдалося підтвердити збереження фото'));
+      } else if (err instanceof RowFailure) {
         const message = batchErrorMessage(err.cause, 'Не вдалося зберегти варіант');
         setRowErrors({ [err.row.id]: message });
         setError(`${rowName(err.row)}: ${message}`);
+      } else if (draft.imageUrl !== snapshot.imageUrl) {
+        setError(requestErrorMessage(err, 'Не вдалося зберегти товар'));
       } else {
         setError(saveErrorMessage(err, 'Не вдалося зберегти'));
       }
@@ -464,9 +536,46 @@ function ProductCard({ id }: { id: string | undefined }) {
       // stays lit for exactly what is still unsaved.
       try {
         const fresh = await reload();
-        if (fresh) setSnapshot(draftOf(fresh));
+        if (fresh) {
+          const latest = draftOf(fresh);
+          setSnapshot(latest);
+          // A gallery failure follows all variant and detail writes. Keep
+          // only still-pending fields, never stale prices from another tab.
+          if (writingPhotos) {
+            setDraft({
+              ...latest,
+              photos: draft.photos,
+              imageUrl: draft.imageUrl,
+              imagesVersion: draft.imagesVersion,
+              tagIds: diff.tags ? draft.tagIds : latest.tagIds,
+              groupIds: diff.groups ? draft.groupIds : latest.groupIds,
+            });
+          }
+          if (!gallery) {
+            // Only imageUrl is editable here. The API may also mirror it in images.
+            patchDraft({
+              photos: latest.photos,
+              imageUrl: draft.imageUrl === snapshot.imageUrl ? latest.imageUrl : draft.imageUrl,
+            });
+          }
+          if (gallery) {
+            const matched = latest.hasImages && samePhotos(latest.photos, draft.photos);
+            if (!diff.gallery || matched) {
+              patchDraft({ photos: latest.photos, imageUrl: latest.imageUrl, imagesVersion: latest.imagesVersion });
+              resetGallery(n => n + 1);
+              if (writingPhotos && matched) {
+                setError(null);
+                setFlash('Фото збережено');
+                setHistoryVersion(v => v + 1);
+              }
+            } else if (latest.imagesVersion !== draft.imagesVersion || latest.imageUrl !== draft.imageUrl ||
+              (writingPhotos && (err as { response?: { status?: number } })?.response?.status === 409)) {
+              setConflict(true);
+            }
+          }
+        }
       } catch {
-        /* the old snapshot stands; the next save compares against it */
+        /* keep the last confirmed state for the next save */
       }
     } finally {
       setSaving(false);
@@ -500,6 +609,9 @@ function ProductCard({ id }: { id: string | undefined }) {
     if (c.kind === 'leave') navigate(c.href);
     else if (c.kind === 'clearSku') void saveEdits(true);
     else if (c.kind === 'discard') {
+      resetGallery(n => n + 1);
+      setConflict(false);
+      setUncertain(false);
       if (mode === 'create') {
         setDraft(emptyDraft());
         setMatrix(null);
@@ -626,6 +738,17 @@ function ProductCard({ id }: { id: string | undefined }) {
                 <section className="space-y-4">
                   <SectionHead title="Основне" />
                   <ProductFields
+                    photoField={gallery ? (
+                      <ProductGallery key={galleryEpoch} photos={draft.photos} colors={colors} change={changePhotos}
+                        server={conflict ? snapshot?.photos : undefined} resolve={resolvePhotos} />
+                    ) : locked ? (
+                      <div className="sm:col-span-2 space-y-2">
+                        {snapshot?.imageUrl && <img className="w-28 rounded-sq" alt="Обкладинка"
+                          src={assetUrl(snapshot.imageUrl) ?? undefined} />}
+                        <p>{snapshot?.imagesConflict ? 'Обкладинка не збігається з галереєю. Зверніться до підтримки.'
+                          : 'Галерея недоступна. Обкладинка лише для перегляду.'}</p>
+                      </div>
+                    ) : undefined}
                     value={draft}
                     onPatch={patchDraft}
                     showShape={showShape}
@@ -756,17 +879,17 @@ function ProductCard({ id }: { id: string | undefined }) {
 
           <div className="sticky bottom-0 z-10 mt-10 -mx-5 md:-mx-12 px-5 md:px-12 py-3 bg-sq-bg/95 backdrop-blur border-t border-sq-divider flex items-center gap-3">
             <span role="status" aria-live="polite" className="text-[15px] text-sq-secondary">
-              {saved ? 'Збережено' : dirty ? 'Зміни не збережено' : ''}
+              {photoProblem ?? (saved ? 'Збережено' : dirty ? 'Зміни не збережено' : '')}
             </span>
             <div className="ml-auto flex items-center gap-2">
               {dirty && (
-                <button type="button" onClick={() => setConfirm({ kind: 'discard' })} className="sq-btn-quiet">
+                <button type="button" disabled={saving} onClick={() => setConfirm({ kind: 'discard' })} className="sq-btn-quiet">
                   Скасувати
                 </button>
               )}
               <button
                 type="submit"
-                disabled={!dirty || saving}
+                disabled={!dirty || saving || blocked}
                 className="pos-btn-primary min-h-11 px-6 rounded-sq text-[15px] disabled:opacity-50"
               >
                 {mode === 'create' ? (saving ? 'Створюємо…' : 'Створити') : saving ? 'Збереження…' : 'Зберегти'}

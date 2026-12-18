@@ -9,6 +9,13 @@
 // till that drew it paid for it. The florist's bench did this first
 // (`vertical-flowers/bench/BouquetPhoto.tsx`); the product card shares it now.
 
+/**
+ * A product photo as it is stored: 1600 px on the long side is more than the
+ * product card ever draws, and a phone's 3–8 MB frame goes up as a few
+ * hundred kilobytes instead of being refused at 5 MB or kept full size.
+ */
+export const PRODUCT_PHOTO = { maxEdge: 1600, quality: 0.85 };
+
 export interface DownscaleOptions {
   /** Long edge of the stored picture, in pixels. */
   maxEdge: number;

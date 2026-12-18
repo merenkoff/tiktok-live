@@ -136,6 +136,16 @@ export function describeChange(change: MenuChange): string {
     // Long text: say that it changed, and what it says now.
     return `${spec.label}${where}: ${formatValue('text', change.to)}`;
   }
+  if (change.field === 'images') {
+    const before = Array.isArray(change.from) ? change.from : [];
+    const after = Array.isArray(change.to) ? change.to : [];
+    if (before.length !== after.length) return `Фото товару: ${before.length} → ${after.length}`;
+    if (before.some((photo, i) => photo?.url !== after[i]?.url)) {
+      const urls = new Set(before.map(photo => photo?.url));
+      return after.every(photo => urls.has(photo?.url)) ? 'Змінено порядок фото' : 'Замінено фото товару';
+    }
+    return 'Змінено кольори фото';
+  }
   if (change.field === 'image_url') return change.to ? `Фото${where} замінено` : `Фото${where} прибрано`;
   return `${spec.label}${where}: ${formatValue(spec.kind, change.from)} → ${formatValue(spec.kind, change.to)}`;
 }
