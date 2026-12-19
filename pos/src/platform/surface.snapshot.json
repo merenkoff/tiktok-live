@@ -103,6 +103,8 @@
       "setAppliedRemotes",
       "setMeta",
       "shiftCompareAt",
+      "ssiTerminal",
+      "ssiTerminalInterrupt",
       "startOfflineRuntime",
       "storeCashRounding",
       "triggerPrint",
