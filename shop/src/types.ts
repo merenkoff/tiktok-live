@@ -66,7 +66,16 @@ export interface ShopImage {
   sizes: Array<{ url: string; width: number }>;
 }
 
+export interface ShopPhoto {
+  url: string;
+  color: string | null;
+  thumb_url: string | null;
+  image: ShopImage | null;
+}
+
 export interface ShopProduct {
+  /** Only on detail responses from an API with galleries. The cover is first. */
+  images?: ShopPhoto[];
   id: number;
   name: string;
   description: string | null;

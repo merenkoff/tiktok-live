@@ -27,10 +27,11 @@ import {
   trail,
   variantChip,
   type PageCtx,
+  type Picture,
 } from '../../pages.js';
 import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters, type ShopLabel } from '../../catalogQuery.js';
 import type { PageSet } from '../types.js';
-import type { Shop, ShopCategory, ShopPage, ShopProduct } from '../../types.js';
+import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
 import { CHANNEL_ICON, channels, type Channel } from './channels.js';
 import { BRAND, airOf, type Air } from './frame.js';
@@ -349,6 +350,55 @@ function deliveryBlock(ctx: PageCtx): Html {
 </div>`;
 }
 
+/** The cover stays authoritative even when the API sends a stale or incomplete series. */
+function gallery(ctx: PageCtx, product: ShopProduct, image: string | null, copies: Picture | null): Html {
+  const cover = copies
+    ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
+    : image
+      ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
+      : html`<div class="ev-noimg"></div>`;
+  const photos = product.images;
+  if (!image || !Array.isArray(photos) || photos.length < 2 || photos[0]?.url !== product.image_url) return cover;
+
+  const seen = new Set<string>();
+  const frames: Array<{ photo: ShopPhoto; url: string; color: string }> = [];
+  for (const photo of photos) {
+    const url = typeof photo?.url === 'string' && imageUrl(ctx, photo.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const color = typeof photo.color === 'string' ? photo.color.trim() : '';
+    frames.push({ photo, url, color });
+    if (frames.length === 8) break;
+  }
+  if (frames.length < 2) return cover;
+
+  const label = (i: number) => `Фото ${i + 1} з ${frames.length}`;
+  return html`<div class="ev-reel" role="region" aria-label="Фото товару" tabindex="0">
+    ${frames.map(({ photo, url, color }, i) => html`<figure class="ev-shot" id="photo-${i + 1}" tabindex="-1">
+      ${i === 0 ? cover : extraPhoto(ctx, photo, url, `${product.name} — ${label(i)}`)}
+      <figcaption><span>${i + 1} / ${frames.length}</span>${color}</figcaption>
+    </figure>`)}
+  </div>
+  <nav class="ev-photo-nav" aria-label="Перейти до фото">
+    ${frames.map((_, i) => html`<a href="#photo-${i + 1}" aria-label="${label(i)}">${i + 1}</a>`)}
+  </nav>`;
+}
+
+/** Browsers may eagerly fetch adjacent lazy slides. Never offer a large original in their srcset. */
+function extraPhoto(ctx: PageCtx, photo: ShopPhoto, url: string, alt: string): Html {
+  // A pending thumbnail has no dimensions yet. Contain it until we know the aspect ratio.
+  const source = photo.image?.url === photo.url ? photo.image : null;
+  const copies = pictureOf(ctx, source, 720, { copiesOnly: true });
+  if (copies) {
+    return html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${alt}" width="640" height="800" loading="lazy"${wideClass(copies.wide)}>`;
+  }
+  const thumb = typeof photo.thumb_url === 'string' && imageUrl(ctx, photo.thumb_url);
+  if (thumb && thumb !== url) {
+    return html`<img src="${thumb}" alt="${alt}" width="640" height="800" loading="lazy"${wideClass(!source || source.width > source.height)}>`;
+  }
+  return html`<a class="ev-original" href="${url}" aria-label="Відкрити оригінал · ${alt}">Відкрити оригінал</a>`;
+}
+
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
   const copies = pictureOf(ctx, product.image, 720);
@@ -375,13 +425,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     preload: copies ? { picture: copies, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="ev-gallery">${
-    copies
-      ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
-      : image
-        ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
-        : html`<div class="ev-noimg"></div>`
-  }</div>
+  <div class="ev-gallery">${gallery(ctx, product, image, copies)}</div>
   <div class="ev-buy">
     <h1>${product.name}</h1>
     <p class="ev-price-big"><span data-price>${priceLine(product)}</span></p>

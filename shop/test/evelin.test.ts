@@ -569,3 +569,74 @@ describe('Evelin product types', () => {
     expect(body).not.toContain('"category":');
   });
 });
+
+describe('Evelin product gallery', () => {
+  const cover = { url: DRESS.image_url!, color: 'біла', thumb_url: DRESS.thumb_url, image: DRESS.image };
+  const wide = {
+    url: '/side.jpg', color: 'синя', thumb_url: '/side.t.webp',
+    image: {
+      url: '/side.jpg', width: 4000, height: 3000,
+      sizes: [{ url: '/side.s960.webp', width: 960 }, { url: '/side.jpg', width: 4000 }],
+    },
+  };
+  const pending = { url: '/detail.jpg', color: null, thumb_url: '/detail.t.webp', image: null };
+
+  async function render(images: unknown, overrides = {}, templates?: TemplateRegistry) {
+    const fake = fakeApi({
+      [`${API}/products/7`]: { status: 200, body: { ...DRESS, images, ...overrides } },
+    });
+    const api = new StorefrontApi(CONFIG.apiBase, fake.fetchImpl);
+    const response = await buildServer({ config: CONFIG, api, templates }).inject({ url: '/evelin/p/7' });
+    expect(response.statusCode).toBe(200);
+    return response.body;
+  }
+
+  it('keeps the old page for a missing, empty, single, invalid or mismatched series', async () => {
+    const single = await render(undefined);
+    for (const images of [[], [cover], [wide, cover], [null, wide], {}, [cover, cover, { url: 'javascript:x' }]]) {
+      expect(await render(images)).toBe(single);
+    }
+    const blank = { image_url: null, image: null, thumb_url: null };
+    expect(await render([cover, wide], blank)).toBe(await render(undefined, blank));
+    expect(await render([cover, wide], {}, NO_TEMPLATES)).toBe(await render(undefined, {}, NO_TEMPLATES));
+  });
+
+  it('keeps the cover, purchase controls and structured data intact and preloads only the first image', async () => {
+    const page = await render([cover, wide, pending]);
+    const single = await render(undefined);
+    const withoutGallery = (body: string) => body.replace(/<div class="ev-gallery">[\s\S]*?<div class="ev-buy">/, '');
+    expect(withoutGallery(page)).toBe(withoutGallery(single));
+    expect(page.match(/rel="preload" as="image"/g)).toHaveLength(1);
+    expect(page.match(/<img [^>]*fetchpriority="high"/g)).toHaveLength(1);
+    expect(page.match(/<figure class="ev-shot"/g)).toHaveLength(3);
+    expect(page).toContain('href="#photo-2" aria-label="Фото 2 з 3"');
+    expect(page).toContain('Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt; — Фото 2 з 3');
+    expect(page).toContain('loading="lazy" class="ev-wide"');
+    expect(page).toContain('side.s960.webp 960w');
+    expect(page).not.toContain('side.jpg');
+    expect(page).toContain('src="https://api.example.test/detail.t.webp"');
+    expect(page).not.toContain('detail.jpg');
+    expect(page.indexOf('side.s960.webp')).toBeLessThan(page.indexOf('detail.t.webp'));
+    const body = page.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
+    await expect(body.replace(/[ \t]+$/gm, '')).toMatchFileSnapshot('__snapshots__/evelin-product-gallery.html');
+  });
+
+  it('skips invalid and duplicate frames, escapes captions and links to an original only on request', async () => {
+    const original = { ...wide, thumb_url: 'javascript:x', image: { ...wide.image, sizes: [wide.image.sizes[1]] } };
+    const page = await render([cover, null, { url: 7 }, { url: 'data:x' }, original, wide,
+      { ...pending, color: '<b>беж</b>' }, { ...pending, url: CONFIG.apiBase + pending.url }]);
+    expect(page.match(/<figure class="ev-shot"/g)).toHaveLength(3);
+    expect(page).toContain('href="https://api.example.test/side.jpg"');
+    expect(page.match(/side\.jpg/g)).toHaveLength(1);
+    expect(page).not.toContain('javascript:x');
+    expect(page).toContain('&lt;b&gt;беж&lt;/b&gt;');
+    expect(page).not.toContain('<b>беж</b>');
+  });
+
+  it('numbers up to eight unique frames and gives the last one a keyboard target', async () => {
+    const page = await render([cover, ...Array.from({ length: 9 }, (_, i) => ({ ...pending, url: `/p${i}.jpg` }))]);
+    expect(page.match(/<figure class="ev-shot"/g)).toHaveLength(8);
+    expect(page).toContain('id="photo-8" tabindex="-1"');
+    expect(page).toContain('href="#photo-8" aria-label="Фото 8 з 8"');
+  });
+});

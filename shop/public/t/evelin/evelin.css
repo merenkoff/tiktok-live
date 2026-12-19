@@ -1,11 +1,4 @@
-/* «Evelin Kids» — the frame, the home page, the lists and the product card
-   (track ПШ). The look is «Казкова шафа» (kazka.css, loaded after this one: its
-   fonts, its colours, its little drawn signs) in its variant «Книжка-казка»
-   (kazka-knyzhka.css, loaded last: the book's own colours and places).
-   The base stylesheet (shop.css) is loaded first, so the base pages — cart,
-   checkout, the broadcast cart — keep their markup and take these colours
-   through the same properties (--bg, --card, --ink, --accent…). */
-
+/* Evelin Kids. Loads after shop.css, before the Kazka palette and night theme. */
 :root{
   --ev-plum:#912C62;--ev-navy:#024586;--ev-blush:#F3BDBC;--ev-sky:#81BCE3;--ev-wood:#C98550;
   --ev-cream:#FBF6F3;--ev-paper:#FEFEFD;--ev-ink:#181E35;--ev-muted:#636A83;--ev-blush-soft:#FBECEB;--ev-sky-soft:#E3EFF7;
@@ -19,21 +12,21 @@
   --bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);
   --accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head);
 }
-/* The look and its variant set their colours on <body>: what the base pages read is taken from there, not from :root. */
+/* Inherit the base palette from the themed body. */
 body.ev{--bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);--accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head)}
 body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);font-size:16px;line-height:1.55;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
-/* The footer stands at the foot of a short page (an empty cart, «Мої резерви»), not in the middle of the screen. */
+/* Keep short pages full height. */
 .ev-main{flex:1 0 auto;width:100%}
 .ev h1,.ev h2,.ev h3{font-family:var(--ev-head);font-weight:var(--ev-head-weight);letter-spacing:var(--ev-head-tracking);text-transform:var(--ev-head-case);color:var(--ev-text)}
 .ev a{color:var(--ev-second)}
-/* The preview strip scrolls away here: the header is what stays on top. */
+/* Only the header sticks. */
 .ev .look-bar{position:static}
 .ev .look-bar a{color:#fff}
 .ev-wrap{max-width:1180px;margin:0 auto;padding:0 16px}
-/* The page reaches under a phone's notch (viewport-fit=cover, so the bar that keeps «Додати в кошик» at the foot of the screen clears the home indicator): keep the text clear of it. */
+/* Clear the notch with viewport-fit=cover. */
 .ev .wrap,.ev-wrap{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
 
-/* ── the strip over a preview (the address with ?look=): «as during a broadcast» one tap away ── */
+/* Preview strip */
 .ev .look-bar.ev-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;padding:6px 12px;font-size:13px}
 .ev .ev-preview a{margin-left:0}
 
@@ -51,7 +44,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-menu summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;cursor:pointer;color:var(--ev-text)}
 .ev-menu summary::-webkit-details-marker{display:none}
 .ev-menu[open] summary{background:var(--ev-surface)}
-/* While the menu is open its button also lies, unseen, over the whole screen: a tap anywhere outside closes it. */
+/* Outside taps close the menu via its full-screen button. */
 .ev-menu[open]>summary::before{content:"";position:fixed;inset:0;z-index:1;cursor:default}
 .ev-menu-panel{position:absolute;z-index:2;left:0;top:52px;min-width:260px;max-height:calc(100vh - 84px);max-height:calc(100dvh - 84px);overflow-y:auto;display:flex;flex-direction:column;padding:10px;background:var(--ev-surface);border:1px solid var(--ev-rule);border-radius:var(--ev-r);box-shadow:0 18px 40px rgba(24,30,53,.12)}
 .ev-menu-air .ev-dot{display:inline-block;margin-left:8px;vertical-align:middle}
@@ -83,7 +76,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-section{margin:36px 0}
 .ev-section>h2{font-size:clamp(24px,4vw,34px);margin:0 0 16px}
 .ev-tiles{list-style:none;margin:0;padding:0;display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
-/* A wide screen has the room: every tile on view, none cut off past the edge. */
+/* Show all tiles on desktop. */
 @media(min-width:900px){.ev-tiles{flex-wrap:wrap;overflow:visible}}
 .ev-tiles li{flex:0 0 auto}
 .ev-tiles a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:92px;height:72px;padding:0 16px;border-radius:var(--ev-card-r);background:var(--ev-surface);border:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
@@ -101,7 +94,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-price .price{font-weight:600}
 .ev-empty{color:var(--ev-sub)}
 .ev-live-links{display:flex;flex-wrap:wrap;gap:8px}
-/* The dot of «on air» beats three times as the page opens, then rests: it says, it does not nag. */
+/* Three pulses when live. */
 .ev-dot{flex:none;width:12px;height:12px;border-radius:50%;background:#E5484D;box-shadow:0 0 0 0 rgba(229,72,77,.5);animation:ev-pulse 1.6s 3}
 @keyframes ev-pulse{70%{box-shadow:0 0 0 10px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
 @media(prefers-reduced-motion:reduce){.ev-dot{animation:none}.ev-pic img{transition:none}}
@@ -113,8 +106,19 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-product{display:grid;gap:22px;grid-template-columns:minmax(0,1fr);margin-top:10px}
 @media(min-width:900px){.ev-product{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px}}
 .ev-gallery img,.ev-noimg{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:var(--ev-r);background:var(--ev-surface)}
-/* A photo wider than tall is shown whole in the 4:5 frame, on the card's own colour (ПШ-Д33). */
+/* Keep landscape shots whole (ПШ-Д33). */
 .ev-pic img.ev-wide,.ev-gallery img.ev-wide{object-fit:contain}
+/* Native scrolling and fragment links also work with scripts disabled. */
+.ev-reel{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;border-radius:var(--ev-r)}
+.ev-shot{flex:0 0 100%;min-width:0;margin:0;scroll-snap-align:start;scroll-margin-top:140px}
+.ev-shot figcaption{display:flex;align-items:baseline;justify-content:center;gap:12px;padding:10px 4px 4px;overflow-wrap:anywhere;font-weight:600}
+.ev-shot figcaption span{flex:none;color:var(--ev-sub);font-size:14px;font-variant-numeric:tabular-nums}
+.ev-original{display:grid;place-items:center;aspect-ratio:4/5;background:var(--ev-surface);border-radius:var(--ev-r);text-decoration:underline}
+.ev-photo-nav{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;margin-top:6px}
+.ev-photo-nav a{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--ev-rule);border-radius:50%;background:var(--ev-surface);font-weight:600;text-decoration:none}
+@media(max-width:411px){.ev-photo-nav:has(a:nth-child(8)){max-width:188px;margin-inline:auto}}
+.ev-photo-nav a:hover,.ev-photo-nav a:focus-visible{background:var(--ev-accent);color:var(--ev-accent-ink)}
+.ev-reel:focus-visible,.ev-photo-nav a:focus-visible,.ev-shot:focus-visible,.ev-original:focus-visible{outline:3px solid var(--ev-accent);outline-offset:-3px}
 .ev-buy h1{font-size:clamp(28px,4.4vw,42px);line-height:1.1;margin:0 0 10px}
 .ev-price-big{font-size:22px;margin:0 0 18px}
 .ev-pick legend{font-size:14px;letter-spacing:.04em;color:var(--ev-sub);font-weight:600}
