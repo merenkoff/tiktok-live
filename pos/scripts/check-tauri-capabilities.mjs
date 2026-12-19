@@ -36,6 +36,8 @@ const EXPECTED_PERMISSIONS = [
 
 /** The commands registered in `src/lib.rs`'s `tauri::generate_handler![…]`. */
 const EXPECTED_COMMANDS = [
+  'bpos_terminal',
+  'bpos_terminal_interrupt',
   'check_for_update',
   'install_update',
   'list_hardware',

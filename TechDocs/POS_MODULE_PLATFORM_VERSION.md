@@ -318,3 +318,8 @@ lucide, на цьому хості працює як і був — жоден й
 зібрані під 27, вантажаться як були. Модулі банківських терміналів (#611, #612) теж збиралися піднімати до 28:
 хто з них зіллється після цього, дописує свою причину до 28, доки збірку з 28 не опубліковано.
 
+Туди ж, тим самим номером (збірки з 28 ще не було): термінал Ingenico за протоколом «B-POS Light». Барель експортує
+`bposTerminal` / `bposTerminalInterrupt` (обгортки команд Tauri `bpos_terminal` / `bpos_terminal_interrupt`) і типи
+`BposTerminalOp`, `BposTerminalReply`, `BposFields` ([POS_CARD_TERMINAL_UKRSIBBANK.md](POS_CARD_TERMINAL_UKRSIBBANK.md)).
+Гнізда ті самі, що в 27. `ukrsib-terminal`, зібраний під 28, на хості 27 не має команди, тож мусить чекати хоста 28.
+

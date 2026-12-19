@@ -125,5 +125,14 @@
     "verticals": [],
     "requires": [],
     "description": "Каса сама надсилає суму оплати карткою на Android-термінал ПриватБанку й чекає відповідь банку. Лише десктопна каса."
+  },
+  "ukrsib-terminal": {
+    "title": "Термінал Укрсиббанку",
+    "routePath": "/ukrsib-terminal",
+    "nav": [{ "label": "Термінал Укрсиббанку", "location": "cashier-primary", "order": 93, "icon": "CreditCard", "match": "/ukrsib-terminal" }],
+    "icon": "CreditCard",
+    "verticals": [],
+    "requires": [],
+    "description": "Каса сама надсилає суму оплати карткою на термінал Ingenico Укрсиббанку (протокол B-POS Light) й чекає відповідь банку. Лише десктопна каса."
   }
 }

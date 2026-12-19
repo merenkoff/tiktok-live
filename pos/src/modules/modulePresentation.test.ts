@@ -70,11 +70,11 @@ const BUNDLED_OVERRIDES = new Set(['returns', 'stock', 'products', 'platform']);
 /**
  * Modules with no till row: a sell screen with no page of its own yet
  * (`vertical-grocery`), the owner's web-only group day (`store-group`,
- * СК3 — its pages are in the cabinet) and a bank terminal that lives only in
- * host slots (`privat-terminal`, platform 27). The card's row is only what the
+ * СК3 — its pages are in the cabinet) and the bank terminals that live only in
+ * host slots (`privat-terminal`, platform 27; `ukrsib-terminal`, 28). The card's row is only what the
  * desktop draws while the bundle downloads.
  */
-const NO_TILL_ROW = new Set(['vertical-grocery', 'store-group', 'privat-terminal']);
+const NO_TILL_ROW = new Set(['vertical-grocery', 'store-group', 'privat-terminal', 'ukrsib-terminal']);
 
 /**
  * Where the card's label differs from the module's own row ON PURPOSE.

@@ -65,8 +65,9 @@
 
 ## Платіжний термінал (`checkout.cardTerminal`, `hardware.Card`, платформа 27)
 
-Термінал кожного банку — окремий модуль: перший мешканець `privat-terminal`
-([POS_CARD_TERMINAL_PRIVATBANK.md](POS_CARD_TERMINAL_PRIVATBANK.md)). Сокет до термінала — команда Tauri
+Термінал кожного банку — окремий модуль: `privat-terminal`
+([POS_CARD_TERMINAL_PRIVATBANK.md](POS_CARD_TERMINAL_PRIVATBANK.md)) і `ukrsib-terminal` (Ingenico, B-POS Light, платформа 28,
+[POS_CARD_TERMINAL_UKRSIBBANK.md](POS_CARD_TERMINAL_UKRSIBBANK.md)). Сокет до термінала — команда Tauri
 хоста, тож новий банк — це спершу Rust-команда й обгортка в `@pos/platform` (POS Release), а вже потім модуль.
 
 Контракт:
