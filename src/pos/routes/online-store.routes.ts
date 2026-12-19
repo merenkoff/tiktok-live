@@ -29,6 +29,12 @@ import {
   type ShopStore,
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
+import {
+  ContentConflict,
+  ContentInputError,
+  getStorefrontContent,
+  updateStorefrontContent,
+} from '../online-store/storefront-content.js';
 import { takeDirectorySlot } from '../online-store/np-limit.js';
 import { findShopByHost } from '../store-domains.service.js';
 import {
@@ -306,16 +312,39 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/online-store/settings', async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
-    return getOnlineStoreSettings(auth.storeId);
+    return { ...await getOnlineStoreSettings(auth.storeId), storefront_supported: true };
   });
 
   fastify.patch('/online-store/settings', { bodyLimit: 16384 }, async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
-      return await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      const settings = await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      return { ...settings, storefront_supported: true };
     } catch (error) {
       if (error instanceof OnlineStoreInputError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/online-store/storefront', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return getStorefrontContent(auth.storeId);
+  });
+
+  fastify.patch('/online-store/storefront', { bodyLimit: 32 * 1024 }, async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await updateStorefrontContent(auth.storeId, request.body);
+    } catch (error) {
+      if (error instanceof ContentInputError) {
+        return reply.code(400).send({ error: error.message, field: error.field });
+      }
+      if (error instanceof ContentConflict) {
+        return reply.code(409).send({ code: 'storefront_changed', error: error.message, current: error.current });
+      }
       throw error;
     }
   });

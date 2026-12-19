@@ -224,6 +224,10 @@ const SOCIAL: Record<SocialNetwork, { label: string; hostRe: RegExp; handleRe: R
   },
 };
 
+export function isSocialHandle(text: string, network: SocialNetwork): boolean {
+  return SOCIAL[network].handleRe.test(text);
+}
+
 /** A handle for `network`: «@нік», «нік» or the profile's address all read as «нік». */
 export function normalizeHandle(raw: unknown, network: SocialNetwork): string | null {
   const spec = SOCIAL[network];
@@ -235,7 +239,7 @@ export function normalizeHandle(raw: unknown, network: SocialNetwork): string | 
   if (fromUrl) text = fromUrl[1]!;
   text = text.replace(/^@/, '').replace(/\/+$/, '');
   if (!text) return null;
-  if (!spec.handleRe.test(text)) {
+  if (!isSocialHandle(text, network)) {
     throw new ProfileError(
       `${spec.label}: вкажіть нік без «@» — те, що стоїть в адресі після ${
         network === 'instagram' ? 'instagram.com/' : network === 'facebook' ? 'facebook.com/' : 'tiktok.com/@'

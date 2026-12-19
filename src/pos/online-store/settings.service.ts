@@ -280,6 +280,7 @@ export interface ShopStore {
   name: string;
   timezone: string;
   settings: OnlineStoreSettings;
+  storefront: unknown;
 }
 
 const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
@@ -316,5 +317,6 @@ export async function findShopStore(rawKey: unknown, opts: { payTest?: unknown }
     name: String(row.name),
     timezone: String(row.timezone || 'Europe/Kyiv'),
     settings,
+    storefront: row.storefront,
   };
 }
