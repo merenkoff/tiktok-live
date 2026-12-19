@@ -1,16 +1,30 @@
 {
   "schema": 1,
   "moduleId": "products",
-  "version": "2.2.0",
-  "minHostPlatform": 14,
+  "version": "2.12.0",
+  "minHostPlatform": 28,
   "entry": "remote-entry.js",
   "keyId": "2a73632c13044371",
-  "builtAt": "2026-09-22T08:56:06.229Z",
+  "builtAt": "2026-12-19T06:41:03.405Z",
   "files": {
-    "ModifiersPage-CkBHO3ui.js": "sha384-JUFGEonLagKJkUZ4fi+aDIgHeSbsddgYHXTjzAeOhj67vQ7maAJt7jOTvN0bWKHZ",
-    "ProductsPage-UwdjOM2Y.js": "sha384-0KX0T0NbS4khWmm0OiJmclZaQDVm74nzmD0Ojdr/pPUzh5GfCUdS5HXlcqdUNQf3",
-    "componentOptions-CV1UZTqA.js": "sha384-zRlanSfeu/A5vo6btrTKHBsKFH4TAikNUcDWuQwetteOjagS7KyrZH46wIhNx5y3",
-    "remote-entry.js": "sha384-S1yEbOiB3ifujACB2SHvmlwi4ele1l+xAAR2l9eH0SUpsagAYLEdSte2dD4O/nb1",
-    "style.css": "sha384-1jrR0FkGni8HjpNLXDA3m1uL+wX7O5a3PNtHWG8y6yjn5zIyv4ZM1l+SrdXkvOMJ"
+    "ConfirmSheet-ZNySQYJR.js": "sha384-Zj9jZ20DpJPMqGgQg63Kc+t0FO9vAWLibGwrHlORTg5mulFTL3rxQS9bQBd1/RKz",
+    "MarkdownsPage-Dmx-WvMW.js": "sha384-fO+Cety4vvaBTFvhiqrB1rnjBjCxXcABdEjAE/+5Un70ss2BBHH8926WFfmKqb3H",
+    "MenuChangesPage-BGlkhyTf.js": "sha384-xOAkMa1/CQGE+V7HNKCcWPd2QAitxPBEmqug29uKzrzf56RIvdP1xtT7hCeXvQ/s",
+    "ModifierGroupDialog-C4Pne-P8.js": "sha384-dR6XSl9zUJIubaHN/n5mvhpIteSPcEnLqUK1gcwXmVg4eFrIhf1yZE7bOLAYZeJa",
+    "ModifiersPage-C8GWrdK4.js": "sha384-jis56Z4wN6bzimuemWs/FIOvwzBh8+DJcnzK6UTNPoRgK5Y/s6sGaMZif7/KMSSe",
+    "Page-B1f_23x0.js": "sha384-Ot2hwLEBQlwJgnT9/Zd6hxtZ38CG0kCZWC4sjXR05cr5JJCgvG3z39nD+J+x0R/4",
+    "ProductPage-lRjS_npo.js": "sha384-Fjdj+HpwIB8KX+eoDrMWt3DyQvTSjfNzWcSzEsO5yeYqfGFM9NVEsfvDQL4y3jav",
+    "ProductsPage-BKLcCrMj.js": "sha384-WkmGSC02bevjZz7thUtyRJXa4kIePUooTkkW3onxPEOzf9juUfJNhkO++66QSvZW",
+    "TechCardsPage-DCYBPBQ3.js": "sha384-XswhyGSZ4SOEIR+o7XXVCxpWJLxjZGMZBBRetFDjyAcu+knMDAS247MMQnS217kP",
+    "formStyles-D6WRE0RY.js": "sha384-HcbgjqeNnaRgwgLJukfmZvV5LCW4mFe/O47Y31Wku+7W83zdqrZtaQNICGd7GSu7",
+    "ingredientOptions-TPpkaEgu.js": "sha384-AE8U7mUA6TprTA0+SVD+zGj2oivjSFb+StuQCIcDPSjYe4duOl1trk9a4XxzkRsE",
+    "markdownsApi-B1Iy2_uQ.js": "sha384-MgIVzMKr7s/OaKl39+5K+/ma8bEvqKQMeJvghXJUe76hLQg2nCB1HWT0QDpMpHiY",
+    "menuChangesApi-PgalDpWQ.js": "sha384-CJHJUV9zcxBUTbsePOZNevbtb7dmTaX0xkzXdQrm9uGj+NQgerrSz2H1yfv1FG07",
+    "menuOnly-BqoABokY.js": "sha384-knW7mbBZSHazJObyfvkR8Vn7pKiJ8Q/6+2cD5G5h4qUsnwv2tOKbuouAHfnYMCwP",
+    "remote-entry.js": "sha384-If7mkj5beb5U00DUmb1v4v+MoLhpXScgZub1kriP6c4ENPEX368LgsyM3M2Bj72I",
+    "saveErrors-CKv8J4xz.js": "sha384-u36wY3sYmSSZVTEqVsMmtzWePIKXRJPrWmnxQHSjv5tQTmeH4utpifwCBO2ky3D/",
+    "style.css": "sha384-BJ4bDZg5ffRkHnPQpK1MF6JaAb7UkD4eSvGSe5G6wbk0YEVDj122ZM83BWAxsIvn",
+    "techCardsApi-L_20tbbW.js": "sha384-QvlfvsLcBRlMqXL8J7G2f28qK5glU0J1CS54w2s2k23WTZkUPE7zUOe/5pLqJUoB",
+    "tillHomeOffer-BpzZ76p6.js": "sha384-0CSezzUObpGafdaDcbLJSgURVk77S+Wk3Cz5WWPunqJZ/lLFqibpvUPVVKHbiTTn"
   }
 }
