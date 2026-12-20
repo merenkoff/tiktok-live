@@ -20,7 +20,7 @@
 import { html, jsonForScript, raw, type Html } from '../../html.js';
 import { canonical, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import type { LiveVerifyInfo } from '../../types.js';
-import { channels, tiktokOf, type Channel } from './channels.js';
+import { channels, roomOf, type Channel } from './channels.js';
 import { airRibbon, contents, lastPage, pageEnd } from './parts.js';
 
 export const BRAND = 't/evelin/brand';
@@ -62,7 +62,7 @@ export interface Air {
 export function airOf(ctx: PageCtx): Air {
   const info = ctx.blocks.live as LiveVerifyInfo | null | undefined;
   const shown = ctx.demo === 'live';
-  return { on: shown || info?.live === true, reserves: shown || !!info, room: tiktokOf(ctx.shop)?.room ?? null };
+  return { on: shown || info?.live === true, reserves: shown || !!info, room: roomOf(ctx.shop) };
 }
 
 /** What the frame's own parts are drawn with: the page, the broadcast, the channels. */

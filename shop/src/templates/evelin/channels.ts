@@ -38,19 +38,22 @@ export const CHANNEL_ICON: Record<ChannelKey, Html> = {
   facebook: svg('<path d="M14.2 20v-7.5h2.3l.4-2.8h-2.7V8.2c0-.9.4-1.5 1.5-1.5h1.3V4.2c-.5-.1-1.2-.2-2-.2-2.1 0-3.5 1.3-3.5 3.6v2.1H9.2v2.8h2.3V20"/>'),
 };
 
-/** The shop's account in TikTok, or null: the address of its page and of its broadcast room. */
-export function tiktokOf(shop: Shop): { page: string; room: string } | null {
-  if (!shop.tiktok) return null;
-  const page = `https://www.tiktok.com/@${encodeURIComponent(shop.tiktok)}`;
-  // TikTok opens an account's broadcast at `/live` — the profile itself when nothing is on.
-  return { page, room: `${page}/live` };
+/** A broadcast may use a different account. Only the profile is a subscription target. */
+export function tiktokPage(nick: unknown): string | null {
+  return typeof nick === 'string' && /^[A-Za-z0-9._]{1,24}$/.test(nick) ? `https://www.tiktok.com/@${nick}` : null;
+}
+
+export function roomOf(shop: Shop): string | null {
+  const live = shop.storefront?.live;
+  const page = tiktokPage(live ? live.room : shop.tiktok);
+  return page ? `${page}/live` : null;
 }
 
 /** The shop's channels in the order its buyers come: the broadcast, the groups, the pages. */
 export function channels(shop: Shop): Channel[] {
   const handle = (prefix: string, value: string | null) => (value ? `${prefix}${encodeURIComponent(value)}` : null);
   const all: Array<[ChannelKey, string, string | null, string, string]> = [
-    ['tiktok', 'TikTok', tiktokOf(shop)?.page ?? null, 'Ефіри: показуємо речі, ви бронюєте в чаті', 'ефіри'],
+    ['tiktok', 'TikTok', tiktokPage(shop.tiktok) ?? roomOf(shop), 'Ефіри: показуємо речі, ви бронюєте в чаті', 'ефіри'],
     ['telegram', 'Telegram', messengerLink(shop.telegram), 'Група магазину: новини й оголошення', 'новини'],
     ['viber', 'Viber', messengerLink(shop.viber), 'Група з відгуками покупців', 'відгуки'],
     ['instagram', 'Instagram', handle('https://instagram.com/', shop.instagram), 'Наша сторінка з фото', 'фото'],

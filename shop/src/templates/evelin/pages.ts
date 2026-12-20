@@ -19,6 +19,7 @@ import {
   colourGroups,
   frameOf,
   imageUrl,
+  infoPage,
   pager,
   pictureOf,
   priceLine,
@@ -33,8 +34,9 @@ import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters
 import type { PageSet } from '../types.js';
 import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
-import { CHANNEL_ICON, channels, type Channel } from './channels.js';
+import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
 import { BRAND, airOf, type Air } from './frame.js';
+import { broadcastDetails, dispatch } from './content.js';
 import { DOT } from './parts.js';
 import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
@@ -201,11 +203,14 @@ function catalogHead(page: ShopPage, first: boolean): Html {
 
 /** The cover: the shop's words, the two drawn garments small beside them, and the way straight to the goods. */
 function cover(ctx: PageCtx): Html {
+  const hero = ctx.shop.storefront?.hero;
   return html`<section class="ev-cover">
   <div class="ev-cover-text">
     <p class="ev-kicker">магазин дитячого одягу</p>
-    <h1>Одяг, у якому дитині <span class="ev-accent">затишно</span></h1>
-    <p class="ev-lede">Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.</p>
+    ${hero?.title
+      ? html`<h1>${hero.title}</h1>${hero.intro ? html`<p class="ev-lede">${hero.intro}</p>` : ''}`
+      : html`<h1>Одяг, у якому дитині <span class="ev-accent">затишно</span></h1>
+    <p class="ev-lede">Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.</p>`}
     <p class="ev-cover-skip"><a href="#catalog">Одразу до каталогу ↓</a></p>
   </div>
   <div class="ev-cover-art" aria-hidden="true">
@@ -218,7 +223,7 @@ function cover(ctx: PageCtx): Html {
 /** While a broadcast is on it takes the cover: the shop's own heading stays, small, as the running head. */
 function coverOnAir(ctx: PageCtx, air: Air): Html {
   return html`<section class="ev-cover ev-cover-air" aria-label="Ефір">
-  <h1 class="ev-running">Одяг, у якому дитині затишно</h1>
+  <h1 class="ev-running">${ctx.shop.storefront?.hero?.title || 'Одяг, у якому дитині затишно'}</h1>
   <div class="ev-cover-page">
     <span class="ev-lyasse" aria-hidden="true"></span>
     <p class="ev-kicker">казка наживо</p>
@@ -244,20 +249,28 @@ const MINI: Partial<Record<Channel['key'], string>> = {
 function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
   const tiktok = links.find((l) => l.key === 'tiktok');
   const rest = links.filter((l) => l.key !== 'tiktok');
-  if (!tiktok && !rest.length) return '';
+  const details = broadcastDetails(ctx.shop, air.on, ctx.now ?? Date.now());
+  const profile = tiktokPage(ctx.shop.tiktok);
+  if (!tiktok && !details && !rest.length) return '';
+  const buttons = air.on && air.room
+    ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
+    : [
+        profile ? html`<a class="ev-btn" href="${profile}" rel="noopener">Підписатися</a>` : '',
+        details && air.room ? html`<a class="ev-btn ev-btn-quiet" href="${air.room}" rel="noopener">Кімната ефіру</a>` : '',
+      ];
   return html`<section class="ev-section ev-community" id="community">
   <h2>Ефіри й спільнота</h2>
-  ${tiktok
+  ${tiktok || details
     ? html`<div class="ev-tt${air.on ? ' is-on' : ''}">
     <span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span>
     <div class="ev-tt-text">
       <h3>Ефіри в TikTok</h3>
       <p>Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.</p>
-      <p class="ev-status">${air.on ? html`${DOT} Ефір іде зараз` : html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`}</p>
+      <p class="ev-status">${air.on ? html`${DOT} Ефір іде зараз` : details?.cancelled
+        ? 'Сьогодні ефіру не буде'
+        : html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`}</p>${details?.markup}
       <div class="ev-live-links">
-        ${air.on && air.room
-          ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
-          : html`<a class="ev-btn" href="${tiktok.href}" rel="noopener">Підписатися</a>`}
+        ${buttons}
         ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви</a>` : ''}
       </div>
     </div>
@@ -290,12 +303,13 @@ function opening(ctx: PageCtx, catalog: Html): Html {
   const lines = trust(shop);
   const terms = lines.length ? html`<section class="ev-trust" aria-label="Доставка й оплата"><ul>${lines.map((l) => html`<li>${l}</li>`)}</ul></section>` : '';
   const shelfOf = (list: ShopLabel | 'sale') => shelf(ctx, list, ctx.blocks[SHELF_BLOCK[list]]);
-  return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}
+  const { announcement, about } = shop.storefront ?? {};
+  return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}${announcement?.trim() ? html`<p class="ev-notice">${announcement}</p>` : ''}
 ${community(ctx, air, channels(shop))}
 ${types || ages || sizes ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${types}${ages}${sizes}</section>` : ''}
 ${shelfOf('recommended')}
 ${shelfOf('hit')}
-${shelfOf('sale')}
+${shelfOf('sale')}${about?.trim() ? html`<section class="ev-section ev-about"><h2>Про нас</h2>${paragraphs(about)}</section>` : ''}
 ${catalog}
 ${terms || where.length
   ? html`<section class="ev-section ev-terms">
@@ -344,7 +358,7 @@ function deliveryBlock(ctx: PageCtx): Html {
   const delivery = shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).filter(Boolean);
   const payment = shop.payment_methods.map((m) => PAYMENT_WORDS[m]).filter(Boolean);
   return html`<div class="ev-info">
-  ${delivery.length ? html`<p><strong>Доставка:</strong> ${delivery.join(', ')}</p>` : ''}
+  ${delivery.length ? html`<p><strong>Доставка:</strong> ${delivery.join(', ')}</p>` : ''}${dispatch(shop)}
   ${payment.length ? html`<p><strong>Оплата:</strong> ${payment.join('; ')}</p>` : ''}
   <p><a href="${ctx.root}/info">Доставка, оплата й повернення — докладно</a></p>
 </div>`;
@@ -656,4 +670,7 @@ ${page
 }
 
 /** The pages the template draws itself; the cart, the checkout and the rest are the base ones in its frame. */
-export const EVELIN_PAGES: Partial<PageSet> = { homePage, productPage, categoryPage, searchPage };
+export const EVELIN_PAGES: Partial<PageSet> = {
+  homePage, productPage, categoryPage, searchPage,
+  infoPage: (ctx) => infoPage(ctx, dispatch(ctx.shop)),
+};

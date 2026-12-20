@@ -14,6 +14,7 @@ import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImag
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
+  now?: number;
   shop: Shop;
   /** Path prefix of the store: `/evelin`. */
   root: string;
@@ -803,15 +804,16 @@ ${order.hold_until ? html`<p class="muted">Товар зарезервовано
   });
 }
 
-export function infoPage(ctx: PageCtx): Html {
+export function infoPage(ctx: PageCtx, dispatch?: Html): Html {
   const { texts } = ctx.shop;
-  const block = (title: string, text: string | undefined) => (text ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}</section>` : '');
+  const block = (title: string, text: string | undefined, extra?: Html) =>
+    text || extra ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}${extra}</section>` : '';
   const any = texts.delivery || texts.payment || texts.returns;
   return frameOf(ctx)(ctx, {
     title: `Доставка, оплата й повернення — ${ctx.shop.name}`,
     path: '/info',
     body: html`<h1>Доставка, оплата й повернення</h1>
-${block('Доставка', texts.delivery)}
+${block('Доставка', texts.delivery, dispatch)}
 ${block('Оплата', texts.payment)}
 ${block('Обмін і повернення', texts.returns)}
 ${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}`,
