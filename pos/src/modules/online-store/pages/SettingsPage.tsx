@@ -267,6 +267,7 @@ export function SettingsPage() {
               content={content}
               enabled={saved.enabled}
               profile={contacts.draft?.fields.tiktok ?? ''}
+              savedProfile={contacts.savedTiktok}
               busy={busy}
             />
           )}

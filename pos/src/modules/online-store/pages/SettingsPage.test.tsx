@@ -236,10 +236,10 @@ describe('«Інтернет-магазин» — one save for the settings and 
 
 const path = '/online-store/storefront';
 const initial = { version: 2, timezone: 'Europe/Kyiv', storefront: { announcement: 'Було' } };
-function supported(handle: Handler) {
+function supported(handle: Handler, tiktok: string | null = null) {
   posRequest.mockImplementation(async (method: string, url: string, body?: object) => {
     if (url === '/online-store/settings') return { ...SETTINGS, storefront_supported: true, ...body };
-    if (url === '/store/profile' && method === 'get') return PROFILE;
+    if (url === '/store/profile' && method === 'get') return { ...PROFILE, tiktok };
     return handle(method, url, body);
   });
 }
@@ -287,6 +287,26 @@ describe('storefront in the shared save bar', () => {
     expect(bar()).not.toHaveTextContent('вміст вітрини');
     expect(writes(path)[0][2]).toEqual({ version: 2, changes: { announcement: null } });
     expect(screen.queryByText('Сторінка доставки')).toBeNull();
+  });
+
+  it('uses the confirmed TikTok handle on the saved side of a conflict after a failed profile write', async () => {
+    supported((method, url) => {
+      if (url === '/store/profile') throw { response: { status: 400, data: { error: 'Перевірте пошту' } } };
+      if (method === 'get') return initial;
+      const current = { ...initial, version: 3, storefront: { live: { backups: ['other'] } } };
+      throw { response: { status: 409, data: { code: 'storefront_changed', current } } };
+    }, 'saved_shop');
+    await openPage();
+    await userEvent.clear(screen.getByLabelText('TikTok'));
+    await userEvent.type(screen.getByLabelText('TikTok'), 'draft_shop');
+    await userEvent.click(await screen.findByText('Ефіри'));
+    await userEvent.type(screen.getByLabelText('Резервний нік 1'), 'backup');
+    await userEvent.click(saveButton());
+
+    await screen.findByText('Порівняйте зміни');
+    expect(bar()).toHaveTextContent('Перевірте пошту');
+    expect(screen.getByText('Збережено').parentElement).toHaveTextContent('https://www.tiktok.com/@saved_shop/live');
+    expect(screen.getByText('Ваш варіант').parentElement).toHaveTextContent('https://www.tiktok.com/@draft_shop/live');
   });
 
   it('opens the first invalid field and requires a choice after removing the selected backup', async () => {

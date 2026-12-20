@@ -231,11 +231,13 @@ export function StorefrontSection({
   content,
   enabled,
   profile,
+  savedProfile,
   busy,
 }: {
   content: Editor;
   enabled: boolean;
   profile: string;
+  savedProfile: string;
   busy: boolean;
 }) {
   const { saved, draft, edit, issues, invalid, conflict, changes, uncertain } = content;
@@ -329,7 +331,7 @@ export function StorefrontSection({
                     <div key={i} className="min-w-0">
                       <p className={hint}>{i ? 'Ваш варіант' : 'Збережено'}</p>
                       {value[key] ? (
-                        <Summary data={{ [key]: value[key] }} profile={profile} today={today} />
+                        <Summary data={{ [key]: value[key] }} profile={i === 0 ? savedProfile : profile} today={today} />
                       ) : (
                         'Порожньо'
                       )}
