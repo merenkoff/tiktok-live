@@ -27,6 +27,7 @@ import { sortVariantRuns } from '../verticals/variantOrder.js';
 import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import { primaryDomainOf } from '../store-domains.service.js';
+import { publicStorefront } from './storefront-content.js';
 import type { ShopStore } from './settings.service.js';
 import { FREE_QTY_SQL, SHOP_NAME_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
@@ -113,6 +114,7 @@ export interface PublicShop {
   /** The store's Telegram and Viber (track ПШ), addresses the profile built itself — the storefront links them as they are. */
   telegram: string | null;
   viber: string | null;
+  storefront?: ReturnType<typeof publicStorefront>;
   texts: ShopStore['settings']['texts'];
   delivery_methods: ShopStore['settings']['delivery_methods'];
   payment_methods: ShopStore['settings']['payment_methods'];
@@ -215,6 +217,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     tiktok: profile.tiktok,
     telegram: profile.telegram,
     viber: profile.viber,
+    storefront: publicStorefront(store.storefront, profile.tiktok, store.timezone),
     texts: store.settings.texts,
     delivery_methods: store.settings.delivery_methods,
     payment_methods: store.settings.payment_methods,
