@@ -159,13 +159,13 @@ const WITH_CHANNELS: Shop = {
 };
 
 /** The store on its own template: on air (the fixture's answer) or not. */
-function ownServer(live: boolean) {
+function ownServer(live: boolean, shop = WITH_CHANNELS) {
   const fake = fakeApi({
     ...ANSWERS,
-    '/api/pos/public/shop/evelin': { status: 200, body: WITH_CHANNELS },
+    '/api/pos/public/shop/evelin': { status: 200, body: shop },
     '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live } },
   });
-  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl) });
+  return buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl), now: () => Date.UTC(2026, 11, 25, 12) });
 }
 
 const OWN_PAGES: Array<[string, string, boolean]> = [
@@ -190,6 +190,23 @@ describe('the «Evelin» template, page by page', () => {
       expect(res.statusCode).toBe(200);
       const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
       await expect(body).toMatchFileSnapshot(`__snapshots__/evelin-${name}.html`);
+    });
+  }
+});
+
+describe('the populated storefront', () => {
+  const shop: Shop = { ...WITH_CHANNELS, texts: { ...SHOP.texts, delivery: 'Нова Пошта або самовивіз.' }, storefront: {
+    hero: { title: 'Одяг на щодень', intro: 'Оберіть розмір за зростом.' },
+    announcement: 'У п’ятницю покажемо нові боді.', about: 'Ми допомагаємо підібрати одяг за зростом.',
+    timezone: 'Europe/Kyiv', dispatch_days: [1, 3, 5],
+    live: { room: 'demo_second', alternatives: ['demo_shop'], weekly: [{ day: 5, time: '18:30' }] },
+  } };
+  for (const [name, url] of [['home', '/'], ['on-air', '/'], ['product', '/p/7'], ['info', '/info']]) {
+    it(name, async () => {
+      const res = await ownServer(name === 'on-air', shop).inject({ url: '/evelin' + url });
+      expect(res.statusCode).toBe(200);
+      const body = res.body.replace(/(\/assets\/[^"' )]+)\.[0-9a-f]{8}\.([a-z0-9]+)/g, '$1.$2');
+      await expect(body.replace(/^ +$/gm, '')).toMatchFileSnapshot(`__snapshots__/evelin-content-${name}.html`);
     });
   }
 });
