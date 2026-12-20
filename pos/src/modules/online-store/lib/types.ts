@@ -101,6 +101,7 @@ export interface ReservedVariant {
 export type TextKey = 'delivery' | 'payment' | 'returns';
 
 export interface OnlineStoreSettings {
+  storefront_supported?: boolean;
   enabled: boolean;
   title: string | null;
   texts: Partial<Record<TextKey, string>>;

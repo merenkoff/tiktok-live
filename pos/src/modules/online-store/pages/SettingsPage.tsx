@@ -2,25 +2,17 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-// «Інтернет-магазин» — the owner's switch and words for the storefront: the
-// store's own catalogue, prices and stock on its website, everything but what
-// the product card marks «Не показувати на сайті». Saved whole; the server
-// refuses the whole form when one field is wrong, in its own words.
-//
-// The page holds two things the server keeps apart — the shop's settings and
-// the store's contacts and logo (`PATCH /store/profile`) — under ONE
-// «Зберегти» in a bar that stays in view: it says what is not saved yet and
-// sends each part that changed, each refusal in its own words. Two buttons
-// let an owner save one half and leave the other; leaving with anything
-// unsaved asks first.
+// Settings, contacts and storefront content are saved independently under one action.
 
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '@pos/platform/ui';
 import { ContactsSection } from '../components/ContactsSection';
+import { StorefrontSection } from '../components/StorefrontSection';
 import { Sheet } from '../components/Sheet';
 import { unsavedParts } from '../lib/contacts';
 import { useContacts } from '../lib/useContacts';
+import { useStorefrontContent } from '../lib/useStorefrontContent';
 import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { getSettings, saveSettings } from '../lib/ordersApi';
 import { storefrontUrl } from '../lib/paths';
@@ -50,6 +42,7 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const contacts = useContacts();
+  const content = useStorefrontContent(saved?.storefront_supported === true);
 
   useEffect(() => {
     getSettings()
@@ -68,7 +61,7 @@ export function SettingsPage() {
 
   const settingsDirty = saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft);
   const contactsDirty = contacts.patch !== null;
-  const unsaved = unsavedParts(settingsDirty, contactsDirty);
+  const unsaved = unsavedParts(settingsDirty, contactsDirty, content.dirty);
   // A logo still on its way is an edit too: leaving now would lose it.
   useLeaveGuard(unsaved.length > 0 || contacts.uploading, setLeaveTo);
 
@@ -95,18 +88,20 @@ export function SettingsPage() {
             prepay_details: draft.prepay_details,
             hold_minutes: draft.hold_minutes,
           });
-          setSaved(next);
-          setDraft(next);
+          const refreshed = { storefront_supported: saved?.storefront_supported, ...next };
+          setSaved(refreshed);
+          setDraft(refreshed);
         } catch (e) {
           setSettingsError(serverMessage(e, 'Не вдалося зберегти налаштування.'));
           ok = false;
         }
       }
       if (contactsDirty) ok = (await contacts.save()) && ok;
+      if (content.dirty) ok = (await content.save()) && ok;
     } finally {
       setBusy(false);
     }
-    if (ok) setNotice('Збережено. На сайті — протягом хвилини.');
+    if (ok) setNotice(draft?.enabled ? 'Збережено. Зміни на сайті можуть з’явитися із затримкою.' : 'Збережено. Сайт вимкнено.');
     return ok;
   }
 
@@ -151,11 +146,13 @@ export function SettingsPage() {
                   <span className="font-semibold text-sq-heading">Сайт приймає замовлення</span>
                 </label>
                 <p className="mt-2 text-[14px] text-sq-muted">
-                  Адреса сайту: <span className="text-sq-text">{storefrontUrl(draft.store_code)}</span> — запрацює разом із
-                  вітриною; свій домен підключаємо окремо.
+                  Адреса сайту: <span className="text-sq-text">{storefrontUrl(draft.store_code)}</span> — запрацює разом
+                  із вітриною; свій домен підключаємо окремо.
                 </p>
                 <label className="block mt-3">
-                  <span className="block text-[13px] text-sq-muted mb-1">Назва на сайті (порожньо — назва магазину)</span>
+                  <span className="block text-[13px] text-sq-muted mb-1">
+                    Назва на сайті (порожньо — назва магазину)
+                  </span>
                   <input
                     className="sq-input w-full"
                     value={draft.title ?? ''}
@@ -265,13 +262,22 @@ export function SettingsPage() {
           )}
 
           <ContactsSection contacts={contacts} />
+          {saved?.storefront_supported && (
+            <StorefrontSection
+              content={content}
+              enabled={saved.enabled}
+              profile={contacts.draft?.fields.tiktok ?? ''}
+              savedProfile={contacts.savedTiktok}
+              busy={busy}
+            />
+          )}
         </fieldset>
 
         <div
           className="sticky bottom-0 z-10 mt-6 space-y-2 border-t border-sq-divider bg-sq-bg/95 py-3 backdrop-blur"
           data-testid="online-store-save-bar"
         >
-          {[settingsError, contacts.saveError].map(
+          {[settingsError, contacts.saveError, content.error].map(
             (text, i) =>
               text && (
                 <p

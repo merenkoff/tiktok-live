@@ -149,13 +149,12 @@ describe('«Інтернет-магазин» — one save for the settings and 
 
   it('keeps every field still while the save is on its way, so its answer replaces nothing typed', async () => {
     let answer: (view: unknown) => void = () => undefined;
-    serve(
-      (_method, path, body) =>
-        path === '/store/profile'
-          ? new Promise((resolve) => {
-              answer = () => resolve({ ...PROFILE, ...(body as object) });
-            })
-          : undefined
+    serve((_method, path, body) =>
+      path === '/store/profile'
+        ? new Promise((resolve) => {
+            answer = () => resolve({ ...PROFILE, ...(body as object) });
+          })
+        : undefined
     );
     await openPage();
     await userEvent.type(screen.getByLabelText('TikTok'), 'kids.shop');
@@ -227,10 +226,146 @@ describe('«Інтернет-магазин» — one save for the settings and 
     expect(screen.getByLabelText('Телефон')).toHaveAttribute('maxLength', '32');
   });
 
-  it('says so, instead of the contacts, on a server that cannot keep a shop\'s profile yet', async () => {
+  it("says so, instead of the contacts, on a server that cannot keep a shop's profile yet", async () => {
     serve(undefined, { ...PROFILE, available: false });
     renderWithProviders(<SettingsPage />);
     expect(await screen.findByText(/Сервер ще не вміє зберігати контакти/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Telegram')).toBeNull();
   });
+});
+
+const path = '/online-store/storefront';
+const initial = { version: 2, timezone: 'Europe/Kyiv', storefront: { announcement: 'Було' } };
+function supported(handle: Handler, tiktok: string | null = null) {
+  posRequest.mockImplementation(async (method: string, url: string, body?: object) => {
+    if (url === '/online-store/settings') return { ...SETTINGS, storefront_supported: true, ...body };
+    if (url === '/store/profile' && method === 'get') return { ...PROFILE, tiktok };
+    return handle(method, url, body);
+  });
+}
+
+describe('storefront in the shared save bar', () => {
+  beforeEach(() => {
+    posRequest.mockReset();
+  });
+
+  it('does not request content on a legacy host', async () => {
+    serve();
+    await openPage();
+    expect(posRequest.mock.calls.some(([, url]) => url === path)).toBe(false);
+  });
+
+  it('keeps other parts usable after a failed read and retries without an empty editor', async () => {
+    let fail = true;
+    supported(() => {
+      if (fail) throw new Error();
+      return initial;
+    });
+    await openPage();
+    await screen.findByText('Не вдалося прочитати вміст вітрини.');
+    expect(screen.queryByLabelText('Текст оголошення')).toBeNull();
+    await userEvent.click(screen.getByLabelText('Сайт приймає замовлення'));
+    await userEvent.click(saveButton());
+    expect(writes('/online-store/settings')).toHaveLength(1);
+    fail = false;
+    await userEvent.click(screen.getByText('Повторити'));
+    expect(await screen.findByLabelText('Текст оголошення')).toHaveValue('Було');
+  });
+
+  it('keeps saved content after a profile failure and stays on the page', async () => {
+    supported((method, url) => {
+      if (url === '/store/profile') throw { response: { status: 400, data: { error: 'Перевірте пошту' } } };
+      return method === 'get' ? initial : { ...initial, version: 3, storefront: {} };
+    });
+    await openPage();
+    await userEvent.click(await screen.findByText('Оголошення'));
+    await userEvent.clear(screen.getByLabelText('Текст оголошення'));
+    await userEvent.type(screen.getByLabelText('Пошта'), 'bad');
+    await userEvent.click(screen.getByRole('link', { name: '«Доставка»' }));
+    await userEvent.click(await screen.findByText('Зберегти й піти'));
+    await waitFor(() => expect(bar()).toHaveTextContent('Не збережено: контакти й логотип'));
+    expect(bar()).not.toHaveTextContent('вміст вітрини');
+    expect(writes(path)[0][2]).toEqual({ version: 2, changes: { announcement: null } });
+    expect(screen.queryByText('Сторінка доставки')).toBeNull();
+  });
+
+  it('uses the confirmed TikTok handle on the saved side of a conflict after a failed profile write', async () => {
+    supported((method, url) => {
+      if (url === '/store/profile') throw { response: { status: 400, data: { error: 'Перевірте пошту' } } };
+      if (method === 'get') return initial;
+      const current = { ...initial, version: 3, storefront: { live: { backups: ['other'] } } };
+      throw { response: { status: 409, data: { code: 'storefront_changed', current } } };
+    }, 'saved_shop');
+    await openPage();
+    await userEvent.clear(screen.getByLabelText('TikTok'));
+    await userEvent.type(screen.getByLabelText('TikTok'), 'draft_shop');
+    await userEvent.click(await screen.findByText('Ефіри'));
+    await userEvent.type(screen.getByLabelText('Резервний нік 1'), 'backup');
+    await userEvent.click(saveButton());
+
+    await screen.findByText('Порівняйте зміни');
+    expect(bar()).toHaveTextContent('Перевірте пошту');
+    expect(screen.getByText('Збережено').parentElement).toHaveTextContent('https://www.tiktok.com/@saved_shop/live');
+    expect(screen.getByText('Ваш варіант').parentElement).toHaveTextContent('https://www.tiktok.com/@draft_shop/live');
+  });
+
+  it('opens the first invalid field and requires a choice after removing the selected backup', async () => {
+    supported(() => ({ ...initial, storefront: { live: { backups: ['alt'], selected: 'alt' } } }));
+    await openPage();
+    await userEvent.click(await screen.findByText('Ефіри'));
+    await userEvent.clear(screen.getByLabelText('Резервний нік 1'));
+    await userEvent.click(screen.getByText(/Ефіри/, { selector: 'summary' }));
+    await userEvent.click(saveButton());
+    expect(screen.getByLabelText('Куди веде кнопка ефіру')).toHaveFocus();
+    expect(writes(path)).toHaveLength(0);
+    await userEvent.selectOptions(screen.getByLabelText('Куди веде кнопка ефіру'), '');
+    await userEvent.type(screen.getByLabelText('TikTok'), 'new_shop');
+    expect(screen.getByText('З контактів: @new_shop')).toBeInTheDocument();
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(writes(path)[0]?.[2]).toEqual({ version: 2, changes: { live: null } }));
+  });
+
+  it('opens the refused field and clears the server hint when corrected', async () => {
+    supported((method) => {
+      if (method === 'get') return initial;
+      throw { response: { status: 400, data: { field: 'announcement', error: 'Уточніть оголошення' } } };
+    });
+    await openPage();
+    await userEvent.click(await screen.findByText('Оголошення'));
+    const field = screen.getByLabelText('Текст оголошення');
+    await userEvent.type(field, '!');
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field.closest('label')).toHaveTextContent('Уточніть оголошення');
+    await userEvent.clear(field);
+    expect(field.closest('label')).not.toHaveTextContent('Уточніть оголошення');
+  });
+
+  it.each(['saved', 'conflict', 'offline'])(
+    'reads after a lost response (%s) without replaying a stale PATCH',
+    async (outcome) => {
+      let reads = 0;
+      supported((method) => {
+        if (method === 'patch') throw new Error('timeout');
+        if (++reads === 1) return initial;
+        if (outcome === 'offline' && reads === 2) throw new Error();
+        return { ...initial, version: 3, storefront: outcome === 'conflict' ? { announcement: 'Чуже' } : {} };
+      });
+      await openPage();
+      await userEvent.click(await screen.findByText('Оголошення'));
+      await userEvent.clear(screen.getByLabelText('Текст оголошення'));
+      await userEvent.click(saveButton());
+      if (outcome === 'offline') {
+        await screen.findByText(/Не вдалося перевірити запис/);
+        await userEvent.click(saveButton());
+      }
+      if (outcome === 'conflict') {
+        await userEvent.click(await screen.findByText('Взяти збережене'));
+        expect(screen.getByLabelText('Текст оголошення')).toHaveValue('Чуже');
+      }
+      await waitFor(() => expect(saveButton()).toBeDisabled());
+      expect(writes(path)).toHaveLength(1);
+      expect(reads).toBe(outcome === 'offline' ? 3 : 2);
+    }
+  );
 });

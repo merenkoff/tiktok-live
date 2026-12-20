@@ -133,6 +133,7 @@
     "shop/",
 
     "pos/e2e/florist-bench.spec.ts",
+    "pos/e2e/online-store-content.spec.ts",
 
     "design/remote-kitchen/",
     "design/evelin/",
