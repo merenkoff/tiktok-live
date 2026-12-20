@@ -442,6 +442,7 @@ describe('the rules of this repository', () => {
   const real = loadRules(repo);
 
   it('derive every private module from pos/private-modules.json', () => {
+    assert.equal(classify(real, 'pos/e2e/online-store-content.spec.ts'), 'private');
     const { remotes, libraries } = JSON.parse(readFileSync(path.join(repo, 'pos', 'private-modules.json'), 'utf-8'));
     for (const id of [...remotes, ...libraries]) {
       assert.equal(classify(real, `pos/src/modules/${id}/anything.ts`), 'private', id);
