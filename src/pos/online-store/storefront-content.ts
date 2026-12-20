@@ -230,11 +230,12 @@ export async function updateStorefrontContent(storeId: number, body: unknown): P
        JOIN pos_stores s ON s.id = o.store_id WHERE o.store_id = $1 FOR UPDATE OF o`, [storeId]
     );
     const current = state(rows[0]);
-    const next = { ...current.storefront };
-    for (const key of keys) delete next[key];
-    Object.assign(next, normalized);
     // Compare before checking the version: an acknowledgement can be lost.
-    if (!isDeepStrictEqual(next, current.storefront)) {
+    // A clear also removes a stored section that readContent skipped as invalid.
+    const changed = keys.some(key => key in normalized
+      ? !isDeepStrictEqual(normalized[key], current.storefront[key])
+      : Object.prototype.hasOwnProperty.call(rows[0].storefront, key));
+    if (changed) {
       if (version !== current.version) throw new ContentConflict(current);
       // Preserve untouched sections even if a newer writer knows more keys.
       await db.query(
@@ -243,7 +244,8 @@ export async function updateStorefrontContent(storeId: number, body: unknown): P
         [storeId, keys, JSON.stringify(normalized)]
       );
       current.version++;
-      current.storefront = next;
+      for (const key of keys) delete current.storefront[key];
+      Object.assign(current.storefront, normalized);
     }
     await db.query('COMMIT');
     return current;

@@ -175,6 +175,27 @@ describe.skipIf(!hasDb)('owner storefront content', () => {
     expect((await get(shop.ownerToken, settings)).json()).toMatchObject(old);
   });
 
+  it('clears a damaged section once, even when it is absent from the owner view', async () => {
+    const stored = { hero: { title: 'Old', extra: true }, about: 'Keep', future: { enabled: true } };
+    await pool.query(
+      'INSERT INTO pos_online_store (store_id, storefront, storefront_version) VALUES ($1, $2, 4)',
+      [shop.storeId, stored]
+    );
+    const current = { ...empty, version: 4, storefront: { about: 'Keep' } };
+    expect((await get()).json()).toEqual(current);
+    const clear = { hero: null };
+    expect((await save(clear, 3)).statusCode).toBe(409);
+    expect((await row()).storefront).toEqual(stored);
+
+    const cleared = await save(clear, 4);
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toEqual({ ...current, version: 5 });
+    const after = await row();
+    expect(after.storefront).toEqual({ about: 'Keep', future: stored.future });
+    expect((await save(clear, 4)).json()).toEqual(cleared.json());
+    expect(await row()).toEqual(after);
+  });
+
   it('serializes racing first writes and returns the winning snapshot for review', async () => {
     const responses = await Promise.all([save({ about: 'A' }), save({ announcement: 'B' })]);
     expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
