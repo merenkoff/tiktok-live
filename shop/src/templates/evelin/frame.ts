@@ -158,7 +158,7 @@ ${previewBar(ctx)}<header class="ev-top">
           : ''}
         <a href="${root}/info"${info.kind === 'info' ? raw(' aria-current="page"') : ''}>Доставка, оплата й повернення</a>
         ${shop.phone ? html`<a href="tel:${phoneDigits}">${shop.phone}</a>` : ''}
-        ${contents(info)}
+        ${contents(info, shop.storefront?.live ? info.air.room : null)}
       </nav>
     </details>
     <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden>${ICON.moon}${ICON.sun}</button>

@@ -665,6 +665,22 @@ describe('owner content on the storefront', () => {
     }
   });
 
+  it('links the TikTok menu entry to the selected room and keeps subscriptions on the profile', async () => {
+    for (const live of [true, false, null]) {
+      const server = app(live, shop);
+      for (const url of ['/evelin/', '/evelin/checkout']) {
+        const body = await page(server, url);
+        const menu = body.match(/<nav class="ev-menu-panel"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
+        const link = menu.split('</a>').find((item) => item.includes('TikTok — ефіри'));
+        expect(link, url).toContain(`href="${selected}"`);
+        if (url === '/evelin/checkout') expect(link).toContain('target="_blank"');
+        if (!live && url === '/evelin/') {
+          expect(body).toContain('href="https://www.tiktok.com/@evelin.kids" rel="noopener">Підписатися</a>');
+        }
+      }
+    }
+  });
+
   it('keeps subscriptions separate from live links with or without a verification signal', async () => {
     const off = await page(app(null, shop), '/evelin/');
     expect(off).toContain('href="https://www.tiktok.com/@evelin.kids"');
