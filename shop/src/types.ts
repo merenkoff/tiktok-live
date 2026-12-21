@@ -11,7 +11,22 @@ export interface ShopCategory {
   name: string;
 }
 
+export interface Storefront {
+  hero?: { title: string; intro?: string };
+  announcement?: string;
+  about?: string;
+  timezone?: string;
+  dispatch_days?: number[];
+  live?: {
+    room: string | null;
+    alternatives: string[];
+    weekly?: Array<{ day: number; time: string }>;
+    cancelled_on?: string;
+  };
+}
+
 export interface Shop {
+  storefront?: Storefront;
   code: string;
   name: string;
   currency: 'UAH';

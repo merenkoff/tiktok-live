@@ -494,3 +494,10 @@ describe('the night stylesheet', () => {
     expect(bytes.reduce((sum, b) => sum + b, 0)).toBeLessThanOrEqual(40_000);
   });
 });
+
+it('wraps long owner text and marks keyboard focus on broadcast links in both themes', () => {
+  const book = file('t/evelin/kazka-knyzhka.css');
+  expect(book).toContain('.ev-cover,.ev-notice,.ev-about,.ev-tt-text{overflow-wrap:anywhere}');
+  expect(book).toContain('.ev-tt a:focus-visible{outline:3px solid var(--ev-text)');
+  expect(contrast(rgb(hex(file('t/evelin/evelin.css'), '--ev-ink')), rgb(hex(book, '--ev-surface')))).toBeGreaterThanOrEqual(4.5);
+});

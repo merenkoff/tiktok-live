@@ -640,3 +640,145 @@ describe('Evelin product gallery', () => {
     expect(page).toContain('href="#photo-8" aria-label="Фото 8 з 8"');
   });
 });
+
+describe('owner content on the storefront', () => {
+  const content = {
+    hero: { title: '<script>dress</script>' }, about: 'Наші речі\n\n<img onerror="bad">',
+    announcement: 'Щоп’ятниці <новинки>', dispatch_days: [1, 3, 5], timezone: 'Europe/Kyiv',
+    live: { room: 'second', alternatives: ['Main', 'SECOND', '../bad'], weekly: [{ day: 5, time: '18:30' }] },
+  };
+  const shop = { ...WITH_CHANNELS, storefront: content };
+  const selected = 'https://www.tiktok.com/@second/live';
+
+  it('escapes the owner’s words and keeps the catalogue and the exact empty state', async () => {
+    const html = await page(app(false, shop), '/evelin/');
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+    expect(html).toContain('<h1>&lt;script&gt;dress&lt;/script&gt;</h1>');
+    expect(html).not.toContain('Від перших днів');
+    expect(html).toContain('Щоп’ятниці &lt;новинки&gt;');
+    expect(html).toContain('<p>Наші речі</p><p>&lt;img onerror=&quot;bad&quot;&gt;</p>');
+    expect(html.indexOf('Про нас')).toBeLessThan(html.indexOf('id="catalog"'));
+    expect(html).toContain('href="#catalog"');
+    for (const url of ['/evelin/', '/evelin/p/7', '/evelin/info']) {
+      expect(await page(app(false, { ...WITH_CHANNELS, storefront: {} }), url)).toBe(await page(app(false), url));
+      expect(await page(app(false, shop, NO_TEMPLATES), url)).toBe(await page(app(false, WITH_CHANNELS, NO_TEMPLATES), url));
+    }
+  });
+
+  it('links the TikTok menu entry to the selected room and keeps subscriptions on the profile', async () => {
+    for (const live of [true, false, null]) {
+      const server = app(live, shop);
+      for (const url of ['/evelin/', '/evelin/checkout']) {
+        const body = await page(server, url);
+        const menu = body.match(/<nav class="ev-menu-panel"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
+        const link = menu.split('</a>').find((item) => item.includes('TikTok — ефіри'));
+        expect(link, url).toContain(`href="${selected}"`);
+        if (url === '/evelin/checkout') expect(link).toContain('target="_blank"');
+        if (!live && url === '/evelin/') {
+          expect(body).toContain('href="https://www.tiktok.com/@evelin.kids" rel="noopener">Підписатися</a>');
+        }
+      }
+    }
+  });
+
+  it('keeps subscriptions separate from live links with or without a verification signal', async () => {
+    const off = await page(app(null, shop), '/evelin/');
+    expect(off).toContain('href="https://www.tiktok.com/@evelin.kids"');
+    expect(off).toContain(selected);
+    expect(off).toContain('п’ятниця 18:30');
+    expect(off).not.toContain('Ефір іде зараз');
+    expect(off).toContain('Резервні акаунти:');
+    expect(off).not.toContain('../bad');
+    expect(off).not.toContain('@SECOND');
+    for (const url of ['/evelin/', '/evelin/p/7', '/evelin/info', '/evelin/cart']) {
+      const on = await page(app(true, { ...shop, tiktok: null }), url);
+      expect(on).toContain(selected);
+      expect(on).toContain(TELEGRAM);
+      expect(on).not.toContain(ROOM);
+      if (url === '/evelin/') expect(on).toContain('Щоп’ятниці &lt;новинки&gt;');
+    }
+    const bad = await page(app(true, { ...NO_CHANNELS, storefront: {
+      live: { room: 'fake/path', alternatives: ['backup'] },
+    } }), '/evelin/');
+    expect(bad).not.toContain('fake/path');
+    expect(bad).not.toContain('Дивитися ефір');
+    expect(bad).toContain('@backup/live');
+  });
+
+  it('isolates cached stores across a custom domain, edits and clearing', async () => {
+    let time = Date.UTC(2026, 11, 20, 12);
+    const now = () => time;
+    const record = { status: 200, body: shop as Shop };
+    const host = 'kids.example.ua';
+    const fake = fakeApi({
+      [API]: record,
+      ['/api/pos/public/shop-domain/' + host]: { status: 200, body: { host, code: 'evelin', primary_host: null } },
+      '/api/pos/public/shop/other': { status: 200, body: { ...SHOP, code: 'other' } },
+      '/api/pos/public/shop/other/catalog': { status: 200, body: { products: [], page: 1, pages: 1, total: 0 } },
+    });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl, now), now });
+    const custom = async () => (await server.inject({ url: '/', headers: { host } })).body;
+    expect(await custom()).toContain('Щоп’ятниці');
+    const other = await page(server, '/other/');
+    expect(other).not.toContain('Щоп’ятниці');
+    record.body = { ...shop, storefront: { announcement: 'Зміна' } };
+    time += 29_999;
+    expect(await page(server, '/evelin/')).toContain('Щоп’ятниці');
+    time += 2;
+    expect(await custom()).toContain('Зміна');
+    expect(await page(server, '/evelin/')).toContain('Зміна');
+    record.body = WITH_CHANNELS;
+    time += 30_001;
+    expect(await custom()).not.toContain('ev-notice');
+    expect(await page(server, '/other/')).toBe(other);
+    expect(fake.calls.filter(call => call.url === API)).toHaveLength(3);
+  });
+
+  it('uses shop midnight through Sunday, DST and a missed live check, and lets a real broadcast win', async () => {
+    const storefront = { ...content, live: { ...content.live, cancelled_on: '2026-03-29',
+      weekly: [{ day: 1, time: '09:00' }, { day: 7, time: '17:00' }] } };
+    let clock = Date.parse('2026-03-28T22:00:00Z');
+    const now = () => clock;
+    const signal = { status: 503, body: { live: false } };
+    const fake = fakeApi({ [API]: { status: 200, body: { ...shop, storefront } }, [API + '/live-verify']: signal });
+    const server = buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fake.fetchImpl, now), now });
+    const home = () => page(server, '/evelin/');
+    const cancelled = await home();
+    expect(cancelled).toContain('Сьогодні ефіру не буде');
+    expect(cancelled).not.toContain('17:00');
+    expect(cancelled).toContain('понеділок 09:00');
+    signal.status = 200;
+    signal.body.live = true;
+    clock += 16_000;
+    const on = await home();
+    expect(on).toContain('Ефір іде зараз');
+    expect(on).not.toContain('Сьогодні ефіру не буде');
+    signal.body.live = false;
+    clock = Date.parse('2026-03-29T20:59:59Z');
+    expect(await home()).toContain('Сьогодні ефіру не буде');
+    clock += 1_000;
+    const monday = await home();
+    expect(monday).not.toContain('Сьогодні ефіру не буде');
+    expect(monday).toContain('неділя 17:00');
+  });
+});
+
+it('does not infer a cancellation in an unknown timezone or promote a backup without a room', async () => {
+  const shop: Shop = { ...NO_CHANNELS, storefront: {
+    timezone: 'Unknown', live: { room: null, alternatives: ['backup'], weekly: [{ day: 2, time: '12:15' }], cancelled_on: '2026-12-22' },
+  } };
+  const html = await page(app(null, shop), '/evelin/');
+  expect(html).not.toContain('Сьогодні ефіру не буде');
+  expect(html).toContain('вівторок 12:15');
+  expect(html).toContain('@backup/live');
+  expect(html).not.toContain('Кімната ефіру');
+  expect(html).not.toContain('Підписатися');
+});
+
+it('keeps default delivery and payment methods alongside dispatch days when there are no rules', async () => {
+  const shop: Shop = { ...SHOP, texts: {}, storefront: { dispatch_days: [1, 5] } };
+  const html = await page(app(false, shop), '/evelin/info');
+  expect(html).toContain('понеділок, п’ятниця');
+  expect(html).toContain('Доставка: Нова Пошта');
+  expect(html).toContain('Оплата:');
+});

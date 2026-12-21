@@ -310,6 +310,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   /** The page context of a resolved store, drawn with `template`. */
   function ctxOf(at: Where, template: StoreTemplate, look: string | null): PageCtx {
     return {
+      now: now(),
       shop: at.shop,
       root: at.root,
       publicBase: config.publicBase,
