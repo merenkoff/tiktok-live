@@ -1,32 +1,31 @@
-/* Evelin Kids. Loads after shop.css, before the Kazka palette and night theme. */
+
 :root{
   --ev-plum:#912C62;--ev-navy:#024586;--ev-blush:#F3BDBC;--ev-sky:#81BCE3;--ev-wood:#C98550;
   --ev-cream:#FBF6F3;--ev-paper:#FEFEFD;--ev-ink:#181E35;--ev-muted:#636A83;--ev-blush-soft:#FBECEB;--ev-sky-soft:#E3EFF7;
-  /* What a look sets. */
+
   --ev-bg:var(--ev-cream);--ev-surface:var(--ev-paper);--ev-text:var(--ev-ink);--ev-sub:var(--ev-muted);
   --ev-accent:var(--ev-plum);--ev-accent-ink:var(--ev-paper);--ev-second:var(--ev-navy);--ev-rule:#EBE2DC;
   --ev-head:Georgia,serif;--ev-body:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;--ev-script:var(--ev-head);
   --ev-head-weight:600;--ev-head-tracking:0;--ev-head-case:none;
   --ev-r:16px;--ev-card-r:14px;--ev-btn-r:999px;--ev-gap:20px;
-  /* The base pages read these. */
+
   --bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);
   --accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head);
 }
-/* Inherit the base palette from the themed body. */
+
 body.ev{--bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);--accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head)}
 body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);font-size:16px;line-height:1.55;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
-/* Keep short pages full height. */
+
 .ev-main{flex:1 0 auto;width:100%}
 .ev h1,.ev h2,.ev h3{font-family:var(--ev-head);font-weight:var(--ev-head-weight);letter-spacing:var(--ev-head-tracking);text-transform:var(--ev-head-case);color:var(--ev-text)}
 .ev a{color:var(--ev-second)}
-/* Only the header sticks. */
+
 .ev .look-bar{position:static}
 .ev .look-bar a{color:#fff}
 .ev-wrap{max-width:1180px;margin:0 auto;padding:0 16px}
-/* Clear the notch with viewport-fit=cover. */
+
 .ev .wrap,.ev-wrap{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
 
-/* Preview strip */
 .ev .look-bar.ev-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;padding:6px 12px;font-size:13px}
 .ev .ev-preview a{margin-left:0}
 
@@ -44,7 +43,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-menu summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;cursor:pointer;color:var(--ev-text)}
 .ev-menu summary::-webkit-details-marker{display:none}
 .ev-menu[open] summary{background:var(--ev-surface)}
-/* Outside taps close the menu via its full-screen button. */
+
 .ev-menu[open]>summary::before{content:"";position:fixed;inset:0;z-index:1;cursor:default}
 .ev-menu-panel{position:absolute;z-index:2;left:0;top:52px;min-width:260px;max-height:calc(100vh - 84px);max-height:calc(100dvh - 84px);overflow-y:auto;display:flex;flex-direction:column;padding:10px;background:var(--ev-surface);border:1px solid var(--ev-rule);border-radius:var(--ev-r);box-shadow:0 18px 40px rgba(24,30,53,.12)}
 .ev-menu-air .ev-dot{display:inline-block;margin-left:8px;vertical-align:middle}
@@ -76,7 +75,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-section{margin:36px 0}
 .ev-section>h2{font-size:clamp(24px,4vw,34px);margin:0 0 16px}
 .ev-tiles{list-style:none;margin:0;padding:0;display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
-/* Show all tiles on desktop. */
+
 @media(min-width:900px){.ev-tiles{flex-wrap:wrap;overflow:visible}}
 .ev-tiles li{flex:0 0 auto}
 .ev-tiles a{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:92px;height:72px;padding:0 16px;border-radius:var(--ev-card-r);background:var(--ev-surface);border:1px solid var(--ev-rule);color:var(--ev-text);text-decoration:none}
@@ -94,7 +93,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-price .price{font-weight:600}
 .ev-empty{color:var(--ev-sub)}
 .ev-live-links{display:flex;flex-wrap:wrap;gap:8px}
-/* Three pulses when live. */
+
 .ev-dot{flex:none;width:12px;height:12px;border-radius:50%;background:#E5484D;box-shadow:0 0 0 0 rgba(229,72,77,.5);animation:ev-pulse 1.6s 3}
 @keyframes ev-pulse{70%{box-shadow:0 0 0 10px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
 @media(prefers-reduced-motion:reduce){.ev-dot{animation:none}.ev-pic img{transition:none}}
@@ -153,7 +152,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-air{background:var(--ev-air-bg,var(--ev-plum));color:var(--ev-air-ink,#fff);font-size:14px;line-height:1.2}
 .ev-air-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 8px;padding-top:7px;padding-bottom:7px}
 .ev .ev-air a,.ev-air strong{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 14px;border-radius:999px;font-weight:700;text-decoration:none;white-space:nowrap}
-/* 44 px to the thumb, 34 to the eye. */
+
 .ev .ev-air a::after{content:"";position:absolute;inset:-5px 0}
 .ev .ev-air .ev-air-go{background:var(--ev-air-ink,#fff);color:var(--ev-air-bg,var(--ev-plum))}
 .ev .ev-air .ev-air-mine{color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 60%,transparent)}
@@ -170,10 +169,10 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-channel-text strong{display:inline-flex;align-items:center;gap:8px;font-size:16px}
 .ev-channel-text small{font-size:13px;color:var(--ev-sub)}
 .ev a.ev-channel-live{box-shadow:inset 0 0 0 2px var(--ev-plum)}
-/* Two rows of tiles under one heading, each with its small caption. */
+
 .ev-by-row+.ev-by-row{margin-top:12px}
 .ev-by-cap{margin:0 0 6px;font-size:13px;color:var(--ev-sub)}
-/* The sizes in stock as a row of links above a list: one tap to a size. */
+
 .ev-size-tabs{display:flex;align-items:center;gap:10px;margin:2px 0 14px;min-width:0}
 .ev-size-tabs-name{flex:none;font-size:13px;color:var(--ev-sub)}
 .ev-size-tabs ul{list-style:none;margin:0;padding:2px 2px 4px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;min-width:0}
@@ -181,19 +180,19 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev .ev-size-tabs a{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;min-height:44px;padding:4px 10px;border-radius:12px;background:var(--ev-surface);color:var(--ev-text);line-height:1.15;text-decoration:none;box-shadow:inset 0 0 0 1px var(--ev-rule)}
 .ev-size-tabs small{font-size:10.5px;color:var(--ev-sub);white-space:nowrap}
 .ev .ev-size-tabs a[aria-current]{box-shadow:inset 0 0 0 2px var(--ev-accent);font-weight:700}
-/* A note: one sentence where the question arises, and one way on. */
+
 .ev-note{position:relative;display:flex;flex-direction:column;gap:10px;margin:24px 0 0;padding:16px 18px;border-radius:var(--ev-r);background:var(--ev-blush-soft)}
 .ev-note p{margin:0}
 .ev-note-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 .ev-before-foot{margin-top:44px;width:100%}
 .ev-before-foot .ev-section{margin:0}
-/* On a phone the cards say it themselves; the line above them is kept for the pages that say something of their own. */
+
 @media(max-width:559px){.ev-social .ev-lede-usual{display:none}}
 
 /* ── the owner's ticks on a card (ПШ4-А): «Новинка», «Хіт» ── */
 .ev-labels{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .ev-label{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;color:var(--ev-accent-ink);background:var(--ev-accent)}
-/* «Хіт» in a colour of its own: a look whose two colours are one sets --ev-hit. */
+
 .ev-label-hit{background:var(--ev-hit,var(--ev-second))}
 .ev-shelf-all{margin-top:14px;text-align:center}
 
@@ -222,6 +221,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-filter-actions{display:flex;gap:10px;flex-wrap:wrap}
 .ev-found{color:var(--ev-sub)}
 @media(min-width:900px){.ev-filter-form{grid-template-columns:auto 1fr;align-items:start}.ev-sizes,.ev-filter-actions{grid-column:1/-1}}
+@media(max-width:699px){.ev-filters[open]{position:static;box-shadow:none;background:none}.ev-filters[open]>summary{position:fixed;z-index:42;right:0;bottom:0;left:0;min-height:60px;padding:16px max(16px,env(safe-area-inset-left));border-top:1px solid var(--ev-rule);background:var(--ev-surface);box-shadow:0 -8px 28px rgba(24,30,53,.12)}.ev-filters[open]>summary::before{content:"";position:fixed;z-index:-1;inset:0;background:rgba(24,30,53,.48)}.ev-filters[open]>summary::after{content:"×"}.ev-filters[open]>.ev-filter-form{position:fixed;z-index:41;right:0;bottom:60px;left:0;max-height:calc(100dvh - 76px);overflow:auto;padding:18px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:var(--ev-surface);border-radius:20px 20px 0 0;box-shadow:0 -8px 28px rgba(24,30,53,.12)}.ev-filter-actions{position:sticky;bottom:-18px;margin:0 -16px;padding:12px 16px max(12px,env(safe-area-inset-bottom));background:var(--ev-surface);box-shadow:0 -6px 18px rgba(24,30,53,.08)}.ev-filter-actions .ev-btn{flex:1}}
 
 .ev-types{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(min-width:700px){.ev-types{grid-template-columns:repeat(3,minmax(0,1fr))}}
