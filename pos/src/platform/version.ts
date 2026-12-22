@@ -223,6 +223,14 @@ export const POS_API_CLIENT_VERSION = 2;
 //     Track ДК's terminal modules (#611, #612) were to bump to 28 as well:
 //     whichever merges first bumps, the others add their reason here under
 //     the same number while no 28 build is published.
+//     Also in 28 (#612, still no 28 build published): SSI's «ECR JSON»
+//     protocol for the card terminal slot (TechDocs/POS_CARD_TERMINAL_SSI.md)
+//     — monobank's, PUMB's (Verifone X990, Newland 950), Pivdennyi's,
+//     Ukreximbank's and A-Bank's terminals. The barrel exports `ssiTerminal` /
+//     `ssiTerminalInterrupt` (the Tauri commands `ssi_terminal` /
+//     `ssi_terminal_interrupt`) and the types `SsiTerminalOp` /
+//     `SsiTerminalReply` / `SsiTerminalMessage`. Additive: the `ssi-terminal`
+//     module, built for 28, must not load on a 27 host, which has no command.
 export const PLATFORM_VERSION = 28;
 
 /**

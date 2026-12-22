@@ -125,5 +125,14 @@
     "verticals": [],
     "requires": [],
     "description": "Каса сама надсилає суму оплати карткою на Android-термінал ПриватБанку й чекає відповідь банку. Лише десктопна каса."
+  },
+  "ssi-terminal": {
+    "title": "Термінал банку (SSI)",
+    "routePath": "/ssi-terminal",
+    "nav": [{ "label": "Термінал банку (SSI)", "location": "cashier-primary", "order": 94, "icon": "CreditCard", "match": "/ssi-terminal" }],
+    "icon": "CreditCard",
+    "verticals": [],
+    "requires": [],
+    "description": "Каса сама надсилає суму оплати карткою на термінал із програмою SSI (monobank, ПУМБ, Південний, Укрексімбанк, А-Банк) й чекає відповідь банку. Лише десктопна каса."
   }
 }

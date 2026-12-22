@@ -11,6 +11,7 @@ pub mod os_printers;
 pub mod privat_terminal;
 pub mod receipt;
 pub mod slip;
+pub mod ssi_terminal;
 
 use hidapi::HidApi;
 use serde::Serialize;

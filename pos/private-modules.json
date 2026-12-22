@@ -13,7 +13,8 @@
     "remote-kitchen",
     "online-store",
     "store-group",
-    "privat-terminal"
+    "privat-terminal",
+    "ssi-terminal"
   ],
   "libraries": ["fiscal-core"]
 }
