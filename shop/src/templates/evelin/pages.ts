@@ -511,8 +511,8 @@ function filterForm(
       hint ? html`<small>${hint}</small>` : ''
     }</span></label>`;
   return html`<details class="ev-filters"${count ? raw(' open') : ''}>
-  <summary>Фільтри${count ? ` (${count})` : ''}</summary>
-  <form class="ev-filter-form" method="get" action="${ctx.root}${path}">
+  <summary aria-controls="ev-filter-panel">Фільтри${count ? ` (${count})` : ''}</summary>
+  <form class="ev-filter-form" id="ev-filter-panel" method="get" action="${ctx.root}${path}">
     ${Object.entries(keep).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
     <label class="ev-field">Порядок
       <select name="sort">${SORT_WORDS.map(
@@ -537,7 +537,7 @@ function filterForm(
     ${showSale ? html`<label class="ev-check"><input type="checkbox" name="sale" value="1"${listing.sale ? raw(' checked') : ''}> Лише зі знижкою</label>` : ''}
     <label class="ev-check"><input type="checkbox" name="available" value="1"${listing.available ? raw(' checked') : ''}> Лише в наявності</label>
     <div class="ev-filter-actions">
-      <button class="ev-btn" type="submit">Показати</button>
+      <button class="ev-btn" type="submit">Показати товари${page.total ? ` (${page.total})` : ''}</button>
       ${changed ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}${path}${reset ? `?${reset}` : ''}">Скинути</a>` : ''}
     </div>
   </form>
