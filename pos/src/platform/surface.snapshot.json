@@ -29,6 +29,8 @@
       "assetUrl",
       "baseCostToPack",
       "baseToPack",
+      "bposTerminal",
+      "bposTerminalInterrupt",
       "buildPriceTags",
       "buildReceiptPayload",
       "buildRefundReceiptPayload",
