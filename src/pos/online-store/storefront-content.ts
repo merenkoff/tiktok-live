@@ -51,11 +51,16 @@ function object(value: unknown, path: string, keys: string[]): Record<string, un
   return value as Record<string, unknown>;
 }
 
+// Control characters (a tab and a line break are text) and the bidi
+// embeddings, overrides and isolates, which would reorder what a buyer reads.
+// eslint-disable-next-line no-control-regex -- finding these characters is the point
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+
 function text(value: unknown, path: string, limit: number, multiline = false): string {
   if (typeof value !== 'string') throw new ContentInputError(path, 'вкажіть текст');
   const clean = value.replace(/\r\n?/g, '\n').trim();
   if (!multiline && /[\n\u2028\u2029]/u.test(clean)) throw new ContentInputError(path, 'вкажіть один рядок');
-  if (clean.includes('\0') || /[\ud800-\udfff]/u.test(clean)) throw new ContentInputError(path, 'некоректний символ');
+  if (HIDDEN.test(clean) || /[\ud800-\udfff]/u.test(clean)) throw new ContentInputError(path, 'некоректний символ');
   if ([...clean].length > limit) throw new ContentInputError(path, `до ${limit} символів`);
   return clean;
 }
@@ -210,6 +215,28 @@ export async function getStorefrontContent(storeId: number): Promise<State> {
   return state(rows[0]);
 }
 
+/**
+ * The editor marks only the shop's today as «без ефіру». A later day could be
+ * neither seen nor taken off there, so a write may name no day after tomorrow;
+ * a past day is harmless (nobody is shown it) and a stored one is kept.
+ */
+function assertCancelDate(live: Live | undefined, current: State): void {
+  const date = live?.cancelled_on;
+  if (!date || date === current.storefront.live?.cancelled_on) return;
+  let today: string;
+  try {
+    today = localDateString(current.timezone);
+  } catch (error) {
+    if (error instanceof RangeError) return;
+    throw error;
+  }
+  const next = new Date(today + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  if (date > next.toISOString().slice(0, 10)) {
+    throw new ContentInputError('live.cancelled_on', 'скасувати ефір можна лише на сьогодні');
+  }
+}
+
 export async function updateStorefrontContent(storeId: number, body: unknown): Promise<State> {
   const { version, changes } = object(body, 'body', ['version', 'changes']);
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
@@ -230,6 +257,7 @@ export async function updateStorefrontContent(storeId: number, body: unknown): P
        JOIN pos_stores s ON s.id = o.store_id WHERE o.store_id = $1 FOR UPDATE OF o`, [storeId]
     );
     const current = state(rows[0]);
+    assertCancelDate(normalized.live, current);
     // Compare before checking the version: an acknowledgement can be lost.
     // A clear also removes a stored section that readContent skipped as invalid.
     const changed = keys.some(key => key in normalized

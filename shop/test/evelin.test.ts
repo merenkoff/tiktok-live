@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
+import { zoneWords } from '../src/templates/evelin/content.js';
 import { EVELIN } from '../src/templates/evelin/template.js';
 import { BASE_TEMPLATE, REGISTRY, templateFor } from '../src/templates/index.js';
 import type { TemplateRegistry } from '../src/templates/types.js';
@@ -550,7 +551,7 @@ describe('Evelin product types', () => {
     expect(related.match(/href="\/evelin\/p\/\d+"/g)).toEqual(
       [11, 10, 15, 16, 17, 18, 19, 20].map((id) => `href="/evelin/p/${id}"`)
     );
-    expect(related).toContain('href="/evelin/c/4?available=1">Усі боді — 24 →');
+    expect(related).toContain('href="/evelin/c/4?available=1">Увесь розділ «Боді» — 24 →');
   });
 
   it('stops at four matches and drops a failed block without losing the product', async () => {
@@ -642,6 +643,13 @@ describe('Evelin product gallery', () => {
 });
 
 describe('owner content on the storefront', () => {
+  it('says the schedule\'s zone as a buyer says it, and keeps any other zone\'s id', () => {
+    expect(zoneWords('Europe/Kyiv')).toBe(', за київським часом');
+    expect(zoneWords('Europe/Kiev')).toBe(', за київським часом');
+    expect(zoneWords('Europe/Warsaw')).toBe(' (Europe/Warsaw)');
+    expect(zoneWords(undefined)).toBe('');
+  });
+
   const content = {
     hero: { title: '<script>dress</script>' }, about: 'Наші речі\n\n<img onerror="bad">',
     announcement: 'Щоп’ятниці <новинки>', dispatch_days: [1, 3, 5], timezone: 'Europe/Kyiv',

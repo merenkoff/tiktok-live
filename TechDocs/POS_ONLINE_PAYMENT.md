@@ -1056,7 +1056,9 @@ Module Release ОП4). Перед стартом — перечитати Пор
   для продажу від «Сайт», і для «Продати» на касі (`sales.service.ts`, перезапис оплат). Офлайн-продаж каси з
   увагою `offline_sale_payment` зберігає те, що надрукував.
 
-### 16.2 Дані — міграція `153_pos_payment_means.sql`
+### 16.2 Дані — міграція `156_pos_payment_means.sql`
+
+Номер — наступний вільний: `153`–`155` зайняли «Назва на сайті», кілька фото й вміст вітрини (трек ПШ).
 
 `ALTER TABLE pos_payments ADD COLUMN IF NOT EXISTS means TEXT` з `CHECK (means IS NULL OR means IN
 ('internet_acquiring'))` (додається за іменем, як інші CHECK). Null — засіб випливає з `method`, як досі.
@@ -1102,7 +1104,7 @@ Module Release ОП4). Перед стартом — перечитати Пор
 
 ### 16.6 PR і порядок
 
-Один PR: міграція 153, сервер, TS і Rust. Деплой: **API → POS web → POS Release** (2.11.x, нотатки
+Один PR: міграція 156, сервер, TS і Rust. Деплой: **API → POS web → POS Release** (2.11.x, нотатки
 `.github/releases/pos-vX.Y.Z.md`: власникам — що чек оплати з сайту тепер каже «Інтернет еквайринг»). Module
 Release не потрібен: модулі друкують через хост. Справжні ключі LiqPay (ОП-Д17) — після деплою API і, якщо каса
 «Evelin» друкує наш макет, після встановлення POS Release на неї.
