@@ -462,7 +462,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   </div>
 </article>
 ${similar?.products.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar.products)}
-${type ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/c/${type.id}?available=1">Усі ${type.name.toLowerCase()} — ${similar.total} →</a></p>` : ''}
+${type ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/c/${type.id}?available=1">Увесь розділ «${type.name}» — ${similar.total} →</a></p>` : ''}
 </section>` : ''}`,
   });
 }

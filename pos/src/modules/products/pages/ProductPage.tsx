@@ -213,7 +213,7 @@ function ProductCard({ id }: { id: string | undefined }) {
   const photoProblem = conflict ? 'Оберіть версію фото' :
     draft && (diff?.gallery || mode === 'create') && draft.photos.length
       ? galleryProblem(draft.photos, colors) : null;
-  const blocked = !!photoProblem || uncertain || (!!diff?.gallery && !gallery);
+  const blocked = !!photoProblem || (!!diff?.gallery && !gallery);
 
   const reload = useCallback(async (): Promise<Product | undefined> => {
     const [plist, tlist, glist, cards] = await Promise.all([
@@ -407,24 +407,43 @@ function ProductCard({ id }: { id: string | undefined }) {
       return;
     }
     setSaving(true);
+    // An uploaded URL identifies this creation even if the POST reply was lost;
+    // a card with no photos has nothing of the kind, so it is never looked for.
+    const withPhotos = !!gallery && draft.photos.length > 0;
+    const findCreated = async () => {
+      const list = await api.getProducts();
+      const matches = list.filter(p => p.name === draft.name.trim() &&
+        !products.some(old => old.id === p.id) && samePhotos(draft.photos, draftOf(p).photos));
+      return matches.length === 1 ? matches[0] : null;
+    };
     try {
-      const created = await api.createProduct({
+      let created: Product | null = null;
+      if (uncertain) {
+        // The last «Створити» got no answer: look before making a second card.
+        const found = await findCreated().catch(() => undefined);
+        if (found === undefined) {
+          setError('Не вдалося перевірити список товарів. Натисніть «Створити» ще раз.');
+          setSaving(false);
+          return;
+        }
+        setUncertain(false);
+        created = found;
+      }
+      created ??= await api.createProduct({
         ...detailsOf(draft),
-        ...(gallery ? { image_url: undefined, images: photoPayload(draft.photos) } : {}),
+        // A card with no photos keeps its gallery at version 0, as an old till's card does.
+        ...(gallery ? { image_url: undefined, ...(withPhotos && { images: photoPayload(draft.photos) }) } : {}),
         ...(draft.shape ? { kind: 'composite' as const, stock_mode: draft.shape } : {}),
         variants: useMatrix
           ? matrix!.variants
           : [newVariantInput(single, draft.shape, isWeighedUnit(vertical, single.unit), menuOnly)],
       }).catch(async (err: unknown) => {
-        // An uploaded URL identifies this creation even if the POST reply was lost.
         const status = (err as { response?: { status?: number } })?.response?.status;
-        if (!gallery || (status && status < 500)) throw err;
-        const list = await api.getProducts().catch(() => []);
-        const matches = list.filter(p => draft.photos.length && p.name === draft.name.trim() &&
-          !products.some(old => old.id === p.id) && samePhotos(draft.photos, draftOf(p).photos));
-        if (matches.length === 1) return matches[0];
+        if (!withPhotos || (status && status < 500)) throw err;
+        const found = await findCreated().catch(() => null);
+        if (found) return found;
         setUncertain(true);
-        setError('Не отримано відповіді. Перевірте список товарів перед повторним створенням.');
+        setError('Не отримано відповіді. Натисніть «Створити» ще раз: спершу перевіримо, чи товар уже є в списку.');
         setSaving(false);
         return null;
       });

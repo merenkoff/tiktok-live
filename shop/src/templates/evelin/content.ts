@@ -4,6 +4,13 @@ import { roomOf, tiktokPage } from './channels.js';
 
 const DAYS = ['понеділок', 'вівторок', 'середа', 'четвер', 'п’ятниця', 'субота', 'неділя'];
 
+/** Kyiv's names, old and new, said as a buyer says it; any other zone keeps its id. */
+const KYIV = new Set(['Europe/Kyiv', 'Europe/Kiev', 'Europe/Uzhgorod', 'Europe/Zaporozhye']);
+export function zoneWords(timezone: string | undefined): string {
+  if (!timezone) return '';
+  return KYIV.has(timezone) ? ', за київським часом' : ` (${timezone})`;
+}
+
 export function dispatch(shop: Shop): Html | undefined {
   const days = shop.storefront?.dispatch_days?.map(day => DAYS[day - 1]).filter(Boolean);
   return days?.length ? html`<p><strong>Дні відправлення:</strong> ${days.join(', ')}</p>` : undefined;
@@ -46,7 +53,7 @@ export function broadcastDetails(shop: Shop, on: boolean, now: number) {
   if (!room && !cancelled && !slots.length && !links.length) return null;
   return {
     cancelled,
-    markup: html`${slots.length ? html`<p><strong>Щотижня${content.timezone ? ` (${content.timezone})` : ''}:</strong> ${slots.join(' · ')}</p>` : ''}
+    markup: html`${slots.length ? html`<p><strong>Щотижня${zoneWords(content.timezone)}:</strong> ${slots.join(' · ')}</p>` : ''}
 ${links.length ? html`<p>Резервні акаунти: ${links.map((link, i) => html`${i ? ' · ' : ''}${link}`)}</p>` : ''}`,
   };
 }
