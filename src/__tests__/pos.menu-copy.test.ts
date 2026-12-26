@@ -245,12 +245,14 @@ describe.skipIf(!hasDb)('the menu from store to store (СК4)', () => {
   });
 
   it('applies: the cards, their recipes on B’s own ingredients, the tag, the question; stock 0; the journal', async () => {
+    await pool.query("UPDATE pos_products SET image_url='/pos-uploads/source.jpg' WHERE id=$1", [ids.pizza]);
     const res = await copy('apply', { product_ids: [ids.pizza, ids.latte] });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().counts).toEqual({ create: 2, update: 0, skip: 0, refuse: 0 });
 
     const pizza = await product(b.storeId, 'Маргарита');
     expect(pizza).toMatchObject({ kind: 'composite', stock_mode: 'derived', sellable: true, composition: 'тісто, томати, моцарела' });
+    expect(pizza.image_url).toBeNull();
     expect(pizza.allergens).toEqual(['gluten', 'milk']);
     const sizes = await variantsOf(pizza.id);
     expect(sizes.map((v) => [v.label, Number(v.price_cents)])).toEqual([
@@ -330,8 +332,11 @@ describe.skipIf(!hasDb)('the menu from store to store (СК4)', () => {
     await pool.query(`UPDATE pos_products SET description = 'Нова класика' WHERE id = $1`, [ids.pizza]);
     await pool.query(`UPDATE pos_variants SET price_cents = 6_500 WHERE id = $1`, [variant.latte]);
 
+    const target = await product(b.storeId, 'Маргарита');
+    await pool.query("UPDATE pos_products SET image_url='/pos-uploads/target.jpg' WHERE id=$1", [target.id]);
     const quiet = await copy('apply', { product_ids: [ids.pizza, ids.latte] });
     expect(quiet.statusCode, quiet.body).toBe(200);
+    expect((await product(b.storeId, 'Маргарита')).image_url).toBe('/pos-uploads/target.jpg');
     const rows = quiet.json().products as CopyRow[];
     expect(rowOf(rows, ids.pizza)).toMatchObject({ status: 'update', matched_by: 'map' });
     expect(rowOf(rows, ids.pizza).changes).toEqual(
@@ -511,6 +516,15 @@ describe.skipIf(!hasDb)('the menu from store to store (СК4)', () => {
     ]);
     expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
     expect((await product(b.storeId, `Чернетка ${run}`)).description).toBe('Наш опис');
+
+    // The website's own name (153) comes over with the card, and a re-run from
+    // a card that has none keeps B's rather than wiping it.
+    await pool.query(`UPDATE pos_products SET online_name = 'Чернетка для сайту' WHERE id = $1`, [draft.id]);
+    expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
+    expect(await product(b.storeId, `Чернетка ${run}`)).toMatchObject({ online_name: 'Чернетка для сайту' });
+    await pool.query(`UPDATE pos_products SET online_name = NULL WHERE id = $1`, [draft.id]);
+    expect((await copy('apply', { product_ids: [draft.id] })).statusCode).toBe(200);
+    expect(await product(b.storeId, `Чернетка ${run}`)).toMatchObject({ online_name: 'Чернетка для сайту' });
 
     await pool.query(`UPDATE pos_products SET one_off = TRUE WHERE id = $1`, [draft.id]);
     expect((await copy('preview', { product_ids: [draft.id] })).statusCode).toBe(404);

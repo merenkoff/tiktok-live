@@ -30,6 +30,18 @@ export type { ModifierSheetChoice } from '../components/cashier/ModifierSheet';
 // to change a weight. Host UI so the fallback catalog and a grocery vertical
 // ask the same way and price with the server's own sum.
 export { WeightPad } from '../components/cashier/WeightPad';
+export { CodeStrip, CLOTHING_AMBIGUOUS, DEFAULT_AMBIGUOUS } from '../components/cashier/CodeStrip';
+export type { CodeRowState } from '../components/cashier/CodeStrip';
+export { useCodeSearch, CLOTHING_WORDS, DEFAULT_WORDS } from '../components/cashier/useCodeSearch';
+export type {
+  CodeSearch,
+  CodeSearchCatalog,
+  CodeSearchOptions,
+  CodeSearchWords,
+  StripRing,
+} from '../components/cashier/useCodeSearch';
+export { codeCards, isCodeWord, tileArticleNote } from '../lib/codeStrip';
+export type { CodeCard, CodeHits } from '../lib/codeStrip';
 // The excise stamps sheet (platform 23, track ДК, ДК4-Г): the till asks for a
 // bottle's stamp before payment, the waiter's bill before the round goes to
 // the kitchen — one sheet, so both read a scan the same way.

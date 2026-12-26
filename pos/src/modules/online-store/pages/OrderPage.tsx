@@ -227,6 +227,13 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
                 {item.product_name}
                 {item.variant_label && <span className="text-sq-muted"> · {item.variant_label}</span>}
                 <span className="text-sq-muted"> × {item.quantity}</span>
+                {/* The name the buyer read on the website, for the phone call
+                    where they say it (migration 153). */}
+                {item.online_name && item.online_name !== item.product_name && (
+                  <span className="block text-[13px] text-sq-muted" data-testid="order-item-online-name">
+                    На сайті: {item.online_name}
+                  </span>
+                )}
                 {item.variant_id == null && <span className="block text-[13px] text-sq-danger">Товар вилучено з каталогу</span>}
               </span>
               <span className="shrink-0">{formatUah(item.unit_price_cents * item.quantity)}</span>

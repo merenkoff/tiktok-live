@@ -29,7 +29,7 @@ export default defineConfig({
   // fine and every tile would come out unstyled at runtime (the `fiscal-core`
   // lesson, see scripts/module-tailwind.mjs).
   css: moduleCss('vertical-flowers', [
-    './src/components/cashier/{ProductTile,TagFolderTile,VariantPicker,CatalogTagBar,ScanWedge}.tsx',
+    './src/components/cashier/{ProductTile,TagFolderTile,VariantPicker,CatalogTagBar,ScanWedge,CodeStrip}.tsx',
     './src/components/BarcodeScanner.tsx',
   ]),
   define: {

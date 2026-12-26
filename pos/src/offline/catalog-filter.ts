@@ -3,6 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { matchesToken, searchTokens } from '../lib/searchTokens';
+import { codeQuery, matchesCode, orderCodeHits, seriesOf } from '../lib/searchCode';
 import type { CatalogItem, PosTag } from '../types';
 
 export function flattenTags(tags: PosTag[]): PosTag[] {
@@ -34,10 +35,42 @@ export function tagFilterIds(tags: PosTag[], tagId: number): number[] {
   return ids;
 }
 
+/**
+ * ONE word read as a code — the server's `getCatalog({ code })`, from the
+ * snapshot (track ТП, `lib/searchCode.ts`): the series are read off the same
+ * rows the code is looked for in (the menu, the folder when one is asked), the
+ * hits come best reading first, each with `code_match`. `order` puts the
+ * matched rows in catalogue order before that — the repository's
+ * `orderCatalog`, as IndexedDB hands rows back by id.
+ */
+export function findCode(
+  all: CatalogItem[],
+  tags: PosTag[],
+  opts: { code: string; scan?: boolean; tag_id?: number; include_unsellable?: boolean },
+  order: (rows: CatalogItem[]) => CatalogItem[] = (rows) => rows
+): CatalogItem[] {
+  let base = opts.include_unsellable ? all : all.filter((item) => item.sellable !== false);
+  if (opts.tag_id) {
+    const ids = new Set(tagFilterIds(tags, opts.tag_id));
+    base = base.filter((item) => (item.tag_ids ?? []).some((id) => ids.has(id)));
+  }
+  const code = codeQuery(opts.code, seriesOf(base.map((item) => item.sku)), { scan: opts.scan });
+  if (!code) return [];
+  return orderCodeHits(order(base.filter((item) => matchesCode(item, code) !== null)), code);
+}
+
 export function filterCatalog(
   all: CatalogItem[],
   tags: PosTag[],
-  opts?: { q?: string; barcode?: string; tag_id?: number; include_unsellable?: boolean; home?: boolean },
+  opts?: {
+    q?: string;
+    barcode?: string;
+    tag_id?: number;
+    include_unsellable?: boolean;
+    home?: boolean;
+    code?: string;
+    scan?: boolean;
+  },
   /**
    * Attribute keys the store's vertical marks searchable. Mirrors the server's
    * `searchableAttributeKeys` — the offline till must find what the online one
@@ -53,6 +86,7 @@ export function filterCatalog(
   if (barcode) {
     return items.filter((item) => (item.barcode ?? '') === barcode);
   }
+  if (opts?.code != null) return findCode(all, tags, { ...opts, code: opts.code });
 
   let next = items;
   // Every WORD of the query has to match something about the variant, in any

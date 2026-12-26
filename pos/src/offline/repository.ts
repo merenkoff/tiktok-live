@@ -39,7 +39,7 @@ import { buildTaxUrl } from '../lib/taxUrl';
 export type RefundedSaleRow = LocalSaleRow & {
   refund_fiscal?: import('../types').FiscalActionResult | null;
 };
-import { filterCatalog, pageOfCards } from './catalog-filter';
+import { filterCatalog, findCode, pageOfCards } from './catalog-filter';
 import { orderCatalog } from '../lib/variantOrder';
 import { customBouquetLabel, priceOfComponents } from '../lib/bouquet';
 import { advanceLocalOrderNo, deviceLocalDay, type LocalOrderCounter } from '../lib/localOrderNo';
@@ -185,9 +185,16 @@ export async function getCatalog(opts?: {
   /** A page of cards, as the server pages them. */
   limit?: number;
   offset?: number;
+  /** ONE word read as a code — «Точний збіг», as the server reads it (track ТП). */
+  code?: string;
+  scan?: boolean;
 }): Promise<CatalogItem[]> {
   await ensureSnapshot();
   const [items, tags] = await Promise.all([db.catalog.toArray(), getCachedTags()]);
+  if (opts?.code != null && !opts.barcode?.trim()) {
+    // Best reading first — so ordered here, by the code, not left to `orderCatalog` alone.
+    return withCachedImages(findCode(items, tags, { ...opts, code: opts.code }, orderCatalog));
+  }
   // IndexedDB hands rows back by `variant_id`; the sell screen wants a card's
   // variants together and in size order, as the online catalogue sends them.
   const ordered = orderCatalog(filterCatalog(items, tags, opts, opts?.searchKeys ?? []));

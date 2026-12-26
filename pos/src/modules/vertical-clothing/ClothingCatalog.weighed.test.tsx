@@ -35,6 +35,8 @@ vi.mock('@pos/platform', async () => {
       selectCatalogBarTag: () => undefined,
       goBackOne: () => undefined,
       lookupBarcode,
+      lookupCode: async (code: string) => ({ items: await lookupBarcode(code), several: false }),
+      codeHits: null,
       refresh: async () => undefined,
     };
   }

@@ -16,6 +16,8 @@ type Kind = 'text' | 'money' | 'bool' | 'list' | 'allergens' | 'labels' | 'kind'
 
 const FIELDS: Record<string, { label: string; kind: Kind }> = {
   name: { label: 'Назва', kind: 'text' },
+  // The website's own name (migration 153); the till keeps `name`.
+  online_name: { label: 'Назва на сайті', kind: 'text' },
   description: { label: 'Опис', kind: 'text' },
   composition: { label: 'Склад', kind: 'text' },
   allergens: { label: 'Алергени', kind: 'allergens' },
@@ -133,6 +135,16 @@ export function describeChange(change: MenuChange): string {
   if (spec.kind === 'text' && (change.field === 'description' || change.field === 'composition')) {
     // Long text: say that it changed, and what it says now.
     return `${spec.label}${where}: ${formatValue('text', change.to)}`;
+  }
+  if (change.field === 'images') {
+    const before = Array.isArray(change.from) ? change.from : [];
+    const after = Array.isArray(change.to) ? change.to : [];
+    if (before.length !== after.length) return `Фото товару: ${before.length} → ${after.length}`;
+    if (before.some((photo, i) => photo?.url !== after[i]?.url)) {
+      const urls = new Set(before.map(photo => photo?.url));
+      return after.every(photo => urls.has(photo?.url)) ? 'Змінено порядок фото' : 'Замінено фото товару';
+    }
+    return 'Змінено кольори фото';
   }
   if (change.field === 'image_url') return change.to ? `Фото${where} замінено` : `Фото${where} прибрано`;
   return `${spec.label}${where}: ${formatValue(spec.kind, change.from)} → ${formatValue(spec.kind, change.to)}`;

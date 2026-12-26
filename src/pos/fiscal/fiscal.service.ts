@@ -1895,6 +1895,10 @@ async function adoptOrphanedSales(storeId?: number, limit = 20): Promise<number>
      WHERE s.fiscal_status IN ('pending', 'failed')
        AND s.status <> 'voided'
        AND r.id IS NULL
+       -- A sale the website made (sold by «Сайт») is not a till's orphan: it
+       -- has no shift to belong to, and its receipt is fiscalizePaidSales'
+       -- (track ОП). A till's sale of a paid order at handover stays here.
+       AND NOT EXISTS (SELECT 1 FROM pos_staff st WHERE st.id = s.staff_id AND st.service = 'website')
        -- A checkout in flight is not an orphan.
        AND s.created_at < NOW() - ($2 || ' milliseconds')::interval
        -- One store only when asked (tests share a database across workers).

@@ -112,6 +112,7 @@ const MILK = good({
   price_cents: 4690,
   quantity: 24,
   barcode: '4820003000012',
+  sku: 'MLK-25',
 });
 const LOAF = good({
   variant_id: 5,
@@ -142,7 +143,11 @@ async function serveBuiltRemote(page: Page, { down = false } = {}) {
   });
 }
 
-/** What the catalog route was asked for a barcode — the scan's own lookup. */
+/**
+ * What the catalog route was asked for a barcode — the scan's own lookup — and
+ * after it, for a code (`code=…`, track ТП): a scan that is no barcode is
+ * looked up as a whole article.
+ */
 async function signInAsShopkeeper(page: Page, { down = false } = {}) {
   const barcodeLookups: string[] = [];
   await serveBuiltRemote(page, { down });
@@ -152,8 +157,17 @@ async function signInAsShopkeeper(page: Page, { down = false } = {}) {
   });
   // Registered after `mockPosApi`, so it beats its clothing catalog.
   await page.route('**/api/pos/catalog**', async (route) => {
-    const barcode = new URL(route.request().url()).searchParams.get('barcode');
+    const params = new URL(route.request().url()).searchParams;
+    const barcode = params.get('barcode');
+    const code = params.get('code');
     if (barcode) barcodeLookups.push(barcode);
+    if (code != null) {
+      barcodeLookups.push(`code:${code}`);
+      const word = code.trim().toLowerCase();
+      const hits = SHELF.filter((g) => g.sku?.toLowerCase() === word).map((g) => ({ ...g, code_match: 'article' }));
+      await route.fulfill({ json: hits });
+      return;
+    }
     await route.fulfill({ json: barcode ? SHELF.filter((g) => g.barcode === barcode) : SHELF });
   });
   await loginAsOwner(page);
@@ -256,6 +270,24 @@ test('a scanned price tag of a weighed good asks its weight, the variety already
   await expect(pad.getByTestId('weight-pad-sum')).toContainText('76,97 ₴');
 });
 
+test('a scanned tag with an article instead of a barcode rings the good; an unknown one says so', async ({ page }) => {
+  const lookups = await signInAsShopkeeper(page);
+
+  await page.goto('/register');
+  await expect(page.getByTestId('grocery-catalog')).toBeVisible();
+
+  // No such barcode: the host's lookup asks for the whole article next.
+  await page.keyboard.type('MLK-25');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('sale-sidebar').getByText('Молоко «Ферма»')).toBeVisible();
+  expect(lookups).toEqual(['MLK-25', 'code:MLK-25']);
+  await expect(page.getByTestId('grocery-tile-1')).toBeVisible();
+
+  await page.keyboard.type('4820000000000');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Не знайдено ні штрихкоду, ні артикулу «4820000000000»')).toBeVisible();
+});
+
 test('on a phone the tiles fit the screen, three to a row', async ({ page }) => {
   // A market trader sells from a phone. The category row is wider than the
   // screen and scrolls on its own; it must not widen the grid with it.
@@ -275,7 +307,7 @@ test('with the module CDN down the till still sells by weight, on the bundled ca
 
   await page.goto('/register');
   await expect(page.getByTestId('grocery-catalog')).toHaveCount(0);
-  await expect(page.getByPlaceholder(/^Пошук/)).toBeVisible();
+  await expect(page.getByPlaceholder(/^(Пошук|Назва, розмір)/)).toBeVisible();
 
   await page.getByRole('button', { name: /Картопля/ }).click();
   await weigh(page, ['2']);

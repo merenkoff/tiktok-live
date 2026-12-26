@@ -1,5 +1,5 @@
 {
-  "platformVersion": 27,
+  "platformVersion": 28,
   "exports": {
     "platform": [
       "CASH_ROUNDING_STEPS",
@@ -138,6 +138,8 @@
       "Bot",
       "Boxes",
       "Building2",
+      "CLOTHING_AMBIGUOUS",
+      "CLOTHING_WORDS",
       "COLOR_GLYPHS",
       "Calendar",
       "CalendarClock",
@@ -153,10 +155,13 @@
       "ClipboardList",
       "Clock",
       "CloudOff",
+      "CodeStrip",
       "Coffee",
       "Coins",
       "CreditCard",
       "CustomerPicker",
+      "DEFAULT_AMBIGUOUS",
+      "DEFAULT_WORDS",
       "Delete",
       "Download",
       "DownloadLine",
@@ -247,6 +252,10 @@
       "WifiOff",
       "Wrench",
       "X",
+      "codeCards",
+      "isCodeWord",
+      "tileArticleNote",
+      "useCodeSearch",
       "useDragScroll"
     ]
   }

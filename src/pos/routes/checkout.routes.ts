@@ -37,6 +37,7 @@ import { normalizeModifierIds } from '../modifiers.service.js';
 import { ExciseError } from '../excise.js';
 import * as printQueue from '../receipt-print.service.js';
 import { pool } from '../../db.js';
+import { ONLINE_PAYMENT_REFUSAL, paidOnlineSale } from '../acquiring/order-payment.js';
 import { logger } from '../../logger.js';
 import { RemoteKitchenConflict, RemoteKitchenNotFound, parsePhoneAgreement } from '../remote-kitchen.service.js';
 import { errorMessage, readDeviceId } from './_shared.js';
@@ -485,6 +486,7 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
     if (!auth) return;
     const { id } = request.params as { id: string };
     const saleId = Number(id);
+    if (await refuseOnlinePaid(reply, auth.storeId, saleId)) return;
 
     // Under ПРРО a receipt the tax service has seen can no longer be cancelled,
     // only refunded. Without this gate a cashier could cancel a fiscalised sale
@@ -554,6 +556,7 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
       /** One step for both halves — each rounds its own cash part (Д9). */
       cash_rounding?: unknown;
     };
+    if (await refuseOnlinePaid(reply, auth.storeId, saleId)) return;
     const refundUuid = String(body.refund?.client_uuid ?? '').trim().toLowerCase();
     const saleUuid = String(body.sale?.client_uuid ?? '').trim().toLowerCase();
     if (!refundUuid || !saleUuid) {
@@ -766,6 +769,8 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
       cash_rounding?: unknown;
     };
 
+    if (await refuseOnlinePaid(reply, auth.storeId, saleId)) return;
+
     // Same gate as a sale: most refund failures are caught here, before money
     // and stock have moved.
     let gate: fiscalService.FiscalGate;
@@ -901,6 +906,19 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
  * provider is down" when another till owns the register: 409 so the till shows
  * the handover screen instead of the retry one.
  */
+/**
+ * A receipt the buyer paid by card on the website (track ОП, ОП2-В) is not
+ * the till's to refund, exchange or cancel: the money goes back to that card
+ * through LiqPay (ОП6), never as the till's cash. The sentence rides in
+ * `error` too — the refund dialog prints `error` first.
+ */
+async function refuseOnlinePaid(reply: FastifyReply, storeId: number, saleId: number): Promise<boolean> {
+  if (!Number.isSafeInteger(saleId) || saleId <= 0) return false;
+  if (!(await paidOnlineSale(pool, storeId, saleId))) return false;
+  reply.code(409).send({ error: ONLINE_PAYMENT_REFUSAL, code: 'online_payment', message: ONLINE_PAYMENT_REFUSAL });
+  return true;
+}
+
 function preflightRefusal(reply: FastifyReply, error: unknown) {
   const fiscal = asFiscalError(error, 'Немає звʼязку з ПРРО');
   if (fiscal.kind === 'register_held') {

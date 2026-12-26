@@ -21,6 +21,8 @@ export function registerCatalogRoutes(fastify: FastifyInstance): void {
       home?: string;
       limit?: string;
       offset?: string;
+      code?: string;
+      scan?: string;
     };
     return productsService.getCatalog(auth.storeId, {
       q: query.q,
@@ -33,6 +35,10 @@ export function registerCatalogRoutes(fastify: FastifyInstance): void {
       home: query.home === '1',
       limit: query.limit ? Number(query.limit) : undefined,
       offset: query.offset ? Number(query.offset) : undefined,
+      // One word read as a code — «Точний збіг» (track ТП); `scan=1` is the
+      // scanner's narrower path. A string or nothing: a repeated key is ignored.
+      code: typeof query.code === 'string' ? query.code : undefined,
+      scan: query.scan === '1',
       // Already on the session — saves the service a round trip, and the
       // search needs it to know which attributes are searchable.
       vertical: getVertical(auth.vertical),

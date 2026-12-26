@@ -324,10 +324,17 @@ export const POS_MIGRATIONS = [
   // Card payment on the website (track ОП, ОП2, TechDocs/POS_ONLINE_PAYMENT.md
   // §15.1): the store's acquirer keys, every attempt to pay, every message.
   '151_pos_online_payments.sql',
+  // The service row «Сайт» that sells what the website was paid for (ОП-Д12).
+  '152_pos_site_seller.sql',
+  // A product's own name for the website; the till keeps its name (track ІМ,
+  // TechDocs/POS_ONLINE_STORE.md).
+  '153_pos_online_name.sql',
+  '154_pos_product_images.sql',
+  '155_pos_storefront_content.sql',
   // The broadcast's new defaults (track ЕФ, ЕФ9-А, TechDocs/POS_LIVE_DESK.md
   // §20): «беру» on the goods in the frame on, «лише після оплати» after 3
   // lapsed holds — and once for the stores that already saved their settings.
-  '152_pos_live_defaults.sql',
+  '156_pos_live_defaults.sql',
 ] as const;
 
 export function readMigration(file: string): string {

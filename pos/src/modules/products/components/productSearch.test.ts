@@ -58,6 +58,13 @@ describe('productMatchesQuery', () => {
     expect(productMatchesQuery(zaichyk, 'kz-98')).toBe(true);
   });
 
+  it('finds a card by the website’s name too (migration 153)', () => {
+    const romper = { ...zaichyk, online_name: 'Комбінезон «Хмаринка»' };
+    expect(productMatchesQuery(romper, 'хмаринка')).toBe(true);
+    expect(productMatchesQuery(romper, 'хмаринка 86')).toBe(true);
+    expect(productMatchesQuery(zaichyk, 'хмаринка')).toBe(false);
+  });
+
   it('needs every word: one that matches nothing removes the card', () => {
     expect(productMatchesQuery(zaichyk, 'зайчик сукня')).toBe(false);
   });

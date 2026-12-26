@@ -18,6 +18,7 @@
 // stamp is scanned at the till) and a one-off showcase card are not offered:
 // the order's reserve is then exactly its lines.
 
+import { GALLERY_SQL, visibleImages, type ProductImage } from '../product-images.js';
 import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
 import { escapeLike, foldSeparators, searchTokens } from '../searchTokens.js';
@@ -26,8 +27,9 @@ import { sortVariantRuns } from '../verticals/variantOrder.js';
 import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import { primaryDomainOf } from '../store-domains.service.js';
+import { publicStorefront } from './storefront-content.js';
 import type { ShopStore } from './settings.service.js';
-import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
+import { FREE_QTY_SQL, SHOP_NAME_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   appliedOf,
   CatalogQueryError,
@@ -65,6 +67,7 @@ export interface PublicShopVariant {
 
 export interface PublicShopProduct {
   id: number;
+  /** The website's own name of the goods (migration 153), else the till's. */
   name: string;
   description: string | null;
   image_url: string | null;
@@ -75,6 +78,8 @@ export interface PublicShopProduct {
    * `image_url`, as before.
    */
   image: ImageSet | null;
+  /** Detail only. Lists keep the cover projection. */
+  images?: Array<ProductImage & { thumb_url: string | null; image: ImageSet | null }>;
   /** The owner's site ticks — «Новинка», «Хіт», «Рекомендуємо» (ПШ4-А); never a café's dish labels. */
   labels: ShopLabel[];
   tag_ids: number[];
@@ -109,6 +114,7 @@ export interface PublicShop {
   /** The store's Telegram and Viber (track ПШ), addresses the profile built itself — the storefront links them as they are. */
   telegram: string | null;
   viber: string | null;
+  storefront?: ReturnType<typeof publicStorefront>;
   texts: ShopStore['settings']['texts'];
   delivery_methods: ShopStore['settings']['delivery_methods'];
   payment_methods: ShopStore['settings']['payment_methods'];
@@ -211,6 +217,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     tiktok: profile.tiktok,
     telegram: profile.telegram,
     viber: profile.viber,
+    storefront: publicStorefront(store.storefront, profile.tiktok, store.timezone),
     texts: store.settings.texts,
     delivery_methods: store.settings.delivery_methods,
     payment_methods: store.settings.payment_methods,
@@ -221,7 +228,9 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
 }
 
 interface VariantRow {
+  gallery: ProductImage[];
   product_id: number;
+  /** What the buyer reads: the website's own name, else the till's (`SHOP_NAME_SQL`). */
   product_name: string;
   description: string | null;
   needs_review: boolean;
@@ -278,10 +287,13 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
   return out;
 }
 
-async function readVariants(storeId: number, productIds: number[]): Promise<VariantRow[]> {
+async function readVariants(storeId: number, productIds: number[], detail = false): Promise<VariantRow[]> {
   if (productIds.length === 0) return [];
   const result = await pool.query(
-    `SELECT p.id AS product_id, p.name AS product_name, p.description, p.needs_review, p.image_url, p.menu_labels,
+    `SELECT p.id AS product_id, ${SHOP_NAME_SQL} AS product_name, p.description, p.needs_review,
+            p.image_url, p.menu_labels,
+            ${detail ? `CASE WHEN row_number() OVER (PARTITION BY p.id ORDER BY v.label, v.id) = 1
+                         THEN ${GALLERY_SQL} END` : 'NULL'} AS gallery,
             v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
             ${FREE_QTY_SQL}::int AS free
      FROM pos_products p
@@ -289,7 +301,7 @@ async function readVariants(storeId: number, productIds: number[]): Promise<Vari
      LEFT JOIN pos_stock s ON s.variant_id = v.id
      LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
      WHERE p.store_id = $1 AND p.id = ANY($2::bigint[]) AND ${SHOP_VISIBLE_SQL}
-     ORDER BY p.name, p.id, v.label, v.id`,
+     ORDER BY ${SHOP_NAME_SQL}, p.id, v.label, v.id`,
     [storeId, productIds]
   );
   return result.rows.map((row) => ({
@@ -298,6 +310,7 @@ async function readVariants(storeId: number, productIds: number[]): Promise<Vari
     description: row.description ?? null,
     needs_review: row.needs_review === true,
     image_url: row.image_url ?? null,
+    gallery: row.gallery ?? [],
     menu_labels: row.menu_labels,
     variant_id: Number(row.variant_id),
     label: String(row.label ?? ''),
@@ -344,7 +357,10 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
   for (const token of searchTokens(typeof query.q === 'string' ? query.q : '')) {
     params.push(`%${escapeLike(foldSeparators(token.text))}%`);
     const n = params.length;
+    // Both names: a buyer types the one they read here or the one they heard
+    // from the sellers in a broadcast. The page shows the website's.
     words.push(`(translate(LOWER(p.name), '–—/', '---') LIKE $${n}
+                 OR translate(LOWER(p.online_name), '–—/', '---') LIKE $${n}
                  OR translate(LOWER(v.label), '–—/', '---') LIKE $${n})`);
   }
 
@@ -358,7 +374,7 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
        LEFT JOIN pos_stock s ON s.variant_id = v.id
        LEFT JOIN pos_stock_reserved res ON res.variant_id = v.id AND res.store_id = p.store_id
        WHERE p.store_id = $1 AND ${SHOP_VISIBLE_SQL}${words.length ? ` AND ${words.join(' AND ')}` : ''}
-       ORDER BY p.name, p.id, v.id`,
+       ORDER BY ${SHOP_NAME_SQL}, p.id, v.id`,
       params
     ),
     pool.query(
@@ -415,6 +431,19 @@ export async function listShopCatalog(store: ShopStore, query: Record<string, un
 export async function getShopProduct(store: ShopStore, rawId: unknown): Promise<PublicShopProduct | null> {
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) return null;
-  const [rows, tags] = await Promise.all([readVariants(store.id, [id]), readTags([id])]);
-  return projectProducts(rows, tags)[0] ?? null;
+  const [rows, tags] = await Promise.all([readVariants(store.id, [id], true), readTags([id])]);
+  const product = projectProducts(rows, tags)[0];
+  if (!product) return null;
+  const colors = new Set(product.variants.map(v => v.color));
+  product.images = visibleImages(rows[0]).flatMap(photo => {
+    const url = safeImageUrl(photo.url);
+    if (!url) return [];
+    return [{
+      url,
+      color: colors.has(photo.color) ? photo.color : null,
+      thumb_url: thumbUrlOf(url),
+      image: imageSetOf(url),
+    }];
+  });
+  return product;
 }

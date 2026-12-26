@@ -451,7 +451,7 @@ test('with the module CDN down the till still sells, on the bundled catalog', as
 
   await page.goto('/register');
   await expect(page.getByTestId('cafe-catalog')).toHaveCount(0);
-  await expect(page.getByPlaceholder(/^Пошук/)).toBeVisible();
+  await expect(page.getByPlaceholder(/^(Пошук|Назва, розмір)/)).toBeVisible();
 });
 
 /** What `GET /analytics/cafe` answers, with the sample knob the matrix turns on. */

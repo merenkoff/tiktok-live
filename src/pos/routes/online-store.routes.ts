@@ -29,6 +29,12 @@ import {
   type ShopStore,
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
+import {
+  ContentConflict,
+  ContentInputError,
+  getStorefrontContent,
+  updateStorefrontContent,
+} from '../online-store/storefront-content.js';
 import { takeDirectorySlot } from '../online-store/np-limit.js';
 import { findShopByHost } from '../store-domains.service.js';
 import {
@@ -50,6 +56,9 @@ import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../on
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
 import type { NovaPoshtaWarehouse } from '../../novaposhta.js';
+import { onlinePayConnected } from '../acquiring/settings.service.js';
+import { PaymentInputError, PaymentNotFound, startPayment } from '../acquiring/payments.service.js';
+import { AcquiringError } from '../acquiring/errors.js';
 
 const NOT_FOUND = { error: 'Магазин не знайдено' };
 const REF_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -230,6 +239,25 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     return state;
   });
 
+  // Track ОП (ОП2-Б): «Оплатити» on the order's page — the form the payment
+  // page POSTs to LiqPay. 404 unless the store runs card payment at all.
+  fastify.post('/public/shop/:key/orders/:uuid/pay', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    if (!(await onlinePayConnected(store.id))) return reply.code(404).send(NOT_FOUND);
+    try {
+      return await startPayment(store, (request.params as { uuid?: string }).uuid, (request.body ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof PaymentNotFound) return reply.code(404).send({ error: 'Замовлення не знайдено' });
+      if (error instanceof PaymentInputError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AcquiringError) {
+        logger.warn('Online pay: the checkout form could not be made', { storeId: store.id, kind: error.kind });
+        return reply.code(503).send({ error: 'Оплата карткою зараз недоступна. Спробуйте за хвилину.', code: 'card_unavailable' });
+      }
+      return sendOrderError(reply, error);
+    }
+  });
+
   fastify.get('/public/shop/:key/orders/:uuid', async (request, reply) => {
     const store = await shopOf(request, reply);
     if (!store) return;
@@ -298,16 +326,39 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/online-store/settings', async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
-    return getOnlineStoreSettings(auth.storeId);
+    return { ...await getOnlineStoreSettings(auth.storeId), storefront_supported: true };
   });
 
   fastify.patch('/online-store/settings', { bodyLimit: 16384 }, async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
-      return await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      const settings = await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      return { ...settings, storefront_supported: true };
     } catch (error) {
       if (error instanceof OnlineStoreInputError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/online-store/storefront', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return getStorefrontContent(auth.storeId);
+  });
+
+  fastify.patch('/online-store/storefront', { bodyLimit: 32 * 1024 }, async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await updateStorefrontContent(auth.storeId, request.body);
+    } catch (error) {
+      if (error instanceof ContentInputError) {
+        return reply.code(400).send({ error: error.message, field: error.field });
+      }
+      if (error instanceof ContentConflict) {
+        return reply.code(409).send({ code: 'storefront_changed', error: error.message, current: error.current });
+      }
       throw error;
     }
   });

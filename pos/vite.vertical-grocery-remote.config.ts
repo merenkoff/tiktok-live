@@ -29,7 +29,7 @@ export default defineConfig({
   // unstyled at runtime (see scripts/module-tailwind.mjs for the lesson).
   // `check:vertical-grocery-css-coverage` names the same files.
   css: moduleCss('vertical-grocery', [
-    './src/components/cashier/{ProductTile,TagFolderTile,VariantPicker,CatalogTagBar,ScanWedge,WeightPad}.tsx',
+    './src/components/cashier/{ProductTile,TagFolderTile,VariantPicker,CatalogTagBar,ScanWedge,WeightPad,CodeStrip}.tsx',
     './src/components/BarcodeScanner.tsx',
   ]),
   define: {

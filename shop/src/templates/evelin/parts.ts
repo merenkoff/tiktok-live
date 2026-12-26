@@ -109,13 +109,15 @@ export function pageEnd(ctx: PageCtx, info: FrameInfo): Html | string {
   return '';
 }
 
-/** «Зміст» ends with the channels, each with its word. */
-export function contents(info: FrameInfo): Html | string {
+/** «TikTok — ефіри» follows the configured room. Legacy shops keep their profile link. */
+export function contents(info: FrameInfo, selectedRoom: string | null): Html | string {
   if (!info.links.length) return '';
   return html`<div class="ev-menu-net ev-menu-net-words">
   <p>Ми в мережах</p>
-  <ul>${info.links.map(
-    (l) => html`<li><a href="${l.href}" rel="noopener">${CHANNEL_ICON[l.key]}<span>${l.name} — ${l.short}</span></a></li>`
-  )}</ul>
+  <ul>${info.links.map((l) => {
+    const room = l.key === 'tiktok' ? selectedRoom : null;
+    const target = room && info.kind === 'checkout' ? raw(' target="_blank"') : '';
+    return html`<li><a href="${room ?? l.href}" rel="noopener"${target}>${CHANNEL_ICON[l.key]}<span>${l.name} — ${l.short}</span></a></li>`;
+  })}</ul>
 </div>`;
 }

@@ -22,7 +22,10 @@ import * as host from '@pos/platform';
  * sells the packed goods and refuses the weighed ones in words.
  *
  * `cashierApi.getCatalog` is the barcode lookup that leaves the grid alone
- * (see `GroceryCatalog`); a dotted name is resolved member by member.
+ * (see `GroceryCatalog`) on a host without the hook's `lookupCode`. That one
+ * is a field of the hook's answer, so it is probed where it is called, not
+ * listed here: a miss here sends the till to the bundled catalog. A dotted
+ * name is resolved member by member.
  */
 export const REQUIRED_HOST_API = [
   'useSalesCatalog',

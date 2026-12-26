@@ -21,7 +21,13 @@ export interface OrderDelivery {
 export interface OrderItem {
   id: number;
   variant_id: number | null;
+  /** The till's name: what the parcel is packed and the receipt rung by. */
   product_name: string;
+  /**
+   * The website's name the buyer read when ordering (migration 153); null or
+   * absent (an older server) — the same as `product_name`.
+   */
+  online_name?: string | null;
   variant_label: string;
   quantity: number;
   unit_price_cents: number;
@@ -95,6 +101,7 @@ export interface ReservedVariant {
 export type TextKey = 'delivery' | 'payment' | 'returns';
 
 export interface OnlineStoreSettings {
+  storefront_supported?: boolean;
   enabled: boolean;
   title: string | null;
   texts: Partial<Record<TextKey, string>>;

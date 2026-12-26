@@ -737,7 +737,7 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       store.storeId,
     ]);
     // Every boot runs the migration again: an owner's «off» after it stays off.
-    await pool.query(readMigration('152_pos_live_defaults.sql'));
+    await pool.query(readMigration('156_pos_live_defaults.sql'));
     const { rows } = await pool.query(`SELECT frame_claims, hoarder_lapses FROM pos_live_settings WHERE store_id = $1`, [
       store.storeId,
     ]);

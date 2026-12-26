@@ -131,6 +131,13 @@ export function ProductRow({
               );
             })}
           </div>
+          {/* The website's own name (migration 153), so a card is recognised
+              by the word a buyer said on the phone. */}
+          {product.online_name && product.online_name !== product.name && (
+            <p className="text-[13px] text-sq-muted truncate mt-0.5" data-testid="product-online-name">
+              На сайті: {product.online_name}
+            </p>
+          )}
           <p className="text-[13px] text-sq-secondary tabular-nums mt-0.5">{productSummary(product)}</p>
         </div>
         <button

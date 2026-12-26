@@ -106,6 +106,19 @@ describe('buyerMessage', () => {
     ]);
   });
 
+  it('names the goods by the website’s name, as the cart page does, while the desk keeps the till’s (migration 153)', () => {
+    const site = { id: 7, name: 'Чоловічок фліс', site_name: 'Комбінезон «Хмаринка»' };
+    const [g] = groupByBuyer([
+      claim(1, { product: site }),
+      claim(2, { status: 'waitlist', waitlist_position: 1, product: site, variant: { id: 52, label: '104', price_cents: 69050 } }),
+    ]);
+    const text = buyerMessage(g!, now)!;
+    expect(text).toContain(`• Комбінезон «Хмаринка» · 98 — ${money(69000)}`);
+    expect(text).toContain('У черзі: Комбінезон «Хмаринка» · 104');
+    expect(text).not.toContain('Чоловічок фліс');
+    expect(itemText(claim(1, { product: site }))).toBe('Чоловічок фліс · 98');
+  });
+
   it('tells a buyer who only queues where they stand, and asks nothing yet', () => {
     const [g] = groupByBuyer([claim(1, { status: 'waitlist', waitlist_position: 2 })]);
     expect(buyerMessage(g!, now)).toBe('Вітаємо, @olena!\nУ черзі: Сукня · 98 (ви 2-і) — напишемо, щойно звільниться.');

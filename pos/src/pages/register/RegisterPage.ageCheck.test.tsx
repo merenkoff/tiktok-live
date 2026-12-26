@@ -54,7 +54,7 @@ afterEach(() => {
 
 async function openPay(): Promise<void> {
   renderWithProviders(<RegisterPage />, { shell: 'cashier' });
-  await screen.findByPlaceholderText(/^Пошук/);
+  await screen.findByPlaceholderText(/^(Пошук|Назва, розмір)/);
   fireEvent.click(screen.getAllByRole('button', { name: /^Оплатити/ })[0]);
 }
 

@@ -378,6 +378,7 @@ export interface AuthResponse {
     enabled_modules?: string[];
     /** Module-remote map (roadmap #9 string form / #13 Part C object form). Absent on older cached auth. */
     module_remotes?: Record<string, string | ModuleRemoteEntry>;
+    product_gallery?: true;
     /**
      * Per-store menu appearance. Absent on older cached auth → factory menus.
      * It ships with the login because the desktop cashier rebuilds its whole
@@ -612,6 +613,13 @@ export interface CatalogItem {
    * `home: true`; null or absent elsewhere.
    */
   popular_rank?: number | null;
+  /**
+   * Only in an answer to `code` (track ТП, `lib/searchCode.ts`): why this row
+   * is a «Точний збіг», and — when a series letter was corrected — what was
+   * looked for («шукаю т00052»).
+   */
+  code_match?: 'barcode' | 'article' | 'series' | 'sale_code';
+  code_note?: string;
   /**
    * On the day's manual stop-list («сьогодні не робимо», migration 050). The
    * row stays in the answer so the tile greys with a caption instead of
@@ -988,7 +996,15 @@ export interface ProductVariant {
   price_per?: number;
 }
 
+export interface ProductImage {
+  url: string;
+  color: string | null;
+}
+
 export interface Product {
+  images?: ProductImage[];
+  images_version?: number;
+  images_conflict?: boolean;
   id: number;
   name: string;
   description: string | null;
@@ -1031,6 +1047,12 @@ export interface Product {
   menu_hidden?: boolean;
   /** «Не показувати на сайті» (migration 131, the online store). Absent on an older payload → false. */
   online_hidden?: boolean;
+  /**
+   * The name the website shows (migration 153, the online store); null — the
+   * till's `name`. The till, receipts and price tags never read it. Absent on
+   * an older payload → none.
+   */
+  online_name?: string | null;
   /** On the till's home screen (migration 112). Absent on an older payload → false. */
   till_home?: boolean;
   /**

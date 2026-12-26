@@ -123,6 +123,20 @@ describe('OrderPage', () => {
     expect(await screen.findByText('Продано — товар списано зі складу')).toBeInTheDocument();
   });
 
+  it('names each line by the till’s name and, beneath, the one the buyer read on the website (migration 153)', async () => {
+    current = order({
+      items: [
+        { id: 1, variant_id: 9, product_name: 'Чоловічок фліс', online_name: 'Комбінезон «Хмаринка»', variant_label: '74', quantity: 1, unit_price_cents: 90000, compare_at_cents: null },
+        { id: 2, variant_id: 10, product_name: 'Шапка', online_name: null, variant_label: '', quantity: 1, unit_price_cents: 60000, compare_at_cents: null },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText('Чоловічок фліс')).toBeInTheDocument();
+    const said = screen.getAllByTestId('order-item-online-name');
+    expect(said).toHaveLength(1);
+    expect(said[0]).toHaveTextContent('На сайті: Комбінезон «Хмаринка»');
+  });
+
   it('offers «Відправлено» only once the packed order is sold', async () => {
     current = order({ status: 'packed', reserve: { held: true, until: null, released_at: null } });
     const { unmount } = renderPage();

@@ -1,0 +1,3604 @@
+{
+ "types": [
+  {
+   "code": "body",
+   "name": "Боді"
+  },
+  {
+   "code": "sleepsuit",
+   "name": "Чоловічки й ромпери"
+  },
+  {
+   "code": "set",
+   "name": "Костюми й комплекти"
+  },
+  {
+   "code": "pajamas",
+   "name": "Піжами й халати"
+  },
+  {
+   "code": "top",
+   "name": "Кофти, світшоти, реглани"
+  },
+  {
+   "code": "outer",
+   "name": "Верхній одяг"
+  },
+  {
+   "code": "dress",
+   "name": "Сукні"
+  },
+  {
+   "code": "acc",
+   "name": "Шапочки, шкарпетки, колготи"
+  },
+  {
+   "code": "textile",
+   "name": "Пелюшки, пледи, кокони"
+  }
+ ],
+ "items": [
+  {
+   "id": 1486,
+   "old_name": "бодик",
+   "name": "Боді з довгим рукавом, біле",
+   "description": "Білий однотонний бодік з довгим рукавом. Горловина із запахом на плечах — легко вдягати через голову, внизу застібка на кнопки. Базова річ під чоловічок, повзунки або костюм.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/efb7b1ef-2cc2-4fc9-82a2-734178a28b3a.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "білий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1487,
+   "old_name": "бодик",
+   "name": "Боді з довгим рукавом, сірий меланж",
+   "description": "Сірий меланжевий бодік з довгим рукавом, без малюнка. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f8c17c19-b879-4836-b02d-d11b49d08f63.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1488,
+   "old_name": "бодик",
+   "name": "Боді з коротким рукавом «Happy», рожеве в горошок",
+   "description": "Ніжно-рожевий бодік з коротким рукавом у великий горошок, з вишитим серцем і написом «Happy». Горловина із запахом на плечах, внизу застібка на кнопки. Літня модель.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/55f10c73-0b07-4cca-99ae-b8e2a3b35bbe.t.webp",
+   "old_description": "",
+   "sizes": [
+    "0–3 міс"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1484,
+   "old_name": "бодикі с",
+   "name": "Боді із запахом «Цуценята», біло-блакитне",
+   "description": "Бодік з довгим рукавом і застібкою-запахом: розстібається на кнопки по всій довжині, тож не треба вдягати через голову. Білий перед у кольорових цуценятах, блакитні рукави й окантовка.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a1a7ad7e-8850-4352-8345-67870d3dc2ad.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62",
+    "68",
+    "74",
+    "80",
+    "86"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1221,
+   "old_name": "бодик новорічний",
+   "name": "Боді новорічне «Потяг з ялинкою», червоне",
+   "description": "Червоний новорічний бодік з довгим рукавом і святковим малюнком: потяг везе прикрашену ялинку. Комір-стійка з кнопками на плечі, внизу застібка на кнопки. Зимова модель — до свят і на фотосесію.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2d209448-bb46-4fa6-888a-41a707f5c896.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62-68",
+    "92-98"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1222,
+   "old_name": "бодик утеплений",
+   "name": "Боді утеплене в рубчик, яскраво-рожеве",
+   "description": "Утеплений бодік з довгим рукавом із тканини в рубчик, яскраво-рожевий. Горловина з рюшею, кнопки на плечі та внизу. На прохолодну пору: осінь, зиму й весну.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/af8830dd-dc97-498d-abbe-bdf6f7e55af9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68-74",
+    "86-92",
+    "92-98"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1571,
+   "old_name": "бодик+чоловічок",
+   "name": "Набір: боді й чоловічок, блакитний",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1574,
+   "old_name": "боді",
+   "name": "Боді",
+   "description": "",
+   "type": "body",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "98"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1490,
+   "old_name": "боді 2",
+   "name": "Набір боді з довгим рукавом «Лосі», 2 шт",
+   "description": "Набір із двох бодіків з довгим рукавом: сіро-блакитний з лосями й листочками та однотонний молочний. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/adfd8e84-6ff5-4a0b-a116-cbfe97600ebd.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [],
+   "available": false,
+   "size_missing": false
+  },
+  {
+   "id": 1489,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Love» з жирафою, рожеве",
+   "description": "Рожевий бодік у рубчик з довгим рукавом. На грудях напис «Love», де замість першої літери — помаранчева жирафа. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/60f6d767-c6e0-4378-b7b4-e74ef921cbbe.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1492,
+   "old_name": "бодік",
+   "name": "Боді з коротким рукавом «Зайчик», бірюзове",
+   "description": "Літній бірюзовий бодік з коротким рукавом і великим малюнком: мультяшний зайчик та напис «You got this». Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/6835ab55-7a58-49a0-a245-a6d60433c288.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1493,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом однотонне, із застібкою на плечі",
+   "description": "Однотонний бодік з довгим рукавом у двох кольорах — блакитному й рожевому. Застібається на кнопки на плечі та внизу, манжети можна відгорнути на ручки як рукавички-антидряпки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8ca26121-af88-48ae-9fa4-5ac50b48a302.t.webp",
+   "old_description": "блакитний",
+   "sizes": [
+    "6–9 міс",
+    "6–9 міс"
+   ],
+   "colors": [
+    "блакитний",
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1494,
+   "old_name": "бодік",
+   "name": "Боді з коротким рукавом «Dino», сіро-блакитне",
+   "description": "Сіро-блакитний бодік з коротким рукавом і малюнком динозавра з написом «Dino». Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a7e16452-a7ba-42bc-810f-cc65de0c7ba8.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1496,
+   "old_name": "бодік",
+   "name": "Боді-майка «Мінні Маус», біло-червоне",
+   "description": "Літній бодік-майка на бретелях: білий верх з Мінні Маус і червоними смужками, червоний низ. Внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/20108665-73fe-4b90-b87e-0d4284a7a036.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68",
+    "80"
+   ],
+   "colors": [
+    "червоний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1497,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Котики й левенята», сіре",
+   "description": "Сірий меланжевий бодік з довгим рукавом у кольорових котиках і левенятах. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8e75bfd8-f781-447c-a886-4e89c29777f1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1498,
+   "old_name": "бодік",
+   "name": "Боді з коротким рукавом у смужку, сіре",
+   "description": "Літній бодік з коротким рукавом у тонку сіро-білу смужку. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/cf8c4c9b-48f1-4f6d-a947-091ade8dcb24.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1499,
+   "old_name": "бодік",
+   "name": "Боді з коротким рукавом, сіро-блакитне",
+   "description": "Однотонний сіро-блакитний бодік з коротким рукавом. Горловина із запахом на плечах, внизу застібка на кнопки. Літня базова річ.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/592a7291-efeb-4cde-be05-3599b4b2fb04.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1500,
+   "old_name": "бодік",
+   "name": "Боді із запахом «Сердечка», сливове",
+   "description": "Бодік з довгим рукавом і запахом спереду, сливового кольору в дрібні рожеві сердечка. Застібається на кнопки збоку та внизу — не треба вдягати через голову.",
+   "type": "body",
+   "question": "На фото видно ще одну річ, рожеву. Це набір із двох боді?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/dd7d6a94-fc07-4544-91a0-e2d0326ca85a.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1501,
+   "old_name": "бодік",
+   "name": "Боді із запахом, молочне",
+   "description": "Молочний однотонний бодік з довгим рукавом і запахом спереду. Застібається на кнопки збоку та внизу — зручно вдягати найменших.",
+   "type": "body",
+   "question": "На фото видно ще одну річ, рожевий меланж. Це набір із двох боді?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a468af92-48d6-45e8-8f1d-1553b4fecc2f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1502,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Happy you», біле",
+   "description": "Білий бодік з довгим рукавом, написом «Happy you» і темно-синьою окантовкою. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "question": "На фото видно ще одну річ, білу в сердечка. Це набір із двох боді?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7d343cf3-491b-46eb-831e-f080c5712c59.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1509,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Вінні-Пух», бежеве",
+   "description": "Бежевий бодік з довгим рукавом у контурних малюнках: Вінні-Пух, Тигрик і друзі. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/18995df3-74da-4b4c-bdc8-b50043842824.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1510,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Звірятко з бантиком», сіре з рожевим",
+   "description": "Сірий меланжевий бодік з довгим рукавом і рожевою окантовкою. Спереду мордочка звірятка з вушками й рожевим бантиком, рукави в горошок. Горловина із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a0ac23eb-97bf-4416-b362-a822f6a05831.t.webp",
+   "old_description": "",
+   "sizes": [
+    "0–3 міс"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1511,
+   "old_name": "бодік",
+   "name": "Боді з довгим рукавом «Зайчик», темно-синє",
+   "description": "Темно-синій бодік з довгим рукавом у дрібні сердечка, з рожевим зайчиком і бантиком. Світла окантовка горловини із запахом на плечах, внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b0054877-9479-457f-9399-2ad31bc06dc0.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1504,
+   "old_name": "бодік з ведмедиками",
+   "name": "Боді із запахом «Ведмедики», молочне",
+   "description": "Молочний бодік з довгим рукавом у дрібних ведмедиках. Запах спереду застібається на кнопки, тож не треба вдягати через голову; внизу теж кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b04c0a6d-9f48-48ef-be54-26554e901c3c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "68",
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1575,
+   "old_name": "боді+комбез",
+   "name": "Набір: боді й комбінезон",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "74-80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1503,
+   "old_name": "бодік сердечко",
+   "name": "Боді в рубчик «Сердечка», бежеве",
+   "description": "Бежевий бодік з довгим рукавом із тканини в рубчик, у дрібні коричневі сердечка. Внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5e99bdf5-348f-47ea-86f8-58b87ea882d2.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "68",
+    "74"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1491,
+   "old_name": "боді маєчка",
+   "name": "Боді-майка «Кролики», бірюзове",
+   "description": "Літній бодік-майка без рукавів, бірюзовий, з трьома кроликами й написом «Cute Rabbits». Внизу застібка на кнопки.",
+   "type": "body",
+   "has_photo": true,
+   "thumb": "/pos-uploads/de364e7b-3974-4f98-a286-9f2125b8fdcb.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "68",
+    "80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 72,
+   "old_name": "бомбер спайдермен",
+   "name": "Бомбер «Людина-павук», червоний",
+   "description": "Червоний бомбер на блискавці з коміром-стійкою. Спереду Людина-павук і жовтий напис «Spiderman». На весну й осінь.",
+   "type": "outer",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2486281d-db79-469b-95f4-235c4da91ad6.t.webp",
+   "old_description": "",
+   "sizes": [
+    "98"
+   ],
+   "colors": [
+    "червоний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 728,
+   "old_name": "вуличні комбінезони",
+   "name": "Зимовий комплект: куртка-конверт і напівкомбінезон, рожевий",
+   "description": "Зимовий вуличний комплект для малюка, рожевий. Куртка з капюшоном і білою опушкою застібається знизу як конверт, до неї — напівкомбінезон на шлейках і рукавички. Блискавки по всій довжині, щоб швидко вдягати.",
+   "type": "outer",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5eb9db21-9c52-45c4-af18-ca2e2c40df3e.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 732,
+   "old_name": "гольфик",
+   "name": "Гольф однотонний, рожевий",
+   "description": "Однотонний рожевий гольф з довгим рукавом і високим коміром. Базова річ під сарафан, комбінезон або костюм на осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/33f1a2d5-e235-44ea-85ed-138750bc7df0.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 731,
+   "old_name": "гольфики",
+   "name": "Гольф новорічний «Оленятко», червоний",
+   "description": "Червоний гольф у рубчик з високим коміром і новорічним малюнком: оленятко в шарфі з гірляндою на ріжках і зірочки. На свята й на щодень узимку.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/6f6f0c1e-9422-42fc-8211-d97fa65fa6d1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "",
+    "110",
+    "122",
+    "128"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 1557,
+   "old_name": "кокон",
+   "name": "Кокон для новонародженого, блакитний",
+   "description": "",
+   "type": "textile",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1559,
+   "old_name": "кокон",
+   "name": "Кокон для новонародженого літній",
+   "description": "",
+   "type": "textile",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 1560,
+   "old_name": "кокон",
+   "name": "Кокон для новонародженого зимовий",
+   "description": "",
+   "type": "textile",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 683,
+   "old_name": "колготи теплі",
+   "name": "Колготи теплі Duna «Пінгвіни», рожеві",
+   "description": "Теплі дитячі колготи Duna, рожеві з пінгвінами. Зимова модель, в упаковці виробника.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f10a750c-c6c3-4349-acc0-2ff7d669a62f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "98",
+    "110",
+    "122",
+    "134"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 70,
+   "old_name": "костюм",
+   "name": "Костюм, коричневий",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "коричневий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1460,
+   "old_name": "костюм",
+   "name": "Костюм з кофтою на блискавці «Леопард», кораловий",
+   "description": "Костюм на весну й осінь. Кофта на блискавці коралового кольору в темніший леопардовий принт.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/487c477e-3cbb-498a-8f14-54c44af74708.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1461,
+   "old_name": "костюм",
+   "name": "Костюм з кофтою на блискавці, синій з червоним",
+   "description": "Костюм на весну й осінь: яскраво-синя кофта на блискавці з кишенями й нашивкою, низ — червоний.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/87e32c36-38b1-4464-9fce-0c6f9bcb06cb.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 51,
+   "old_name": "Костюм Polo",
+   "name": "Костюм «Polo»: світшот і штани, блакитний",
+   "description": "Костюм із двох речей: блакитний світшот з маленькою вишивкою на грудях і темно-сірі штани з такою самою вишивкою. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/36a3ca74-1f4f-4809-b3ef-fffcad16cebb.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80",
+    "86"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 37,
+   "old_name": "Костюм АЛО",
+   "name": "Костюм «Alo»: світшот і штани, коричневий",
+   "description": "Однотонний костюм кольору мокко: світшот з маленьким вишитим написом на грудях і штани в тон. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/88f73d5f-88d4-440c-9119-302ce60d8545.t.webp",
+   "old_description": "",
+   "sizes": [
+    "12–18 міс"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": false,
+   "size_missing": false
+  },
+  {
+   "id": 1218,
+   "old_name": "костюм Ангорка",
+   "name": "Костюм з ангорки: худі на блискавці й штани, бежевий",
+   "description": "Теплий пухнастий костюм з ангорки, бежевий. Худі на блискавці з капюшоном і кишенею-кенгуру та штани в тон. Зимова модель.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5bc3a7e1-0bac-4792-82e7-d28d590a5532.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92",
+    "98",
+    "104",
+    "110"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 661,
+   "old_name": "костюм бантик",
+   "name": "Костюм «Бантик»: світшот і штани, малиновий із синім",
+   "description": "Костюм із двох речей: малиновий світшот з великим рожевим бантом у горошок і написом «Sweet girl» та темно-сині штани з написом. Кнопки на плечі. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b8839a05-ac93-41d6-a994-0a3270dd6453.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80",
+    "86"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 42,
+   "old_name": "Костюм Білосніжка",
+   "name": "Костюм «Білосніжка»",
+   "description": "",
+   "type": "set",
+   "question": "Фото в картці те саме, що в костюма «Мінні» (№62). Потрібне фото саме цього костюма — тоді напишу опис.",
+   "has_photo": true,
+   "thumb": "/pos-uploads/41196de9-74b3-40f3-97df-7fcf31a84797.t.webp",
+   "old_description": "",
+   "sizes": [
+    "86",
+    "92"
+   ],
+   "colors": [
+    "рожевий в горошок"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 662,
+   "old_name": "костюм ведмедик",
+   "name": "Костюм у рубчик «Ведмедик на машинці», карамельний",
+   "description": "Карамельний костюм із тканини в рубчик: кофта з ведмедиком за кермом червоної машинки, написом «Beep Beep» і дрібними машинками та штани в тон. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/3111ad67-14f1-453f-ac90-deaa537c9e3d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 71,
+   "old_name": "костюм Ведмедик",
+   "name": "Костюм «Ведмедик»: світшот у клітинку й штани, бежевий",
+   "description": "Бежевий костюм із двох речей. На світшоті — біла мордочка ведмедика з рум'яними щічками, рукави в клітинку, кнопки на плечі; штани в тон з манжетами. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ff15e4b0-ece5-47cb-aab3-bafbac012936.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 38,
+   "old_name": "Костюм Ведмедик",
+   "name": "Костюм «Ведмедик»: світшот і штани, синій",
+   "description": "Костюм із двох речей: яскраво-синій світшот з ведмедиком і написом та темно-сині штани з манжетами. Кнопки на плечі. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8030a659-d1d3-4431-9d17-536fc7997a13.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "блакитно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 659,
+   "old_name": "костюм велюр",
+   "name": "Костюм велюровий «Ведмедик із серцем», бузковий",
+   "description": "Велюровий костюм бузкового кольору: кофта на блискавці з ведмедиком, що тримає серце, манжети на резинці, і штани в тон. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b9930bc1-31c7-4272-b8be-c58c6d5de587.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 78,
+   "old_name": "костюм Велюр",
+   "name": "Костюм велюровий, світлий шоколад",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "80-86",
+    "86-92",
+    "92-98",
+    "98-104"
+   ],
+   "colors": [
+    "МІН св шоколад"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1212,
+   "old_name": "костюм велюр сердечка",
+   "name": "Костюм велюровий «Сердечка», світло-сірий",
+   "description": "Велюровий костюм світло-сірого кольору: худі з капюшоном і трьома білими контурними серцями та штани в тон. На осінь, зиму й весну.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/4734641b-b960-4630-a1e9-40d2e66c0ba9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92-98",
+    "98-104",
+    "104-110"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1213,
+   "old_name": "костюм велюр сердечка",
+   "name": "Костюм велюровий «Сердечка», мокко",
+   "description": "Велюровий костюм кольору мокко: худі з капюшоном і трьома білими контурними серцями та штани в тон. На осінь, зиму й весну.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2d13d4a9-45c3-4712-939f-bb07bac6f640.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92-98",
+    "98-104",
+    "104-110"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1476,
+   "old_name": "костюм Динозавр",
+   "name": "Костюм «Динозавр з гітарою», оливковий",
+   "description": "Оливково-зелений костюм. На світшоті помаранчевий динозавр грає на гітарі, поруч напис «Cool». На осінь, зиму й весну.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c5914964-e3fa-483f-a351-e2983bc37a99.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74",
+    "80",
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 46,
+   "old_name": "Костюм Желетка КЕЕР",
+   "name": "Костюм-трійка з жилетом, бузковий з переливом",
+   "description": "Костюм із трьох речей: стьобаний жилет на блискавці бузкового кольору з перламутровим переливом, білий реглан з малюнком і сірі штани. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b1a3c229-eda9-4c01-a895-f6dac218b72f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "2–3 роки",
+    "3–4 роки",
+    "4–5 років"
+   ],
+   "colors": [
+    "світло-бузьковий з переливом"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 59,
+   "old_name": "Костюм Жираф",
+   "name": "Костюм «Жирафа»: реглан і штани, малиновий із синім",
+   "description": "Костюм із двох речей: малиновий реглан з веселою жирафою в окулярах і шарфі та темно-сині штани з маленькою жирафою. Кнопки на плечі.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c4ae82bd-1da8-496c-bba4-107729aceb2f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74",
+    "80",
+    "86",
+    "92"
+   ],
+   "colors": [
+    "малиновий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 76,
+   "old_name": "костюм Зайчик",
+   "name": "Костюм «Зайчик»: світшот і штани, сірий з кораловим",
+   "description": "Костюм із двох речей: сірий меланжевий світшот з мордочкою зайчика, рожевими вушками й бантиком та коралові штани. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/4f404779-1441-4bef-9322-637ddcc6cc3f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "сіро-морквяний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 660,
+   "old_name": "костюм зайчик трійка",
+   "name": "Костюм-трійка «Зайчик»: кофта, реглан і штани, рожевий",
+   "description": "Ніжно-рожевий костюм із трьох речей: кофта на блискавці з мереживним комірцем і бантиком, біла кофтинка під низ і штани. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c85a511c-3145-437a-8da8-a29fa9cbbba2.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80",
+    "86"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1217,
+   "old_name": "костюм з ведмедиком",
+   "name": "Костюм «Тедді»: худі на блискавці й штани, сіро-бежевий",
+   "description": "Сіро-бежевий костюм: худі на блискавці з капюшоном і ведмедиком Тедді на грудях та штани в тон. Зимова модель.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2b5c114d-7588-467f-9af7-3857fa39894f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80-86",
+    "86-92",
+    "92-98",
+    "98-104"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 64,
+   "old_name": "костюм Кіті",
+   "name": "Костюм «Hello Kitty»: світшот і штани, пудровий",
+   "description": "Костюм із двох речей: пудрово-рожевий світшот з контуром Hello Kitty, викладеним намистинками, і штани у квітковий принт. Кнопки на плечі. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a898ed39-8c87-481d-9cab-b4d4dd6f31df.t.webp",
+   "old_description": "",
+   "sizes": [
+    "86",
+    "92"
+   ],
+   "colors": [
+    "пудра"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 734,
+   "old_name": "костюм лабубу",
+   "name": "Костюм «Лабубу»",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "",
+    "2–3 роки",
+    "3–4 роки"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 735,
+   "old_name": "костюм мікі",
+   "name": "Костюм новорічний «Міккі та Мінні», червоний",
+   "description": "Червоний новорічний костюм: світшот з Міккі та Мінні у святкових шапках і написом «Merry Christmas» та штани в тон з манжетами. Зимова модель.",
+   "type": "set",
+   "question": "На фото поруч іграшка-попіт. Вона входить у комплект?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/bc1aa28d-7860-433a-bc4e-99c9e3ee4f91.t.webp",
+   "old_description": "",
+   "sizes": [
+    "1–2 роки"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 736,
+   "old_name": "костюм мікі",
+   "name": "Костюм новорічний «Мінні: Hello Christmas», червоний",
+   "description": "Червоний новорічний костюм: світшот з Мінні у святковому вбранні й написом «Hello Christmas!» та штани в тон з манжетами. Зимова модель.",
+   "type": "set",
+   "question": "На фото поруч іграшка-попіт. Вона входить у комплект?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8e0920f3-1c7f-4866-aefc-c5b3f3980f08.t.webp",
+   "old_description": "",
+   "sizes": [
+    "1–2 роки",
+    "3–4 роки",
+    "4–5 років"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 55,
+   "old_name": "Костюм Мікі",
+   "name": "Костюм у рубчик «Міккі Маус»: худі й штани, блакитний",
+   "description": "Блакитний костюм із тканини в рубчик: худі з капюшоном і написом «Mickey» та штани з чорними силуетами Міккі. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2ae24a96-ac43-454e-92ec-b56a45151743.t.webp",
+   "old_description": "",
+   "sizes": [
+    "98-104"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 62,
+   "old_name": "костюм Міні",
+   "name": "Костюм «Мінні Маус»: світшот і штани, рожевий з бежевим",
+   "description": "Костюм із двох речей: рожевий світшот з чотирма картинками Мінні в леопардовому вбранні та бежеві штани. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2159c5ea-d999-4ea9-8404-a6b1833c3168.t.webp",
+   "old_description": "",
+   "sizes": [
+    "3–4 роки",
+    "5–6 років"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 67,
+   "old_name": "костюм Міні",
+   "name": "Костюм «Мінні Маус»: світшот і лосини, персиковий з леопардом",
+   "description": "Костюм із двох речей: персиковий світшот з Мінні в леопардовому банті та лосини в чорно-білий леопардовий принт. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/87e554e2-5c41-449f-aaa0-618253433ead.t.webp",
+   "old_description": "",
+   "sizes": [
+    "5–6 років"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 39,
+   "old_name": "Костюм Міні",
+   "name": "Костюм у рубчик «Мінні Маус»: худі й штани, рожевий",
+   "description": "Рожевий костюм із тканини в рубчик: худі з капюшоном і контурною Мінні з бантом та штани з чорними силуетами Міккі. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/bf11022e-c1f7-4f6e-a806-aa7a50a0e030.t.webp",
+   "old_description": "",
+   "sizes": [
+    "110-116"
+   ],
+   "colors": [
+    "ніжно-рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 58,
+   "old_name": "Костюм Міні",
+   "name": "Костюм «Мінні Маус»: худі й штани, бузковий",
+   "description": "Бузковий костюм із двох речей: худі з капюшоном, великим малюнком Мінні й написом «Minnie» та штани в тон з манжетами.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/118e03e9-df37-48f9-8cbc-be8e3d76849e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74-80"
+   ],
+   "colors": [
+    "бузьковий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1561,
+   "old_name": "костюм трійка",
+   "name": "Костюм-трійка",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "92",
+    "98"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1562,
+   "old_name": "костюм трійка",
+   "name": "Костюм-трійка",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "98",
+    "104"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1225,
+   "old_name": "костюм трійка малючок",
+   "name": "Костюм-трійка для малюка «Лісові звірята», сірий",
+   "description": "Комплект із трьох речей для найменших: сіра кофтинка на кнопках у лісових звірятах і ялинках, білий бодік з ведмедиком і сірі штанці. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/21a73ed7-b501-4862-8f68-87b36249207e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56-62"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 657,
+   "old_name": "костюм фліс",
+   "name": "Костюм флісовий з вушками на капюшоні, рожевий",
+   "description": "Теплий флісовий костюм яскраво-рожевого кольору: кофта на блискавці з капюшоном з вушками й вишивкою на грудях та штани в тон. На осінь, зиму й весну.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/bac74140-1fb1-4f81-a307-76b2e4373223.t.webp",
+   "old_description": "рожевий",
+   "sizes": [
+    "",
+    "86",
+    "92"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 658,
+   "old_name": "костюм флісовий",
+   "name": "Костюм флісовий з вушками на капюшоні, сіро-блакитний",
+   "description": "Теплий флісовий костюм сіро-блакитного кольору: кофта на блискавці з капюшоном з вушками й вишивкою на грудях та штани в тон. На осінь, зиму й весну.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/9d7aad9a-ada0-4c03-95c7-b6e297eebd9a.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": false,
+   "size_missing": true
+  },
+  {
+   "id": 1216,
+   "old_name": "костюм фліс Олі",
+   "name": "Костюм флісовий з ведмедиком на кишені, сірий",
+   "description": "Теплий флісовий костюм сірого кольору: кофта на блискавці з капюшоном, кишенею-кенгуру й нашивкою-ведмедиком та штани в тон. Зимова модель.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/fb68d313-603a-4824-9416-4ca416667418.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80-86",
+    "86-92",
+    "92-98"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1230,
+   "old_name": "костюмчик боді+штанці",
+   "name": "Костюм: боді й штанці",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "62",
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 73,
+   "old_name": "костюмчик ведмедик",
+   "name": "Костюм для малюка «Ведмедик з рибкою», білий з червоним",
+   "description": "Костюм для малюка: біла кофтинка з ведмедиком, червоною смужкою та рибкою і червоні штанці з мордочкою ведмедика. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7891d524-6a66-4430-a2d7-ebcfec1c7102.t.webp",
+   "old_description": "",
+   "sizes": [
+    "3–6 міс",
+    "9–12 міс",
+    "12–18 міс"
+   ],
+   "colors": [
+    "червоний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 19,
+   "old_name": "Костюмчик Зайчик",
+   "name": "Костюм для малюка «Зайчик», сіро-рожевий",
+   "description": "Ніжний костюм для малюка: сіра меланжева кофтинка з мордочкою звірятка й рожевою окантовкою та рожеві штанці. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f2171306-f2b8-4d94-93ed-aec91d84821b.t.webp",
+   "old_description": "",
+   "sizes": [
+    "3–6 міс"
+   ],
+   "colors": [
+    "сіро-рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 20,
+   "old_name": "Костюмчик Зайчик",
+   "name": "Костюм для малюка «Зайчик»: боді й штанці, темно-синій",
+   "description": "Костюм із двох речей: темно-синій бодік з довгим рукавом у дрібні сердечка з рожевим зайчиком і штанці в тон зі світлими манжетами. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2e32e790-fba1-4646-81f5-f982e136c542.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 35,
+   "old_name": "Костюмчик Зайчик",
+   "name": "Костюм у рубчик «Зайчик»: боді й штанці, бежевий",
+   "description": "Бежевий костюм із тканини в рубчик: бодік з довгим рукавом, кнопками на плечі й біло-блакитним зайчиком та штанці в тон. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/445e43be-37df-4555-b7e0-ff7dc57a65b6.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 663,
+   "old_name": "костюмчик малючок",
+   "name": "Костюм для малюка в плямки: кофтинка й штанці, бірюзовий",
+   "description": "Костюм із двох речей у бірюзові плямки: кофтинка з довгим рукавом і кнопками на плечі та штанці з манжетами. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/dd33f657-f9ff-46cd-b6a5-e777d3e7a47d.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 664,
+   "old_name": "костюмчик малючок",
+   "name": "Костюм для малюка «Оригамі»: кофтинка й штанці, бірюзовий",
+   "description": "Бірюзовий костюм із двох речей у контурних звірятах, намальованих як оригамі: кофтинка з довгим рукавом і кнопками на плечі та штанці. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8a8fcdc9-cab3-407d-9c53-86627da12dbf.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": false,
+   "size_missing": false
+  },
+  {
+   "id": 1568,
+   "old_name": "костюмчик малючок",
+   "name": "Костюм для малюка, рожевий",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1572,
+   "old_name": "костюмчик малючок",
+   "name": "Костюм для малюка",
+   "description": "",
+   "type": "set",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 724,
+   "old_name": "костюмчик пологовий",
+   "name": "Комплект у пологовий «Котики», білий",
+   "description": "Комплект для новонародженого, білий у дрібних котиках: сорочечка із запахом на кнопках, шапочка й штанці. Для пологового будинку й перших днів удома.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0d9de0d9-7615-42f9-a516-3a560e143374.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 725,
+   "old_name": "костюмчик пологовий",
+   "name": "Комплект у пологовий «Тигренята», бежевий",
+   "description": "Комплект для новонародженого в бежевих тонах: бодік із запахом на кнопках, білий у дрібних тигренятах, з бежевими рукавами, і бежеві штанці. Для пологового будинку й перших днів удома.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/e05202aa-2bb5-42d4-bd3c-d22e3ab1cd8c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 726,
+   "old_name": "костюмчик пологовий",
+   "name": "Комплект у пологовий ажурний, блакитний",
+   "description": "Блакитний комплект для новонародженого з ажурного в'язаного полотна в сердечка. Для пологового будинку й перших днів удома; на весну, літо й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/849648dc-ac08-4709-b6b8-7b9cb2076c18.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1226,
+   "old_name": "костюмчик трійка",
+   "name": "Костюм-трійка для малюка «Зайчики», сіро-блакитний",
+   "description": "Комплект із трьох речей для найменших: сіро-блакитна кофтинка на кнопках у зайчиках, молочний бодік з аплікацією та сірі штанці. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/3738b759-59f1-42bf-8729-21277e81c2a0.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56-62"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 6,
+   "old_name": "Костюмчик Ципа",
+   "name": "Костюм «Твіті»: світшот і штани, рожевий із сірим",
+   "description": "Костюм із двох речей: ніжно-рожевий світшот з контурним малюнком пташеняти Твіті та сірі меланжеві штани з манжетами. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8d5ab433-24bd-4db4-9e9b-66495d67299d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74",
+    "80",
+    "86",
+    "92"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 54,
+   "old_name": "Костюм Щенячий патруль",
+   "name": "Костюм «Щенячий патруль»: худі й штани, помаранчевий із синім",
+   "description": "Костюм із двох речей: помаранчеве худі з капюшоном і героями «Щенячого патруля» та темно-сині штани. На весну й осінь.",
+   "type": "set",
+   "has_photo": true,
+   "thumb": "/pos-uploads/74cad2a6-d875-4a70-8c4e-4f0e724f781f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68-74"
+   ],
+   "colors": [
+    "помаранчовий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1464,
+   "old_name": "кофтинка",
+   "name": "Світшот «Лисичка», червоний",
+   "description": "Червоний світшот з контурною лисичкою, складеною з ліній, і написом «Smart little fox». Манжети й низ на резинці. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2e089566-2023-4783-b2da-a4d1b26802ab.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1467,
+   "old_name": "кофтинка бантик",
+   "name": "Кардиган на ґудзиках «Бантик», темно-синій",
+   "description": "Темно-синій кардиган із тканини в рубчик, застібається на ґудзики. Прикрашений маленьким червоним бантиком у горошок, на кишені — ще один бант. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5ae6ed94-2dec-4152-a6cf-bbc89678933f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1468,
+   "old_name": "кофтинка в полоску",
+   "name": "Світшот у смужку, жовтий",
+   "description": "Яскраво-жовтий світшот у тонку темно-синю смужку. Манжети й низ на резинці. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8ea2d2ce-fbca-44d7-9135-50aac1cf37e8.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1469,
+   "old_name": "кофтинка в сіру полосочку",
+   "name": "Реглан у смужку «Ведмедик», білий із сірим",
+   "description": "Білий реглан з довгим рукавом у темну й блакитну смужку. Унизу сіра вставка з мордочкою ведмедика. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c2735f8d-69fc-4bb6-b91f-a84347d003ff.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1463,
+   "old_name": "кофтинка зайчик",
+   "name": "Кофтинка із запахом «Cute little friends», світло-сіра",
+   "description": "Світло-сіра меланжева кофтинка з довгим рукавом і запахом на кнопках, з темно-синьою окантовкою й написом «Cute little friends». На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/fa996ddc-3d9d-48ce-bfd5-ebd642a6ce3d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1471,
+   "old_name": "кофтинка з капішоном",
+   "name": "Кофта з капюшоном на кнопках, темно-синя",
+   "description": "Темно-синя кофта з капюшоном із щільного полотна з рельєфним плетеним візерунком. Застібається на кнопки по всій довжині. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a8d1c815-de5c-468e-9121-4a8342bf2033.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1472,
+   "old_name": "кофтинка з капішоном",
+   "name": "Кофта з капюшоном на блискавці, бежева з принтом",
+   "description": "Бежева кофта на блискавці з капюшоном, кишенями й манжетами на резинці. Уся в дрібний горошок і написи з коронами. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/19e719c1-4b6a-4296-8ee7-005cfbf11c53.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62-68"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1466,
+   "old_name": "кофтинка малючок",
+   "name": "Кофтинка із запахом «Baby bear», пудрова",
+   "description": "Пудрово-рожева кофтинка для новонародженого із запахом на кнопках — не треба вдягати через голову. Спереду ведмедик з підписом «Baby bear». На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c93765de-d225-4462-aead-0c6d7379cb3e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 733,
+   "old_name": "кофтинка на застібці",
+   "name": "Худі на блискавці в горошок, ніжно-рожеве",
+   "description": "Ніжно-рожеве худі на блискавці з капюшоном і кишенями, у дрібний горошок, з блискучим написом на грудях. На весну, літні вечори й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/135c5838-dbb2-4c12-8a61-196e3fb18d1c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1474,
+   "old_name": "кофтинка на утепленні",
+   "name": "Кофта утеплена з капюшоном, темно-синя",
+   "description": "Темно-синя в'язана кофта на утепленні з капюшоном на хутряній підкладці. Застібається на ґудзики-палички з петлями, як дафлкот. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/26319f77-3b6d-48db-a66a-b3a3496bdf0c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74-80"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1465,
+   "old_name": "кофтинка спорт",
+   "name": "Худі на блискавці «Sweet», рожеве в горошок",
+   "description": "Світло-рожеве худі на блискавці у великий рожевий горошок, з різнокольоровим написом «Sweet», капюшоном і кишенями. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/61bc2322-ab89-4d8d-bd62-70893dd77f5d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 720,
+   "old_name": "крижмо",
+   "name": "Крижмо для хрещення з вишитим янголом, біле",
+   "description": "Біле крижмо для хрещення зі срібною вишивкою — янгол, що молиться. В упаковці.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/71e80788-431b-4e01-aee8-d7d2be9fd873.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 723,
+   "old_name": "крижмо",
+   "name": "Крижмо для хрещення махрове з янголом, молочне",
+   "description": "Махрове крижмо для хрещення молочного кольору з вишитим янголом, що тримає хрестик. В упаковці.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/bf11067a-37dd-473f-9644-7cd49b08b4a9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 715,
+   "old_name": "крижмо муслін",
+   "name": "Крижмо для хрещення муслінове з янголом, біле",
+   "description": "Біле муслінове крижмо для хрещення з маленьким вишитим янголом. Легке, на теплу пору. В упаковці.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/d0a97cb6-f656-4921-9c02-54a341e9125b.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1507,
+   "old_name": "куртка зимова",
+   "name": "Куртка зимова з хутряною опушкою, темно-синя",
+   "description": "Зимова стьобана куртка темно-синього кольору з капюшоном і хутряною опушкою. Застібка закрита планкою на кнопках, спереду кишені.",
+   "type": "outer",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0203cdb9-b09e-4764-8a9d-f4914841b7c4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1508,
+   "old_name": "куртка зимова",
+   "name": "Куртка зимова «Смайлики», коричнева",
+   "description": "Зимова стьобана куртка коричневого кольору в білі смайлики. Капюшон на теплій підкладці, застібка закрита планкою на кнопках.",
+   "type": "outer",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ef6f8027-8158-4635-b032-9820ab92b25b.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1506,
+   "old_name": "лонг",
+   "name": "Лонгслів з малюнком, ніжно-рожевий",
+   "description": "Ніжно-рожевий лонгслів з довгим рукавом і невеликим малюнком спереду. На осінь, зиму й весну — окремо або під кофту.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ca5eb2b3-147c-49cd-adea-4859b5d9be1d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1485,
+   "old_name": "майки",
+   "name": "Майка «Мінні Маус», рожева",
+   "description": "Рожева майка в сердечка з Мінні Маус. Можна носити як білизну під одяг або окремо влітку.",
+   "type": "top",
+   "question": "На фото кілька різних майок. Малюнок на вибір — чи продається саме рожева з Мінні?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/eb866a2a-ed49-481a-a472-032a9ba78807.t.webp",
+   "old_description": "",
+   "sizes": [
+    "86",
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 649,
+   "old_name": "набір кофтинок",
+   "name": "Набір світшотів, 2 шт: зелений у горошок і темно-зелений",
+   "description": "Набір із двох світшотів для малюка: шавлієво-зелений у різнокольоровий горошок і однотонний темно-зелений. Кнопки на плечі, манжети й низ на резинці. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f4ce3778-4567-468f-8014-d50a58750b4f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1220,
+   "old_name": "Носочки",
+   "name": "Шкарпетки, рожеві",
+   "description": "",
+   "type": "acc",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 713,
+   "old_name": "пелюшка бязь",
+   "name": "Пелюшка бязева, малюнок в асортименті",
+   "description": "Пелюшка з бязі. Малюнки різні: ведмедики, лисички, зірочки. Підходить на будь-яку пору року.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/9f5ac7c8-3498-49bd-844e-c172b3811ed2.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 710,
+   "old_name": "пелюшки муслін",
+   "name": "Пелюшка муслінова, малюнок в асортименті",
+   "description": "Легка муслінова пелюшка. Малюнки різні: ведмедики на хмаринках, зірочки, звірята. Підходить на будь-яку пору року.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/129ae4bb-8db0-47a1-b934-7747a93b5bd6.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 714,
+   "old_name": "пелюшки непромокайки",
+   "name": "Пелюшка непромокальна махрова",
+   "description": "Непромокальна пелюшка з махровим верхом і кольоровою окантовкою. Знадобиться на пеленальному столику, в ліжечку й у візочку.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c6dd75ae-f040-49f0-b04c-ffad2a08eafc.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 711,
+   "old_name": "пелюшки ситець",
+   "name": "Пелюшка ситцева, малюнок в асортименті",
+   "description": "Тонка ситцева пелюшка. Малюнки різні: зайчики, сердечка, зірочки.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/1935dcdd-dc63-4055-b5f7-acdca9128869.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 712,
+   "old_name": "пелюшки фланель",
+   "name": "Пелюшка фланелева, малюнок в асортименті",
+   "description": "М'яка фланелева пелюшка. Малюнки різні: ведмедики «It's a girl!», ведмедики з кульками, зірочки. Підходить на будь-яку пору року.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5420481e-8682-49b5-abbd-187c1932d82c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 674,
+   "old_name": "піжама",
+   "name": "Піжама «Тигреня Roar», пудрово-рожева",
+   "description": "Піжама з двох речей пудрово-рожевого кольору: кофта з тигреням і яскравим написом «Roar» із фруктів та штани в тон. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/dce0e280-8e66-4818-8411-0651a98d4c0d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 675,
+   "old_name": "піжама",
+   "name": "Піжама «Тигреня Roar», м'ятна",
+   "description": "Піжама з двох речей м'ятного кольору: кофта з тигреням і яскравим написом «Roar» із фруктів та штани в тон. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/bff2ec6d-1a46-4389-a337-a91b9f000192.t.webp",
+   "old_description": "",
+   "sizes": [
+    "104"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 676,
+   "old_name": "піжама",
+   "name": "Піжама «Бджілки», рожева",
+   "description": "Рожева піжама з двох речей: кофта з планкою на ґудзиках і вставкою в дівчаток та бджілок і штани в тон. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/de54fd71-700a-47e1-9487-a67569cf082a.t.webp",
+   "old_description": "",
+   "sizes": [
+    "110"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 677,
+   "old_name": "піжама",
+   "name": "Піжама «Сафарі», синя",
+   "description": "Піжама з двох речей: синя кофта з яскравим джипом і написом «Safari» та білі штани у веселий принт. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/627949d4-7c89-4acb-bf99-7f50cee23aa4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "110"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 678,
+   "old_name": "піжама",
+   "name": "Піжама «Якорі», блакитна",
+   "description": "Блакитна піжама з двох речей: кофта з планкою на ґудзиках і вставкою в смужку з якорями та штани в тон. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0ffbde6e-a30b-4f9b-a83d-6d22a17281f3.t.webp",
+   "old_description": "",
+   "sizes": [
+    "110"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 679,
+   "old_name": "піжама",
+   "name": "Піжама «Свинка Пеппа», рожева",
+   "description": "Рожева піжама з двох речей: кофта з планкою на ґудзиках і яскравою вставкою зі Свинкою Пеппою та штани в тон. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f528f1d5-b9f9-471e-85df-24f0273e583b.t.webp",
+   "old_description": "",
+   "sizes": [
+    "116"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 681,
+   "old_name": "піжама",
+   "name": "Піжама «Міккі та друзі», біла з бірюзовим",
+   "description": "Піжама з двох речей: біла кофта з Міккі та друзями й бірюзові штани в зірки з манжетами. На весну й осінь.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c86c5b9f-7de5-4d62-8764-f8e77c6224c1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 673,
+   "old_name": "піжама ведмедик",
+   "name": "Піжама «Ведмедик Sleep well», блакитна",
+   "description": "Блакитна піжама з двох речей: кофта з ведмедиком, що спить на місяці, написом «Sleep well» і кнопками на плечі та штани у ведмедиках і зірках. На весну й осінь.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8bc90265-3aeb-4a5c-88ff-82441b8985aa.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "68",
+    "74"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 672,
+   "old_name": "піжама вінні пух",
+   "name": "Піжама на ґудзиках «Вінні-Пух», біла",
+   "description": "Біла піжама сорочкового крою у Вінні-Пухах: кофта з комірцем на ґудзиках і штани, усе з червоним кантом. На весну й осінь.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/e1fce227-bc55-49ec-8fa7-f2ee111c37e9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "6–9 міс",
+    "12–18 міс"
+   ],
+   "colors": [
+    "білий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 668,
+   "old_name": "піжама динозавр",
+   "name": "Піжама «Динозавр», смарагдова",
+   "description": "Піжама з двох речей: смарагдова кофта з помаранчевим динозавром у навушниках і бірюзові штани в динозаврах та пальмах. На весну й осінь.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7f0f0b99-a868-415c-b6e2-973acc8cd0b5.t.webp",
+   "old_description": "",
+   "sizes": [
+    "",
+    "86",
+    "92",
+    "98"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 667,
+   "old_name": "піжама метеликі",
+   "name": "Піжама «Метелики», сіра",
+   "description": "Сіра меланжева піжама з двох речей: кофта з яскравими метеликами, квіткою й написом та штани в метеликах. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c7c98087-8bce-449f-bfe5-d8db5faff6e7.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92",
+    "98",
+    "104"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 682,
+   "old_name": "піжама мікі",
+   "name": "Піжама «Міккі та Плуто», бірюзова",
+   "description": "Бірюзова піжама з двох речей: кофта з Міккі та Плуто й синьою окантовкою і штани в тон. Кнопки на плечі. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/d63f6aa3-8231-46a7-acd8-2276dbe039bf.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92",
+    "80",
+    "86"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 669,
+   "old_name": "піжама песик",
+   "name": "Піжама літня «Песик», рожева",
+   "description": "Літня рожева піжама з двох речей: футболка з маленьким песиком і низ у дрібний малюнок.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7fc2aba7-eafe-464a-b29a-bb7e608b7a11.t.webp",
+   "old_description": "",
+   "sizes": [
+    "4–5 років",
+    "6–7 років"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 671,
+   "old_name": "піжама полуничка",
+   "name": "Піжама на ґудзиках «Полунички», біла",
+   "description": "Біла піжама сорочкового крою з тканини в рубчик у полуничках: кофта з комірцем на ґудзиках і штани, усе з червоним кантом. На весну й осінь.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c33234ca-5536-42fb-83f9-b729d479f1df.t.webp",
+   "old_description": "",
+   "sizes": [
+    "9–12 міс",
+    "12–18 міс"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 670,
+   "old_name": "піжама том і джері",
+   "name": "Піжама на ґудзиках «Том і Джеррі», біла",
+   "description": "Біла піжама сорочкового крою з Томом і Джеррі та червоними сердечками: кофта з комірцем на ґудзиках і штани. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/53882ccd-fca4-4fe7-af20-d582a04cf26b.t.webp",
+   "old_description": "",
+   "sizes": [
+    "9–12 міс"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1556,
+   "old_name": "плед",
+   "name": "Плед зимовий, блакитний",
+   "description": "",
+   "type": "textile",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": false,
+   "size_missing": false
+  },
+  {
+   "id": 722,
+   "old_name": "плед з ведмедиками",
+   "name": "Плед «Ведмедики»",
+   "description": "",
+   "type": "textile",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 721,
+   "old_name": "плед муслін",
+   "name": "Плед мусліновий, білий",
+   "description": "Легкий білий плед з мусліну. Літній: накрити малюка у візочку або ліжечку. В упаковці.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/54ebb864-4357-436c-bf97-2a7358495278.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 718,
+   "old_name": "плед плюш",
+   "name": "Плед плюшевий з ведмедиком, молочний",
+   "description": "М'який плюшевий плед молочного кольору з вишитим ведмедиком у блакитному шарфі. На осінь, зиму й весну. В упаковці.",
+   "type": "textile",
+   "has_photo": true,
+   "thumb": "/pos-uploads/1aa1bff0-10e8-42b1-b09e-2c1c64c673de.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 333,
+   "old_name": "плюшевий ромпер",
+   "name": "Ромпер плюшевий «Пінгвіни», сіро-блакитний",
+   "description": "Теплий плюшевий ромпер сіро-блакитного кольору в пінгвінах і сніжинках. Застібка по всій довжині, рукави й штанини з манжетами. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/334324b4-0cc7-46ce-a5a2-db48de7e3477.t.webp",
+   "old_description": "",
+   "sizes": [
+    "",
+    "86",
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 637,
+   "old_name": "плюшевий ромпер",
+   "name": "Ромпер плюшевий «Ведмедики», молочний",
+   "description": "Теплий плюшевий ромпер молочного кольору з ведмедиками в смугастих светриках і рожевим горошком. Застібка на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/978b8770-4653-4015-8bc2-df5226aca2f2.t.webp",
+   "old_description": "",
+   "sizes": [
+    "92",
+    ""
+   ],
+   "colors": [
+    "молочний"
+   ],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 330,
+   "old_name": "плюшевий чоловічок",
+   "name": "Чоловічок плюшевий з вушками на капюшоні, рожевий",
+   "description": "Теплий плюшевий чоловічок рожевого кольору з капюшоном з вушками й закритими ніжками. Блискавка по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/99c2ac11-b69e-4cfa-a87a-828f6c7c4a54.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62",
+    "68"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 331,
+   "old_name": "плюшевий чоловічок",
+   "name": "Чоловічок плюшевий з вушками на капюшоні, блакитний",
+   "description": "Теплий плюшевий чоловічок блакитного кольору з капюшоном з вушками й закритими ніжками. Блискавка по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0e1f847d-02cb-4a5e-acd6-aeb5c5b12404.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 642,
+   "old_name": "плюш чоловічок",
+   "name": "Комбінезон плюшевий «Ведмедик» з вушками, бежевий",
+   "description": "Теплий бежевий комбінезон з плюшу «тедді» з капюшоном і вушками. Блискавка навскіс — зручно вдягати малюка. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a318d66c-819d-4a8f-a23a-f5044d4bec4d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 717,
+   "old_name": "пов'язка",
+   "name": "Пов'язка на голову з бантом, рожева",
+   "description": "Ніжно-рожева пов'язка на голову з великим бантом. На весну, літо й осінь — до сукні чи костюма.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/2febbea4-0bf0-4b80-aeaf-b3d7089e689d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 69,
+   "old_name": "реглан",
+   "name": "Реглан «Daddy is my superhero», сіро-блакитний",
+   "description": "Сіро-блакитний реглан з довгим рукавом, чорною маскою супергероя й написом «Daddy is my superhero». Кнопки на плечі. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/82c27d77-4170-4d40-89f7-9e37a4803d0c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1470,
+   "old_name": "реглан",
+   "name": "Реглан однотонний з кишенькою, темно-синій",
+   "description": "Однотонний темно-синій реглан з довгим рукавом і нагрудною кишенькою. Кнопки на плечі. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/3ee62faa-4dcc-4478-9169-8dc33e78290f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "темно-синій"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 68,
+   "old_name": "реглан Білочка",
+   "name": "Реглан «Білочка», зелений",
+   "description": "Зелений реглан кольору хакі з довгим рукавом. На кишеньці — білочка під жолудем і напис «Forest friend». На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/671837e3-5a4b-4e35-b4d3-6c4d0ed842d1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "зелений"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1495,
+   "old_name": "розпашонка",
+   "name": "Розпашонка із запахом, бежева з малюнком",
+   "description": "Бежева розпашонка (сорочечка для новонародженого) із запахом на кнопках, уся в контурних малюнках звірят. Не треба вдягати через голову. На осінь, зиму й весну.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/cc542442-c9f6-4064-9c9c-4f4791e5644e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1576,
+   "old_name": "розпашонка",
+   "name": "Розпашонка",
+   "description": "",
+   "type": "top",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1505,
+   "old_name": "ромпер",
+   "name": "Ромпер у горошок, персиковий",
+   "description": "Персиковий ромпер з довгим рукавом у білий горошок. Застібається на кнопки спереду. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/54c691b0-b3b9-40d0-8f65-27e6568bf3a1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1565,
+   "old_name": "ромпер",
+   "name": "Ромпер, бежевий",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "92"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1563,
+   "old_name": "ромпер в'язаний",
+   "name": "Ромпер в'язаний, рожевий",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1564,
+   "old_name": "ромпер в'язаний",
+   "name": "Ромпер в'язаний",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 730,
+   "old_name": "ромпери з зайчиком",
+   "name": "Ромпер з капюшоном «Bunny baby», пудровий",
+   "description": "Пудровий ромпер з капюшоном, блискавкою по всій довжині й закритими ніжками. Спереду великий зайчик і напис «Bunny baby». На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/97f7bc3b-92c8-4dd6-8f2b-d47f2356eaba.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "68",
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 729,
+   "old_name": "ромпери травичка",
+   "name": "Ромпер із плюшу «травичка» з капюшоном, рожевий",
+   "description": "Пухнастий рожевий ромпер із плюшу «травичка» з капюшоном і закритими ніжками. Блискавка по всій довжині з бігунком-сердечком, на грудях нашивка з каченям. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/92b4c693-481a-49a6-912a-3f6f1f14b86c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "74",
+    "80"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 665,
+   "old_name": "ромпери укр",
+   "name": "Ромпер «Ведмедики», молочний з блакитним",
+   "description": "Молочний ромпер у мордочках ведмедиків з блакитними рукавами й планкою на кнопках. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "question": "На фото поруч блакитні штанці — вони входять у комплект? І «укр» у назві — це українське виробництво?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/cc9f6777-c972-4f0d-a80a-e071fcf3feb4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "80",
+    "86",
+    "92"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1567,
+   "old_name": "ромпер Снуппі",
+   "name": "Ромпер «Снупі»",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 666,
+   "old_name": "ромпер турція",
+   "name": "Ромпер у рубчик «Сердечка»",
+   "description": "Ромпер із тканини в рубчик у сердечка, у різних кольорах. Виробництво — Туреччина. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b0e36e6c-9fee-4f45-a29d-303f12272cb9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74",
+    "86",
+    "68"
+   ],
+   "colors": [
+    "різні кольори"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1566,
+   "old_name": "ромпер ципа",
+   "name": "Ромпер «Ципа»",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "74-80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1462,
+   "old_name": "светрик в'язаний динозаврик",
+   "name": "Светрик в'язаний «Динозавр», бежевий",
+   "description": "Бежевий в'язаний светрик з коричневим динозавром. На плечі застібка на дерев'яні ґудзики. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ee9c5402-0c82-453e-897a-30f6bbb45de8.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 81,
+   "old_name": "сукня ромашка",
+   "name": "Сукня в рубчик «Ромашки» з довгим рукавом",
+   "description": "Сукня з тканини в рубчик у дрібні ромашки, з довгим рукавом, відрізною талією й бантиком на поясі. На весну й осінь.",
+   "type": "dress",
+   "question": "У варіантах колір «бежевий», а на фото сукня рожева. Який колір правильний?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/57246467-b2cb-4383-a84b-00fa84772e73.t.webp",
+   "old_description": "",
+   "sizes": [
+    "2–3 роки",
+    "4–5 років",
+    "5–6 років"
+   ],
+   "colors": [
+    "бежева",
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 82,
+   "old_name": "сукня сердечко",
+   "name": "Сукня «Сердечко», теракотова",
+   "description": "",
+   "type": "dress",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "2 роки",
+    "3 роки",
+    "4 років",
+    "5 років"
+   ],
+   "colors": [
+    "теракот"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 639,
+   "old_name": "флісовий ромпер",
+   "name": "Ромпер флісовий з вушками на капюшоні, рожевий",
+   "description": "Теплий флісовий ромпер яскраво-рожевого кольору з капюшоном з вушками, блискавкою по всій довжині й кишенею-кенгуру. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7aac71b8-726b-4c1f-8076-2c34bfee577c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "86",
+    "92"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 641,
+   "old_name": "флісовий ромпер",
+   "name": "Ромпер флісовий з вушками на капюшоні, молочний",
+   "description": "Теплий флісовий ромпер молочного кольору з капюшоном з вушками, блискавкою по всій довжині й кишенею-кенгуру. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ff5873fe-a810-4183-b20e-79fe017a8602.t.webp",
+   "old_description": "",
+   "sizes": [
+    "86"
+   ],
+   "colors": [],
+   "available": false,
+   "size_missing": false
+  },
+  {
+   "id": 1473,
+   "old_name": "футболка+реглан",
+   "name": "Набір: футболка «Wild and free» і реглан, пудровий з молочним",
+   "description": "Набір із двох речей: пудрово-рожева футболка з квітковим вінком і написом «Wild and free» та молочний реглан у дрібну цятку. Можна носити разом або окремо. На весну й осінь.",
+   "type": "top",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8dc769cc-6497-44dd-90b5-89027a122258.t.webp",
+   "old_description": "",
+   "sizes": [
+    "98-104"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1219,
+   "old_name": "халати теплі",
+   "name": "Халат теплий плюшевий «Мінні Маус», рожевий",
+   "description": "Теплий плюшевий халат рожевого кольору в мордочках Мінні Маус, з бузковою окантовкою й кишенями. На осінь, зиму й весну.",
+   "type": "pajamas",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a84d69c1-1905-4765-80a8-589d7b473265.t.webp",
+   "old_description": "",
+   "sizes": [
+    "98-104",
+    "110-116",
+    "122-128"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 684,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Каченята», білий",
+   "description": "Білий чоловічок у жовтих і помаранчевих каченятах. Застібається на кнопки по всій довжині, ніжки закриті. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7c196e83-86f9-4f23-9157-c386b13f12d8.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62",
+    "68",
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 685,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Чорниці», білий",
+   "description": "Білий чоловічок у гілочках чорниці. Застібається на кнопки по всій довжині, ніжки закриті. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "question": "На фото поруч шапочка. Вона входить у комплект?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/6e3a4fbe-330f-40bb-92c6-b2434c0bc080.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 686,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Левенята», молочний",
+   "description": "Молочний чоловічок у дрібну цятку з левенятами й зірочками. Застібається на кнопки по всій довжині, ніжки закриті. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0a01e693-fe0c-4b1a-9b08-1fff8338cd1c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 687,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Котики», сіро-блакитний",
+   "description": "Сіро-блакитний меланжевий чоловічок з блакитними манжетами й веселою пірамідою з котиків. Застібається на кнопки по всій довжині, ніжки закриті.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/3aab695e-258f-4b29-bd87-dfb718342947.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 688,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Песик Baby dreams», сірий з блакитним",
+   "description": "Сірий меланжевий чоловічок з блакитним комірцем і манжетами. Спереду песик в окулярах і напис «Baby dreams». Застібається на кнопки по всій довжині, ніжки закриті.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/20d62b8c-ae39-45d5-a930-bf20cf342eff.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 689,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Лисички», білий",
+   "description": "Білий чоловічок у контурних лисичках і листочках із синіми та червоними акцентами. Застібається на кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8c634903-5d59-43a4-addd-481669ba1a4e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 690,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Слоненя», ніжно-рожевий",
+   "description": "Ніжно-рожевий чоловічок зі слоненям у короні та білою окантовкою. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/aa87e1ef-32d5-4ec8-b667-f617b7c83ecc.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 691,
+   "old_name": "чоловічки",
+   "name": "Чоловічок у рубчик з нашивками, малиновий",
+   "description": "Малиновий чоловічок із тканини в рубчик, прикрашений нашивками-марками з квітами. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/e698e99c-ffa7-464b-89b1-ca48e5cbe90c.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 692,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Єдиноріг», кораловий",
+   "description": "Кораловий чоловічок з білим єдинорогом і написом «Stay magical». Кнопки на плечі та по крокових швах. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/5723efc3-dafb-477b-b5f7-41788cc46695.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 693,
+   "old_name": "чоловічки",
+   "name": "Чоловічок у рубчик «Зайчики», рожевий",
+   "description": "Яскраво-рожевий чоловічок із тканини в рубчик у контурних зайчиках, з мереживом уздовж застібки. Кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/63393da0-994a-4b78-b940-b3ca55fef880.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "74"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 694,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Мишка-бджоляр», рожевий",
+   "description": "Рожевий чоловічок з мишкою, бджілками й написом «Little mouse beekeeper». Застібається на кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/33316194-906b-47ab-ae4c-12b97f2960f4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 695,
+   "old_name": "чоловічки",
+   "name": "Чоловічок у рубчик у кольорові плямки, білий",
+   "description": "Білий чоловічок із тканини в рубчик у різнокольорові плямки й цятки. Застібається на кнопки по всій довжині. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a28f8aac-c07d-4977-a93f-36db03c7aa57.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 697,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Лимони», білий",
+   "description": "Білий чоловічок у лимонах і дрібних рожевих сердечках з жовтою окантовкою. Застібається на кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/8b679a81-605e-4fba-a7cf-825f54663f48.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 699,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Жирафа», молочний з жовтим",
+   "description": "Двоколірний чоловічок — молочний із ніжно-жовтим — з жирафою й написом «Cute giraffe». Застібається на кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/b7ec04c2-764a-471b-9a1e-33f68c140302.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68",
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 700,
+   "old_name": "чоловічки",
+   "name": "Чоловічок в ажурний рубчик, рожевий",
+   "description": "Однотонний рожевий чоловічок із тканини в ажурний рубчик. Застібається на кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/f168b745-503d-4e88-a18b-ab8bd02612e3.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 701,
+   "old_name": "чоловічки",
+   "name": "Чоловічок в ажурний рубчик, блакитний",
+   "description": "Однотонний блакитний чоловічок із тканини в ажурний рубчик, з комірцем. Застібається на кнопки по всій довжині. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/fbf5a5d9-a1d1-4250-9880-9af56d785ca8.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 704,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Машинки», білий з блакитним",
+   "description": "Білий чоловічок у машинках і літачках з блакитним комірцем та манжетами. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/35cf025e-b6ed-4b4e-b0f2-a332dce68476.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 705,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Єдиноріг на веселці», білий з рожевим",
+   "description": "Чоловічок з єдинорогом: білий перед з веселкою й написом, рожеві рукави та спинка в єдинорогах і хмаринках. Застібається на кнопки, ніжки закриті. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "question": "На фото, схоже, два чоловічки: білий і рожевий у принт. Це набір із двох?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7fb7534d-ef16-46eb-96d7-02c0117ff7ec.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 707,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Let's explore the sea», жовтий",
+   "description": "Яскраво-жовтий чоловічок з написом «Let's explore the sea», рибками й білою окантовкою горловини. Кнопки на плечі та по крокових швах. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/72b3804f-aecd-43de-ad79-870b69d17c55.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 708,
+   "old_name": "чоловічки",
+   "name": "Чоловічок «Динозаврики», білий",
+   "description": "Білий чоловічок у маленьких різнокольорових динозавриках. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/3c5cc01d-800a-4482-b3a4-34653c3e392e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 709,
+   "old_name": "чоловічки",
+   "name": "Чоловічок у рубчик «Зірочки», кораловий",
+   "description": "Кораловий чоловічок із тканини в рубчик з темними зірочками на грудях. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "question": "На фото три чоловічки на вішаках. Це набір із трьох — чи колір на вибір?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/16379cc3-9982-4ab0-a648-5ebf1bebfa57.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68",
+    "74",
+    "80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1477,
+   "old_name": "чоловічки тепленькі",
+   "name": "Чоловічок теплий плюшевий на кнопках, бежевий",
+   "description": "Теплий бежевий чоловічок з м'якого плюшу з тисненим малюнком. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/c904af08-43f2-4f9d-865f-03968c3cf7c9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "",
+    "56-62",
+    "62-68",
+    "68-74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 645,
+   "old_name": "чоловічок",
+   "name": "Чоловічок з малюнком, гірчично-жовтий",
+   "description": "Гірчично-жовтий чоловічок з невеликим малюнком на грудях і закритими ніжками. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/1805331a-a9b9-4474-bb9f-5854d32c52a8.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 698,
+   "old_name": "чоловічок",
+   "name": "Чоловічок з рожевою окантовкою, білий у дрібний малюнок",
+   "description": "Білий чоловічок у дрібний рожевий малюнок з рожевою окантовкою вздовж застібки. Кнопки по всій довжині, ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7365fca4-217b-4322-8135-e88c54ce3e61.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 702,
+   "old_name": "чоловічок",
+   "name": "Чоловічок «Звірята», рожевий із сірим",
+   "description": "Яскраво-рожевий чоловічок із сірими рукавами й контурними звірятами, що сидять одне на одному. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a63723f8-bbcb-4ae0-aaad-8869c34a3ce7.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 703,
+   "old_name": "чоловічок",
+   "name": "Чоловічок «Слоник», білий із салатовим",
+   "description": "Білий чоловічок із салатовою окантовкою, запахом на кнопках і маленьким слоником під пальмою. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/d7321817-9c92-4edc-aec9-321da5d470f5.t.webp",
+   "old_description": "",
+   "sizes": [
+    "68"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 706,
+   "old_name": "чоловічок",
+   "name": "Чоловічок «Вітрильники», білий",
+   "description": "Білий чоловічок у вітрильниках з написами «Petit navigateur» і гірчичною окантовкою горловини. Ніжки закриті. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a9eeffb4-010d-4c19-85a4-cb3e29763bb9.t.webp",
+   "old_description": "",
+   "sizes": [
+    "74"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1570,
+   "old_name": "чоловічок",
+   "name": "Чоловічок, рожевий",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "80",
+    "86",
+    "92",
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1573,
+   "old_name": "чоловічок",
+   "name": "Чоловічок, рожевий",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "80"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 5,
+   "old_name": "Чоловічок",
+   "name": "Чоловічок з метеликом і жилетом, блакитний",
+   "description": "Ошатний блакитний чоловічок, пошитий як жилет із сорочкою: молочні рукави й комірець, краватка-метелик і маленький ведмедик на грудях. Кнопки по крокових швах, ніжки закриті.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/202f2269-ae44-46cd-bdf0-fb973929bdf4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62",
+    "68"
+   ],
+   "colors": [
+    "біло-блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 651,
+   "old_name": "чоловічок бавовна",
+   "name": "Чоловічок бавовняний на блискавці «Ведмедики», сірий",
+   "description": "Світло-сірий чоловічок у мордочках ведмедиків з рожевими написами. Блискавка по всій довжині, манжети на рукавах. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/d2d65339-4a63-4039-a9e1-e6771a3aa0e5.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62",
+    "74",
+    "80"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1569,
+   "old_name": "чоловічок велюр",
+   "name": "Чоловічок велюровий",
+   "description": "",
+   "type": "sleepsuit",
+   "has_photo": false,
+   "thumb": null,
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 644,
+   "old_name": "чоловічок міні",
+   "name": "Чоловічок «Мінні Маус», гірчичний у горошок",
+   "description": "Чоловічок з Мінні Маус: білий верх з великим малюнком, гірчичні рукави з рюшами та низ у білий горошок. Ніжки закриті. На весну й осінь.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/9ab4fb3b-5393-4731-9c46-a0c81bd399cb.t.webp",
+   "old_description": "",
+   "sizes": [
+    ""
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 15,
+   "old_name": "Чоловічок нарядний",
+   "name": "Чоловічок святковий «Корона», біло-бежевий",
+   "description": "Святковий білий чоловічок з бежевими рукавами: краватка-метелик, аплікація-корона, застібка на ґудзики. На виписку, хрестини чи фотосесію.",
+   "type": "sleepsuit",
+   "question": "На фото шапочка з короною й рукавичка в тон. Вони входять у комплект?",
+   "has_photo": true,
+   "thumb": "/pos-uploads/897e85d7-b33c-4ec4-bcdd-34a738d550e6.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "біло-бежевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 16,
+   "old_name": "Чоловічок нарядний",
+   "name": "Чоловічок святковий з ажурним низом, молочний",
+   "description": "Святковий молочний чоловічок: гладенький верх з вишивкою й ґудзиками та ажурний в'язаний низ із закритими ніжками. На виписку, хрестини чи фотосесію.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/21428ae4-a7d2-4d60-b8c1-2cda6eafec3d.t.webp",
+   "old_description": "",
+   "sizes": [
+    "62"
+   ],
+   "colors": [
+    "молочний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 646,
+   "old_name": "чоловічок плюш",
+   "name": "Чоловічок плюшевий «Зірки» з вушками на капюшоні, темно-синій",
+   "description": "Теплий плюшевий чоловічок темно-синього кольору у великі білі зірки. Капюшон з вушками, застібка на кнопки, білі манжети. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/0a7728df-00df-460c-806e-292f1f8a04d3.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56",
+    "62"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 1478,
+   "old_name": "чоловічок плюшевий",
+   "name": "Чоловічок плюшевий на блискавці з капюшоном, бежевий",
+   "description": "Теплий бежевий чоловічок з м'якого плюшу з тисненим малюнком, з капюшоном і блискавкою по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/1b12f1d3-1a32-4dec-b8e7-b3e701b4d9d4.t.webp",
+   "old_description": "",
+   "sizes": [
+    "",
+    "56-62",
+    "62-68",
+    "68-74"
+   ],
+   "colors": [
+    "бежевий"
+   ],
+   "available": true,
+   "size_missing": true
+  },
+  {
+   "id": 647,
+   "old_name": "чоловічок фліс",
+   "name": "Чоловічок флісовий з вушками на капюшоні, сірий",
+   "description": "Теплий сірий меланжевий чоловічок з капюшоном з вушками й закритими ніжками. Блискавка навскіс — зручно вдягати малюка. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/e50490a7-d646-4444-a42a-96f616cc039f.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 648,
+   "old_name": "чоловічок фліс",
+   "name": "Чоловічок флісовий «Сердечка» з вушками на капюшоні, рожевий",
+   "description": "Теплий рожевий чоловічок у білі й сірі сердечка, з капюшоном з вушками й манжетами. Застібається на кнопки по всій довжині. На осінь, зиму й весну.",
+   "type": "sleepsuit",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7f9c3c99-5a78-4efe-9554-56af2ee1d0ea.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 653,
+   "old_name": "шапочка малючок",
+   "name": "Шапочка для новонародженого, блакитна",
+   "description": "Однотонна блакитна шапочка для новонародженого з м'яким відворотом. В упаковці.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/7e02e155-bfe9-45dd-bad2-2a0bfaa6431e.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "блакитний"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 654,
+   "old_name": "шапочка малючок",
+   "name": "Шапочка для новонародженого, молочна",
+   "description": "Однотонна молочна шапочка для новонародженого з м'яким відворотом. В упаковці.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/a265b2e0-de2d-4fe8-b60a-4f9450888af5.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 655,
+   "old_name": "шапочка малючок",
+   "name": "Шапочка для новонародженого, біла",
+   "description": "Однотонна біла шапочка для новонародженого з м'яким відворотом. В упаковці.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/ef949e56-d33a-4c49-9f5c-e90c90d187da.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "біла"
+   ],
+   "available": true,
+   "size_missing": false
+  },
+  {
+   "id": 652,
+   "old_name": "шапочки малючок",
+   "name": "Шапочка для новонародженого, рожева",
+   "description": "Однотонна рожева шапочка для новонародженого з м'яким відворотом. В упаковці.",
+   "type": "acc",
+   "has_photo": true,
+   "thumb": "/pos-uploads/31ef0bda-cb8c-49d9-89b1-0982c588f3b1.t.webp",
+   "old_description": "",
+   "sizes": [
+    "56"
+   ],
+   "colors": [
+    "рожевий"
+   ],
+   "available": true,
+   "size_missing": false
+  }
+ ]
+}

@@ -2,7 +2,7 @@
 -- Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 -- Commercial use requires a separate agreement: mer.sergei@gmail.com
 
--- 152: the broadcast's new defaults (track ЕФ, phase ЕФ9-А,
+-- 156: the broadcast's new defaults (track ЕФ, phase ЕФ9-А,
 -- TechDocs/POS_LIVE_DESK.md §20, the owner's Е2 and Е3 of 2026-12-12).
 --
 --   pos_live_settings.frame_claims   — a «беру» without a code takes the

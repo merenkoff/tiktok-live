@@ -28,7 +28,7 @@ export default defineConfig({
   // sheet included, or its chips would come out unstyled at runtime (see
   // scripts/module-tailwind.mjs for the lesson).
   css: moduleCss('vertical-cafe', [
-    './src/components/cashier/{ProductTile,TagFolderTile,CatalogTagBar,ScanWedge,ModifierSheet}.tsx',
+    './src/components/cashier/{ProductTile,TagFolderTile,CatalogTagBar,ScanWedge,ModifierSheet,CodeStrip}.tsx',
     './src/components/BarcodeScanner.tsx',
   ]),
   define: {

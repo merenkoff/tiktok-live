@@ -12,6 +12,13 @@ on:
       - '.github/releases/**'
       - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
+      # pos/src/lib/searchCode.test.ts holds the till's copy to the server's
+      # file and both tills' cases to the server's table (track ТП). The code
+      # search also folds sale codes through pos/src/lib/saleCode.ts, a copy of
+      # src/pos/sale-code.ts: run the till's tests when the server's changes.
+      - 'src/pos/searchCode.ts'
+      - 'src/pos/sale-code.ts'
+      - 'src/__tests__/fixtures/catalog-code-cases.json'
   pull_request:
     paths:
       - 'pos/**'
@@ -22,6 +29,9 @@ on:
       - '.github/releases/**'
       - '.github/workflows/pos-release.yml'
       - '.github/workflows/pos-tests.yml'
+      - 'src/pos/searchCode.ts'
+      - 'src/pos/sale-code.ts'
+      - 'src/__tests__/fixtures/catalog-code-cases.json'
 
 jobs:
   unit:

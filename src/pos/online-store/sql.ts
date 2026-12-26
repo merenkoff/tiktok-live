@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-// src/pos/online-store/sql.ts — the two SQL fragments the storefront and the
+// src/pos/online-store/sql.ts — the SQL fragments the storefront and the
 // order intake must agree on. No imports, so the sale (which imports the
 // orders service) never pulls the storefront's own imports in.
 
@@ -25,6 +25,13 @@ export const SHOP_ORDERABLE_SQL = `
 
 /** The products a storefront may show: what it may order, unless the owner hid it from the site. */
 export const SHOP_VISIBLE_SQL = `${SHOP_ORDERABLE_SQL} AND NOT p.online_hidden`;
+
+/**
+ * What a BUYER reads as the product's name: the website's own (migration 153),
+ * else the till's. Nothing the shop's side reads uses it — a parcel is packed
+ * and a receipt rung by `p.name`, the name on the shelf.
+ */
+export const SHOP_NAME_SQL = `COALESCE(p.online_name, p.name)`;
 
 /** Free to sell right now: the shelf less every reserve, never below zero. */
 export const FREE_QTY_SQL = `GREATEST(COALESCE(s.quantity, 0) - COALESCE(res.reserved, 0), 0)`;

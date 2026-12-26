@@ -323,7 +323,7 @@ export async function getStoreCard(storeId: number): Promise<SuperStoreCard | nu
               (SELECT max(se.created_at) FROM pos_sessions se
                 WHERE se.staff_id = st.id AND se.support_session_id IS NULL) AS last_login_at
          FROM pos_staff st
-        WHERE st.store_id = $1
+        WHERE st.store_id = $1 AND st.service IS NULL
         ORDER BY (st.role = 'owner') DESC, st.is_active DESC, st.id`,
       [storeId]
     ),

@@ -331,6 +331,13 @@ export interface CatalogItem {
    */
   popular_rank: number | null;
   /**
+   * Only in an answer to `?code=` (track ТП, `searchCode.ts`): why this row is
+   * a «Точний збіг» — a barcode, a whole article, a number in a series, a «код
+   * продажу» — and, when a series letter was corrected, what was looked for.
+   */
+  code_match?: 'barcode' | 'article' | 'series' | 'sale_code';
+  code_note?: string;
+  /**
    * The store register this line is fiscalised through (migration 089, ДК2):
    * 1, or 2 for a product the owner marked for the second ФОП's register while
    * that register is switched on. What a till splits a cart into receipts by.

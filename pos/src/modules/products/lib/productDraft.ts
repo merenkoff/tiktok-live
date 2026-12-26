@@ -14,6 +14,7 @@
 
 import { uahInputToCents } from '@pos/platform';
 import type { AttributeValues, Product, ProductComponentInput, ProductVariant } from '@pos/platform';
+import { samePhotos, type Photo } from './gallery';
 import { costMilliOf } from '../../../lib/costUnits';
 import { shapeOf, type ProductShape } from './productShape';
 import { baseMilliToHumanPrice, humanPriceToBaseMilli } from './recipeCost';
@@ -63,6 +64,11 @@ export interface VariantDraft {
 
 export interface ProductDraft {
   name: string;
+  /**
+   * The name the website shows (migration 153); '' = the till's name. Asked
+   * only where the store sells online; the till never reads it.
+   */
+  onlineName: string;
   description: string;
   composition: string;
   allergens: string[];
@@ -77,6 +83,10 @@ export interface ProductDraft {
   strength: string;
   prepMinutes: string;
   imageUrl: string | null;
+  photos: Photo[];
+  hasImages?: boolean;
+  imagesVersion?: number;
+  imagesConflict?: boolean;
   sellable: boolean;
   /** Sold at the till, never listed to a guest (the cork fee, a bag). */
   menuHidden: boolean;
@@ -142,6 +152,7 @@ export function variantDraftOf(v: ProductVariant): VariantDraft {
 export function draftOf(product: Product): ProductDraft {
   return {
     name: product.name,
+    onlineName: product.online_name ?? '',
     description: product.description ?? '',
     composition: product.composition ?? '',
     allergens: [...(product.allergens ?? [])],
@@ -150,6 +161,10 @@ export function draftOf(product: Product): ProductDraft {
     strength: tenthsToInput(product.strength_tenths),
     prepMinutes: countToInput(product.prep_minutes),
     imageUrl: product.image_url ?? null,
+    photos: (product.images ?? []).map(p => ({ ...p, key: p.url })),
+    hasImages: Array.isArray(product.images),
+    imagesVersion: product.images_version,
+    imagesConflict: product.images_conflict,
     sellable: product.sellable !== false,
     menuHidden: product.menu_hidden === true,
     onlineHidden: product.online_hidden === true,
@@ -169,6 +184,7 @@ export function draftOf(product: Product): ProductDraft {
 export function emptyDraft(): ProductDraft {
   return {
     name: '',
+    onlineName: '',
     description: '',
     composition: '',
     allergens: [],
@@ -177,6 +193,7 @@ export function emptyDraft(): ProductDraft {
     strength: '',
     prepMinutes: '',
     imageUrl: null,
+    photos: [],
     sellable: true,
     menuHidden: false,
     onlineHidden: false,
@@ -201,6 +218,7 @@ export function emptyDraft(): ProductDraft {
 export function createDirty(draft: ProductDraft, variantsTyped: boolean): boolean {
   return (
     draft.name.trim() !== '' ||
+    draft.onlineName.trim() !== '' ||
     draft.description.trim() !== '' ||
     draft.composition.trim() !== '' ||
     draft.allergens.length > 0 ||
@@ -209,6 +227,7 @@ export function createDirty(draft: ProductDraft, variantsTyped: boolean): boolea
     draft.strength.trim() !== '' ||
     draft.prepMinutes.trim() !== '' ||
     draft.imageUrl != null ||
+    draft.photos.length > 0 ||
     !draft.sellable ||
     draft.menuHidden ||
     draft.onlineHidden ||
@@ -375,6 +394,8 @@ export function variantPayload(
 export function detailsOf(d: ProductDraft) {
   return {
     name: d.name.trim(),
+    // Blank = the till's name on the website too.
+    online_name: d.onlineName.trim() || null,
     description: d.description,
     composition: d.composition,
     allergens: d.allergens,
@@ -398,18 +419,20 @@ export function detailsOf(d: ProductDraft) {
 }
 
 /**
- * What an EDIT sends: `detailsOf` without the two sets the card did not
- * change. The server reads an absent `menu_labels` / `allergens` as «leave»,
- * so a tab opened before someone else ticked «Рекомендуємо» (or an allergen)
- * cannot write the old set back by saving a new description. A create sends
- * `detailsOf` whole.
+ * What an EDIT sends: `detailsOf` without unchanged sets, cover and website name
+ * the card did not change. The server reads an absent `menu_labels` /
+ * `allergens` / `online_name` as «leave», so a tab opened before someone else
+ * ticked «Рекомендуємо» (or an allergen, or wrote the website's names in bulk)
+ * cannot write the old value back by saving a new price or description.
  */
 export function detailsPatch(before: ProductDraft, current: ProductDraft) {
-  const { menu_labels, allergens, ...rest } = detailsOf(current);
+  const { menu_labels, allergens, online_name, image_url, ...rest } = detailsOf(current);
   return {
     ...rest,
+    ...(before.imageUrl === current.imageUrl ? {} : { image_url }),
     ...(sameStrings(before.menuLabels, current.menuLabels) ? {} : { menu_labels }),
     ...(sameStrings(before.allergens, current.allergens) ? {} : { allergens }),
+    ...(before.onlineName.trim() === current.onlineName.trim() ? {} : { online_name }),
   };
 }
 
@@ -427,6 +450,7 @@ function sameSet(a: readonly number[], b: readonly number[]): boolean {
 export interface ProductDiff {
   /** Name, description, composition, allergens, labels, the facts line's numbers, photo, sellable, hidden from the guest menu, register. */
   details: boolean;
+  gallery: boolean;
   shape: boolean;
   tags: boolean;
   /** Order matters: the chips' order is the till's order. */
@@ -455,8 +479,10 @@ export function clearedArticles(
 export function diffProduct(snapshot: ProductDraft, draft: ProductDraft): ProductDiff {
   const before = new Map(snapshot.variants.map((v) => [v.id, v]));
   return {
+    gallery: !samePhotos(snapshot.photos, draft.photos),
     details:
       snapshot.name.trim() !== draft.name.trim() ||
+      snapshot.onlineName.trim() !== draft.onlineName.trim() ||
       snapshot.description !== draft.description ||
       snapshot.composition !== draft.composition ||
       !sameStrings(snapshot.allergens, draft.allergens) ||
@@ -484,5 +510,5 @@ export function diffProduct(snapshot: ProductDraft, draft: ProductDraft): Produc
 }
 
 export function isDirty(diff: ProductDiff): boolean {
-  return diff.details || diff.shape || diff.tags || diff.groups || diff.variants.length > 0;
+  return diff.gallery || diff.details || diff.shape || diff.tags || diff.groups || diff.variants.length > 0;
 }
