@@ -335,6 +335,9 @@ export const POS_MIGRATIONS = [
   // §20): «беру» on the goods in the frame on, «лише після оплати» after 3
   // lapsed holds — and once for the stores that already saved their settings.
   '156_pos_live_defaults.sql',
+  // The cart made at the till: a buyer by phone or nick, a price per line,
+  // «Кошик за ніком» (track ЕФ, ЕФ10-А, TechDocs/POS_LIVE_DESK.md §21).
+  '157_pos_live_till_carts.sql',
 ] as const;
 
 export function readMigration(file: string): string {

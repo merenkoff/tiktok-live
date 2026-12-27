@@ -30,6 +30,7 @@ import {
 import { pool } from '../../db.js';
 import { findLiveProducts, liveFrame } from '../live-frame.service.js';
 import { buyerLinks, deskLinks } from '../live-link.service.js';
+import { listTillCarts, mergeBuyers, putAsideForBuyer, setClaimPrice } from '../live-till-cart.service.js';
 import { logger } from '../../logger.js';
 
 function idParam(raw: unknown): number | null {
@@ -169,6 +170,58 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
     try {
       const ids = await promoteWaitlistNow(auth.storeId, (request.body as { variant_id?: unknown } | undefined)?.variant_id);
       return { promoted: ids.length, claim_ids: ids };
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  // ── ЕФ10: the cart made at the till ───────────────────────────────────
+
+  /**
+   * «Відкласти для покупця» (§21): the till's cart put aside for a buyer found
+   * or made by phone, nick or the desk's id, each line at its own price. A
+   * repeat with the same `client_uuid` answers what the first one did.
+   */
+  fastify.post('/live/carts', { bodyLimit: 32768 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      const done = await putAsideForBuyer(auth.storeId, auth.staffId, (request.body ?? {}) as Record<string, unknown>);
+      return reply.code(done.replay ? 200 : 201).send(done);
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** «Кошики»: every buyer with something held or queued, broadcast or till. */
+  fastify.get('/live/carts', async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return { carts: await listTillCarts(auth.storeId) };
+  });
+
+  /** Е22: «Ціна для покупця» — one unit's price on an open claim, or null for the card's. */
+  fastify.post('/live/claims/:id/price', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await setClaimPrice(
+        auth.storeId,
+        auth.staffId,
+        (request.params as { id?: string }).id,
+        (request.body ?? {}) as { price_cents?: unknown }
+      );
+    } catch (error) {
+      return refused(reply, error);
+    }
+  });
+
+  /** Е20: «Це той самий покупець» — join this buyer into `into`. */
+  fastify.post('/live/buyers/:id/merge', { bodyLimit: 1024 }, async (request, reply) => {
+    const auth = await ensurePosAuth(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return { buyer: await mergeBuyers(auth.storeId, (request.params as { id?: string }).id, (request.body ?? {}) as { into?: unknown }) };
     } catch (error) {
       return refused(reply, error);
     }

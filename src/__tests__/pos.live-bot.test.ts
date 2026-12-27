@@ -19,6 +19,7 @@
 //     store with no bot sends nothing, «/stop» ends it all.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
 import { cancelClaim, endBroadcast, invalidateLiveCodes, openBroadcast, recordComment } from '../pos/live-desk.service.js';
 import {
@@ -32,6 +33,7 @@ import {
   useSessionBot,
   type HoldLine,
 } from '../pos/live-bot.service.js';
+import { putAsideForBuyer } from '../pos/live-till-cart.service.js';
 import { resetLiveVerifyLimitsForTests, verifyFromComment } from '../pos/live-verify.service.js';
 import { replyTo } from '../telegram/live-bot.dialog.js';
 import { TelegramInstance } from '../telegram/telegram.instance.js';
@@ -379,6 +381,42 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     await sweepLiveBot();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toMatch(/^Річ звільнилась/);
+  });
+
+  it('reminds of a cart put aside at the till too, once each, at the price agreed (ЕФ10)', async () => {
+    await openBroadcast(store.storeId, null);
+    await tie();
+    await endBroadcast(store.storeId, 'stop');
+    const { rows } = await pool.query(`SELECT variant_id FROM pos_stock s JOIN pos_variants v ON v.id = s.variant_id
+                                        WHERE v.store_id = $1 ORDER BY v.id`, [store.storeId]);
+    await putAsideForBuyer(store.storeId, null, {
+      client_uuid: randomUUID(),
+      buyer: { handle: MAMA.handle },
+      lines: [
+        { variant_id: Number(rows[0].variant_id), quantity: 1, total_cents: 50000 },
+        { variant_id: Number(rows[1].variant_id), quantity: 1 },
+      ],
+    });
+    await sweepLiveBot();
+    expect(sent.at(-1)!.text).toContain('— 500 ₴');
+    sent.length = 0;
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    const left = (minutes: number) =>
+      pool.query(
+        `UPDATE pos_live_claims SET held_at = NOW() - INTERVAL '2 days', expires_at = NOW() + make_interval(mins => $2)
+          WHERE store_id = $1`,
+        [store.storeId, minutes]
+      );
+    for (const [minutes, count] of [[90, 1], [20, 2]] as const) {
+      await left(minutes);
+      await sweepLiveBot();
+      await sweepLiveBot();
+      expect(sent).toHaveLength(count);
+      expect(sent.at(-1)!.text).toMatch(/^Нагадуємо: бронь діє до /);
+      expect(sent.at(-1)!.text).toMatch(/Сукня · .* — 500 ₴/);
+      expect(sent.at(-1)!.text).toContain('Пальто');
+    }
   });
 
   it('sends only the last reminder for a hold that already has less than half an hour (ЕФ9)', async () => {
