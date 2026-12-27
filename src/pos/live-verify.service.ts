@@ -142,12 +142,17 @@ function ownKey(obj: unknown, key: string): boolean {
 /** What `/<code>/live` needs before anyone types: is there a broadcast to write in. */
 export interface LiveVerifyInfo {
   live: boolean;
+  /** Ф16: the code in the chat is a way in (`path_reserves`). */
+  codes: boolean;
+  /** ЕФ10, Е19: the owner switched «Кошик за ніком без коду» on. */
+  nick_cart: boolean;
 }
 
 /** Null when the store does not broadcast (no `tiktok-live`): the page is a 404 then. */
 export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo | null> {
   const { rows } = await pool.query(
     `SELECT s.module_remotes, COALESCE(ls.path_reserves, TRUE) AS path_reserves,
+            COALESCE(ls.nick_cart, FALSE) AS nick_cart,
             EXISTS (SELECT 1 FROM pos_live_broadcasts b WHERE b.store_id = s.id AND b.ended_at IS NULL) AS live
        FROM pos_stores s
        LEFT JOIN pos_live_settings ls ON ls.store_id = s.id
@@ -155,9 +160,13 @@ export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo |
     [store.id]
   );
   const row = rows[0];
-  // ЕФ8: the owner switched this way off — the page is not there.
-  if (!row || !ownKey(row.module_remotes, LIVE_MODULE) || row.path_reserves === false) return null;
-  return { live: row.live === true };
+  if (!row || !ownKey(row.module_remotes, LIVE_MODULE)) return null;
+  const codes = row.path_reserves !== false;
+  const nickCart = row.nick_cart === true;
+  // ЕФ8: the owner switched this way off — and with no «Кошик за ніком» (ЕФ10)
+  // either, the page is not there.
+  if (!codes && !nickCart) return null;
+  return { live: row.live === true, codes, nick_cart: nickCart };
 }
 
 export interface LiveVerifyStart {
@@ -172,7 +181,8 @@ export interface LiveVerifyStart {
  */
 export async function startLiveVerification(store: ShopStore, body: Record<string, unknown>): Promise<LiveVerifyStart | null> {
   const info = await liveVerifyInfo(store);
-  if (!info) return null;
+  // The page may be there for «Кошик за ніком» alone: the code is still off.
+  if (!info || !info.codes) return null;
   const handle = foldHandle(body.handle);
   if (!handle || handle.length < 2 || handle.length > HANDLE_MAX) {
     throw new OnlineOrderError('Вкажіть свій нік у TikTok — так, як його видно в чаті ефіру.', 400, 'bad_handle');
