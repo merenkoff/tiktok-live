@@ -317,6 +317,11 @@ interface Picked {
   card: number;
   free: number;
   quantity: number;
+  /**
+   * The count as typed. A box emptied to type another number is not «none»:
+   * the line stays (at its last count) until «Прибрати» takes it away.
+   */
+  count: string;
   /** The price per piece for this buyer as typed; empty — the card's. */
   price: string;
 }
@@ -341,7 +346,8 @@ function NewCartSheet({ onClose }: { onClose: () => void }) {
     if (!frame) return;
     setPicked((list) => {
       const hit = list.find((p) => p.variant_id === v.id);
-      if (hit) return list.map((p) => (p.variant_id === v.id ? { ...p, quantity: p.quantity + 1 } : p));
+      if (hit)
+        return list.map((p) => (p.variant_id === v.id ? { ...p, quantity: p.quantity + 1, count: String(p.quantity + 1) } : p));
       return [
         ...list,
         {
@@ -350,6 +356,7 @@ function NewCartSheet({ onClose }: { onClose: () => void }) {
           card: v.price_cents,
           free: v.free,
           quantity: 1,
+          count: '1',
           price: '',
         },
       ];
@@ -357,7 +364,8 @@ function NewCartSheet({ onClose }: { onClose: () => void }) {
   }
 
   const prices = picked.map((p) => parseUah(p.price));
-  const bad = prices.some((p) => p === undefined);
+  const badCount = (p: Picked) => !/^\d+$/.test(p.count.trim()) || Number(p.count) < 1;
+  const bad = prices.some((p) => p === undefined) || picked.some(badCount);
   const lines: TillCartLine[] = picked.map((p, i) => {
     const each = prices[i];
     return { variant_id: p.variant_id, quantity: p.quantity, total_cents: each == null ? null : each * p.quantity };
@@ -412,15 +420,22 @@ function NewCartSheet({ onClose }: { onClose: () => void }) {
                     type="number"
                     min={1}
                     max={Math.max(1, p.free)}
-                    value={p.quantity}
+                    value={p.count}
                     onChange={(e) => {
-                      const q = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                      const count = e.target.value;
+                      const q = Math.floor(Number(count));
                       setPicked((list) =>
-                        q === 0 ? list.filter((x) => x.variant_id !== p.variant_id) : list.map((x) => (x.variant_id === p.variant_id ? { ...x, quantity: q } : x))
+                        list.map((x) =>
+                          x.variant_id === p.variant_id ? { ...x, count, quantity: /^\d+$/.test(count.trim()) && q >= 1 ? q : x.quantity } : x
+                        )
                       );
                     }}
-                    className="h-10 w-16 rounded-sq bg-sq-sidebar px-2 text-center tabular-nums outline-none"
+                    onBlur={() =>
+                      setPicked((list) => list.map((x) => (x.variant_id === p.variant_id && badCount(x) ? { ...x, count: String(x.quantity) } : x)))
+                    }
+                    className={`h-10 w-16 rounded-sq bg-sq-sidebar px-2 text-center tabular-nums outline-none ${badCount(p) ? 'ring-1 ring-sq-danger' : ''}`}
                     aria-label="Кількість"
+                    data-testid="carts-new-quantity"
                   />
                   <input
                     value={p.price}
@@ -433,6 +448,15 @@ function NewCartSheet({ onClose }: { onClose: () => void }) {
                     aria-label="Ціна для покупця за штуку"
                     data-testid="carts-new-price"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setPicked((list) => list.filter((x) => x.variant_id !== p.variant_id))}
+                    className="min-h-10 px-2 text-sm text-sq-secondary hover:text-sq-danger"
+                    aria-label={`Прибрати ${p.caption}`}
+                    data-testid="carts-new-remove"
+                  >
+                    Прибрати
+                  </button>
                 </li>
               ))}
             </ul>

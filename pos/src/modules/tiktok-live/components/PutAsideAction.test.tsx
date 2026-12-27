@@ -31,9 +31,10 @@ vi.mock('../lib/deskApi', async () => {
 });
 vi.mock('../lib/hostPlatform', async () => {
   const real = await vi.importActual<typeof import('../lib/hostPlatform')>('../lib/hostPlatform');
-  return { ...real, hasDeskApi: () => true, useOnline: () => online };
+  return { ...real, hasDeskApi: () => true, useOnline: () => online, usePosShell: () => shell };
 });
 let online = true;
+let shell: 'web' | 'cashier' | 'tablet' = 'web';
 
 const { default: PutAsideAction } = await import('./PutAsideAction');
 const { resetUnanswered } = await import('../lib/asideKeys');
@@ -106,6 +107,7 @@ function render(lines = [cartLine()], onCompleted = vi.fn()) {
 
 beforeEach(() => {
   online = true;
+  shell = 'web';
   resetUnanswered();
   putAside.mockReset();
   carts.mockReset();
@@ -230,5 +232,60 @@ describe('«Відкласти для покупця» (ЕФ10-Б)', () => {
     render([cartLine(), cartLine({ uid: 'w', variant_id: 60, product_name: 'Яблука', variant_label: '', price_per: 1000, quantity: 350 })]);
     expect(screen.getByRole('button', { name: 'Відкласти для покупця' })).toBeDisabled();
     expect(screen.getByTestId('live-aside-hint')).toHaveTextContent('Яблука — на вагу');
+  });
+
+  // Review of #672: a key that got no answer belongs to what it was sent for.
+  it('takes a new key once the buyer is corrected after no answer, and says the first may have held', async () => {
+    const user = userEvent.setup();
+    putAside.mockRejectedValueOnce(new Error('Network Error')).mockResolvedValueOnce(result());
+    render();
+    await user.click(screen.getByRole('button', { name: 'Відкласти для покупця' }));
+    await user.type(screen.getByTestId('aside-phone'), '0671234576');
+    await user.click(screen.getByTestId('aside-submit'));
+    expect(await screen.findByTestId('aside-error')).toHaveTextContent('не відкладе його вдруге');
+    await user.clear(screen.getByTestId('aside-phone'));
+    await user.type(screen.getByTestId('aside-phone'), '0671234567');
+    expect(screen.getByTestId('aside-error')).toHaveTextContent('за попередніми даними покупця');
+    expect(screen.getByTestId('aside-submit')).not.toHaveTextContent('Перевірити ще раз');
+    await user.click(screen.getByTestId('aside-submit'));
+    await waitFor(() => expect(putAside).toHaveBeenCalledTimes(2));
+    const [a, b] = putAside.mock.calls.map((c) => c[0] as { client_uuid: string; buyer: { phone: string } });
+    expect(a!.buyer.phone).toBe('380671234576');
+    expect(b!.buyer.phone).toBe('380671234567');
+    expect(a!.client_uuid).not.toBe(b!.client_uuid);
+  });
+
+  it('keeps the sheet while the write is on its way, and empties the till once it lands', async () => {
+    const user = userEvent.setup();
+    let land: (r: TillCartResult) => void = () => undefined;
+    putAside.mockImplementationOnce(() => new Promise<TillCartResult>((resolve) => (land = resolve)));
+    const onCompleted = render();
+    await user.click(screen.getByRole('button', { name: 'Відкласти для покупця' }));
+    await user.type(screen.getByTestId('aside-phone'), '0671234567');
+    await user.click(screen.getByTestId('aside-submit'));
+    await waitFor(() => expect(putAside).toHaveBeenCalledTimes(1));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getAllByRole('button', { name: 'Закрити' })[0]!);
+    expect(screen.getByTestId('live-aside-sheet')).toBeInTheDocument();
+    land(result());
+    expect(await screen.findByTestId('aside-done')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(onCompleted).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('live-aside-sheet')).not.toBeInTheDocument();
+  });
+
+  it('offers no Viber or Telegram on the desktop till, where they open nothing', async () => {
+    const user = userEvent.setup();
+    shell = 'cashier';
+    putAside.mockResolvedValue(result());
+    render();
+    await user.click(screen.getByRole('button', { name: 'Відкласти для покупця' }));
+    await user.type(screen.getByTestId('aside-phone'), '0671234567');
+    await user.click(screen.getByTestId('aside-submit'));
+    expect(await screen.findByTestId('aside-done')).toBeInTheDocument();
+    expect(screen.queryByTestId('aside-viber')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('aside-telegram')).not.toBeInTheDocument();
+    expect(screen.getByTestId('aside-copy')).toBeInTheDocument();
+    expect(screen.getByTestId('aside-desktop-hint')).toHaveTextContent('Скопіюйте повідомлення');
   });
 });

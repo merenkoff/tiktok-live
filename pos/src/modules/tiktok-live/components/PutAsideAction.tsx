@@ -12,7 +12,7 @@
 // in an exchange or a pre-order, and a seller whose «Прямий ефір» is closed
 // does not get this module's slots at all.
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CheckoutActionProps } from '@host/modules/types';
 import { money } from '../lib/deskWords';
 import { hasDeskApi, useOnline } from '../lib/hostPlatform';
@@ -24,18 +24,47 @@ export default function PutAsideAction({ lines, customer, cartDiscount, onComple
   const online = useOnline();
   const [open, setOpen] = useState(false);
   const [held, setHeld] = useState(false);
+  const [busy, setBusy] = useState(false);
   const plan = useMemo(() => planAside(lines, cartDiscount), [lines, cartDiscount]);
+  // Read by an answer that lands after the sheet is gone (the slot unmounted
+  // with it, the shell navigated): the goods are the buyer's by then, so the
+  // till's cart is emptied all the same.
+  const openRef = useRef(false);
+  const completedRef = useRef(onCompleted);
+  useEffect(() => {
+    completedRef.current = onCompleted;
+  }, [onCompleted]);
+  useEffect(
+    () => () => {
+      openRef.current = false;
+    },
+    []
+  );
+
+  const show = useCallback(() => {
+    openRef.current = true;
+    setHeld(false);
+    setOpen(true);
+  }, []);
 
   // Closing after the goods were put aside IS «готово»: the host empties the
   // cart. Any way out counts, or a backdrop tap would leave goods on the till
-  // that are already the buyer's.
+  // that are already the buyer's. While the write is on its way the sheet
+  // stays: closing under it would leave its answer nowhere to land.
   const close = useCallback(() => {
+    if (busy) return;
+    openRef.current = false;
     setOpen(false);
     if (held) {
       setHeld(false);
       onCompleted();
     }
-  }, [held, onCompleted]);
+  }, [busy, held, onCompleted]);
+
+  const onHeld = useCallback(() => {
+    if (openRef.current) setHeld(true);
+    else completedRef.current();
+  }, []);
 
   if (!hasDeskApi() || (lines.length === 0 && !open)) return null;
 
@@ -55,7 +84,7 @@ export default function PutAsideAction({ lines, customer, cartDiscount, onComple
           type="button"
           className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-[16px] font-semibold text-sq-text ring-1 ring-sq-divider disabled:opacity-50"
           disabled={blocked != null}
-          onClick={() => setOpen(true)}
+          onClick={show}
         >
           Відкласти для покупця
         </button>
@@ -71,7 +100,8 @@ export default function PutAsideAction({ lines, customer, cartDiscount, onComple
             lines={plan.lines}
             totalCents={plan.totalCents}
             customer={customer ? { id: customer.id, name: customer.name, phone: customer.phone ?? null } : null}
-            onHeld={() => setHeld(true)}
+            onHeld={onHeld}
+            onBusy={setBusy}
             onClose={close}
             summary={
               <div className="space-y-1 text-[15px]">
