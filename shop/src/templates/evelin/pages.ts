@@ -537,7 +537,7 @@ function filterForm(
     ${showSale ? html`<label class="ev-check"><input type="checkbox" name="sale" value="1"${listing.sale ? raw(' checked') : ''}> Лише зі знижкою</label>` : ''}
     <label class="ev-check"><input type="checkbox" name="available" value="1"${listing.available ? raw(' checked') : ''}> Лише в наявності</label>
     <div class="ev-filter-actions">
-      <button class="ev-btn" type="submit">Показати товари${page.total ? ` (${page.total})` : ''}</button>
+      <button class="ev-btn" type="submit">Показати товари</button>
       ${changed ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}${path}${reset ? `?${reset}` : ''}">Скинути</a>` : ''}
     </div>
   </form>
