@@ -42,6 +42,8 @@ export function buyerName(claim: Pick<LiveClaim, 'buyer'>): string {
   const b = claim.buyer;
   if (b?.handle) return `@${b.handle.replace(/^@/, '')}`;
   if (b?.nickname) return b.nickname;
+  // ЕФ10: a buyer the till made by phone — the name the shop gave them.
+  if (b?.display_name) return b.display_name;
   return 'покупець';
 }
 

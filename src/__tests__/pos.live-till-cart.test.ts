@@ -45,7 +45,9 @@ import {
   recordComment,
   type LiveDeskEvent,
 } from '../pos/live-desk.service.js';
+import { readFileSync } from 'fs';
 import { runsOf, unitPrices } from '../pos/live-till-price.js';
+import { allocateCartDiscount } from '../pos/sales.service.js';
 import { resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
 import { resetLiveVerifyLimitsForTests } from '../pos/live-verify.service.js';
 import {
@@ -81,6 +83,21 @@ describe('the price of a line put aside (pure)', () => {
     expect(runs.every((r) => r.quantity <= 10)).toBe(true);
     expect(runs.reduce((sum, r) => sum + r.quantity, 0)).toBe(23);
     expect(runs.reduce((sum, r) => sum + (r.price ?? 0) * r.quantity, 0)).toBe(2000);
+  });
+});
+
+// ЕФ10-Б: the till sends each line's sum after its share of the cart discount;
+// the module computes that share itself, and must give what a sale would.
+describe('the cart discount the till shares over its lines', () => {
+  const { cases } = JSON.parse(
+    readFileSync(new URL('./fixtures/live/cart-discount-cases.json', import.meta.url), 'utf8')
+  ) as { cases: Array<{ lines: Array<{ total: number; marked_down: boolean }>; discount: never; shares: number[] }> };
+  it.each(cases.map((c, i) => [i, c] as const))('case %i is shared as a sale shares it', (_i, c) => {
+    const { lineDiscounts } = allocateCartDiscount(
+      c.lines.map((l) => ({ pre_discount_total: l.total, has_product_discount: l.marked_down })),
+      c.discount
+    );
+    expect(lineDiscounts).toEqual(c.shares);
   });
 });
 

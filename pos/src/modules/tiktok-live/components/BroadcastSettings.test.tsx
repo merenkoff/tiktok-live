@@ -53,6 +53,8 @@ describe('BroadcastSettings (ЕФ8)', () => {
     expect(holdChoiceText(480)).toBe('8 годин');
     expect(holdChoiceText(1440)).toBe('1 день');
     expect(holdChoiceText(4320)).toBe('3 дні');
+    expect(holdChoiceText(7200)).toBe('5 днів');
+    expect(holdChoiceText(10080)).toBe('7 днів');
     expect(hoarderChoiceText(0)).toBe('Ніколи — лише вручну');
     expect(hoarderChoiceText(2)).toBe('Після 2 згорілих броней');
   });
@@ -78,6 +80,23 @@ describe('BroadcastSettings (ЕФ8)', () => {
       hoarder_lapses: 2,
     });
     expect(await screen.findByRole('status')).toHaveTextContent(/Збережено/);
+  });
+
+  it('saves the till cart’s hold and «Кошик за ніком» (ЕФ10), and shows neither on a server without them', async () => {
+    const user = userEvent.setup();
+    settings.mockResolvedValue({ ...STORED, till_hold_minutes: 4320, nick_cart: false });
+    const { unmount } = renderWithProviders(<BroadcastSettings />);
+    await user.selectOptions(await screen.findByTestId('till-hold-minutes'), '10080');
+    await user.click(screen.getByTestId('nick-cart'));
+    await user.click(screen.getByTestId('broadcast-settings-save'));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    expect(saveSettings.mock.calls[0]![0]).toMatchObject({ till_hold_minutes: 10080, nick_cart: true });
+    unmount();
+    settings.mockResolvedValue(STORED);
+    renderWithProviders(<BroadcastSettings />);
+    await screen.findByTestId('broadcast-settings-save');
+    expect(screen.queryByTestId('till-hold-minutes')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nick-cart')).not.toBeInTheDocument();
   });
 
   it('warns when no way to the cart is left', async () => {
