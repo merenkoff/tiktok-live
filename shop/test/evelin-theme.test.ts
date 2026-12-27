@@ -510,6 +510,8 @@ it('lays the filters over the dimmed page on a phone, so a tap in them is a tap 
   const form = z('.ev-filters[open]>.ev-filter-form');
   expect(form).toBeGreaterThan(summary);
   expect(css).toMatch(/\.ev-filters\[open\]>summary::before\{content:"";position:fixed;z-index:-1;inset:0/);
+  // The drawer is the phone's below 700 px — the width the list page asks shop.js to shut it under.
+  expect(css).toContain('@media(max-width:699px){.ev-filters[open]{');
   // Nothing after it moves the drawer's layers.
   for (const path of EVELIN.styles.filter((p) => p !== 't/evelin/evelin.css')) {
     expect(file(path), path).not.toMatch(/\.ev-filters\[open\][^{]*\{[^}]*z-index/);
