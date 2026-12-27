@@ -566,14 +566,14 @@ ${checkoutForm(ctx, html`<section class="box" data-summary><p class="muted">За
 /**
  * The checkout form: who, where, how to pay. The site's cart fills `summary`
  * from this browser; a broadcast cart (ЕФ5) draws its lines on the server and
- * names its token and the claims it showed, which the order must match.
+ * names its token, the claims and the sum it showed, which the order must match.
  */
-function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[] }): Html {
+function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[]; totalCents: number }): Html {
   const { shop } = ctx;
   const methods = shop.delivery_methods;
   const payments = shop.payment_methods;
   return html`<form class="checkout" data-checkout${
-    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}"` : ''
+    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}" data-shown-total="${live.totalCents}"` : ''
   } novalidate>
   ${summary}
   <section class="box">
@@ -710,7 +710,7 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
     cart.items.length > 0
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
-${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
+${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id), totalCents: cart.total_cents })}
 ${removeForms}
 ${settled || gone || waitlist || orders ? html`<div class="live-after">${settled}${gone}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>

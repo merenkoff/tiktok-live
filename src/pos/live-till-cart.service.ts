@@ -12,8 +12,12 @@
  *    for the shop to settle (`POST /live/buyers/:id/merge`), never a silent
  *    pick;
  *  - a nick the BUYER types on the cart page is only remembered
- *    (`claimed_handle`) — joining it with the broadcast's buyer is the shop's
- *    act (Е20);
+ *    (`claimed_handle`) and never finds a buyer for the till — joining it with
+ *    the broadcast's buyer is the shop's act (Е20);
+ *  - a joined buyer (`merged_into_id`) still answers for its phone and nick,
+ *    with the buyer it was joined into;
+ *  - a nick alone opens a cart by a key of its own for a day, never by the
+ *    buyer's permanent link;
  *  - what is not on the shelf is not put aside unless the line says `queue`
  *    (Е23), and a line that gets nothing is named in the answer;
  *  - a repeated «Відкласти» (`client_uuid`) answers what the first one did
@@ -31,10 +35,11 @@ import {
   LiveDeskError,
   lockAndReadFree,
   readLiveSettings,
+  softenBuyerTx,
   waitlistLength,
   type LiveClaimView,
 } from './live-desk.service.js';
-import { buyerLinks, newLinkToken, readLiveCart, shopLinkBase, type LiveCartView } from './live-link.service.js';
+import { buyerByToken, buyerLinks, newLinkToken, readBuyerCart, readLiveCart, shopLinkBase, type LiveCartView } from './live-link.service.js';
 import { runsOf, unitPrices } from './live-till-price.js';
 import { foldHandle, takeSlots } from './live-verify.service.js';
 import { normalizeBuyerPhone, OnlineOrderError } from './online-store/orders.service.js';
@@ -124,18 +129,68 @@ export function buyerWords(b: Pick<BuyerRow, 'display_name' | 'nickname' | 'hand
 
 const BUYER_COLUMNS = `id, phone, handle, claimed_handle, nickname, display_name, blocked_at`;
 
-async function lockBuyer(client: DbClient, storeId: number, id: number): Promise<BuyerRow | null> {
-  // A buyer joined into another is that other one (merges re-point, so one step is enough).
-  const { rows } = await client.query(
-    `SELECT COALESCE(merged_into_id, id) AS id FROM pos_live_buyers WHERE id = $1 AND store_id = $2`,
-    [id, storeId]
-  );
-  if (!rows[0]) return null;
-  const locked = await client.query(
-    `SELECT ${BUYER_COLUMNS} FROM pos_live_buyers WHERE id = $1 AND store_id = $2 FOR UPDATE`,
-    [Number(rows[0].id), storeId]
-  );
-  return locked.rows[0] ? buyerRow(locked.rows[0]) : null;
+async function lockBuyer(client: DbClient, storeId: number, namedId: number): Promise<BuyerRow | null> {
+  // A buyer joined into another is that other one. Merges re-point, so one step
+  // is enough — unless one commits while the lock is waited for: then step on.
+  let id: number | null = namedId;
+  for (let step = 0; id !== null && step < 5; step += 1) {
+    const { rows }: { rows: Array<Record<string, unknown>> } = await client.query(
+      `SELECT COALESCE(merged_into_id, id) AS id FROM pos_live_buyers WHERE id = $1 AND store_id = $2`,
+      [id, storeId]
+    );
+    if (!rows[0]) return null;
+    const locked: { rows: Array<Record<string, unknown>> } = await client.query(
+      `SELECT ${BUYER_COLUMNS}, merged_into_id FROM pos_live_buyers WHERE id = $1 AND store_id = $2 FOR UPDATE`,
+      [Number(rows[0].id), storeId]
+    );
+    const row = locked.rows[0];
+    if (!row) return null;
+    if (row.merged_into_id == null) return buyerRow(row);
+    id = Number(row.merged_into_id);
+  }
+  return null;
+}
+
+/**
+ * Whom this phone and this nick belong to. A joined row still answers for its
+ * phone and its nick — with the buyer it was joined into — or the shop would
+ * get a third buyer for a number it has already settled. A nick is one TikTok
+ * or the shop itself named (`handle`), never one a buyer wrote about
+ * themselves (`claimed_handle`): anyone can type anyone's nick on their own
+ * cart page, and the goods would go to them (Е20 — the shop joins the two).
+ */
+async function findTillBuyer(
+  client: DbClient,
+  storeId: number,
+  phone: string | null,
+  handle: string | null
+): Promise<{ byPhone: number | null; byHandle: number | null }> {
+  const phones = phone
+    ? (
+        await client.query(
+          `SELECT t.id FROM pos_live_buyers b JOIN pos_live_buyers t ON t.id = COALESCE(b.merged_into_id, b.id)
+            WHERE b.store_id = $1 AND b.phone = $2
+            ORDER BY (t.blocked_at IS NOT NULL), (b.merged_into_id IS NOT NULL), t.id`,
+          [storeId, phone]
+        )
+      ).rows.map((r) => Number(r.id))
+    : [];
+  // A buyer the broadcast saw comes first (a numeric TikTok id), then one the
+  // desk or the till named by nick.
+  const handles = handle
+    ? (
+        await client.query(
+          `SELECT t.id FROM pos_live_buyers b JOIN pos_live_buyers t ON t.id = COALESCE(b.merged_into_id, b.id)
+            WHERE b.store_id = $1 AND (lower(b.handle) = $2 OR b.tiktok_user_id = '@' || $2)
+            ORDER BY (b.tiktok_user_id IS NOT NULL AND b.tiktok_user_id NOT LIKE '@%') DESC,
+                     (b.merged_into_id IS NOT NULL), t.id
+            LIMIT 1`,
+          [storeId, handle]
+        )
+      ).rows.map((r) => Number(r.id))
+    : [];
+  const byHandle = handles[0] ?? null;
+  return { byPhone: byHandle !== null && phones.includes(byHandle) ? byHandle : (phones[0] ?? null), byHandle };
 }
 
 /**
@@ -172,70 +227,57 @@ export async function resolveTillBuyer(
     throw new LiveDeskError(400, 'Вкажіть телефон або нік покупця в TikTok.', 'buyer_required');
   }
 
-  const byPhone = phone
-    ? (
-        await client.query(
-          `SELECT id FROM pos_live_buyers
-            WHERE store_id = $1 AND phone = $2 AND merged_into_id IS NULL
-            ORDER BY (blocked_at IS NOT NULL), id LIMIT 1`,
-          [storeId, phone]
-        )
-      ).rows[0]
-    : undefined;
-  // A nick: a buyer the broadcast saw comes first (a numeric TikTok id), then
-  // one the desk or the till named by nick, then one who named it themselves.
-  const byHandle = handle
-    ? (
-        await client.query(
-          `SELECT id FROM pos_live_buyers
-            WHERE store_id = $1 AND merged_into_id IS NULL
-              AND (lower(handle) = $2 OR lower(claimed_handle) = $2)
-            ORDER BY (lower(handle) = $2) DESC,
-                     (tiktok_user_id IS NOT NULL AND tiktok_user_id NOT LIKE '@%') DESC, id
-            LIMIT 1`,
-          [storeId, handle]
-        )
-      ).rows[0]
-    : undefined;
-  if (byPhone && byHandle && Number(byPhone.id) !== Number(byHandle.id)) {
-    const [a, b] = await Promise.all([lockBuyer(client, storeId, Number(byPhone.id)), lockBuyer(client, storeId, Number(byHandle.id))]);
-    throw new LiveDeskError(
-      409,
-      `Телефон уже записано за ${buyerWords(a!)}, а нік @${handle} — за ${buyerWords(b!)}. ` +
-        'Об’єднайте їх у «Кошиках» або вкажіть щось одне.',
-      'buyer_conflict'
-    );
-  }
-  const found = byPhone ?? byHandle;
-  if (found) {
-    const buyer = await lockBuyer(client, storeId, Number(found.id));
-    if (!buyer) throw new LiveDeskError(404, 'Такого покупця не знайдено.', 'buyer_not_found');
-    if (buyer.blocked) throw new LiveDeskError(409, `${buyerWords(buyer)} заблоковано — кошик не складається.`, 'blocked');
-    // What the shop typed fills what the buyer lacks; nothing it knows is overwritten.
-    const knownHandle = (buyer.handle ?? buyer.claimed_handle)?.toLowerCase() ?? null;
+  // One cart at a time per store looks for its buyer and makes one: two tills
+  // with one phone (which nothing keeps unique) would otherwise make two.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('pos_live_till_buyer'), $1::int)`, [storeId]);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { byPhone, byHandle } = await findTillBuyer(client, storeId, phone, handle);
+    if (byPhone !== null && byHandle !== null && byPhone !== byHandle) {
+      const { rows } = await client.query(`SELECT ${BUYER_COLUMNS} FROM pos_live_buyers WHERE id = ANY($1::bigint[])`, [
+        [byPhone, byHandle],
+      ]);
+      const words = (id: number) => buyerWords(buyerRow(rows.find((r) => Number(r.id) === id) ?? {}));
+      throw new LiveDeskError(
+        409,
+        `Телефон уже записано за ${words(byPhone)}, а нік @${handle} — за ${words(byHandle)}. ` +
+          'Об’єднайте їх у «Кошиках» або вкажіть щось одне.',
+        'buyer_conflict'
+      );
+    }
+    const found = byPhone ?? byHandle;
+    if (found !== null) {
+      const buyer = await lockBuyer(client, storeId, found);
+      if (!buyer) throw new LiveDeskError(404, 'Такого покупця не знайдено.', 'buyer_not_found');
+      if (buyer.blocked) throw new LiveDeskError(409, `${buyerWords(buyer)} заблоковано — кошик не складається.`, 'blocked');
+      // What the shop typed fills what the buyer lacks; nothing it knows is
+      // overwritten. A nick it typed is the shop's word, so it is `handle`.
+      const { rows } = await client.query(
+        `UPDATE pos_live_buyers
+            SET phone = COALESCE(phone, $2),
+                display_name = COALESCE(display_name, $3),
+                handle = COALESCE(handle, $4),
+                last_seen_at = NOW()
+          WHERE id = $1
+          RETURNING ${BUYER_COLUMNS}`,
+        [buyer.id, phone, name, handle]
+      );
+      return { buyer: buyerRow(rows[0]), created: false };
+    }
+    // A new buyer of the till. A nick the shop typed is a nick of a TikTok user
+    // the broadcast has not seen yet: kept as the desk's «+» keeps one
+    // (`@<nick>` in place of TikTok's id), so the broadcast's comments find it.
+    // The desk's «+» may make that very row meanwhile — then it is found.
     const { rows } = await client.query(
-      `UPDATE pos_live_buyers
-          SET phone = COALESCE(phone, $2),
-              display_name = COALESCE(display_name, $3),
-              claimed_handle = CASE WHEN $4::text IS NOT NULL AND $5 THEN $4 ELSE claimed_handle END,
-              claimed_at = CASE WHEN $4::text IS NOT NULL AND $5 THEN NOW() ELSE claimed_at END,
-              last_seen_at = NOW()
-        WHERE id = $1
-        RETURNING ${BUYER_COLUMNS}`,
-      [buyer.id, phone, name, handle, handle !== null && knownHandle === null]
+      `INSERT INTO pos_live_buyers (store_id, tiktok_user_id, handle, phone, display_name, source)
+       VALUES ($1, $2, $3, $4, $5, 'till')
+       ON CONFLICT (store_id, tiktok_user_id) DO NOTHING
+       RETURNING ${BUYER_COLUMNS}`,
+      [storeId, handle ? `@${handle}` : null, handle, phone, name]
     );
-    return { buyer: buyerRow(rows[0]), created: false };
+    if (rows[0]) return { buyer: buyerRow(rows[0]), created: true };
   }
-  // A new buyer of the till. A nick the shop typed is a nick of a TikTok user
-  // the broadcast has not seen yet: kept as the desk's «+» keeps one
-  // (`@<nick>` in place of TikTok's id), so the broadcast's comments find it.
-  const { rows } = await client.query(
-    `INSERT INTO pos_live_buyers (store_id, tiktok_user_id, handle, phone, display_name, source)
-     VALUES ($1, $2, $3, $4, $5, 'till')
-     RETURNING ${BUYER_COLUMNS}`,
-    [storeId, handle ? `@${handle}` : null, handle, phone, name]
-  );
-  return { buyer: buyerRow(rows[0]), created: true };
+  throw new LiveDeskError(409, 'Цього покупця щойно змінили на іншому пристрої — спробуйте ще раз.', 'buyer_busy');
 }
 
 // ── «Відкласти для покупця» ─────────────────────────────────────────
@@ -543,7 +585,10 @@ export async function listTillCarts(storeId: number): Promise<TillCartSummary[]>
         AND (
           (a.claimed_handle IS NOT NULL
             AND (lower(o.handle) = lower(a.claimed_handle) OR lower(o.claimed_handle) = lower(a.claimed_handle)))
-          OR (a.handle IS NOT NULL AND lower(o.claimed_handle) = lower(a.handle))
+          -- A nick alone in place of TikTok's id (the till's, the desk's «+») and
+          -- the same nick seen in a broadcast are two rows of one person.
+          OR (a.handle IS NOT NULL
+            AND (lower(o.handle) = lower(a.handle) OR lower(o.claimed_handle) = lower(a.handle)))
           OR (a.phone IS NOT NULL AND o.phone = a.phone)
         )
       WHERE a.store_id = $1 AND a.id = ANY($2::bigint[])
@@ -633,7 +678,9 @@ export async function setClaimPrice(
 /**
  * Е20: join a buyer into another — the shop's act. Holds, queue places,
  * orders, the phone, the bot's chat and the link move to `into`; the old
- * link still opens the cart (its row points at `into`). Both rows are locked
+ * link still opens the cart (its row points at `into`). «Лише після оплати» of
+ * either one is the joined buyer's: a second nick must not wash it off. Both
+ * rows are locked
  * in ascending id order.
  */
 export async function mergeBuyers(storeId: number, rawFrom: unknown, body: { into?: unknown }): Promise<TillCartBuyer> {
@@ -642,7 +689,8 @@ export async function mergeBuyers(storeId: number, rawFrom: unknown, body: { int
   if (fromId === intoId) throw new LiveDeskError(400, 'Це той самий покупець.', 'same_buyer');
   const { moved, into } = await inTransaction(async (client) => {
     const { rows } = await client.query(
-      `SELECT ${BUYER_COLUMNS}, merged_into_id, link_token, telegram_chat_id, telegram_linked_at, customer_id, verified_at
+      `SELECT ${BUYER_COLUMNS}, merged_into_id, link_token, telegram_chat_id, telegram_linked_at, customer_id, verified_at,
+              first_paid, first_paid_at, first_paid_auto, first_paid_cleared_at
          FROM pos_live_buyers WHERE store_id = $1 AND id = ANY($2::bigint[])
         ORDER BY id FOR UPDATE`,
       [storeId, [fromId, intoId]]
@@ -691,7 +739,12 @@ export async function mergeBuyers(storeId: number, rawFrom: unknown, body: { int
               telegram_chat_id = CASE WHEN $6 THEN $7::bigint ELSE telegram_chat_id END,
               telegram_linked_at = CASE WHEN $6 THEN $8::timestamptz ELSE telegram_linked_at END,
               link_token = CASE WHEN $9 THEN $10 ELSE link_token END,
-              claimed_handle = CASE WHEN handle IS NULL THEN COALESCE(claimed_handle, $11) ELSE claimed_handle END,
+              handle = COALESCE(handle, $11),
+              claimed_handle = COALESCE(claimed_handle, $12),
+              first_paid = first_paid OR $13,
+              first_paid_at = CASE WHEN $13 AND NOT first_paid THEN $14::timestamptz ELSE first_paid_at END,
+              first_paid_auto = CASE WHEN $13 AND NOT first_paid THEN $15 ELSE first_paid_auto END,
+              first_paid_cleared_at = GREATEST(first_paid_cleared_at, $16::timestamptz),
               last_seen_at = NOW()
         WHERE id = $1
         RETURNING ${BUYER_COLUMNS}`,
@@ -706,10 +759,18 @@ export async function mergeBuyers(storeId: number, rawFrom: unknown, body: { int
         from.telegram_linked_at,
         takeToken,
         from.link_token,
-        from.handle ?? from.claimed_handle,
+        from.handle,
+        from.claimed_handle,
+        from.first_paid === true,
+        from.first_paid_at,
+        from.first_paid_auto === true,
+        from.first_paid_cleared_at,
       ]
     );
-    return { moved: claims.rows.map((r) => Number(r.id)), into: buyerRow(merged[0]) };
+    // What either of them held by their own comments holds nothing now.
+    const softened =
+      from.first_paid === true || target.first_paid === true ? await softenBuyerTx(client, storeId, intoId) : [];
+    return { moved: [...new Set([...claims.rows.map((r) => Number(r.id)), ...softened])], into: buyerRow(merged[0]) };
   });
   logger.info('Live buyers merged', { storeId, from: fromId, into: intoId, claims: moved.length });
   await emitClaims(storeId, moved);
@@ -736,15 +797,15 @@ export async function claimCartHandle(
     throw error;
   }
   if (!handle) throw new OnlineOrderError('Вкажіть нік у TikTok.', 400, 'handle_required');
-  if (typeof rawToken !== 'string') return null;
+  const buyer = await buyerByToken(pool, store.id, rawToken);
+  if (!buyer) return null;
   const { rows } = await pool.query(
-    `UPDATE pos_live_buyers t
-        SET claimed_handle = CASE WHEN t.handle IS NULL THEN $3 ELSE t.claimed_handle END,
-            claimed_at = CASE WHEN t.handle IS NULL THEN NOW() ELSE t.claimed_at END
-       FROM pos_live_buyers b
-      WHERE b.store_id = $1 AND b.link_token = $2 AND t.id = COALESCE(b.merged_into_id, b.id)
-      RETURNING t.claimed_handle`,
-    [store.id, rawToken, handle]
+    `UPDATE pos_live_buyers
+        SET claimed_handle = CASE WHEN handle IS NULL THEN $2 ELSE claimed_handle END,
+            claimed_at = CASE WHEN handle IS NULL THEN NOW() ELSE claimed_at END
+      WHERE id = $1
+      RETURNING claimed_handle`,
+    [buyer.id, handle]
   );
   if (!rows[0]) return null;
   return { claimed_handle: rows[0].claimed_handle ?? null };
@@ -755,8 +816,15 @@ export const NICK_CART_STORE_LIMIT = 60;
 export const NICK_CART_NICK_LIMIT = 10;
 const NICK_CART_WINDOW_MS = 10 * 60_000;
 
+/** How long a key found by nick opens the cart; then the nick is typed again. */
+export const NICK_KEY_HOURS = 24;
+
 export interface NickCartAnswer {
-  /** The cart's token — the page opens `/l/<token>` — or null when a phone must match first. */
+  /**
+   * A key of this visit — the page opens `/l/<key>` — or null when a phone must
+   * match first. Never the buyer's own link: that one opens for ever, with
+   * every order made since, and a nick is known to everyone in the chat.
+   */
   token: string | null;
   /** The cart has a phone and none (or another) was given: «Вкажіть номер, на який оформлено кошик». */
   phone_needed: boolean;
@@ -767,7 +835,9 @@ export interface NickCartAnswer {
  * Е19: the buyer finds their cart by nick alone, without a code in the chat —
  * where the shop switched «Кошик за ніком» on. The page shows the goods; to
  * order, a cart that has a phone wants that phone, and a cart that has none
- * takes the one given. Never the buyer's phone, name or address. Null — the
+ * takes the one given. Never the buyer's phone, name or address — so the key
+ * it hands out (`pos_live_nick_keys`) lives a day, shows no orders, and dies
+ * once the cart is tied to a phone it was not opened with. Null — the
  * same for every way of being wrong — when the switch is off or the nick has
  * nothing held.
  */
@@ -803,17 +873,18 @@ export async function cartByNick(
       message: 'Забагато спроб для цього ніку — спробуйте за кілька хвилин.',
     },
   ]);
-  const token = await inTransaction(async (client) => {
+  const found = await inTransaction(async (client) => {
     const { rows } = await client.query(
-      `SELECT b.id, b.phone FROM pos_live_buyers b
-        WHERE b.store_id = $1 AND b.merged_into_id IS NULL AND b.blocked_at IS NULL
+      `SELECT t.id, t.phone FROM pos_live_buyers b
+         JOIN pos_live_buyers t ON t.id = COALESCE(b.merged_into_id, b.id)
+        WHERE b.store_id = $1 AND t.blocked_at IS NULL
           AND (lower(b.handle) = $2 OR lower(b.claimed_handle) = $2)
           AND EXISTS (SELECT 1 FROM pos_live_claims c
-                       WHERE c.buyer_id = b.id AND c.status = 'held'
+                       WHERE c.buyer_id = t.id AND c.status = 'held'
                          AND (c.expires_at IS NULL OR c.expires_at > NOW()))
-        ORDER BY (lower(b.handle) = $2) DESC, b.id
+        ORDER BY COALESCE(lower(b.handle) = $2, FALSE) DESC, b.id
         LIMIT 1
-        FOR UPDATE`,
+        FOR UPDATE OF t`,
       [store.id, handle]
     );
     const buyer = rows[0];
@@ -825,16 +896,23 @@ export async function cartByNick(
     if (stored === null && phone !== null) {
       await client.query(`UPDATE pos_live_buyers SET phone = $2 WHERE id = $1`, [id, phone]);
     }
-    const made = await client.query(
-      `UPDATE pos_live_buyers SET link_token = COALESCE(link_token, $2) WHERE id = $1 RETURNING link_token`,
-      [id, newLinkToken()]
+    if (!opens) return { id, key: null };
+    const key = newLinkToken();
+    await client.query(`DELETE FROM pos_live_nick_keys WHERE store_id = $1 AND expires_at < NOW()`, [store.id]);
+    await client.query(
+      `INSERT INTO pos_live_nick_keys (token, store_id, buyer_id, phone, expires_at)
+       VALUES ($1, $2, $3, $4, NOW() + make_interval(hours => ${NICK_KEY_HOURS}))`,
+      [key, store.id, id, phone]
     );
-    return { token: String(made.rows[0].link_token), opens };
+    return { id, key };
   });
-  if (!token) return null;
-  const cart = await readLiveCart(store, token.token);
+  if (!found) return null;
+  if (found.key !== null) {
+    const cart = await readLiveCart(store, found.key);
+    return cart ? { token: found.key, phone_needed: false, cart } : null;
+  }
+  const cart = await readBuyerCart(store, found.id);
   if (!cart) return null;
-  if (token.opens) return { token: token.token, phone_needed: false, cart };
   // Until the phone matches: the goods and nothing that leads further — no
   // name, no orders (their keys open the order pages).
   return { token: null, phone_needed: true, cart: { ...cart, buyer: { ...cart.buyer, name: null }, orders: [] } };

@@ -31,6 +31,11 @@
 --   pos_live_cart_requests — one row per «Відкласти» request (client_uuid),
 --                       so a press that got no answer and is pressed again
 --                       puts nothing aside twice.
+--   pos_live_nick_keys — what «Кошик за ніком» hands out: a key to the cart
+--                       for a day, never the buyer's permanent link_token (a
+--                       nick is public, and the link shows every later order).
+--                       `phone` is the one the key was opened or ordered with;
+--                       a cart tied to another phone no longer opens by it.
 
 ALTER TABLE pos_live_buyers ALTER COLUMN tiktok_user_id DROP NOT NULL;
 ALTER TABLE pos_live_buyers ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'tiktok';
@@ -42,9 +47,9 @@ ALTER TABLE pos_live_buyers ADD COLUMN IF NOT EXISTS merged_into_id BIGINT
 ALTER TABLE pos_live_buyers ADD COLUMN IF NOT EXISTS merged_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_pos_live_buyers_phone
-  ON pos_live_buyers (store_id, phone) WHERE phone IS NOT NULL AND merged_into_id IS NULL;
+  ON pos_live_buyers (store_id, phone) WHERE phone IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_pos_live_buyers_handle
-  ON pos_live_buyers (store_id, lower(handle)) WHERE handle IS NOT NULL AND merged_into_id IS NULL;
+  ON pos_live_buyers (store_id, lower(handle)) WHERE handle IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_pos_live_buyers_claimed_handle
   ON pos_live_buyers (store_id, lower(claimed_handle)) WHERE claimed_handle IS NOT NULL AND merged_into_id IS NULL;
 
@@ -72,3 +77,14 @@ CREATE TABLE IF NOT EXISTS pos_live_cart_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (store_id, client_uuid)
 );
+
+CREATE TABLE IF NOT EXISTS pos_live_nick_keys (
+  token TEXT PRIMARY KEY,
+  store_id BIGINT NOT NULL REFERENCES pos_stores(id) ON DELETE CASCADE,
+  buyer_id BIGINT NOT NULL REFERENCES pos_live_buyers(id) ON DELETE CASCADE,
+  phone TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pos_live_nick_keys_store ON pos_live_nick_keys (store_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_pos_live_nick_keys_buyer ON pos_live_nick_keys (buyer_id);

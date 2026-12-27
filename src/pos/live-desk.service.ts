@@ -77,6 +77,18 @@ export type LiveDeskEvent =
 export const liveDeskEvents = new EventEmitter();
 liveDeskEvents.setMaxListeners(0);
 
+/**
+ * What a desk's socket is told of a change, or null for nothing. A cart put
+ * aside at the till (ЕФ10) is no claim of the broadcast: it lives in «Кошики»,
+ * and a desk that got it would ring and draw it among the comments. The bot
+ * hears every event (`startLiveBotKicks`), this one included.
+ */
+export function deskFrameOf(event: LiveDeskEvent): Record<string, unknown> | null {
+  if (event.kind === 'broadcast') return { type: 'liveBroadcast', storeId: event.storeId, broadcast: event.broadcast };
+  if (event.claim.source === 'till') return null;
+  return { type: 'liveClaim', storeId: event.storeId, claim: event.claim };
+}
+
 function emit(event: LiveDeskEvent): void {
   try {
     liveDeskEvents.emit('change', event);
@@ -532,6 +544,14 @@ export function clean(value: unknown, max: number): string | null {
   return t === '' ? null : t.slice(0, max);
 }
 
+/**
+ * The buyer a comment, a «+» or a chat code belongs to, made on first sight.
+ * One the shop joined into another (ЕФ10, `merged_into_id`) IS that other one:
+ * its row stays only so that TikTok's id and the old link still lead there, so
+ * the claim, the marks and the block are the joined buyer's. The joined row is
+ * read and never locked — a merge locks it after its target, and the other
+ * order would let the two wait on each other.
+ */
 export async function upsertBuyer(
   client: DbClient,
   storeId: number,
@@ -540,17 +560,47 @@ export async function upsertBuyer(
   const handle = clean(input.handle, NAME_MAX)?.replace(/^@+/, '') ?? null;
   const userId = clean(input.tiktok_user_id, 40) ?? (handle ? `@${handle.toLowerCase()}` : null);
   if (!userId) return null;
-  const { rows } = await client.query(
-    `INSERT INTO pos_live_buyers (store_id, tiktok_user_id, handle, nickname)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (store_id, tiktok_user_id) DO UPDATE
-       SET handle = COALESCE(EXCLUDED.handle, pos_live_buyers.handle),
-           nickname = COALESCE(EXCLUDED.nickname, pos_live_buyers.nickname),
-           last_seen_at = NOW()
-     RETURNING id, blocked_at, first_paid`,
-    [storeId, userId, handle, clean(input.nickname, NAME_MAX)]
+  const nickname = clean(input.nickname, NAME_MAX);
+  const seen = await client.query(
+    `SELECT merged_into_id FROM pos_live_buyers WHERE store_id = $1 AND tiktok_user_id = $2`,
+    [storeId, userId]
   );
-  return { id: Number(rows[0].id), blocked: rows[0].blocked_at != null, firstPaid: rows[0].first_paid === true };
+  let joined = seen.rows[0]?.merged_into_id == null ? null : Number(seen.rows[0].merged_into_id);
+  if (joined === null) {
+    const { rows } = await client.query(
+      `INSERT INTO pos_live_buyers (store_id, tiktok_user_id, handle, nickname)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (store_id, tiktok_user_id) DO UPDATE
+         SET handle = COALESCE(EXCLUDED.handle, pos_live_buyers.handle),
+             nickname = COALESCE(EXCLUDED.nickname, pos_live_buyers.nickname),
+             last_seen_at = NOW()
+       RETURNING id, blocked_at, first_paid, merged_into_id`,
+      [storeId, userId, handle, nickname]
+    );
+    if (rows[0].merged_into_id == null) {
+      return { id: Number(rows[0].id), blocked: rows[0].blocked_at != null, firstPaid: rows[0].first_paid === true };
+    }
+    // A merge committed between the read and the write.
+    joined = Number(rows[0].merged_into_id);
+  }
+  // Its own nick stays; the one that wrote only fills what it lacks. A merge of
+  // the joined buyer into yet another one may have just committed: step on.
+  for (let step = 0; step < 5; step += 1) {
+    const moved: { rows: Array<Record<string, unknown>> } = await client.query(
+      `UPDATE pos_live_buyers
+          SET handle = COALESCE(handle, $2), nickname = COALESCE(nickname, $3), last_seen_at = NOW()
+        WHERE id = $1
+        RETURNING id, blocked_at, first_paid, merged_into_id`,
+      [joined, handle, nickname]
+    );
+    const row = moved.rows[0];
+    if (!row) return null;
+    if (row.merged_into_id == null) {
+      return { id: Number(row.id), blocked: row.blocked_at != null, firstPaid: row.first_paid === true };
+    }
+    joined = Number(row.merged_into_id);
+  }
+  return null;
 }
 
 // ── stock ───────────────────────────────────────────────────────────
@@ -1236,6 +1286,22 @@ function quantityOf(value: unknown, fallback: number): number {
 }
 
 /**
+ * ЕФ10, Е22: a price was agreed for the goods the claim named. It goes with
+ * the claim to another size of the same product at the same card price, and to
+ * nothing else — a hat's 150 ₴ is no price for a dress.
+ */
+async function priceStillHolds(client: DbClient, claim: Record<string, unknown>, variantId: number): Promise<boolean> {
+  if (claim.price_cents == null || claim.variant_id == null) return false;
+  if (Number(claim.variant_id) === variantId) return true;
+  const { rows } = await client.query(
+    `SELECT 1 FROM pos_variants was JOIN pos_variants now ON now.product_id = was.product_id AND now.price_cents = was.price_cents
+      WHERE was.id = $1 AND now.id = $2`,
+    [claim.variant_id, variantId]
+  );
+  return rows.length > 0;
+}
+
+/**
  * The desk picks the variant for a claim that waits for one (a size, a code
  * not in the catalogue) or changes a queued one's size: it holds if the goods
  * are free, else it queues.
@@ -1264,11 +1330,24 @@ export async function chooseClaimVariant(
       `UPDATE pos_live_claims
           SET product_id = $2, variant_id = $3, status = $4, quantity = $5, requested = $6,
               reason = $7, note = NULL, expires_at = $8, updated_at = NOW(),
+              price_cents = CASE WHEN $9 THEN price_cents END,
+              price_set_by = CASE WHEN $9 THEN price_set_by END,
+              price_set_at = CASE WHEN $9 THEN price_set_at END,
               held_at = CASE WHEN $4 = 'held' THEN NOW() ELSE held_at END,
               closed_at = CASE WHEN $4 = 'cancelled' THEN NOW() ELSE NULL END,
               created_at = CASE WHEN $4 = 'waitlist' AND status <> 'waitlist' THEN NOW() ELSE created_at END
         WHERE id = $1`,
-      [claimId, variant.product_id, variant.id, outcome.status, outcome.quantity, requested, outcome.reason, outcome.expiresAt]
+      [
+        claimId,
+        variant.product_id,
+        variant.id,
+        outcome.status,
+        outcome.quantity,
+        requested,
+        outcome.reason,
+        outcome.expiresAt,
+        await priceStillHolds(client, claim, variant.id),
+      ]
     );
     const rest = await queueRemainderTx(client, storeId, claimId);
     // A queued claim that moved to another size leaves room in its old queue.
@@ -1445,14 +1524,17 @@ function marksOf(row: Record<string, unknown>): LiveBuyerMarks {
 
 /**
  * «Лише після оплати» on: the buyer's open claims stop holding (soft) and the
- * goods they held go to the queue. The caller holds the buyer's row. The
+ * goods they held go to the queue. What the shop itself put aside at the till
+ * (ЕФ10, `source = 'till'`) keeps holding: that is the shop's word, not the
+ * buyer's, and three lapsed comments must not take it back. The caller holds
+ * the buyer's row. The
  * claims are locked before their shelves, as the desk's cancel and the expiry
  * lock them — the other order would let the two wait on each other.
  */
-async function softenBuyerTx(client: DbClient, storeId: number, buyerId: number): Promise<number[]> {
+export async function softenBuyerTx(client: DbClient, storeId: number, buyerId: number): Promise<number[]> {
   const { rows } = await client.query(
     `SELECT id, variant_id, status FROM pos_live_claims
-      WHERE store_id = $1 AND buyer_id = $2 AND status IN ('held', 'waitlist') AND NOT soft
+      WHERE store_id = $1 AND buyer_id = $2 AND status IN ('held', 'waitlist') AND NOT soft AND source <> 'till'
       ORDER BY id FOR UPDATE`,
     [storeId, buyerId]
   );
@@ -1531,7 +1613,7 @@ function optionalFlag(value: unknown, name: string): boolean | undefined {
  * first; `blocked` — their comments hold nothing at all and their open claims
  * close. Taking a mark off gives nothing back that someone else holds now.
  */
-export async function markBuyer(storeId: number, buyerId: number, body: unknown): Promise<LiveBuyerMarks> {
+export async function markBuyer(storeId: number, namedId: number, body: unknown): Promise<LiveBuyerMarks> {
   const input = (body && typeof body === 'object' ? body : {}) as { first_paid?: unknown; blocked?: unknown };
   const firstPaid = optionalFlag(input.first_paid, 'Лише після оплати');
   const blocked = optionalFlag(input.blocked, 'Заблокувати');
@@ -1539,6 +1621,12 @@ export async function markBuyer(storeId: number, buyerId: number, body: unknown)
     throw new LiveDeskError(400, 'Що змінити: «лише після оплати» чи блокування?', 'marks_required');
   }
   const { marks, changed } = await inTransaction(async (client) => {
+    // A desk not read since a merge names the joined row: the marks are the other one's.
+    const joined = await client.query(
+      `SELECT COALESCE(merged_into_id, id) AS id FROM pos_live_buyers WHERE id = $1 AND store_id = $2`,
+      [namedId, storeId]
+    );
+    const buyerId = joined.rows[0] ? Number(joined.rows[0].id) : namedId;
     const { rows } = await client.query(
       `SELECT * FROM pos_live_buyers WHERE id = $1 AND store_id = $2 FOR UPDATE`,
       [buyerId, storeId]

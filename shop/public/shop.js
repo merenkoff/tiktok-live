@@ -631,8 +631,11 @@
         website: String(data.get('website') || ''),
       };
       // The site's cart sends its lines; a broadcast cart names the holds it showed.
-      if (formLive) payload.claim_ids = claimIds;
-      else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
+      if (formLive) {
+        payload.claim_ids = claimIds;
+        // Its sum too: a price changed meanwhile is a changed cart.
+        payload.shown_total_cents = Number(form.getAttribute('data-shown-total'));
+      } else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
       var key = orderKey(payload);
       payload.client_uuid = key;
       submit.disabled = true;

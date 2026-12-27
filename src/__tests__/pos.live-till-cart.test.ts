@@ -22,13 +22,29 @@
 //     opening the cart;
 //   - the buyer's nick on the page is only remembered; «Кошик за ніком» opens
 //     a cart by nick only while switched on, asks the phone where there is
-//     one, and keeps the phone given where there is none.
+//     one, and keeps the phone given where there is none;
+//   - a joined buyer still answers for its nick, phone and TikTok id, with the
+//     one it was joined into; a nick a buyer wrote about themselves finds
+//     nobody for the till; «лише після оплати» survives the joining;
+//   - a nick opens a cart by a key of its own — no orders, no name, never the
+//     permanent link — that a phone tied since shuts;
+//   - the order is refused when the price is not the one the page showed.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
-import { expireLiveClaims, invalidateLiveCodes, openBroadcast, recordComment } from '../pos/live-desk.service.js';
+import {
+  chooseClaimVariant,
+  deskFrameOf,
+  expireLiveClaims,
+  invalidateLiveCodes,
+  liveDeskEvents,
+  markBuyer,
+  openBroadcast,
+  recordComment,
+  type LiveDeskEvent,
+} from '../pos/live-desk.service.js';
 import { runsOf, unitPrices } from '../pos/live-till-price.js';
 import { resetOnlineOrderLimits } from '../pos/online-store/orders.service.js';
 import { resetLiveVerifyLimitsForTests } from '../pos/live-verify.service.js';
@@ -414,6 +430,222 @@ describe.skipIf(!hasDb)('the cart made at the till (ЕФ10)', () => {
     expect((await byNick({ nick: 'with.phone', phone: '067 111 22 44' })).json()).toMatchObject({ phone_needed: false });
 
     expect((await byNick({ nick: 'nobody.here' })).json()).toMatchObject({ code: 'no_cart' });
+  });
+
+  const merge = (from: number, into: number) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/pos/live/buyers/${from}/merge`,
+      headers: auth(store.sellerToken),
+      payload: { into },
+    });
+  const order = (token: string, payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: `/api/pos/public/shop/${store.slug}/live/${token}/orders`, payload });
+  const nickCartOn = () =>
+    pool.query(
+      `INSERT INTO pos_live_settings (store_id, nick_cart) VALUES ($1, TRUE)
+       ON CONFLICT (store_id) DO UPDATE SET nick_cart = TRUE`,
+      [store.storeId]
+    );
+  const lookUp = (body: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: `/api/pos/public/shop/${store.slug}/live-cart-by-nick`, payload: body });
+
+  it('a joined buyer answers for its TikTok id, nick and phone with the one it was joined into', async () => {
+    const SOFIA = { tiktok_user_id: '777010', handle: 'sofia.join', nickname: 'Софія' };
+    const broadcast = await openBroadcast(store.storeId, null);
+    const seen = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: SOFIA, comment: 'A12' });
+    const tiktok = seen!.buyer!.id;
+    const till = (await putAside({ buyer: { phone: '0671112250' }, lines: [{ variant_id: hat, quantity: 1 }] })).json().buyer.id;
+    await pool.query(`UPDATE pos_live_buyers SET phone = '380671112251' WHERE id = $1`, [tiktok]);
+    const done = await merge(tiktok, till);
+    expect(done.statusCode, done.body).toBe(200);
+    expect(done.json().buyer).toMatchObject({ id: till, handle: 'sofia.join', phone: '380671112250' });
+
+    // The next comment of that TikTok account is the joined buyer's.
+    const next = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: SOFIA, comment: 'A12' });
+    expect(next!.buyer!.id).toBe(till);
+    // So are its nick and its old phone at the till: no third buyer.
+    for (const buyer of [{ handle: '@Sofia.Join' }, { phone: '0671112251' }, { handle: 'sofia.join', phone: '0671112251' }]) {
+      const again = await putAside({ buyer, lines: [{ variant_id: dress, quantity: 1, queue: true }] });
+      expect(again.statusCode, again.body).toBe(201);
+      expect(again.json().buyer).toMatchObject({ id: till, created: false });
+    }
+    // And a mark set by a desk that still shows the old row.
+    expect(await markBuyer(store.storeId, tiktok, { first_paid: true })).toMatchObject({ first_paid: true });
+    const { rows } = await pool.query(`SELECT id FROM pos_live_buyers WHERE store_id = $1 AND first_paid`, [store.storeId]);
+    expect(rows.map((r) => Number(r.id))).toEqual([till]);
+  });
+
+  it('a buyer made by nick and joined since is found again, not a second row of the same nick', async () => {
+    const byNick = (await putAside({ buyer: { handle: 'only.nick' }, lines: [{ variant_id: dress, quantity: 1 }] })).json().buyer.id;
+    const byPhone = (await putAside({ buyer: { phone: '0671112252' }, lines: [{ variant_id: dress, quantity: 1 }] })).json().buyer.id;
+    expect((await merge(byNick, byPhone)).statusCode).toBe(200);
+    // Even when nothing but TikTok's place in the row still says the nick.
+    await pool.query(`UPDATE pos_live_buyers SET handle = NULL WHERE store_id = $1`, [store.storeId]);
+    const again = await putAside({ buyer: { handle: 'only.nick' }, lines: [{ variant_id: dress, quantity: 1 }] });
+    expect(again.statusCode, again.body).toBe(201);
+    expect(again.json().buyer.id).toBe(byPhone);
+  });
+
+  it('two tills at once make one buyer, by nick or by phone', async () => {
+    for (const buyer of [{ handle: 'both.tills' }, { phone: '0671112253' }]) {
+      const both = await Promise.all([1, 2].map(() => putAside({ buyer, lines: [{ variant_id: dress, quantity: 1, queue: true }] })));
+      expect(both.map((r) => r.statusCode)).toEqual([201, 201]);
+      expect(both[0]!.json().buyer.id).toBe(both[1]!.json().buyer.id);
+    }
+  });
+
+  it('a nick a buyer wrote about themselves finds nobody for the till; the shop’s own word does', async () => {
+    const mine = await putAside({ buyer: { phone: '0671112254' }, lines: [{ variant_id: dress, quantity: 1 }] });
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/public/shop/${store.slug}/live/${tokenOf(mine.json().link.url)}/handle`,
+      payload: { handle: 'famous.nick' },
+    });
+    const shop = await putAside({ buyer: { handle: 'famous.nick' }, lines: [{ variant_id: dress, quantity: 1 }] });
+    expect(shop.json().buyer).toMatchObject({ created: true });
+    expect(shop.json().buyer.id).not.toBe(mine.json().buyer.id);
+    // «Кошики» still suggests they are one person — the shop decides.
+    const list = (await carts()).json().carts as Array<{ buyer: { id: number }; same_as: Array<{ id: number }> }>;
+    expect(list.find((c) => c.buyer.id === mine.json().buyer.id)!.same_as.map((x) => x.id)).toEqual([shop.json().buyer.id]);
+
+    const other = await putAside({ buyer: { phone: '0671112255' }, lines: [{ variant_id: hat, quantity: 1 }] });
+    const named = await putAside({ buyer: { phone: '0671112255', handle: 'shop.said' }, lines: [{ variant_id: dress, quantity: 1 }] });
+    expect(named.json().buyer).toMatchObject({ id: other.json().buyer.id, handle: 'shop.said' });
+  });
+
+  it('suggests the till’s nick and the same nick seen in a broadcast later as one person', async () => {
+    const till = (await putAside({ buyer: { handle: 'later.seen' }, lines: [{ variant_id: dress, quantity: 1 }] })).json().buyer.id;
+    const broadcast = await openBroadcast(store.storeId, null);
+    const seen = await recordComment({
+      storeId: store.storeId,
+      broadcastId: broadcast.id,
+      buyer: { tiktok_user_id: '777020', handle: 'Later.Seen', nickname: 'Л' },
+      comment: 'A12',
+    });
+    const list = (await carts()).json().carts as Array<{ buyer: { id: number }; same_as: Array<{ id: number }> }>;
+    expect(list.find((c) => c.buyer.id === till)!.same_as.map((x) => x.id)).toEqual([seen!.buyer!.id]);
+    expect(list.find((c) => c.buyer.id === seen!.buyer!.id)!.same_as.map((x) => x.id)).toEqual([till]);
+  });
+
+  it('«лише після оплати» survives the joining, and leaves what the shop itself put aside', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const seen = await recordComment({
+      storeId: store.storeId,
+      broadcastId: broadcast.id,
+      buyer: { tiktok_user_id: '777030', handle: 'pays.first', nickname: 'П' },
+      comment: 'A12',
+    });
+    const marked = (await putAside({ buyer: { phone: '0671112256' }, lines: [{ variant_id: dress, quantity: 1 }] })).json().buyer.id;
+    await markBuyer(store.storeId, marked, { first_paid: true });
+    expect(await freeOf(dress)).toBe(1);
+    expect((await merge(marked, seen!.buyer!.id)).statusCode).toBe(200);
+    const { rows } = await pool.query(`SELECT source, soft, buyer_id FROM pos_live_claims WHERE store_id = $1 ORDER BY source`, [store.storeId]);
+    expect(rows.map((r) => [r.source, r.soft, Number(r.buyer_id)])).toEqual([
+      ['comment', true, seen!.buyer!.id],
+      ['till', false, seen!.buyer!.id],
+    ]);
+    const buyer = await pool.query(`SELECT first_paid FROM pos_live_buyers WHERE id = $1`, [seen!.buyer!.id]);
+    expect(buyer.rows[0].first_paid).toBe(true);
+    // The broadcast's hold holds nothing now; the till's still does.
+    expect(await freeOf(dress)).toBe(2);
+  });
+
+  it('tells the desk’s socket of a broadcast’s claims, never of the till’s', async () => {
+    const events: LiveDeskEvent[] = [];
+    const listen = (event: LiveDeskEvent) => events.push(event);
+    liveDeskEvents.on('change', listen);
+    try {
+      await putAside({ buyer: { phone: '0671112257' }, lines: [{ variant_id: dress, quantity: 1 }] });
+      expect(events.length).toBeGreaterThan(0);
+      expect(events.map(deskFrameOf)).toEqual(events.map(() => null));
+      events.length = 0;
+      const broadcast = await openBroadcast(store.storeId, null);
+      await recordComment({
+        storeId: store.storeId,
+        broadcastId: broadcast.id,
+        buyer: { tiktok_user_id: '777040', handle: 'on.air', nickname: 'О' },
+        comment: 'A12',
+      });
+      expect(events.map((e) => deskFrameOf(e)?.type)).toContain('liveClaim');
+    } finally {
+      liveDeskEvents.off('change', listen);
+    }
+  });
+
+  it('a price goes with the claim to another size at the same card price, and to nothing else', async () => {
+    const product = (await pool.query(`SELECT product_id FROM pos_variants WHERE id = $1`, [dress])).rows[0].product_id;
+    const added = await app.inject({
+      method: 'POST',
+      url: `/api/pos/products/${product}/variants`,
+      headers: auth(store.ownerToken),
+      payload: { attributes: { color: 'біла', size: '104' }, price_cents: 50000, opening_quantity: 0 },
+    });
+    expect(added.statusCode, added.body).toBeLessThan(300);
+    const { rows } = await pool.query(`SELECT id FROM pos_variants WHERE product_id = $1 AND id <> $2`, [product, dress]);
+    const bigger = Number(rows[0].id);
+    try {
+      await pool.query(`UPDATE pos_stock SET quantity = 0 WHERE variant_id = $1`, [dress]);
+      await putAside({ buyer: { phone: '0671112258' }, lines: [{ variant_id: hat, quantity: 1 }] });
+      const queued = await putAside({
+        buyer: { phone: '0671112259' },
+        lines: [{ variant_id: dress, quantity: 1, total_cents: 30000, queue: true }],
+      });
+      const id = queued.json().claims[0].id;
+      expect(await chooseClaimVariant(store.storeId, id, { variant_id: bigger })).toMatchObject({ price_cents: 30000 });
+      await pool.query(`UPDATE pos_live_claims SET status = 'waitlist' WHERE id = $1`, [id]);
+      expect(await chooseClaimVariant(store.storeId, id, { variant_id: hat })).toMatchObject({ price_cents: null });
+    } finally {
+      await pool.query(`DELETE FROM pos_live_claims WHERE store_id = $1`, [store.storeId]);
+      await pool.query(`DELETE FROM pos_variants WHERE id = $1`, [bigger]);
+    }
+  });
+
+  it('refuses an order at a price the page did not show', async () => {
+    const res = await putAside({ buyer: { phone: '0671112260' }, lines: [{ variant_id: dress, quantity: 1, total_cents: 40000 }] });
+    const token = tokenOf(res.json().link.url);
+    const page = (await cartOf(token)).json();
+    const ids = page.items.map((i: { claim_id: number }) => i.claim_id);
+    await app.inject({
+      method: 'POST',
+      url: `/api/pos/live/claims/${ids[0]}/price`,
+      headers: auth(store.sellerToken),
+      payload: { price_cents: 48000 },
+    });
+    const stale = await order(token, form({ claim_ids: ids, shown_total_cents: page.total_cents }));
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ code: 'stale_cart' });
+    const again = (await cartOf(token)).json();
+    const placed = await order(token, form({ claim_ids: ids, shown_total_cents: again.total_cents }));
+    expect(placed.statusCode, placed.body).toBe(201);
+    expect(placed.json().total_cents).toBe(48000);
+  });
+
+  it('a nick opens the cart by a day’s key: not the link, no orders, shut once another phone is tied', async () => {
+    await nickCartOn();
+    const res = await putAside({ buyer: { handle: 'key.only', name: 'Оля Приватна' }, lines: [{ variant_id: dress, quantity: 2 }] });
+    const link = tokenOf(res.json().link.url);
+    const mine = (await lookUp({ nick: 'key.only' })).json().token as string;
+    const stranger = (await lookUp({ nick: 'key.only' })).json().token as string;
+    expect(new Set([link, mine, stranger]).size).toBe(3);
+    const page = (await cartOf(mine)).json();
+    expect(page.buyer.name).toBe('@key.only');
+
+    const placed = await order(mine, form({ claim_ids: page.items.map((i: { claim_id: number }) => i.claim_id) }));
+    expect(placed.statusCode, placed.body).toBe(201);
+    // Whoever only knew the nick is out; the one who ordered sees no address there either.
+    expect((await cartOf(stranger)).statusCode).toBe(404);
+    expect((await cartOf(mine)).json()).toMatchObject({ items: [], orders: [] });
+    expect((await cartOf(link)).json().orders).toHaveLength(1);
+
+    // The next cart is ordered by a key only for the phone it is tied to.
+    await putAside({ buyer: { handle: 'key.only' }, lines: [{ variant_id: dress, quantity: 1 }] });
+    const next = (await cartOf(mine)).json();
+    const ids = next.items.map((i: { claim_id: number }) => i.claim_id);
+    const wrong = await order(mine, form({ claim_ids: ids, buyer: { name: 'Хтось Інший', phone: '0670000001' } }));
+    expect(wrong.json()).toMatchObject({ code: 'phone_locked' });
+    await pool.query(`UPDATE pos_live_nick_keys SET expires_at = NOW() - INTERVAL '1 minute' WHERE token = $1`, [mine]);
+    expect((await cartOf(mine)).statusCode).toBe(404);
   });
 
   it('the broadcast settings carry the till’s term and the nick switch', async () => {
