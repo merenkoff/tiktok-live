@@ -255,7 +255,8 @@ export async function deskLinks(
   return {
     // ЕФ8: a way the owner switched off is not offered.
     links: base != null && settings.paths.link,
-    reserve_url: base && settings.paths.reserves ? `${base}/live` : null,
+    // ЕФ10: the same page opens a cart by nick, so it is the profile's address then too.
+    reserve_url: base && (settings.paths.reserves || settings.nick_cart) ? `${base}/live` : null,
     buyers: buyers.rows.map((row) => ({
       id: Number(row.id),
       link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
