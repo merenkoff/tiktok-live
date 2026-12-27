@@ -891,7 +891,9 @@ async function holdOrQueue(
  * ЕФ9, Е7: a claim that holds less than it asked («A12 98 x2», one free)
  * queues the rest as a claim of its own — the same buyer, comment and size,
  * keeping the first claim's place in the queue (its `created_at`) — and the
- * first one asks for what it holds. Nothing for a soft claim (no queue place,
+ * first one asks for what it holds. The rest goes with its claim: closed with
+ * it (`closeRemaindersTx`), and behind the others once it lapsed
+ * (`requeueRemaindersTx`). Nothing for a soft claim (no queue place,
  * ЕФ8), a full queue (the rest is simply not taken) or a claim that holds all.
  * The caller holds the variant's shelf lock. Returns the queued claim's id.
  */
@@ -915,7 +917,9 @@ async function queueRemainderTx(client: DbClient, storeId: number, claimId: numb
        (store_id, broadcast_id, buyer_id, comment, code, product_id, variant_id, quantity, requested,
         size_text, status, reason, note, source, expires_at, created_by, soft, created_at,
         price_cents, price_set_by, price_set_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, 'waitlist', NULL, 'remainder', $10, $11, $12, FALSE, $13,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, 'waitlist', NULL, 'remainder', $10, $11, $12, FALSE,
+             -- Copied in SQL: a JS date drops the microseconds the two are matched by.
+             (SELECT created_at FROM pos_live_claims WHERE id = $13),
              $14, $15, $16)
      RETURNING id`,
     [
@@ -931,13 +935,57 @@ async function queueRemainderTx(client: DbClient, storeId: number, claimId: numb
       claim.source,
       expires,
       claim.created_by,
-      claim.created_at,
+      claimId,
       claim.price_cents,
       claim.price_set_by,
       claim.price_set_at,
     ]
   );
   return Number(inserted.rows[0].id);
+}
+
+/** The queued rest `r` of a claim `c`: the same buyer, variant and place (`queueRemainderTx`). */
+const REMAINDER_OF_SQL = `c.id = ANY($1::bigint[]) AND c.store_id = $2 AND r.store_id = c.store_id AND r.id <> c.id
+        AND r.buyer_id = c.buyer_id AND r.variant_id = c.variant_id AND r.created_at = c.created_at
+        AND r.status = 'waitlist' AND r.note = 'remainder'`;
+
+/**
+ * The buyer or the desk let these holds go: the rest of the same «x2» goes too
+ * — it is first in the queue, so the goods would come straight back to the one
+ * who gave them up. Before `promoteWaitlist`. Returns the closed claims.
+ */
+async function closeRemaindersTx(
+  client: DbClient,
+  storeId: number,
+  claimIds: readonly number[],
+  reason: 'desk' | 'buyer_removed'
+): Promise<number[]> {
+  const { rows } = await client.query(
+    `UPDATE pos_live_claims r
+        SET status = 'cancelled', reason = $3, closed_at = NOW(), updated_at = NOW()
+       FROM pos_live_claims c
+      WHERE ${REMAINDER_OF_SQL}
+      RETURNING r.id`,
+    [[...claimIds], storeId, reason]
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+/**
+ * These holds lapsed: the rest of the same «x2» waits on, but behind everyone
+ * already in the queue, or one buyer would keep the only one for as many holds
+ * as they asked for. Before `promoteWaitlist`. Returns the moved claims.
+ */
+async function requeueRemaindersTx(client: DbClient, storeId: number, claimIds: readonly number[]): Promise<number[]> {
+  const { rows } = await client.query(
+    `UPDATE pos_live_claims r
+        SET created_at = NOW(), updated_at = NOW()
+       FROM pos_live_claims c
+      WHERE ${REMAINDER_OF_SQL}
+      RETURNING r.id`,
+    [[...claimIds], storeId]
+  );
+  return rows.map((r) => Number(r.id));
 }
 
 interface CodeSetRow {
@@ -1236,7 +1284,10 @@ export async function chooseClaimVariant(
   return view;
 }
 
-/** The desk's «Скасувати»: the claim closes; goods it held go to the queue. */
+/**
+ * The desk's «Скасувати»: the claim closes; goods it held go to the queue —
+ * past the queued rest of the same «x2», which closes with it.
+ */
 export async function cancelClaim(storeId: number, claimId: number): Promise<LiveClaimView> {
   const changed = await inTransaction(async (client) => {
     const { rows } = await client.query(
@@ -1256,11 +1307,12 @@ export async function cancelClaim(storeId: number, claimId: number): Promise<Liv
         WHERE id = $1`,
       [claimId]
     );
+    const rest = claim.status === 'held' ? await closeRemaindersTx(client, storeId, [claimId], 'desk') : [];
     const promoted =
       variantId !== null && (claim.status === 'held' || claim.status === 'waitlist')
         ? await promoteWaitlist(client, storeId, [variantId])
         : [];
-    return [claimId, ...promoted];
+    return [claimId, ...rest, ...promoted];
   });
   await emitClaims(storeId, changed);
   const [view] = await claimViews(pool, storeId, { ids: [claimId] });
@@ -1270,7 +1322,8 @@ export async function cancelClaim(storeId: number, claimId: number): Promise<Liv
 /**
  * ЕФ9, Е6: the buyer takes one hold out of their own cart («Прибрати»). Only
  * a claim of this buyer that holds now (a soft one too); it closes as
- * `buyer_removed` and the goods go to the queue in the same transaction. The
+ * `buyer_removed`, with the queued rest of the same «x2», and the goods go to
+ * the queue in the same transaction. The
  * caller holds the buyer's row (the cart's order: buyer → claim → shelf).
  * Returns the claims that changed, or null when the claim is not the buyer's
  * or no longer holds.
@@ -1295,8 +1348,9 @@ export async function removeBuyerClaimTx(
       WHERE id = $1`,
     [claimId]
   );
+  const rest = await closeRemaindersTx(client, storeId, [claimId], 'buyer_removed');
   const promoted = variantId !== null && claim.soft !== true ? await promoteWaitlist(client, storeId, [variantId]) : [];
-  return [claimId, ...promoted];
+  return [claimId, ...rest, ...promoted];
 }
 
 /**
@@ -1711,9 +1765,12 @@ export async function expireLiveClaims(): Promise<{ ended: number; expired: numb
             RETURNING id, buyer_id, held_at, soft, source`,
           [group.ids]
         );
+        const expiredIds = done.rows.map((r) => Number(r.id));
+        const requeued = await requeueRemaindersTx(client, group.storeId, expiredIds);
         const up = group.variantId !== null ? await promoteWaitlist(client, group.storeId, [group.variantId]) : [];
         return {
-          expired: done.rows.map((r) => Number(r.id)),
+          expired: expiredIds,
+          requeued,
           promoted: up,
           // Holds that held and lapsed — what the «лише після оплати» rule counts.
           lapsedBuyers: done.rows
@@ -1728,7 +1785,7 @@ export async function expireLiveClaims(): Promise<{ ended: number; expired: numb
         list.push(...changed.lapsedBuyers);
         lapsedByStore.set(group.storeId, list);
       }
-      await emitClaims(group.storeId, [...changed.expired, ...changed.promoted]);
+      await emitClaims(group.storeId, [...new Set([...changed.expired, ...changed.requeued, ...changed.promoted])]);
     } catch (error) {
       logger.error('Live desk: expiry failed for a variant', {
         storeId: group.storeId,

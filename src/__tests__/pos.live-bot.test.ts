@@ -345,8 +345,11 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '3 hours' WHERE broadcast_id = $1`, [broadcast.id]);
     await sweepLiveBot();
     expect(sent).toHaveLength(0);
-    // Ninety minutes: the early one, once.
+    // Ninety minutes: the early one, once — not for a hold that has only begun.
     await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '90 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    await pool.query(`UPDATE pos_live_claims SET held_at = NOW() - INTERVAL '40 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
     await sweepLiveBot();
     await sweepLiveBot();
     expect(sent).toHaveLength(1);
@@ -357,6 +360,25 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     await sweepLiveBot();
     expect(sent).toHaveLength(2);
     expect(sent[1]!.text).toMatch(/^Нагадуємо: бронь діє до /);
+  });
+
+  it('says «річ звільнилась» after the broadcast without a reminder in the same minute (ЕФ9, Е11)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const first = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: OLHA, comment: 'K7' });
+    await tie();
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'K7' });
+    await endBroadcast(store.storeId, 'stop');
+    await sweepLiveBot();
+    sent.length = 0;
+    await pool.query(`UPDATE pos_live_broadcasts SET ended_at = NOW() - INTERVAL '40 minutes' WHERE id = $1`, [broadcast.id]);
+    await pool.query(`UPDATE pos_live_settings SET night_pause = FALSE WHERE store_id = $1`, [store.storeId]);
+    // The default hold is as long as the early reminder's window: 120 minutes.
+    await cancelClaim(store.storeId, first!.id);
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '119 minutes' WHERE broadcast_id = $1 AND status = 'held'`, [broadcast.id]);
+    await sweepLiveBot();
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Річ звільнилась/);
   });
 
   it('sends only the last reminder for a hold that already has less than half an hour (ЕФ9)', async () => {

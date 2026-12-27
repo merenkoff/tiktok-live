@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
 import { createStaff, createSupportSession } from '../pos/auth.service.js';
+import { localDateString } from '../pos/core/localDate.js';
 import { superKeyId } from '../pos/core/superAuth.js';
 import { publicStorefront } from '../pos/online-store/storefront-content.js';
 import {
@@ -15,9 +16,15 @@ import {
 const route = '/api/pos/online-store/storefront';
 const settings = '/api/pos/online-store/settings';
 const empty = { version: 0, timezone: 'Europe/Kyiv', storefront: {} };
+// Days on the shop's own calendar, counted from its today (never «24 hours ago»).
+function kyivDay(offset: number): string {
+  const day = new Date(localDateString('Europe/Kyiv') + 'T00:00:00Z');
+  day.setUTCDate(day.getUTCDate() + offset);
+  return day.toISOString().slice(0, 10);
+}
 const live = {
   primary: '@Main', backups: ['@Second', 'Third'], selected: 'SECOND',
-  weekly: [{ day: 7, time: '23:59' }, { day: 1, time: '00:00' }], cancelled_on: '2096-02-29',
+  weekly: [{ day: 7, time: '23:59' }, { day: 1, time: '00:00' }], cancelled_on: kyivDay(1),
 };
 
 describe('buyer projection', () => {
@@ -239,6 +246,9 @@ describe.skipIf(!hasDb)('owner storefront content', () => {
       { live: { weekly: [{ day: 2, time: '24:00' }] } }, { live: { weekly: [{ day: 1, time: '1:15' }] } },
       { live: { weekly: [{ day: 1, time: '01:15', url: 'url' }] } }, { live: { weekly: [live.weekly[0], live.weekly[0]] } },
       { live: { cancelled_on: '2026-02-29' } }, { live: { url: 'x' } }, { timezone: 'UTC' }, { store_id: other.storeId },
+      { live: { cancelled_on: kyivDay(2) } }, { live: { cancelled_on: '2096-02-29' } },
+      { announcement: 'а\u202Eб' }, { hero: { title: 'а\u2066б' } }, { about: 'а\u000bб' }, { about: 'а\u0085б' },
+      { announcement: 'а\u001fб' }, { about: 'а\u007fб' },
     ];
     for (const body of [
       {}, { changes: {}, version: 0 }, { version: -1, changes: { about: 'a' } },
@@ -257,5 +267,7 @@ describe.skipIf(!hasDb)('owner storefront content', () => {
     });
     expect(valid.statusCode).toBe(200);
     expect((await save({ announcement: null }, 1)).statusCode).toBe(200);
+    // A tab and a line break are text: the about block keeps them.
+    expect((await save({ about: 'Склад:\tбавовна\nДогляд' }, 2)).statusCode).toBe(200);
   });
 });

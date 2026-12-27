@@ -450,7 +450,8 @@ describe('the night stylesheet', () => {
   it('leaves the paper to the day: nothing on the sheet itself is recoloured', () => {
     // What gets the night's values are the places of the sky; the sheet — `.ev-main` — is given the day's own paper.
     const sky = rules.find((rule) => rule.body.includes('--ev-text:var(--ev-night-ink)'))!;
-    expect(sky.selectors).toEqual(['.ev-night .ev-cover', '.ev-night .ev-community', '.ev-night .ev-social', '.ev-night .ev-foot']);
+    // The announcement sits between the cover and chapter one, so it is the same sky, not a strip of paper.
+    expect(sky.selectors).toEqual(['.ev-night .ev-cover', '.ev-night .ev-notice', '.ev-night .ev-community', '.ev-night .ev-social', '.ev-night .ev-foot']);
     const sheet = rules.find((rule) => rule.selectors.includes('.ev-night .ev-main'))!;
     expect(sheet.body).toContain('--ev-sheet:var(--ev-bg)');
     expect(sheet.body).toContain('background:var(--ev-sheet)');

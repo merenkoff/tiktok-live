@@ -97,13 +97,18 @@ export function merge(current: Content, changes: Changes): Content {
   return result;
 }
 
+// The server's own rule (storefront-content.ts): control characters, but a tab
+// and a line break, and the bidi marks that would reorder what a buyer reads.
+// eslint-disable-next-line no-control-regex -- finding these characters is the point
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+
 export function issuesFor(draft: Content) {
   const errors: Record<string, string> = {};
   function check(field: string, value: string | undefined, limit: number) {
     const text = clean(value);
     if ([...text].length > limit) errors[field] = 'Скоротіть текст до ' + limit + ' символів.';
     if (field !== 'about' && /[\n\u2028\u2029]/u.test(text)) errors[field] = 'Вкажіть один рядок.';
-    if (text.includes('\0') || /[\ud800-\udfff]/u.test(text)) errors[field] = 'Приберіть некоректний символ.';
+    if (HIDDEN.test(text) || /[\ud800-\udfff]/u.test(text)) errors[field] = 'Приберіть некоректний символ.';
   }
   if (draft.hero && !clean(draft.hero.title))
     errors['hero.title'] = 'Вкажіть заголовок або поверніть стандартний вигляд.';

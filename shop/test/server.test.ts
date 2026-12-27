@@ -524,12 +524,18 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect((await server.inject({ method: 'POST', url: '/evelin/api/live/bad/orders', payload: body })).statusCode).toBe(404);
   });
 
-  it('offers «Прибрати» on every line, asked once more and posted as a plain form button (ЕФ9)', async () => {
+  it('offers «Прибрати» on every line, asked once more and posted by a form of its own (ЕФ9)', async () => {
     const { server } = app(cartAt(CART));
     const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
     expect(page).toContain('<summary>Прибрати</summary>');
-    expect(page).toContain(`formaction="/evelin/l/${TOKEN}/remove/11" formmethod="post" formnovalidate data-live-remove`);
-    expect(page).toContain(`formaction="/evelin/l/${TOKEN}/remove/12"`);
+    expect(page).toContain(`<form id="live-remove-11" method="post" action="/evelin/l/${TOKEN}/remove/11" data-live-remove-form hidden></form>`);
+    expect(page).toContain('form="live-remove-11">Так, прибрати</button>');
+    // Enter in a field presses the checkout's FIRST submit button: it must be the
+    // order's, so nothing else in that form may submit it.
+    const checkout = /<form class="checkout"[\s\S]*?<\/form>/.exec(page)![0];
+    const own = (checkout.match(/<button type="submit"[^>]*>/g) ?? []).filter((b) => !b.includes(' form="'));
+    expect(own).toEqual(['<button type="submit" class="btn big" data-submit>']);
+    expect(page).toContain(`action="/evelin/l/${TOKEN}/remove/12"`);
   });
 
   it('removes a hold through the API and goes back to the cart, the form\'s fields never sent on', async () => {

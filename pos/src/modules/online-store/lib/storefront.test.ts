@@ -66,6 +66,13 @@ describe('storefront draft', () => {
       'live.selected',
       'time4',
     ]);
+    // The server's hidden characters: a bidi override, a control character; a tab stays text.
+    expect(issuesFor({ announcement: 'а\u202Eб', about: 'а\u0085б', hero: { title: 'а\u2066б' } })).toEqual({
+      announcement: 'Приберіть некоректний символ.',
+      about: 'Приберіть некоректний символ.',
+      'hero.title': 'Приберіть некоректний символ.',
+    });
+    expect(issuesFor({ about: 'Склад:\tбавовна\nДогляд' })).toEqual({});
     expect(profileNick('https://www.tiktok.com/@u.name?x=1')).toBe('u.name');
     expect(profileNick('https://other.test/@name')).toBe('');
     expect(normalize({ live: { primary: '@Main', backups: ['@A'], selected: 'a' } }).live).toEqual({
