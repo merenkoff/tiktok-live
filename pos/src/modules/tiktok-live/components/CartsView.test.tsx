@@ -1,0 +1,175 @@
+// The Live Shop — Copyright (c) 2026 Serhii Merenkov / Technologies LLC
+// Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
+// Commercial use requires a separate agreement: mer.sergei@gmail.com
+
+// ЕФ10-Б: «Кошики» — the price for the buyer on a line (Е22), «Це той самий
+// покупець?» (Е20) and «Новий кошик» from the desk.
+
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '@host/test/utils';
+import type { LiveClaim, LiveFrame, TillCartResult, TillCartSummary } from '../types';
+
+const carts = vi.fn<[], Promise<TillCartSummary[]>>();
+const setPrice = vi.fn(async (_id: number, _p: number | null) => ({}) as LiveClaim);
+const merge = vi.fn(async (_b: number, _i: number) => ({}));
+const find = vi.fn(async () => [{ product_id: 5, name: 'Сукня', image_url: null, thumb_url: null, codes: ['A12'], match: 'code', code: 'A12' }]);
+const frame = vi.fn<[number, string | null | undefined], Promise<LiveFrame>>();
+const putAside = vi.fn<[unknown], Promise<TillCartResult>>();
+
+vi.mock('../lib/deskApi', async () => {
+  const real = await vi.importActual<typeof import('../lib/deskApi')>('../lib/deskApi');
+  return {
+    ...real,
+    deskApi: {
+      ...real.deskApi,
+      carts: () => carts(),
+      setPrice: (id: number, p: number | null) => setPrice(id, p),
+      merge: (b: number, i: number) => merge(b, i),
+      find: () => find(),
+      frame: (id: number, code?: string | null) => frame(id, code),
+      putAside: (b: unknown) => putAside(b),
+      links: async () => [],
+    },
+  };
+});
+
+const { CartsView } = await import('./CartsView');
+const { useCarts } = await import('../hooks/useCarts');
+
+function claim(id: number, over: Partial<LiveClaim> = {}): LiveClaim {
+  return {
+    id,
+    broadcast_id: null,
+    status: 'held',
+    reason: null,
+    note: null,
+    source: 'till',
+    comment: '',
+    code: null,
+    quantity: 1,
+    requested: 1,
+    size_text: null,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    created_at: new Date().toISOString(),
+    held_at: null,
+    closed_at: null,
+    online_order_id: null,
+    waitlist_position: null,
+    price_cents: null,
+    buyer: { id: 7, tiktok_user_id: null, handle: null, nickname: null, display_name: 'Оля', source: 'till' },
+    product: { id: 5, name: 'Сукня' },
+    variant: { id: 51, label: '98', price_cents: 69000 },
+    ...over,
+  };
+}
+
+const CART: TillCartSummary = {
+  buyer: {
+    id: 7,
+    name: 'Оля',
+    source: 'till',
+    display_name: 'Оля',
+    handle: null,
+    nickname: null,
+    claimed_handle: 'mama_olia',
+    phone: '380671234567',
+    first_paid: false,
+  },
+  claims: [claim(1, { price_cents: 60000 })],
+  total_cents: 60000,
+  hold_until: new Date(Date.now() + 86_400_000).toISOString(),
+  link: { url: 'https://shop.example/evelin/l/abc', given_at: null, opened_at: null },
+  same_as: [{ id: 3, name: '@mama_olia', source: 'tiktok' }],
+};
+
+function View() {
+  const state = useCarts(true);
+  return <CartsView carts={state} />;
+}
+
+beforeEach(() => {
+  carts.mockReset();
+  carts.mockResolvedValue([CART]);
+  setPrice.mockClear();
+  merge.mockClear();
+  putAside.mockReset();
+});
+
+describe('«Кошики» (ЕФ10-Б)', () => {
+  it('shows the agreed price over the card’s and changes it', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<View />);
+    const line = await screen.findByTestId('cart-line');
+    expect(within(line).getByTestId('cart-line-price')).toHaveTextContent(/600 ₴\s*690 ₴/);
+    await user.click(within(line).getByTestId('cart-line-price-edit'));
+    const input = within(line).getByTestId('cart-line-price-input');
+    await user.clear(input);
+    await user.type(input, '550');
+    await user.click(within(line).getByTestId('cart-line-price-save'));
+    await waitFor(() => expect(setPrice).toHaveBeenCalledWith(1, 55000));
+    expect(carts.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('joins the till buyer into the broadcast’s after a question (Е20)', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<View />);
+    const same = await screen.findByTestId('cart-same');
+    expect(same).toHaveTextContent('@mama_olia (з ефіру)');
+    await user.click(within(same).getByTestId('cart-same-ask'));
+    expect(merge).not.toHaveBeenCalled();
+    await user.click(within(same).getByTestId('cart-same-yes'));
+    await waitFor(() => expect(merge).toHaveBeenCalledWith(7, 3));
+  });
+
+  it('makes a new cart from the desk with a price per piece', async () => {
+    const user = userEvent.setup();
+    carts.mockResolvedValue([]);
+    frame.mockResolvedValue({
+      product: { id: 5, name: 'Сукня', image_url: null, thumb_url: null },
+      code: 'A12',
+      filter: {},
+      codes: [],
+      variants: [
+        { id: 51, label: '98', attributes: {}, price_cents: 69000, compare_at_cents: null, stock: 3, free: 2, held: 1, waitlist: 0 },
+        { id: 52, label: '104', attributes: {}, price_cents: 69000, compare_at_cents: null, stock: 0, free: 0, held: 0, waitlist: 0 },
+      ],
+    });
+    putAside.mockResolvedValue({
+      buyer: { id: 9, name: '@mama', phone: null, handle: 'mama', claimed_handle: null, created: true },
+      claims: [claim(4, { price_cents: 50000, quantity: 2, buyer: { id: 9, tiktok_user_id: '@mama', handle: 'mama', nickname: null } })],
+      short: [],
+      link: null,
+      link_error: 'Вітрину вимкнено.',
+      replay: false,
+    });
+    renderWithProviders(<View />);
+    expect(await screen.findByTestId('carts-empty')).toBeInTheDocument();
+    await user.click(screen.getByTestId('carts-new'));
+    await user.type(screen.getByTestId('product-search-input'), 'A12');
+    await user.click(screen.getByRole('button', { name: 'Знайти' }));
+    await user.click(await screen.findByRole('button', { name: 'A12' }));
+    const sizes = await screen.findAllByTestId('carts-new-variant');
+    expect(sizes[1]).toBeDisabled();
+    await user.click(sizes[0]!);
+    await user.click(sizes[0]!);
+    // Emptying the count to type another keeps the line and its price (#672).
+    await user.type(screen.getByTestId('carts-new-price'), '500');
+    await user.clear(screen.getByTestId('carts-new-quantity'));
+    expect(screen.getAllByTestId('carts-new-price')).toHaveLength(1);
+    expect(screen.getByTestId('carts-new-next')).toBeDisabled();
+    await user.type(screen.getByTestId('carts-new-quantity'), '2');
+    await user.click(screen.getByTestId('carts-new-next'));
+    await user.type(screen.getByTestId('aside-handle'), 'mama');
+    await user.click(screen.getByTestId('aside-submit'));
+    await waitFor(() => expect(putAside).toHaveBeenCalledTimes(1));
+    expect(putAside.mock.calls[0]![0]).toMatchObject({
+      buyer: { handle: 'mama' },
+      lines: [{ variant_id: 51, quantity: 2, total_cents: 100000 }],
+    });
+    expect(await screen.findByTestId('aside-link-error')).toHaveTextContent('Вітрину вимкнено.');
+    // Without a link the message asks for the delivery in words, and goes all the same.
+    expect(decodeURIComponent(screen.getByTestId('aside-viber').getAttribute('href')!)).toContain('Відклали для вас');
+  });
+});
