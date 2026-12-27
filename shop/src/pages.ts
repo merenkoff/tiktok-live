@@ -566,14 +566,14 @@ ${checkoutForm(ctx, html`<section class="box" data-summary><p class="muted">За
 /**
  * The checkout form: who, where, how to pay. The site's cart fills `summary`
  * from this browser; a broadcast cart (ЕФ5) draws its lines on the server and
- * names its token and the claims it showed, which the order must match.
+ * names its token, the claims and the sum it showed, which the order must match.
  */
-function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[] }): Html {
+function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[]; totalCents: number }): Html {
   const { shop } = ctx;
   const methods = shop.delivery_methods;
   const payments = shop.payment_methods;
   return html`<form class="checkout" data-checkout${
-    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}"` : ''
+    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}" data-shown-total="${live.totalCents}"` : ''
   } novalidate>
   ${summary}
   <section class="box">
@@ -667,9 +667,14 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
     const picture = imageUrl(ctx, item.thumb_url ?? item.image_url);
+    // ЕФ9, Е6: «Прибрати» asks once more (a <details>, no script). The button
+    // belongs to a small form of its own after the checkout (`form=`), never to
+    // the checkout: there it would be the first submit button, the one Enter in
+    // any field presses. Plain HTML, so it works without the page's script.
+    const remove = html`<details class="live-remove" data-live-remove-box><summary>Прибрати</summary><button type="submit" class="remove" form="live-remove-${String(item.claim_id)}">Так, прибрати</button></details>`;
     return html`<li><span class="line-main">${picture ? html`<img src="${picture}" alt="" width="56" height="56" loading="lazy">` : ''}<span>${item.name}${
       item.label ? html` <span class="muted">· ${item.label}</span>` : ''
-    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}</span></span><span>${
+    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}${remove}</span></span><span>${
       item.compare_at_cents ? html`<s class="muted">${uah(item.compare_at_cents * item.quantity)}</s> ` : ''
     }${uah(item.price_cents * item.quantity)}</span></li>`;
   })}</ul>
@@ -677,6 +682,10 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   ${holdsText ? html`<p class="muted"${cart.first_paid ? raw(' data-live-first-paid') : ''}>${holdsText}</p>` : ''}
   ${more}
 </section>`;
+  const removeForms = cart.items.map(
+    (item) =>
+      html`<form id="live-remove-${String(item.claim_id)}" method="post" action="${ctx.root}/l/${token}/remove/${String(item.claim_id)}" data-live-remove-form hidden></form>`
+  );
   const settled = other.length
     ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
         (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
@@ -701,7 +710,8 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
     cart.items.length > 0
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
-${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
+${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id), totalCents: cart.total_cents })}
+${removeForms}
 ${settled || gone || waitlist || orders ? html`<div class="live-after">${settled}${gone}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}

@@ -75,6 +75,9 @@ export const deskApi = {
   saveSettings: (patch: Partial<LiveBroadcastSettings> | { paths: Partial<LiveBroadcastSettings['paths']> }) =>
     deskRequest<LiveBroadcastSettings>('put', '/live/broadcast-settings', patch),
   cancel: (claimId: number) => deskRequest<LiveClaim>('post', `/live/claims/${claimId}/cancel`),
+  /** ЕФ9: goods came back — what is free of this variant holds for the oldest in its queue. */
+  promoteWaitlist: (variantId: number) =>
+    deskRequest<{ promoted: number; claim_ids: number[] }>('post', '/live/waitlist/promote', { variant_id: variantId }),
   add: (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
     deskRequest<LiveClaim>('post', '/live/claims', {
       ...buyer,

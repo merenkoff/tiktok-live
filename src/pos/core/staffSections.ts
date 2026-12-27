@@ -50,6 +50,11 @@ export const SECTION_ROUTES: Readonly<Record<string, readonly string[]>> = {
     'POST /live/claims',
     'POST /live/claims/:id/variant',
     'POST /live/claims/:id/cancel',
+    'POST /live/waitlist/promote',
+    'POST /live/carts',
+    'GET /live/carts',
+    'POST /live/claims/:id/price',
+    'POST /live/buyers/:id/merge',
     'POST /live/buyers/links',
     // ЕФ8: the broadcast's settings (the owner's), the frame, a buyer's marks.
     'GET /live/broadcast-settings',

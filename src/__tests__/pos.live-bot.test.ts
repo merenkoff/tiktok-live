@@ -19,6 +19,7 @@
 //     store with no bot sends nothing, «/stop» ends it all.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
 import { cancelClaim, endBroadcast, invalidateLiveCodes, openBroadcast, recordComment } from '../pos/live-desk.service.js';
 import {
@@ -32,6 +33,7 @@ import {
   useSessionBot,
   type HoldLine,
 } from '../pos/live-bot.service.js';
+import { putAsideForBuyer } from '../pos/live-till-cart.service.js';
 import { resetLiveVerifyLimitsForTests, verifyFromComment } from '../pos/live-verify.service.js';
 import { replyTo } from '../telegram/live-bot.dialog.js';
 import { TelegramInstance } from '../telegram/telegram.instance.js';
@@ -330,6 +332,106 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(sent[1]!.text).toMatch(/^Нагадуємо: бронь діє до /);
     await sweepLiveBot();
     expect(sent).toHaveLength(2);
+  });
+
+  it('reminds twice: two hours before the end and again half an hour before (ЕФ9, Е11)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await tie();
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await endBroadcast(store.storeId, 'stop');
+    await sweepLiveBot();
+    sent.length = 0;
+    await pool.query(`UPDATE pos_live_broadcasts SET ended_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [broadcast.id]);
+    await pool.query(`UPDATE pos_live_settings SET night_pause = FALSE WHERE store_id = $1`, [store.storeId]);
+    // Three hours to go: neither yet.
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '3 hours' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    // Ninety minutes: the early one, once — not for a hold that has only begun.
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '90 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    await pool.query(`UPDATE pos_live_claims SET held_at = NOW() - INTERVAL '40 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Нагадуємо: бронь діє до /);
+    // Twenty minutes: the last one, once.
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '20 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    await sweepLiveBot();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.text).toMatch(/^Нагадуємо: бронь діє до /);
+  });
+
+  it('says «річ звільнилась» after the broadcast without a reminder in the same minute (ЕФ9, Е11)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const first = await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: OLHA, comment: 'K7' });
+    await tie();
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'K7' });
+    await endBroadcast(store.storeId, 'stop');
+    await sweepLiveBot();
+    sent.length = 0;
+    await pool.query(`UPDATE pos_live_broadcasts SET ended_at = NOW() - INTERVAL '40 minutes' WHERE id = $1`, [broadcast.id]);
+    await pool.query(`UPDATE pos_live_settings SET night_pause = FALSE WHERE store_id = $1`, [store.storeId]);
+    // The default hold is as long as the early reminder's window: 120 minutes.
+    await cancelClaim(store.storeId, first!.id);
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '119 minutes' WHERE broadcast_id = $1 AND status = 'held'`, [broadcast.id]);
+    await sweepLiveBot();
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toMatch(/^Річ звільнилась/);
+  });
+
+  it('reminds of a cart put aside at the till too, once each, at the price agreed (ЕФ10)', async () => {
+    await openBroadcast(store.storeId, null);
+    await tie();
+    await endBroadcast(store.storeId, 'stop');
+    const { rows } = await pool.query(`SELECT variant_id FROM pos_stock s JOIN pos_variants v ON v.id = s.variant_id
+                                        WHERE v.store_id = $1 ORDER BY v.id`, [store.storeId]);
+    await putAsideForBuyer(store.storeId, null, {
+      client_uuid: randomUUID(),
+      buyer: { handle: MAMA.handle },
+      lines: [
+        { variant_id: Number(rows[0].variant_id), quantity: 1, total_cents: 50000 },
+        { variant_id: Number(rows[1].variant_id), quantity: 1 },
+      ],
+    });
+    await sweepLiveBot();
+    expect(sent.at(-1)!.text).toContain('— 500 ₴');
+    sent.length = 0;
+    await sweepLiveBot();
+    expect(sent).toHaveLength(0);
+    const left = (minutes: number) =>
+      pool.query(
+        `UPDATE pos_live_claims SET held_at = NOW() - INTERVAL '2 days', expires_at = NOW() + make_interval(mins => $2)
+          WHERE store_id = $1`,
+        [store.storeId, minutes]
+      );
+    for (const [minutes, count] of [[90, 1], [20, 2]] as const) {
+      await left(minutes);
+      await sweepLiveBot();
+      await sweepLiveBot();
+      expect(sent).toHaveLength(count);
+      expect(sent.at(-1)!.text).toMatch(/^Нагадуємо: бронь діє до /);
+      expect(sent.at(-1)!.text).toMatch(/Сукня · .* — 500 ₴/);
+      expect(sent.at(-1)!.text).toContain('Пальто');
+    }
+  });
+
+  it('sends only the last reminder for a hold that already has less than half an hour (ЕФ9)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await tie();
+    await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await endBroadcast(store.storeId, 'stop');
+    await sweepLiveBot();
+    sent.length = 0;
+    await pool.query(`UPDATE pos_live_broadcasts SET ended_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [broadcast.id]);
+    await pool.query(`UPDATE pos_live_settings SET night_pause = FALSE WHERE store_id = $1`, [store.storeId]);
+    await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() + INTERVAL '20 minutes' WHERE broadcast_id = $1`, [broadcast.id]);
+    await sweepLiveBot();
+    await sweepLiveBot();
+    expect(sent).toHaveLength(1);
   });
 
   it('unties a chat that blocked the bot, tries a failed send again, sends nothing without a bot', async () => {

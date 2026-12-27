@@ -37,7 +37,7 @@
 .ev-night .ev-k-home .ev-main{padding-top:0}
 
 /* ── what is written on the sky reads the same properties as on paper, with the night's values ── */
-.ev-night .ev-cover,.ev-night .ev-community,.ev-night .ev-social,.ev-night .ev-foot{
+.ev-night .ev-cover,.ev-night .ev-notice,.ev-night .ev-community,.ev-night .ev-social,.ev-night .ev-foot{
   --ev-text:var(--ev-night-ink);--ev-sub:var(--ev-night-sub);--ev-bg:var(--ev-night);--ev-surface:rgba(251,246,243,.07);--ev-rule:rgba(197,202,224,.32);
   --ev-accent:var(--ev-glow);--ev-accent-ink:var(--ev-night);--ev-second:var(--ev-night-link);--ev-plum:var(--ev-glow);--ev-navy:var(--ev-glow);--ev-blush-soft:var(--ev-dusk);
   color:var(--ev-text)}
@@ -45,7 +45,7 @@
 .ev-night .ev-community .ev-channel-sign,.ev-night .ev-social .ev-channel-sign{box-shadow:inset 0 0 0 1.5px var(--ev-glow)}
 
 /* ── the home page opens in the sky: the cover and chapter one, as wide as the sheet; the paper begins under them with a cloud's edge ── */
-.ev-night .ev-cover,.ev-night .ev-community{margin:0 calc(-1*max(16px,env(safe-area-inset-right))) 0 calc(-1*max(16px,env(safe-area-inset-left)));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));border-radius:0;background:var(--ev-night)}
+.ev-night .ev-cover,.ev-night .ev-notice,.ev-night .ev-community{margin:0 calc(-1*max(16px,env(safe-area-inset-right))) 0 calc(-1*max(16px,env(safe-area-inset-left)));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));border-radius:0;background:var(--ev-night)}
 .ev-night .ev-community{position:relative;padding-top:22px;padding-bottom:46px}
 /* The running head's own margin stays inside the sky (else a strip of paper shows above it). */
 .ev-night .ev-cover-air{display:flow-root}

@@ -678,13 +678,19 @@ export async function writeOrderTx(
   client: DbClient,
   store: ShopStore,
   clean: CleanOrder,
-  lines: ReadonlyArray<{ variant_id: number; quantity: number }>,
+  /**
+   * A line may carry its own price (ЕФ10, Е22: what the shop agreed with a
+   * broadcast's buyer) with the old price to strike through; else the card's
+   * from `prices`.
+   */
+  lines: ReadonlyArray<{ variant_id: number; quantity: number; unit_price_cents?: number; compare_at_cents?: number | null }>,
   prices: ReadonlyMap<number, FreeRow>,
   options: { source: 'web' | 'live'; liveBuyerId?: number | null; event?: Record<string, unknown> }
 ): Promise<{ id: number; number: number; customerId: number }> {
   const customerId = await customerFor(client, store.id, clean.name, clean.phone);
   const number = await nextCounterValue(client, store.id, 'online_order');
-  const total = lines.reduce((sum, l) => sum + prices.get(l.variant_id)!.price_cents * l.quantity, 0);
+  const unitOf = (l: (typeof lines)[number]) => l.unit_price_cents ?? prices.get(l.variant_id)!.price_cents;
+  const total = lines.reduce((sum, l) => sum + unitOf(l) * l.quantity, 0);
 
   const head = await client.query(
     `INSERT INTO pos_online_orders
@@ -724,8 +730,12 @@ export async function writeOrderTx(
         orderId,
         line.variant_id,
         line.quantity,
-        row.price_cents,
-        row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+        unitOf(line),
+        line.unit_price_cents != null
+          ? (line.compare_at_cents ?? null)
+          : row.compare_at_cents != null && row.compare_at_cents > row.price_cents
+            ? row.compare_at_cents
+            : null,
         row.product_name,
         row.label,
         index,

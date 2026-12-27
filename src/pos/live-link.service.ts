@@ -16,7 +16,8 @@
 // - **The page orders exactly what it showed.** The buyer's browser sends the
 //   claim ids it drew; anything else holding now (a claim the desk added, one
 //   that lapsed, one cancelled) is a 409 `stale_cart` and the page reloads —
-//   never an order for goods the buyer did not see.
+//   never an order for goods the buyer did not see. So is another sum than the
+//   page showed (`shown_total_cents`, ЕФ10): a price may change under it.
 // - **The hold moves, it is not taken again.** In one transaction the claims
 //   become `ordered` (they stop holding) and the order is written (it starts
 //   holding, for the online store's own `hold_minutes`). `pos_stock_reserved`
@@ -45,7 +46,7 @@
 import { randomBytes } from 'crypto';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
-import { emitClaims, LiveDeskError, readLiveSettings } from './live-desk.service.js';
+import { emitClaims, LiveDeskError, readLiveSettings, removeBuyerClaimTx } from './live-desk.service.js';
 import { safeImageUrl } from './public-menu/menu.service.js';
 import { primaryDomainOf } from './store-domains.service.js';
 import { SHOP_NAME_SQL, SHOP_ORDERABLE_SQL } from './online-store/sql.js';
@@ -85,7 +86,7 @@ const CART_MAX_CLAIMS = 60;
 const ORDERS_SHOWN = 5;
 const ORDERS_DAYS = 30;
 
-function newToken(): string {
+export function newLinkToken(): string {
   return randomBytes(18).toString('base64url');
 }
 
@@ -164,7 +165,7 @@ export async function buyerLinks(
   for (const id of ids) {
     await pool.query(
       `UPDATE pos_live_buyers SET link_token = COALESCE(link_token, $3) WHERE id = $1 AND store_id = $2`,
-      [id, storeId, newToken()]
+      [id, storeId, newLinkToken()]
     );
   }
   const { rows } = await pool.query(
@@ -293,8 +294,8 @@ export interface LiveCartItem {
 
 /** What `/<code>/l/<token>` shows. No phone, no comment text, nothing of the shop's staff. */
 export interface LiveCartView {
-  /** The name the buyer wrote under in the broadcast. */
-  buyer: { name: string | null };
+  /** The name the buyer wrote under in the broadcast (or the shop's name for them). */
+  buyer: { name: string | null; asks_handle?: boolean; contact_known?: boolean };
   items: LiveCartItem[];
   total_cents: number;
   /** Some of the goods are held by a broadcast still on: they hold until it ends and then some. */
@@ -319,24 +320,71 @@ export interface LiveCartView {
   orders: Array<{ client_uuid: string; number: string; status_text: string; total_cents: number; created_at: string }>;
 }
 
-async function buyerByToken(
+export interface TokenBuyer {
+  id: number;
+  handle: string | null;
+  nickname: string | null;
+  display_name: string | null;
+  claimed_handle: string | null;
+  phone: string | null;
+  /** The key «Кошик за ніком» gave (ЕФ10, Е19) opened it, not the buyer's own link. */
+  by_nick: boolean;
+}
+
+/**
+ * The buyer a page's token opens: their own link, or a day's key found by
+ * nick. A key opens only while the cart is tied to no phone, or to the one the
+ * key was given for — whoever knew just the nick is out once the buyer's phone
+ * is known.
+ */
+export async function buyerByToken(
   client: DbClient,
   storeId: number,
   rawToken: unknown,
-  lock = false
-): Promise<{ id: number; handle: string | null; nickname: string | null } | null> {
+  lock = false,
+  step = 0
+): Promise<TokenBuyer | null> {
   if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
-  const { rows } = await client.query(
-    `SELECT id, handle, nickname FROM pos_live_buyers
-      WHERE store_id = $1 AND link_token = $2${lock ? ' FOR UPDATE' : ''}`,
+  const read = `SELECT t.id, t.handle, t.nickname, t.display_name, t.claimed_handle, t.phone, t.merged_into_id`;
+  const forUpdate = lock ? ' FOR UPDATE OF t' : '';
+  // ЕФ10: a buyer the shop joined into another opens that other one's cart.
+  let { rows } = await client.query(
+    `${read}, NULL AS key_phone, FALSE AS by_nick
+       FROM pos_live_buyers b
+       JOIN pos_live_buyers t ON t.id = COALESCE(b.merged_into_id, b.id)
+      WHERE b.store_id = $1 AND b.link_token = $2${forUpdate}`,
     [storeId, rawToken]
   );
+  if (!rows[0]) {
+    ({ rows } = await client.query(
+      `${read}, k.phone AS key_phone, TRUE AS by_nick
+         FROM pos_live_nick_keys k
+         JOIN pos_live_buyers b ON b.id = k.buyer_id
+         JOIN pos_live_buyers t ON t.id = COALESCE(b.merged_into_id, b.id)
+        WHERE k.store_id = $1 AND k.token = $2 AND k.expires_at > NOW()${forUpdate}`,
+      [storeId, rawToken]
+    ));
+  }
   const row = rows[0];
-  return row ? { id: Number(row.id), handle: row.handle ?? null, nickname: row.nickname ?? null } : null;
+  if (!row) return null;
+  // Joined into another while the lock was waited for: that other one's cart.
+  if (row.merged_into_id != null) return step < 5 ? buyerByToken(client, storeId, rawToken, lock, step + 1) : null;
+  if (row.by_nick === true && row.phone != null && row.phone !== row.key_phone) return null;
+  return {
+    id: Number(row.id),
+    handle: row.handle ?? null,
+    nickname: row.nickname ?? null,
+    display_name: row.display_name ?? null,
+    claimed_handle: row.claimed_handle ?? null,
+    phone: row.phone ?? null,
+    by_nick: row.by_nick === true,
+  };
 }
 
 interface HeldRow extends FreeRow {
   claim_id: number;
+  /** ЕФ10, Е22: the price agreed with the buyer for one unit, or null — the card's. */
+  claim_price_cents: number | null;
   product_id: number;
   quantity: number;
   expires_at: string | null;
@@ -349,7 +397,7 @@ interface HeldRow extends FreeRow {
  */
 async function heldClaims(client: DbClient, storeId: number, buyerId: number, lock = false): Promise<HeldRow[]> {
   const { rows } = await client.query(
-    `SELECT c.id AS claim_id, c.variant_id, c.quantity, c.expires_at,
+    `SELECT c.id AS claim_id, c.variant_id, c.quantity, c.expires_at, c.price_cents AS claim_price_cents,
             p.id AS product_id, p.name AS product_name, p.online_name, p.image_url,
             v.label, v.price_cents, v.compare_at_cents
        FROM pos_live_claims c
@@ -365,6 +413,7 @@ async function heldClaims(client: DbClient, storeId: number, buyerId: number, lo
   );
   return rows.map((row) => ({
     claim_id: Number(row.claim_id),
+    claim_price_cents: row.claim_price_cents == null ? null : Number(row.claim_price_cents),
     product_id: Number(row.product_id),
     variant_id: Number(row.variant_id),
     quantity: Number(row.quantity),
@@ -460,10 +509,48 @@ async function otherHolds(storeId: number, buyerId: number): Promise<Array<{ nam
   return rows.map((row) => ({ name: String(row.product_name), label: String(row.label ?? '') }));
 }
 
+/**
+ * What one unit of a held claim costs the buyer, and the old price beside it:
+ * the price agreed with them (ЕФ10, Е22) with the card's struck through when
+ * it is dearer — or, with none agreed, the card's price and its markdown.
+ */
+export function pricedOf(row: Pick<HeldRow, 'claim_price_cents' | 'price_cents' | 'compare_at_cents'>): {
+  price_cents: number;
+  compare_at_cents: number | null;
+} {
+  const was = Math.max(row.compare_at_cents ?? 0, row.price_cents);
+  if (row.claim_price_cents != null) {
+    return { price_cents: row.claim_price_cents, compare_at_cents: was > row.claim_price_cents ? was : null };
+  }
+  return {
+    price_cents: row.price_cents,
+    compare_at_cents:
+      row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+  };
+}
+
 /** The buyer's cart by their token, or null (the same for every way of being wrong). */
 export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise<LiveCartView | null> {
   const buyer = await buyerByToken(pool, store.id, rawToken);
   if (!buyer) return null;
+  const cart = await cartView(store, buyer);
+  if (!buyer.by_nick) return cart;
+  // Found by nick alone (Е19): the goods, never the name or the orders — an
+  // order's page has the city, the warehouse and the parcel's number.
+  return { ...cart, buyer: { ...cart.buyer, name: buyer.handle ? `@${buyer.handle}` : null }, orders: [] };
+}
+
+/** The same cart by the buyer's id, for the server's own use: whoever shows it decides what of it. */
+export async function readBuyerCart(store: ShopStore, buyerId: number): Promise<LiveCartView | null> {
+  const { rows } = await pool.query(
+    `SELECT id, handle, nickname, display_name, claimed_handle, phone FROM pos_live_buyers WHERE id = $1 AND store_id = $2`,
+    [buyerId, store.id]
+  );
+  const row = rows[0];
+  return row ? cartView(store, { ...row, id: Number(row.id) }) : null;
+}
+
+async function cartView(store: ShopStore, buyer: Omit<TokenBuyer, 'by_nick'>): Promise<LiveCartView> {
   const held = await heldClaims(pool, store.id, buyer.id);
   const shown = held.slice(0, CART_MAX_CLAIMS);
   const other = await otherHolds(store.id, buyer.id);
@@ -502,9 +589,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
       name: row.online_name ?? row.product_name,
       label: row.label,
       quantity: row.quantity,
-      price_cents: row.price_cents,
-      compare_at_cents:
-        row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
+      ...pricedOf(row),
       image_url: image,
       thumb_url: image ? thumbUrlOf(image) : null,
     };
@@ -512,7 +597,13 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
   const live = shown.some((row) => row.expires_at == null);
   const ends = shown.map((row) => row.expires_at).filter((at): at is string => at != null).sort();
   return {
-    buyer: { name: buyer.nickname ?? (buyer.handle ? `@${buyer.handle}` : null) },
+    buyer: {
+      name: buyer.nickname ?? (buyer.handle ? `@${buyer.handle}` : buyer.display_name),
+      // ЕФ10: the page asks the nick only of a buyer nobody knows by one (Е20)…
+      asks_handle: buyer.handle === null && buyer.claimed_handle === null,
+      // …and asks to follow the shop's channels when there is no phone to call (Е18).
+      contact_known: buyer.phone !== null,
+    },
     items,
     total_cents: items.reduce((sum, item) => sum + item.price_cents * item.quantity, 0),
     live,
@@ -538,12 +629,53 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
 
 /** The page says it was opened: the desk's «відкрито». False for a token that is not this store's. */
 export async function markLiveCartSeen(store: ShopStore, rawToken: unknown): Promise<boolean> {
-  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return false;
-  const { rowCount } = await pool.query(
-    `UPDATE pos_live_buyers SET link_opened_at = NOW() WHERE store_id = $1 AND link_token = $2`,
-    [store.id, rawToken]
-  );
-  return (rowCount ?? 0) > 0;
+  const buyer = await buyerByToken(pool, store.id, rawToken);
+  if (!buyer) return false;
+  // «Посилання відкрито» is about the link the shop sent, not a cart found by nick.
+  if (!buyer.by_nick) await pool.query(`UPDATE pos_live_buyers SET link_opened_at = NOW() WHERE id = $1`, [buyer.id]);
+  return true;
+}
+
+/**
+ * ЕФ9, Е6: «Прибрати» on the cart — the buyer takes one hold out. Locks the
+ * buyer first (as an order does), then the claim and its shelf; the goods go
+ * to the queue at once. Null for a token that is not this store's; a 409
+ * `stale_cart` when the claim is not the buyer's or no longer holds. Answers
+ * the cart as it is now.
+ */
+export async function removeLiveCartClaim(
+  store: ShopStore,
+  rawToken: unknown,
+  rawClaimId: unknown
+): Promise<LiveCartView | null> {
+  if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
+  const claimId = Number(rawClaimId);
+  const client = await pool.connect();
+  let changed: number[];
+  try {
+    await client.query('BEGIN');
+    const buyer = await buyerByToken(client, store.id, rawToken, true);
+    if (!buyer) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const removed = Number.isInteger(claimId) && claimId > 0
+      ? await removeBuyerClaimTx(client, store.id, buyer.id, claimId)
+      : null;
+    if (removed === null) {
+      throw new OnlineOrderError('Ваш кошик змінився — ми оновили сторінку.', 409, 'stale_cart');
+    }
+    await client.query('COMMIT');
+    changed = removed;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  logger.info('Live cart: the buyer removed a hold', { storeId: store.id, claimId });
+  await emitClaims(store.id, changed);
+  return readLiveCart(store, rawToken);
 }
 
 function claimIdsOf(raw: unknown): number[] {
@@ -565,7 +697,7 @@ function claimIdsOf(raw: unknown): number[] {
 export async function createLiveOrder(
   store: ShopStore,
   rawToken: unknown,
-  input: OrderInput & { claim_ids?: unknown }
+  input: OrderInput & { claim_ids?: unknown; shown_total_cents?: unknown }
 ): Promise<{ order: BuyerOrderView; created: boolean } | null> {
   if (typeof rawToken !== 'string' || !LINK_TOKEN_RE.test(rawToken)) return null;
   const clean = cleanOrder(store, input, { items: false });
@@ -608,18 +740,34 @@ export async function createLiveOrder(
     if (now.length !== shown.length || now.some((id, i) => id !== shown[i])) {
       throw new OnlineOrderError('Ваш кошик змінився — ми оновили сторінку, перевірте й підтвердіть ще раз.', 409, 'stale_cart');
     }
+    // ЕФ10, Е22: the same goods at another price is another cart too — the desk
+    // may change a hold's price, or the shop the card's, while the page is open.
+    // A page drawn before it could say its sum says none.
+    const total = held.reduce((sum, row) => sum + pricedOf(row).price_cents * row.quantity, 0);
+    if (input.shown_total_cents != null && input.shown_total_cents !== total) {
+      throw new OnlineOrderError('Ціна в кошику змінилась — ми оновили сторінку, перевірте й підтвердіть ще раз.', 409, 'stale_cart');
+    }
+    // Е19: a cart found by nick is ordered only for the phone it is tied to.
+    if (buyer.by_nick && buyer.phone !== null && clean.phone !== buyer.phone) {
+      throw new OnlineOrderError('Цей кошик закріплено за іншим номером. Напишіть продавцю.', 409, 'phone_locked');
+    }
     // Only now is it an attempt to order: an unknown token, a changed cart or
     // nothing held must not use up the store's or the buyer's window.
     takeOrderSlots(store, clean.phone);
 
-    // One line per variant, in the order the buyer took them.
-    const quantities = new Map<number, number>();
+    // One line per variant and price (ЕФ10, Е22: two holds of one dress at two
+    // agreed prices are two lines), in the order the buyer took them.
+    const grouped = new Map<string, { variant_id: number; quantity: number; unit_price_cents: number; compare_at_cents: number | null }>();
     const prices = new Map<number, FreeRow>();
     for (const row of held) {
-      quantities.set(row.variant_id, (quantities.get(row.variant_id) ?? 0) + row.quantity);
+      const priced = pricedOf(row);
+      const key = `${row.variant_id}:${priced.price_cents}`;
+      const line = grouped.get(key);
+      if (line) line.quantity += row.quantity;
+      else grouped.set(key, { variant_id: row.variant_id, quantity: row.quantity, unit_price_cents: priced.price_cents, compare_at_cents: priced.compare_at_cents });
       prices.set(row.variant_id, row);
     }
-    const lines = [...quantities].map(([variant_id, quantity]) => ({ variant_id, quantity }));
+    const lines = [...grouped.values()];
 
     const order = await writeOrderTx(client, store, clean, lines, prices, {
       source: 'live',
@@ -638,6 +786,14 @@ export async function createLiveOrder(
       clean.phone,
       order.customerId,
     ]);
+    // The phone that ordered is the cart's now: the key it ordered with goes on.
+    if (buyer.by_nick) {
+      await client.query(`UPDATE pos_live_nick_keys SET phone = $3 WHERE store_id = $1 AND token = $2`, [
+        store.id,
+        rawToken,
+        clean.phone,
+      ]);
+    }
     await client.query('COMMIT');
     ordered = now;
     logger.info('Live cart ordered', { storeId: store.id, orderId: order.id, number: order.number, claims: now.length });

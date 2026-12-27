@@ -202,6 +202,20 @@ export function useReview(active: boolean) {
   );
   const cancel = useCallback((claimId: number) => act(claimId, () => deskApi.cancel(claimId)), [act]);
 
+  /** ЕФ9, Е8: «Віддати черзі» — then read the broadcast again: several claims moved. */
+  const promote = useCallback(
+    async (variantId: number): Promise<string | null> => {
+      try {
+        await deskApi.promoteWaitlist(variantId);
+        if (mountedRef.current) await read(chosen);
+        return null;
+      } catch (e) {
+        return deskError(e, 'Не вдалося віддати черзі — спробуйте ще раз.');
+      }
+    },
+    [read, chosen]
+  );
+
   /** «Зняти бронь» for a whole buyer: one claim after another, stopping at the first refusal. */
   const cancelMany = useCallback(
     async (ids: readonly number[]): Promise<string | null> => {
@@ -227,6 +241,7 @@ export function useReview(active: boolean) {
     chooseVariant,
     cancel,
     cancelMany,
+    promote,
     links,
     giveLinks,
   };

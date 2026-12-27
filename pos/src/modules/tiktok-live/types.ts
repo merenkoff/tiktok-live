@@ -102,6 +102,11 @@ export interface LiveClaim {
    * goods go to whoever orders first. Absent from an older server.
    */
   soft?: boolean;
+  /**
+   * ЕФ9: for a `waitlist` claim, how many of its variant are free on the shelf
+   * now — «Віддати черзі» is offered above 0. Absent from an older server.
+   */
+  free_now?: number | null;
   buyer: LiveClaimBuyer | null;
   /**
    * `name` is the till's, what the desk shows. `site_name` (migration 153) is
