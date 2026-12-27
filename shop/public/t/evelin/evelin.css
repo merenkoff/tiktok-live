@@ -1,18 +1,18 @@
 :root{
-  --ev-plum:#912C62;--ev-navy:#024586;--ev-blush:#F3BDBC;--ev-sky:#81BCE3;--ev-wood:#C98550;
+  --ev-plum:#912C62;--ev-navy:#024586;--ev-wood:#C98550;
   --ev-cream:#FBF6F3;--ev-paper:#FEFEFD;--ev-ink:#181E35;--ev-muted:#636A83;--ev-blush-soft:#FBECEB;--ev-sky-soft:#E3EFF7;
   --ev-bg:var(--ev-cream);--ev-surface:var(--ev-paper);--ev-text:var(--ev-ink);--ev-sub:var(--ev-muted);
   --ev-accent:var(--ev-plum);--ev-accent-ink:var(--ev-paper);--ev-second:var(--ev-navy);--ev-rule:#EBE2DC;
   --ev-head:Georgia,serif;--ev-body:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;--ev-script:var(--ev-head);
-  --ev-head-weight:600;--ev-head-tracking:0;--ev-head-case:none;
+  --ev-head-weight:600;
   --ev-r:16px;--ev-card-r:14px;--ev-btn-r:999px;--ev-gap:20px;
-  --bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);
-  --accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head);
 }
+/* Whatever is jumped or tabbed to stops under the sticky header, not behind it. */
+html{scroll-padding-top:130px}
 body.ev{--bg:var(--ev-bg);--card:var(--ev-surface);--ink:var(--ev-text);--muted:var(--ev-sub);--line:var(--ev-rule);--accent:var(--ev-accent);--accent-ink:var(--ev-accent-ink);--sale:var(--ev-plum);--radius:var(--ev-r);--heading-font:var(--ev-head)}
 body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);font-size:16px;line-height:1.55;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .ev-main{flex:1 0 auto;width:100%}
-.ev h1,.ev h2,.ev h3{font-family:var(--ev-head);font-weight:var(--ev-head-weight);letter-spacing:var(--ev-head-tracking);text-transform:var(--ev-head-case);color:var(--ev-text)}
+.ev h1,.ev h2,.ev h3{font-family:var(--ev-head);font-weight:var(--ev-head-weight);color:var(--ev-text)}
 .ev a{color:var(--ev-second)}
 .ev .look-bar{position:static}
 .ev .look-bar a{color:#fff}
@@ -46,7 +46,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-menu-panel a:hover,.ev-menu-panel a[aria-current]{background:var(--ev-bg)}
 .ev-cats{display:none;border-top:1px solid var(--ev-rule)}
 .ev-cats .ev-wrap{display:flex;justify-content:center;gap:28px;padding-top:10px;padding-bottom:10px}
-.ev-cats a{color:var(--ev-text);text-decoration:none;font-size:15px}
+.ev-cats a{padding:10px 0;margin:-10px 0;color:var(--ev-text);text-decoration:none;font-size:15px}
 .ev-cats a[aria-current]{color:var(--ev-accent)}
 @media(min-width:900px){.ev-cats{display:block}.ev-brand img{height:56px}}
 /* ── buttons ── */
@@ -58,8 +58,6 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-kicker{margin:0 0 8px;font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:var(--ev-sub)}
 .ev-accent{color:var(--ev-accent);font-family:var(--ev-script)}
 .ev-lede{max-width:36ch;margin:0 0 22px;color:var(--ev-sub);font-size:17px}
-.ev-dress{transform:rotate(-6deg) translateX(10%)}
-.ev-romper{transform:rotate(5deg) translateX(-8%)}
 .ev-section{margin:36px 0}
 .ev-section>h2{font-size:clamp(24px,4vw,34px);margin:0 0 16px}
 .ev-tiles{list-style:none;margin:0;padding:0;display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
@@ -94,7 +92,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-pic img.ev-wide,.ev-gallery img.ev-wide{object-fit:contain}
 /* Native scrolling and fragment links also work with scripts disabled. */
 .ev-reel{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;border-radius:var(--ev-r)}
-.ev-shot{flex:0 0 100%;min-width:0;margin:0;scroll-snap-align:start;scroll-margin-top:140px}
+.ev-shot{flex:0 0 100%;min-width:0;margin:0;scroll-snap-align:start}
 .ev-shot figcaption{display:flex;align-items:baseline;justify-content:center;gap:12px;padding:10px 4px 4px;overflow-wrap:anywhere;font-weight:600}
 .ev-shot figcaption span{flex:none;color:var(--ev-sub);font-size:14px;font-variant-numeric:tabular-nums}
 .ev-original{display:grid;place-items:center;aspect-ratio:4/5;background:var(--ev-surface);border-radius:var(--ev-r);text-decoration:underline}
@@ -163,6 +161,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-note p{margin:0}
 .ev-note-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 .ev-before-foot{margin-top:44px;width:100%}
+.ev-news{width:100%}
 .ev-before-foot .ev-section{margin:0}
 @media(max-width:559px){.ev-social .ev-lede-usual{display:none}}
 /* ── the owner's ticks on a card (ПШ4-А): «Новинка», «Хіт» ── */
