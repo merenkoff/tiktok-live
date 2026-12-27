@@ -496,6 +496,26 @@ describe('the night stylesheet', () => {
   });
 });
 
+it('lays the filters over the dimmed page on a phone, so a tap in them is a tap in the form and not «close»', () => {
+  // The dim is the summary's own ::before, painted inside the summary's stacking context: the
+  // form must stand above the summary, or every tap on a size closes the drawer (seen on a
+  // phone after #664, where the form had 41 and the summary 42).
+  const css = file('t/evelin/evelin.css');
+  const z = (selector: string) => {
+    const rule = new RegExp(`${selector.replace(/[[\]>.]/g, '\\$&')}\\{[^}]*z-index:(-?\\d+)`).exec(css);
+    expect(rule, selector).not.toBeNull();
+    return Number(rule![1]);
+  };
+  const summary = z('.ev-filters[open]>summary');
+  const form = z('.ev-filters[open]>.ev-filter-form');
+  expect(form).toBeGreaterThan(summary);
+  expect(css).toMatch(/\.ev-filters\[open\]>summary::before\{content:"";position:fixed;z-index:-1;inset:0/);
+  // Nothing after it moves the drawer's layers.
+  for (const path of EVELIN.styles.filter((p) => p !== 't/evelin/evelin.css')) {
+    expect(file(path), path).not.toMatch(/\.ev-filters\[open\][^{]*\{[^}]*z-index/);
+  }
+});
+
 it('wraps long owner text and marks keyboard focus on broadcast links in both themes', () => {
   const book = file('t/evelin/kazka-knyzhka.css');
   expect(book).toContain('.ev-cover,.ev-notice,.ev-about,.ev-tt-text{overflow-wrap:anywhere}');
