@@ -71,6 +71,16 @@ export const BOT_CODES_PER_CHAT = 6;
 const CHAT_WINDOW_MS = 60 * 60_000;
 /** A reminder goes this long before a hold runs out… */
 export const REMIND_BEFORE_MINUTES = 30;
+/**
+ * …and an earlier one this long before (ЕФ9, Е11: «за 2 години і за 30 хв»),
+ * only for a hold that still has more than REMIND_BEFORE_MINUTES to go — a
+ * short hold gets the last one alone — and only for one that has stood for
+ * REMIND_EARLY_AFTER_MINUTES: a default hold is exactly as long as this window,
+ * so a claim given goods from the queue would be reminded in the same minute
+ * its «Річ звільнилась» came.
+ */
+export const REMIND_EARLY_MINUTES = 120;
+const REMIND_EARLY_AFTER_MINUTES = 30;
 /** …and never sooner than this after the broadcast ended (the summary went then). */
 const REMIND_AFTER_END_MINUTES = 30;
 /** The «ефір закінчився» summary is for broadcasts that ended this recently. */
@@ -82,7 +92,7 @@ const RETRY_WITHIN_HOURS = 2;
 /** Holds a message lists before «і ще N». */
 const LINES_MAX = 15;
 
-export type BotNoticeKind = 'linked' | 'mismatch' | 'held' | 'ended' | 'reminder';
+export type BotNoticeKind = 'linked' | 'mismatch' | 'held' | 'ended' | 'reminder' | 'reminder_early';
 
 // ── seams ───────────────────────────────────────────────────────────
 
@@ -282,6 +292,8 @@ export interface HoldLine {
   price_cents: number;
   expires_at: Date | null;
   promoted: boolean;
+  /** When it began to hold. */
+  held_at?: Date | null;
 }
 
 /** «• Сукня «Ромашка» · 98 · червона — 690 ₴», «× 2» for two. */
@@ -380,7 +392,8 @@ export function noticeText(words: NoticeWords): string | null {
     case 'ended':
       if (words.holds.length === 0) return null;
       return `Ефір закінчився. Тримаємо для вас${until}:\n${all.list}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
-    case 'reminder': {
+    case 'reminder':
+    case 'reminder_early': {
       // Only what is about to run out: a hold with a later end, or one whose
       // broadcast is still live, is not going back on sale at this time.
       const soon = (words.subject ?? words.holds).filter((l) => l.expires_at !== null);
@@ -415,10 +428,32 @@ function candidateOf(row: Record<string, unknown>, kind: BotNoticeKind): Candida
   };
 }
 
+/**
+ * The holds of an ended broadcast that run out more than `afterMin` and at
+ * most `withinMin` minutes from now, per chat that was not reminded of this
+ * kind for this broadcast yet; `heldForMin` — only holds that have stood that
+ * long. `$1` is the store (or NULL for all).
+ */
+function remindQuery(kind: 'reminder' | 'reminder_early', afterMin: number, withinMin: number, heldForMin = 0): string {
+  return `SELECT DISTINCT br.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, br.id AS ref
+         FROM pos_live_broadcasts br
+         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held' AND NOT c.soft
+              AND c.expires_at > NOW() + make_interval(mins => ${afterMin})
+              AND c.expires_at <= NOW() + make_interval(mins => ${withinMin})
+              AND COALESCE(c.held_at, c.created_at) <= NOW() - make_interval(mins => ${heldForMin})
+         JOIN pos_live_buyers b ON b.id = c.buyer_id
+        WHERE ($1::bigint IS NULL OR br.store_id = $1::bigint) AND br.ended_at IS NOT NULL
+          AND br.ended_at < NOW() - make_interval(mins => ${REMIND_AFTER_END_MINUTES})
+          AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
+                           WHERE n.store_id = br.store_id AND n.kind = '${kind}' AND n.ref = br.id
+                             AND n.chat_id = b.telegram_chat_id)`;
+}
+
 async function findCandidates(storeId: number | null): Promise<Candidate[]> {
   const params = [storeId];
   const scope = (col: string) => `($1::bigint IS NULL OR ${col} = $1::bigint)`;
-  const [linked, mismatch, held, ended, remind] = await Promise.all([
+  const [linked, mismatch, held, ended, remind, remindEarly] = await Promise.all([
     pool.query(
       `SELECT v.store_id, v.buyer_id, v.telegram_chat_id AS chat_id, v.id AS ref
          FROM pos_live_verifications v
@@ -486,21 +521,8 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
                              AND n.chat_id = b.telegram_chat_id)`,
       params
     ),
-    pool.query(
-      `SELECT DISTINCT br.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, br.id AS ref
-         FROM pos_live_broadcasts br
-         JOIN pos_live_claims c ON c.broadcast_id = br.id AND c.status = 'held' AND NOT c.soft
-              AND c.expires_at > NOW()
-              AND c.expires_at <= NOW() + make_interval(mins => ${REMIND_BEFORE_MINUTES})
-         JOIN pos_live_buyers b ON b.id = c.buyer_id
-        WHERE ${scope('br.store_id')} AND br.ended_at IS NOT NULL
-          AND br.ended_at < NOW() - make_interval(mins => ${REMIND_AFTER_END_MINUTES})
-          AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
-                           WHERE n.store_id = br.store_id AND n.kind = 'reminder' AND n.ref = br.id
-                             AND n.chat_id = b.telegram_chat_id)`,
-      params
-    ),
+    pool.query(remindQuery('reminder', 0, REMIND_BEFORE_MINUTES), params),
+    pool.query(remindQuery('reminder_early', REMIND_BEFORE_MINUTES, REMIND_EARLY_MINUTES, REMIND_EARLY_AFTER_MINUTES), params),
   ]);
   return [
     ...linked.rows.map((r) => candidateOf(r, 'linked')),
@@ -508,6 +530,7 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     ...held.rows.map((r) => candidateOf(r, 'held')),
     ...ended.rows.map((r) => candidateOf(r, 'ended')),
     ...remind.rows.map((r) => candidateOf(r, 'reminder')),
+    ...remindEarly.rows.map((r) => candidateOf(r, 'reminder_early')),
   ];
 }
 
@@ -549,6 +572,7 @@ async function holdsOf(storeId: number, buyerId: number): Promise<HoldLine[]> {
     price_cents: Number(r.price_cents),
     expires_at: r.expires_at == null ? null : new Date(r.expires_at),
     promoted: r.promoted_at != null && r.held_at != null && new Date(r.promoted_at).getTime() === new Date(r.held_at).getTime(),
+    held_at: r.held_at == null ? null : new Date(r.held_at),
   }));
 }
 
@@ -672,12 +696,15 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
   const refs = new Set(d.refs);
   // The reminder's subject: what runs out within its window (a minute's slack
   // for the database's clock against ours).
-  const soonBy = now.getTime() + (REMIND_BEFORE_MINUTES + 1) * 60_000;
+  const soonBy = now.getTime() + ((d.kind === 'reminder_early' ? REMIND_EARLY_MINUTES : REMIND_BEFORE_MINUTES) + 1) * 60_000;
+  // An early one leaves out what was just given: its «Річ звільнилась» says so.
+  const heldBy =
+    d.kind === 'reminder_early' ? now.getTime() - (REMIND_EARLY_AFTER_MINUTES - 1) * 60_000 : Number.POSITIVE_INFINITY;
   const subject =
     d.kind === 'held'
       ? holds.filter((h) => refs.has(h.claim_id))
-      : d.kind === 'reminder'
-        ? holds.filter((h) => h.expires_at !== null && h.expires_at.getTime() <= soonBy)
+      : d.kind === 'reminder' || d.kind === 'reminder_early'
+        ? holds.filter((h) => h.expires_at !== null && h.expires_at.getTime() <= soonBy && (h.held_at?.getTime() ?? 0) <= heldBy)
         : undefined;
   const text = noticeText({
     kind: d.kind,
@@ -780,7 +807,7 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const asleep = new Map<number, boolean>();
   const kept: Candidate[] = [];
   for (const c of candidates) {
-    if (c.kind === 'reminder') {
+    if (c.kind === 'reminder' || c.kind === 'reminder_early') {
       if (!asleep.has(c.store_id)) asleep.set(c.store_id, await storeAsleep(c.store_id, now));
       if (asleep.get(c.store_id)) continue;
     }

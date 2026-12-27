@@ -269,12 +269,13 @@
     if (!reloadedByScript) {
       try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
     }
+    // After the broadcast too: «Прибрати» keeps what was typed only if anything was.
+    liveBox.addEventListener('input', function () { liveFormTouched = true; });
+    liveBox.addEventListener('change', function () { liveFormTouched = true; });
     // While the broadcast is on, new holds appear by themselves (ЕФ6: a buyer
     // who wrote the code first lands here before claiming) — but never under
     // a form with anything of the buyer's in it, and only while the page is in view.
     if (liveBox.hasAttribute('data-live-on')) {
-      liveBox.addEventListener('input', function () { liveFormTouched = true; });
-      liveBox.addEventListener('change', function () { liveFormTouched = true; });
       setInterval(function () {
         if (!liveFormTouched && document.visibilityState === 'visible') reloadLive();
       }, 30000);
@@ -552,7 +553,8 @@
     }
     syncDelivery();
 
-    // A broadcast cart reloads when its holds changed under it (stale_cart).
+    // A broadcast cart reloads when its holds changed under it (stale_cart) or
+    // the buyer took one out («Прибрати»).
     // What the buyer typed survives the reload — in this tab only, read once.
     var FORM_KEY = formLive ? ORDER_KEY + ':form' : null;
     function keepLiveForm() {
@@ -596,7 +598,14 @@
         if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
       });
     }
-    if (FORM_KEY) restoreLiveForm();
+    if (FORM_KEY) {
+      restoreLiveForm();
+      // ЕФ9: «Прибрати» is a form of its own that posts natively and comes back
+      // to the cart — what the buyer typed so far comes back with it.
+      document.querySelectorAll('[data-live-remove-form]').forEach(function (f) {
+        f.addEventListener('submit', function () { if (liveFormTouched) keepLiveForm(); });
+      });
+    }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();

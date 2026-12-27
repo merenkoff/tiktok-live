@@ -331,6 +331,10 @@ export const POS_MIGRATIONS = [
   '153_pos_online_name.sql',
   '154_pos_product_images.sql',
   '155_pos_storefront_content.sql',
+  // The broadcast's new defaults (track ЕФ, ЕФ9-А, TechDocs/POS_LIVE_DESK.md
+  // §20): «беру» on the goods in the frame on, «лише після оплати» after 3
+  // lapsed holds — and once for the stores that already saved their settings.
+  '156_pos_live_defaults.sql',
 ] as const;
 
 export function readMigration(file: string): string {

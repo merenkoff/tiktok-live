@@ -21,6 +21,7 @@ import {
   latestClaims,
   mergeClaim,
   money,
+  noteText,
 } from './deskWords';
 import type { LiveClaim, LiveFrameVariant } from '../types';
 
@@ -78,6 +79,18 @@ describe('deskWords', () => {
     expect(claimTone(claim(1, { status: 'expired' }))).toBe('closed');
     // ЕФ8: «лише після оплати» — seen, holds nothing.
     expect(claimStatusText(claim(1, { soft: true }))).toBe('без броні — хто перший оформить');
+    // ЕФ9, Е13: its own colour, and it sits with the holds in the filter.
+    expect(claimTone(claim(1, { soft: true }))).toBe('soft');
+    expect(filterClaims([claim(1, { soft: true }), claim(2, { status: 'waitlist' })], 'held').map((c) => c.id)).toEqual([1]);
+    // ЕФ9, Е6: the buyer took it out of the cart.
+    expect(claimStatusText(claim(1, { status: 'cancelled', reason: 'buyer_removed' }))).toBe('покупець прибрав із кошика');
+  });
+
+  it('says the server\'s remarks in words (ЕФ9)', () => {
+    expect(noteText({ note: null, size_text: null })).toBeNull();
+    expect(noteText({ note: 'remainder', size_text: null })).toBe('решта заявки — чекає в черзі');
+    expect(noteText({ note: 'size_ignored', size_text: '110' })).toBe('у коментарі розмір 110 — взято за кодом');
+    expect(noteText({ note: 'щось нове', size_text: null })).toBe('щось нове');
   });
 
   it('says a buyer\'s marks (ЕФ8)', () => {

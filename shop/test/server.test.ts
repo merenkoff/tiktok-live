@@ -523,6 +523,41 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(calls.at(-1)!.url).toBe(`/api/pos/public/shop/evelin/live/${TOKEN}/seen`);
     expect((await server.inject({ method: 'POST', url: '/evelin/api/live/bad/orders', payload: body })).statusCode).toBe(404);
   });
+
+  it('offers «Прибрати» on every line, asked once more and posted by a form of its own (ЕФ9)', async () => {
+    const { server } = app(cartAt(CART));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('<summary>Прибрати</summary>');
+    expect(page).toContain(`<form id="live-remove-11" method="post" action="/evelin/l/${TOKEN}/remove/11" data-live-remove-form hidden></form>`);
+    expect(page).toContain('form="live-remove-11">Так, прибрати</button>');
+    // Enter in a field presses the checkout's FIRST submit button: it must be the
+    // order's, so nothing else in that form may submit it.
+    const checkout = /<form class="checkout"[\s\S]*?<\/form>/.exec(page)![0];
+    const own = (checkout.match(/<button type="submit"[^>]*>/g) ?? []).filter((b) => !b.includes(' form="'));
+    expect(own).toEqual(['<button type="submit" class="btn big" data-submit>']);
+    expect(page).toContain(`action="/evelin/l/${TOKEN}/remove/12"`);
+  });
+
+  it('removes a hold through the API and goes back to the cart, the form\'s fields never sent on', async () => {
+    const { server, calls } = app({
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/claims/11/remove`]: { status: 200, body: CART },
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/claims/12/remove`]: { status: 409, body: { error: 'Ваш кошик змінився', code: 'stale_cart' } },
+    });
+    const form = { 'content-type': 'application/x-www-form-urlencoded' };
+    const done = await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/11`, headers: form, payload: 'name=%D0%9E%D0%BB%D1%8F&phone=0671234567' });
+    expect(done.statusCode).toBe(303);
+    expect(done.headers.location).toBe(`/evelin/l/${TOKEN}`);
+    const sent = calls.find((c) => c.url.endsWith('/claims/11/remove'))!;
+    expect(sent.method).toBe('POST');
+    expect(sent.body ?? '').not.toContain('0671234567');
+    // A hold that already went: back to the cart as it is now.
+    const stale = await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/12`, headers: form, payload: '' });
+    expect(stale.statusCode).toBe(303);
+    // A token or a claim that is no such thing is never asked.
+    expect((await server.inject({ method: 'POST', url: `/evelin/l/short/remove/11`, headers: form, payload: '' })).statusCode).toBe(404);
+    expect((await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/abc`, headers: form, payload: '' })).statusCode).toBe(404);
+    expect(calls.filter((c) => c.url.includes('/remove')).length).toBe(2);
+  });
 });
 
 // ЕФ6, path (а): «Мої резерви з ефіру» — the buyer's own code for the chat.
