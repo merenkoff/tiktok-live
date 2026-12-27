@@ -26,6 +26,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { deskApi, deskError, deskStatus } from '../lib/deskApi';
+import { usePosShell } from '../lib/hostPlatform';
 import { money } from '../lib/deskWords';
 import { buyerMessage, groupByBuyer } from '../lib/reviewWords';
 import { asideScope, rememberUnanswered, settle, unansweredKey } from '../lib/asideKeys';
@@ -49,6 +50,9 @@ import type { TillBuyerSpec, TillCartLine, TillCartResult, TillCartSummary } fro
 const NO_ANSWER =
   'Немає відповіді від сервера — товар міг відкластися. «Перевірити ще раз» не відкладе його вдруге.';
 
+const STRAY_WRITE =
+  'Попередній запит без відповіді міг відкласти товар за попередніми даними покупця — перевірте у «Кошиках» на пульті. Цей запит відкладе окремо.';
+
 interface Props {
   lines: TillCartLine[];
   /** What the lines come to as the till shows them. */
@@ -59,6 +63,8 @@ interface Props {
   summary?: ReactNode;
   /** The goods were put aside — the till empties its cart when the pane closes. */
   onHeld?: (result: TillCartResult) => void;
+  /** A write is on its way: the sheet must not close under it. */
+  onBusy?: (busy: boolean) => void;
   /** Where the success pane's «Готово» leads. */
   onClose: () => void;
 }
@@ -80,13 +86,18 @@ function unanswered(error: unknown): boolean {
   return status === null || status >= 500;
 }
 
-export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onClose }: Props) {
+export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onBusy, onClose }: Props) {
   const [form, setForm] = useState<BuyerForm>({ phone: customer?.phone ?? '', handle: '', name: customer?.name ?? '' });
   const [carts, setCarts] = useState<TillCartSummary[] | null>(null);
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [key, setKey] = useState<string>(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ text: string; unknown: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ text: string; unknown: boolean; scope: string } | null>(null);
   const [result, setResult] = useState<TillCartResult | null>(null);
+  // What the form's own key last went out for. A key that got no answer may
+  // have held THAT buyer and THOSE lines; once the cashier corrects either, the
+  // same key would only replay the first write, so the corrected one takes a
+  // key of its own (the old one stays remembered for its own scope).
+  const keyScopeRef = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -104,12 +115,22 @@ export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onC
   const formError = buyerFormError(form);
   const warning = noPhoneWarning(form);
   const known = carts ? knownCart(carts, form) : null;
+  // The write that got no answer was for another buyer or other lines: the
+  // next tap is a new write, and the old one may have held goods meanwhile.
+  const retry = failure?.unknown === true && failure.scope === scope;
+  const strayWrite = failure?.unknown === true && failure.scope !== scope;
 
   async function send() {
     if (formError || busy) return;
     // A write of this very cart that got no answer goes again under its key.
-    const useKey = unansweredKey(scope) ?? key;
+    let useKey = unansweredKey(scope);
+    if (!useKey) {
+      useKey = keyScopeRef.current != null && keyScopeRef.current !== scope ? crypto.randomUUID() : key;
+      if (useKey !== key) setKey(useKey);
+    }
+    keyScopeRef.current = scope;
     setBusy(true);
+    onBusy?.(true);
     setFailure(null);
     try {
       const done = await deskApi.putAside({ client_uuid: useKey, buyer: spec, lines });
@@ -119,14 +140,16 @@ export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onC
     } catch (e) {
       if (unanswered(e)) {
         rememberUnanswered(scope, useKey);
-        setFailure({ text: NO_ANSWER, unknown: true });
+        setFailure({ text: NO_ANSWER, unknown: true, scope });
       } else {
         settle(scope);
+        keyScopeRef.current = null;
         setKey(crypto.randomUUID());
-        setFailure({ text: deskError(e, 'Не вдалося відкласти.'), unknown: false });
+        setFailure({ text: deskError(e, 'Не вдалося відкласти.'), unknown: false, scope });
       }
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   }
 
@@ -194,7 +217,7 @@ export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onC
       )}
       {failure && (
         <p role="alert" className="rounded-sq bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="aside-error">
-          {failure.text}
+          {strayWrite ? STRAY_WRITE : failure.text}
         </p>
       )}
       <button
@@ -203,7 +226,7 @@ export function PutAsideForm({ lines, totalCents, customer, summary, onHeld, onC
         className="pos-btn-primary min-h-[52px] w-full rounded-xl text-[17px] tabular-nums disabled:opacity-50"
         data-testid="aside-submit"
       >
-        {busy ? 'Відкладаю…' : failure?.unknown ? 'Перевірити ще раз' : `Відкласти на ${money(totalCents)}`}
+        {busy ? 'Відкладаю…' : retry ? 'Перевірити ще раз' : `Відкласти на ${money(totalCents)}`}
       </button>
       {formError && (form.phone.trim() || form.handle.trim()) && (
         <p className="text-sm text-sq-secondary" data-testid="aside-form-error">
@@ -328,6 +351,10 @@ export function SendToBuyer({
 }) {
   const group = useMemo(() => groupByBuyer(claims).find((g) => g.buyerId === buyerId) ?? null, [claims, buyerId]);
   const text = group ? buyerMessage(group, Date.now(), { link, reminder, till: true }) : null;
+  // The desktop till's webview opens neither `viber://` nor a new window, and
+  // the host's opener is allowed only its own sites: a chip there would open
+  // nothing and still stamp the link «надіслано». The copy is what works there.
+  const desktop = usePosShell() === 'cashier';
   const [done, setDone] = useState<string | null>(null);
   const [manual, setManual] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -376,18 +403,20 @@ export function SendToBuyer({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <a
-          href={viberHref(text)}
-          onClick={() => {
-            setDone('Відкрито Viber');
-            stamp();
-          }}
-          className={`${chip} bg-[#7360f2] text-white`}
-          data-testid="aside-viber"
-        >
-          Надіслати у Viber
-        </a>
-        {link && (
+        {!desktop && (
+          <a
+            href={viberHref(text)}
+            onClick={() => {
+              setDone('Відкрито Viber');
+              stamp();
+            }}
+            className={`${chip} bg-[#7360f2] text-white`}
+            data-testid="aside-viber"
+          >
+            Надіслати у Viber
+          </a>
+        )}
+        {link && !desktop && (
           <a
             href={telegramHref(link, text)}
             target="_blank"
@@ -411,6 +440,11 @@ export function SendToBuyer({
           Скопіювати повідомлення
         </button>
       </div>
+      {desktop && (
+        <p className="text-sm text-sq-secondary" data-testid="aside-desktop-hint">
+          Скопіюйте повідомлення й вставте його у Viber чи Telegram покупця.
+        </p>
+      )}
       {done && <p className="text-sm text-sq-success-ink">{done}</p>}
       {error && <p className="text-sm text-sq-danger">{error}</p>}
       {manual && (

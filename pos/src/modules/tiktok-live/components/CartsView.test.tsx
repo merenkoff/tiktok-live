@@ -154,7 +154,12 @@ describe('«Кошики» (ЕФ10-Б)', () => {
     expect(sizes[1]).toBeDisabled();
     await user.click(sizes[0]!);
     await user.click(sizes[0]!);
+    // Emptying the count to type another keeps the line and its price (#672).
     await user.type(screen.getByTestId('carts-new-price'), '500');
+    await user.clear(screen.getByTestId('carts-new-quantity'));
+    expect(screen.getAllByTestId('carts-new-price')).toHaveLength(1);
+    expect(screen.getByTestId('carts-new-next')).toBeDisabled();
+    await user.type(screen.getByTestId('carts-new-quantity'), '2');
     await user.click(screen.getByTestId('carts-new-next'));
     await user.type(screen.getByTestId('aside-handle'), 'mama');
     await user.click(screen.getByTestId('aside-submit'));
