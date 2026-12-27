@@ -260,7 +260,9 @@
     window.location.reload();
   }
   if (liveToken) {
-    write(LIVE_CART_KEY, liveToken);
+    // A cart opened by nick has a key for a day (ЕФ10): the buyer's own link,
+    // if this device keeps one, stays.
+    if (!liveBox.hasAttribute('data-live-day-key')) write(LIVE_CART_KEY, liveToken);
     var reloadedByScript = false;
     try {
       reloadedByScript = window.sessionStorage.getItem(AUTO_RELOAD_KEY) === liveToken;
@@ -601,8 +603,9 @@
     if (FORM_KEY) {
       restoreLiveForm();
       // ЕФ9: «Прибрати» is a form of its own that posts natively and comes back
-      // to the cart — what the buyer typed so far comes back with it.
-      document.querySelectorAll('[data-live-remove-form]').forEach(function (f) {
+      // to the cart — what the buyer typed so far comes back with it. So is
+      // «Зберегти нік» (ЕФ10).
+      document.querySelectorAll('[data-live-remove-form], [data-live-handle]').forEach(function (f) {
         f.addEventListener('submit', function () { if (liveFormTouched) keepLiveForm(); });
       });
     }

@@ -785,7 +785,9 @@ ${waitlist}${tillExtras(ctx, token, cart, note)}
     title: `Ваш кошик з ефіру — ${ctx.shop.name}`,
     path: `/l/${token}`,
     noindex: true,
-    body: html`<div data-live data-live-token="${token}"${cart.live ? raw(' data-live-on') : ''}>${body}</div>`,
+    // A day's key (ЕФ10, Е19) is never remembered as the device's cart: it would
+    // take the place of the buyer's own link and lead nowhere tomorrow.
+    body: html`<div data-live data-live-token="${token}"${cart.live ? raw(' data-live-on') : ''}${cart.buyer.day_key === true ? raw(' data-live-day-key') : ''}>${body}</div>`,
   });
 }
 

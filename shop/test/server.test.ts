@@ -3,6 +3,8 @@
 // pages kept out of search, a missing store a 404 that names nobody, a dead
 // API a 503, and the order passed on to the API as the browser sent it.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
@@ -589,6 +591,19 @@ describe('the cart made at the till', () => {
     expect(page).toContain('data-live-follow');
     expect(page).toContain('href="https://instagram.com/evelin.kids"');
     expect(page).toContain('<s class="muted">690 ₴</s> 600 ₴');
+  });
+
+  // Review of #675: a cart opened by nick has a key for a day — the device must
+  // not keep it in place of the buyer's own link; and «Зберегти нік» keeps what
+  // was typed into the checkout, as «Прибрати» does.
+  it('marks a cart opened by a day key, and the script keeps the buyer’s link and the typed form', async () => {
+    const own = (await app(cart(TILL_CART)).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(own).not.toContain('data-live-day-key');
+    const day = (await app(cart({ ...TILL_CART, buyer: { ...TILL_CART.buyer, day_key: true } })).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(day).toContain(`<div data-live data-live-token="${TOKEN}" data-live-day-key>`);
+    const script = readFileSync(fileURLToPath(new URL('../public/shop.js', import.meta.url)), 'utf8');
+    expect(script).toContain("if (!liveBox.hasAttribute('data-live-day-key')) write(LIVE_CART_KEY, liveToken);");
+    expect(script).toContain("document.querySelectorAll('[data-live-remove-form], [data-live-handle]')");
   });
 
   it('draws neither for a buyer the shop knows, nor the channels for a shop without any', async () => {
