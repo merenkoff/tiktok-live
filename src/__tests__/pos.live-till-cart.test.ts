@@ -417,6 +417,10 @@ describe.skipIf(!hasDb)('the cart made at the till (ЕФ10)', () => {
     expect(open.statusCode, open.body).toBe(200);
     expect(open.json()).toMatchObject({ phone_needed: false });
     expect(open.json().token).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    // A day's key says so, so the storefront never keeps it as the device's cart (#675).
+    expect(open.json().cart.buyer.day_key).toBe(true);
+    const byKey = await app.inject({ url: `/api/pos/public/shop/${store.slug}/live/${open.json().token}` });
+    expect(byKey.json().buyer.day_key).toBe(true);
     const { rows } = await pool.query(`SELECT phone FROM pos_live_buyers WHERE store_id = $1 AND lower(handle) = 'nick.only'`, [
       store.storeId,
     ]);
