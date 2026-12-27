@@ -44,9 +44,12 @@ function oldest(a: LiveClaim, b: LiveClaim): number {
   return t !== 0 ? t : a.id - b.id;
 }
 
-/** The claim's worth at the price it was held at. */
+/**
+ * The claim's worth: at the price agreed with the buyer (ЕФ10, Е22 — «Ціна для
+ * покупця»), else at the card's — what the cart page and the order charge.
+ */
 export function claimCents(claim: LiveClaim): number {
-  return (claim.variant?.price_cents ?? 0) * claim.quantity;
+  return (claim.price_cents ?? claim.variant?.price_cents ?? 0) * claim.quantity;
 }
 
 /**
@@ -126,6 +129,8 @@ export interface MessageOptions {
   link?: string | null;
   /** A second message to someone who has not ordered yet. */
   reminder?: boolean;
+  /** ЕФ10: the goods were put aside at the till, not taken from a broadcast. */
+  till?: boolean;
 }
 
 /** A message the buyer reads calls the goods by the website's name. */
@@ -146,11 +151,12 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
   const lines: string[] = [];
   const named = g.name.startsWith('@');
   const hello = named ? `Вітаємо, ${g.name}!` : 'Вітаємо!';
+  const from = options.till ? 'відклали для вас' : 'з ефіру за вами';
   if (holding.length > 0) {
     lines.push(
       options.reminder
-        ? `${named ? `Нагадуємо, ${g.name}:` : 'Нагадуємо:'} з ефіру за вами досі чекають:`
-        : `${hello} З ефіру за вами:`
+        ? `${named ? `Нагадуємо, ${g.name}:` : 'Нагадуємо:'} ${options.till ? 'для вас досі відкладено' : 'з ефіру за вами досі чекають'}:`
+        : `${hello} ${from[0]!.toUpperCase()}${from.slice(1)}:`
     );
     let sum = 0;
     for (const c of holding) {

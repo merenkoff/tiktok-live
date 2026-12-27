@@ -22,6 +22,8 @@ import type { LiveBroadcastSettings } from '../types';
 const HOLD_CHOICES = [30, 60, 120, 180, 240, 480, 720, 1440, 2880, 4320];
 const QUEUE_CHOICES = [1, 3, 5, 10, 20, 30, 50];
 const HOARDER_CHOICES = [0, 1, 2, 3, 5];
+/** ЕФ10, Е21: a cart put aside at the till — from an hour to a week (the server's bounds). */
+const TILL_HOLD_CHOICES = [60, 180, 360, 720, 1440, 2880, 4320, 7200, 10080];
 
 type Status = 'loading' | 'ready' | 'unavailable' | 'error';
 
@@ -234,6 +236,42 @@ export function BroadcastSettings() {
               ))}
           </select>
         </Field>
+
+        {(draft.till_hold_minutes !== undefined || draft.nick_cart !== undefined) && (
+          <div className="space-y-4">
+            <p className="text-[13px] font-semibold text-sq-secondary">Кошик з каси</p>
+            {draft.till_hold_minutes !== undefined && (
+              <Field
+                label="Строк кошика з каси"
+                hint="Скільки тримаються речі, відкладені кнопкою «Відкласти для покупця» на касі чи «Новий кошик» на пульті. Нічна пауза діє і тут."
+              >
+                <select
+                  className="sq-input"
+                  value={draft.till_hold_minutes}
+                  onChange={(e) => change({ till_hold_minutes: Number(e.target.value) })}
+                  data-testid="till-hold-minutes"
+                >
+                  {[...new Set([...TILL_HOLD_CHOICES, stored.till_hold_minutes ?? 4320])]
+                    .sort((a, b) => a - b)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {holdChoiceText(m)}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            )}
+            {draft.nick_cart !== undefined && (
+              <Toggle
+                checked={draft.nick_cart}
+                onChange={(on) => change({ nick_cart: on })}
+                title="Кошик за ніком без коду"
+                text="На сторінці «Мої резерви» покупець відкриває свій кошик, лише назвавши нік, — без коду в чаті й без ефіру. Хто знає чужий нік, побачить чужий кошик (не телефон і не адресу), тому вимкнено, доки ви не вирішите інакше. Оформити кошик, за яким уже є телефон, можна лише на той самий телефон."
+                testId="nick-cart"
+              />
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <button
