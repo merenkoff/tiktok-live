@@ -510,7 +510,7 @@ function filterForm(
     html`<label class="ev-size"><input type="checkbox" name="${name}" value="${value}"${checked ? raw(' checked') : ''}><span>${words}${
       hint ? html`<small>${hint}</small>` : ''
     }</span></label>`;
-  return html`<details class="ev-filters"${count ? raw(' open') : ''}>
+  return html`<details class="ev-filters" data-shut-below="700"${count ? raw(' open') : ''}>
   <summary aria-controls="ev-filter-panel">Фільтри${count ? ` (${count})` : ''}</summary>
   <form class="ev-filter-form" id="ev-filter-panel" method="get" action="${ctx.root}${path}">
     ${Object.entries(keep).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}

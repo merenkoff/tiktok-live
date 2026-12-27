@@ -10,6 +10,14 @@
 (function () {
   'use strict';
   var body = document.body;
+  // A <details> the server opened for a wide screen — a list's chosen filters,
+  // a form above the list — would cover the page on a narrow one, where the same
+  // form is a drawer over the goods just asked for: there it is shut, one tap
+  // from open again. `data-shut-below` is the width (px) from which it may stay open.
+  Array.prototype.forEach.call(document.querySelectorAll('details[open][data-shut-below]'), function (box) {
+    var wide = Number(box.getAttribute('data-shut-below'));
+    if (wide > 0 && window.matchMedia && window.matchMedia('(max-width: ' + (wide - 1) + 'px)').matches) box.open = false;
+  });
   var store = body.getAttribute('data-store');
   var root = body.getAttribute('data-root') || '';
   if (!store) return;

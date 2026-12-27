@@ -425,6 +425,8 @@ describe('the book', () => {
     expect(list).toContain('<nav class="ev-size-tabs" aria-label="Розмір">');
     expect(list).toContain('<a href="/evelin/c/1?size=74">74<small>6–9 міс</small></a>');
     expect(list).toContain('<form class="ev-filter-form" id="ev-filter-panel" method="get" action="/evelin/c/1">');
+    // shop.js shuts it below 700 px, where evelin.css makes it a drawer (evelin-theme.test.ts holds that width).
+    expect(list).toContain('<details class="ev-filters" data-shut-below="700"');
     expect(list.indexOf('ev-size-tabs')).toBeLessThan(list.indexOf('ev-filter-form'));
   });
 
