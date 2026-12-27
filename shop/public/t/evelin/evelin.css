@@ -114,6 +114,9 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-addbar{position:sticky;bottom:0;z-index:5;margin:0 -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--ev-bg) 94%,transparent);backdrop-filter:blur(6px)}
 @media(min-width:900px){.ev-addbar{position:static;margin:0;padding:0;background:none;backdrop-filter:none}}
 .ev-addbar .btn.big{max-width:none}
+.ev-addbar p{margin:0 0 8px}
+.ev-addbar:has(.added:not([hidden])) .avail{display:none}
+.ev-swatch img{display:block;width:44px;height:55px;object-fit:cover;border-radius:10px}
 @media(min-width:900px){.ev-addbar .btn.big{max-width:420px}}
 .ev-desc{margin-top:20px}
 .ev-info{margin-top:20px;padding-top:16px;border-top:1px solid var(--ev-rule);font-size:15px;color:var(--ev-sub)}

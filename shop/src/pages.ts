@@ -445,8 +445,9 @@ export function colourGroups(variants: ShopVariant[]): Array<{ colour: string | 
   return groups;
 }
 
-export function variantChip(variant: ShopVariant, only: boolean): Html {
-  const caption = variant.size ?? variant.label ?? '';
+/** `said` is a template's own word for a variant whose size the card leaves out. */
+export function variantChip(variant: ShopVariant, only: boolean, said: string | null = null): Html {
+  const caption = said ?? variant.size ?? variant.label ?? '';
   return html`<label class="chip${variant.available ? '' : ' none'}">
   <input type="radio" name="variant" value="${variant.id}"${only && variant.available ? raw(' checked') : ''}${variant.available ? '' : raw(' disabled')}
     data-price="${variant.price_cents}" data-old="${variant.compare_at_cents ?? ''}" data-label="${variant.label}">

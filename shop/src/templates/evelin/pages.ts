@@ -16,7 +16,6 @@ import { html, paragraphs, raw, uah, type Html } from '../../html.js';
 import {
   breadcrumbs,
   categoryLabel,
-  colourGroups,
   frameOf,
   imageUrl,
   infoPage,
@@ -32,11 +31,12 @@ import {
 } from '../../pages.js';
 import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters, type ShopLabel } from '../../catalogQuery.js';
 import type { PageSet } from '../types.js';
-import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct } from '../../types.js';
+import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct, ShopVariant } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
 import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
 import { BRAND, airOf, type Air } from './frame.js';
 import { broadcastDetails, dispatch } from './content.js';
+import { choiceOf, sameColour, unsized } from './choice.js';
 import { DOT } from './parts.js';
 import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
@@ -346,14 +346,17 @@ export function homePage(ctx: PageCtx, page: ShopPage): Html {
 }
 
 /** The size help under the sizes: each size of this product with the age it fits (the till's ladder). */
-function sizeHelp(product: ShopProduct): Html | string {
+function sizeHelp(variants: ShopVariant[]): Html | string {
   const rows = new Map<string, string>();
-  for (const v of product.variants) if (v.size && v.size_hint && !rows.has(v.size)) rows.set(v.size, v.size_hint);
+  for (const v of variants) if (v.size && v.size_hint && !rows.has(v.size)) rows.set(v.size, v.size_hint);
   if (rows.size === 0) return '';
+  // «86» is explained by an age, «2–3 роки» by a height: the column is named after what it holds.
+  const heights = [...rows.values()].filter((hint) => hint.endsWith('см')).length;
+  const column = heights === 0 ? 'Приблизно на вік' : heights === rows.size ? 'Приблизно на зріст' : 'Приблизно відповідає';
   return html`<details class="ev-sizehelp">
   <summary>Як підібрати розмір</summary>
   <p>Обирайте за зростом дитини. Якщо між розмірами — беріть більший, на виріст.</p>
-  <table><thead><tr><th scope="col">Розмір</th><th scope="col">Приблизно на вік</th></tr></thead>
+  <table><thead><tr><th scope="col">Розмір</th><th scope="col">${column}</th></tr></thead>
   <tbody>${[...rows].map(([size, hint]) => html`<tr><td>${size}</td><td>${hint}</td></tr>`)}</tbody></table>
 </details>`;
 }
@@ -369,18 +372,21 @@ function deliveryBlock(ctx: PageCtx): Html {
 </div>`;
 }
 
-/** The cover stays authoritative even when the API sends a stale or incomplete series. */
-function gallery(ctx: PageCtx, product: ShopProduct, image: string | null, copies: Picture | null): Html {
-  const cover = copies
-    ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
-    : image
-      ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
-      : html`<div class="ev-noimg"></div>`;
-  const photos = product.images;
-  if (!image || !Array.isArray(photos) || photos.length < 2 || photos[0]?.url !== product.image_url) return cover;
+interface Frame {
+  photo: ShopPhoto;
+  url: string;
+  color: string;
+}
 
+/**
+ * The series as the page shows it; empty — the cover alone. The cover stays
+ * authoritative even when the API sends a stale or incomplete series.
+ */
+function framesOf(ctx: PageCtx, product: ShopProduct): Frame[] {
+  const photos = product.images;
+  if (!imageUrl(ctx, product.image_url) || !Array.isArray(photos) || photos.length < 2 || photos[0]?.url !== product.image_url) return [];
   const seen = new Set<string>();
-  const frames: Array<{ photo: ShopPhoto; url: string; color: string }> = [];
+  const frames: Frame[] = [];
   for (const photo of photos) {
     const url = typeof photo?.url === 'string' && imageUrl(ctx, photo.url);
     if (!url || seen.has(url)) continue;
@@ -389,7 +395,16 @@ function gallery(ctx: PageCtx, product: ShopProduct, image: string | null, copie
     frames.push({ photo, url, color });
     if (frames.length === 8) break;
   }
-  if (frames.length < 2) return cover;
+  return frames.length < 2 ? [] : frames;
+}
+
+function gallery(ctx: PageCtx, product: ShopProduct, image: string | null, copies: Picture | null, frames: Frame[]): Html {
+  const cover = copies
+    ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
+    : image
+      ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
+      : html`<div class="ev-noimg"></div>`;
+  if (frames.length === 0) return cover;
 
   const label = (i: number) => `Фото ${i + 1} з ${frames.length}`;
   return html`<div class="ev-reel" role="region" aria-label="Фото товару" tabindex="0">
@@ -421,7 +436,8 @@ function extraPhoto(ctx: PageCtx, photo: ShopPhoto, url: string, alt: string): H
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const image = imageUrl(ctx, product.image_url);
   const copies = pictureOf(ctx, product.image, 720);
-  const groups = colourGroups(product.variants);
+  const frames = framesOf(ctx, product);
+  const choice = choiceOf(product.variants);
   const only = product.variants.length === 1;
   const { tag: primaryTag, type } = leadTag(ctx.shop, product);
   const crumbs = breadcrumbs(ctx, [
@@ -444,24 +460,28 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     preload: copies ? { picture: copies, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="ev-gallery">${gallery(ctx, product, image, copies)}</div>
+  <div class="ev-gallery">${gallery(ctx, product, image, copies, frames)}</div>
   <div class="ev-buy">
     <h1>${product.name}</h1>
     <p class="ev-price-big"><span data-price>${priceLine(product)}</span></p>
     <form class="pick ev-pick" data-pick>
-      ${groups.map(
-        (g) => html`<fieldset>
-        ${g.colour || groups.length > 1 ? html`<legend>${g.colour ?? 'Інше'}</legend>` : html`<legend>Розмір</legend>`}
-        <div class="chips-row">${g.variants.map((v) => variantChip(v, only))}</div>
-      </fieldset>`
-      )}
-      ${sizeHelp(product)}
-      <p class="avail" data-avail>${product.available ? 'Оберіть розмір' : 'Зараз немає в наявності'}</p>
+      ${choice.colour ? html`<p class="muted">Колір: ${choice.colour}</p>` : ''}
+      ${choice.groups.map((g) => {
+        const shot = frames.findIndex((f) => sameColour(f.color, g.colour));
+        const thumb = shot < 0 ? null : imageUrl(ctx, frames[shot]!.photo.thumb_url ?? null);
+        return html`<fieldset${shot < 0 ? '' : html` data-shot="photo-${shot + 1}"`}${thumb ? html` data-thumb="${thumb}"` : ''}>
+        <legend>${choice.groups.length === 1 ? 'Розмір' : (g.colour ?? 'Колір не вказано')}</legend>
+        <div class="chips-row">${thumb ? html`<a class="ev-swatch" href="#photo-${shot + 1}"><img src="${thumb}" alt="Фото: ${g.colour}" width="44" height="55"></a>` : ''}${g.variants.map((v) => variantChip(v, only, unsized(v, g)))}</div>
+      </fieldset>`;
+      })}
+      ${sizeHelp(choice.groups.flatMap((g) => g.variants))}
       <div class="ev-addbar">
+        <p class="avail" role="status"><span data-chosen></span><span data-avail>${product.available ? 'Оберіть розмір' : 'Зараз немає в наявності'}</span></p>
+        <p class="added" role="status" data-added hidden>Додано. <a href="${ctx.root}/cart">Перейти в кошик</a></p>
         <button type="submit" class="btn big ev-btn" data-add${product.available ? '' : raw(' disabled')}>Додати в кошик</button>
       </div>
-      <p class="added" data-added hidden>Додано. <a href="${ctx.root}/cart">Перейти в кошик</a></p>
     </form>
+    <script src="${ctx.asset('t/evelin/product.js')}" defer></script>
     ${product.description ? html`<div class="ev-desc">${paragraphs(product.description)}</div>` : ''}
     ${deliveryBlock(ctx)}
   </div>
