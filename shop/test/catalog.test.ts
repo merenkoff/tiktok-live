@@ -222,7 +222,7 @@ describe('what a list page draws', () => {
     const res = await server.inject({ url: '/evelin/c/1?size=M&size=200' });
     expect(res.body).toContain('<input type="checkbox" name="size" value="m" checked><span>M</span>');
     expect(res.body).toContain('<input type="checkbox" name="size" value="200" checked><span>200</span>');
-    expect(res.body).toContain('<summary>Фільтри (2)</summary>');
+    expect(res.body).toContain('<summary aria-controls="ev-filter-panel">Фільтри (2)</summary>');
   });
 
   it('shows a category or a tick from the address as a chip to take off, never a hidden filter', async () => {
@@ -237,7 +237,7 @@ describe('what a list page draws', () => {
     expect(res.body).toContain('<input type="checkbox" name="tag" value="4" checked><span>1 рік</span>');
     expect(res.body).toContain('<input type="checkbox" name="label" value="new" checked><span>Новинки</span>');
     expect(res.body).not.toContain('type="hidden" name="tag"');
-    expect(res.body).toContain('<summary>Фільтри (2)</summary>');
+    expect(res.body).toContain('<summary aria-controls="ev-filter-panel">Фільтри (2)</summary>');
   });
 
   it('titles a shelf’s whole list as the shelf, keeps its tick through the form and the pager, and does not count it', async () => {
@@ -250,7 +250,7 @@ describe('what a list page draws', () => {
     const res = await server.inject({ url: '/evelin/search?label=hit&available=1' });
     expect(res.body).toContain('<h1>Хіти</h1>');
     expect(res.body).toContain('<input type="hidden" name="label" value="hit">');
-    expect(res.body).toContain('<summary>Фільтри (1)</summary>'); // «in stock» only
+    expect(res.body).toContain('<summary aria-controls="ev-filter-panel">Фільтри (1)</summary>'); // «in stock» only
     expect(res.body).toContain('href="/evelin/search?available=1&amp;label=hit&amp;page=2"');
     expect(res.body).toContain('href="/evelin/search?label=hit">Скинути</a>');
   });

@@ -52,6 +52,7 @@ import {
 } from '../online-store/orders.service.js';
 import { createLiveOrder, markLiveCartSeen, readLiveCart, removeLiveCartClaim } from '../live-link.service.js';
 import { liveVerifyInfo, readLiveVerification, startLiveVerification } from '../live-verify.service.js';
+import { cartByNick, claimCartHandle } from '../live-till-cart.service.js';
 import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
@@ -202,6 +203,39 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  // ЕФ10, Е20: the buyer names their TikTok nick on the cart — remembered for
+  // the shop to join, never trusted by itself.
+  fastify.post('/public/shop/:key/live/:token/handle', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    try {
+      const done = await claimCartHandle(store, tokenOf(request), (request.body as { handle?: unknown } | undefined)?.handle);
+      if (!done) return reply.code(404).send(NO_CART);
+      return done;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  const NO_CART_BY_NICK = { error: 'Кошика за цим ніком немає — напишіть нам.', code: 'no_cart' };
+  // ЕФ10, Е19: «Кошик за ніком» — a store that has not switched it on has no
+  // such way in: the same 404 as a nick with nothing held.
+  fastify.post('/public/shop/:key/live-cart-by-nick', { bodyLimit: 2048 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof body.website === 'string' && body.website.trim() !== '') {
+      logger.warn('Nick cart honeypot filled', { storeId: store.id });
+      return reply.code(404).send(NO_CART_BY_NICK);
+    }
+    try {
+      const found = await cartByNick(store, body);
+      if (!found) return reply.code(404).send(NO_CART_BY_NICK);
+      return found;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
   // ЕФ6, path (а): «Мої резерви з ефіру». A store that does not broadcast has
   // no such page — the same 404; the attempt is read by its secret only.
   const NO_PAGE = { error: 'Сторінку не знайдено' };

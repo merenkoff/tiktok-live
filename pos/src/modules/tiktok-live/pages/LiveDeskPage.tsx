@@ -41,6 +41,8 @@ import { PhoneDesk } from '../components/PhoneDesk';
 import { ReviewView } from '../components/ReviewView';
 import { PrepView } from '../components/PrepView';
 import { useReview } from '../hooks/useReview';
+import { useCarts, type Carts } from '../hooks/useCarts';
+import { CartsView } from '../components/CartsView';
 import { usePrepList } from '../hooks/usePrepList';
 import type { LiveBuyerRef, SessionLog } from '../types';
 import type { LiveDiagnostic, LiveFailureReason } from '../lib/diagnostics';
@@ -108,6 +110,7 @@ export function LiveDeskPage() {
   const [params, setParams] = useSearchParams();
   const view = viewOf(params.get('view'));
   const review = useReview(ready && desk.unavailable === null && view === 'review');
+  const carts = useCarts(ready && desk.unavailable === null && view === 'carts');
   const prep = usePrepList(desk.desk?.store_id ?? null, ready && desk.desk !== null);
   const placeInReview = review.place;
   const { logs, isConnected, reconnect } = useLiveLogs(ready, {
@@ -189,25 +192,28 @@ export function LiveDeskPage() {
       onView={(next) => setParams(next === 'desk' ? {} : { view: next })}
       review={review}
       prep={prep}
+      carts={carts}
     />
   );
 }
 
-type DeskView = 'desk' | 'prep' | 'review';
+type DeskView = 'desk' | 'prep' | 'review' | 'carts';
 
 function viewOf(raw: string | null): DeskView {
-  return raw === 'prep' || raw === 'review' ? raw : 'desk';
+  return raw === 'prep' || raw === 'review' || raw === 'carts' ? raw : 'desk';
 }
 
 const VIEWS: Array<{ id: DeskView; label: string }> = [
   { id: 'desk', label: 'Пульт' },
   { id: 'prep', label: 'Підготовка' },
   { id: 'review', label: 'Розбір' },
+  // ЕФ10: every buyer's cart, the till's included (TechDocs/POS_LIVE_DESK.md §21.3).
+  { id: 'carts', label: 'Кошики' },
 ];
 
 function ViewTabs({ view, onView, block }: { view: DeskView; onView: (v: DeskView) => void; block?: boolean }) {
   return (
-    <div className={`${block ? 'grid w-full grid-cols-3' : 'inline-flex'} rounded-sq bg-sq-sidebar p-0.5`} role="tablist" data-testid="desk-views">
+    <div className={`${block ? 'grid w-full grid-cols-4' : 'inline-flex'} rounded-sq bg-sq-sidebar p-0.5`} role="tablist" data-testid="desk-views">
       {VIEWS.map((v) => (
         <button
           key={v.id}
@@ -240,6 +246,7 @@ function DeskScreen({
   onView,
   review,
   prep,
+  carts,
 }: {
   username: string | null;
   live: LiveState;
@@ -252,6 +259,7 @@ function DeskScreen({
   onView: (view: DeskView) => void;
   review: ReturnType<typeof useReview>;
   prep: ReturnType<typeof usePrepList>;
+  carts: Carts;
 }) {
   const claims = desk.desk?.claims ?? [];
   const broadcast = desk.desk?.broadcast ?? null;
@@ -413,6 +421,8 @@ function DeskScreen({
         <div className="animate-fade-up px-4 pb-8 md:px-7">
           {view === 'review' ? (
             <ReviewView review={review} large={!wide} />
+          ) : view === 'carts' ? (
+            <CartsView carts={carts} />
           ) : (
             <PrepView
               prep={prep}

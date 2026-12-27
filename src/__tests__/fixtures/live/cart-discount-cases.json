@@ -1,0 +1,12 @@
+{
+  "_": "The cart discount shared over lines (ЕФ10): the server's allocateCartDiscount and the module's shareCartDiscount must answer these alike. Read by src/__tests__/pos.live-till-cart.test.ts and by the till module's own test.",
+  "cases": [
+    { "lines": [{ "total": 100000, "marked_down": false }], "discount": null, "shares": [0] },
+    { "lines": [{ "total": 100000, "marked_down": false }, { "total": 50000, "marked_down": false }], "discount": { "type": "percent", "value": 10 }, "shares": [10000, 5000] },
+    { "lines": [{ "total": 33300, "marked_down": false }, { "total": 33300, "marked_down": false }, { "total": 33400, "marked_down": false }], "discount": { "type": "fixed", "value": 10000 }, "shares": [3330, 3330, 3340] },
+    { "lines": [{ "total": 12345, "marked_down": false }, { "total": 6789, "marked_down": true }, { "total": 999, "marked_down": false }], "discount": { "type": "percent", "value": 15 }, "shares": [1852, 0, 150] },
+    { "lines": [{ "total": 20000, "marked_down": false }, { "total": 10000, "marked_down": false }], "discount": { "type": "fixed", "value": 50000 }, "shares": [20000, 10000] },
+    { "lines": [{ "total": 20000, "marked_down": true }], "discount": { "type": "percent", "value": 50 }, "shares": [0] },
+    { "lines": [{ "total": 7, "marked_down": false }, { "total": 7, "marked_down": false }, { "total": 7, "marked_down": false }], "discount": { "type": "fixed", "value": 10 }, "shares": [3, 3, 4] }
+  ]
+}

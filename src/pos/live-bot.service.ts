@@ -92,7 +92,21 @@ const RETRY_WITHIN_HOURS = 2;
 /** Holds a message lists before «і ще N». */
 const LINES_MAX = 15;
 
-export type BotNoticeKind = 'linked' | 'mismatch' | 'held' | 'ended' | 'reminder' | 'reminder_early';
+export type BotNoticeKind =
+  | 'linked'
+  | 'mismatch'
+  | 'held'
+  | 'ended'
+  | 'reminder'
+  | 'reminder_early'
+  | 'till_reminder'
+  | 'till_reminder_early';
+
+/** The two reminders of a kind of hold: a broadcast's, and a cart's from the till (ЕФ10). */
+const REMINDERS: ReadonlySet<BotNoticeKind> = new Set(['reminder', 'reminder_early', 'till_reminder', 'till_reminder_early']);
+const EARLY: ReadonlySet<BotNoticeKind> = new Set(['reminder_early', 'till_reminder_early']);
+/** One notice per claim, a chat's several going out as one message. */
+const PER_CLAIM: ReadonlySet<BotNoticeKind> = new Set(['held', 'till_reminder', 'till_reminder_early']);
 
 // ── seams ───────────────────────────────────────────────────────────
 
@@ -294,6 +308,8 @@ export interface HoldLine {
   promoted: boolean;
   /** When it began to hold. */
   held_at?: Date | null;
+  /** Put aside at the till (ЕФ10): its reminders are its own, not the broadcast's. */
+  till?: boolean;
 }
 
 /** «• Сукня «Ромашка» · 98 · червона — 690 ₴», «× 2» for two. */
@@ -393,7 +409,9 @@ export function noticeText(words: NoticeWords): string | null {
       if (words.holds.length === 0) return null;
       return `Ефір закінчився. Тримаємо для вас${until}:\n${all.list}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
     case 'reminder':
-    case 'reminder_early': {
+    case 'reminder_early':
+    case 'till_reminder':
+    case 'till_reminder_early': {
       // Only what is about to run out: a hold with a later end, or one whose
       // broadcast is still live, is not going back on sale at this time.
       const soon = (words.subject ?? words.holds).filter((l) => l.expires_at !== null);
@@ -450,10 +468,35 @@ function remindQuery(kind: 'reminder' | 'reminder_early', afterMin: number, with
                              AND n.chat_id = b.telegram_chat_id)`;
 }
 
+/**
+ * The same two reminders for what the shop put aside at the till (ЕФ10): no
+ * broadcast to key them by, so a notice per claim — the claims of one cart run
+ * out together and go as one message (`groupDeliveries`).
+ */
+function tillRemindQuery(
+  kind: 'till_reminder' | 'till_reminder_early',
+  afterMin: number,
+  withinMin: number,
+  heldForMin = 0
+): string {
+  return `SELECT c.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, c.id AS ref
+         FROM pos_live_claims c
+         JOIN pos_live_buyers b ON b.id = c.buyer_id
+        WHERE ($1::bigint IS NULL OR c.store_id = $1::bigint) AND c.source = 'till' AND c.status = 'held' AND NOT c.soft
+          AND c.expires_at > NOW() + make_interval(mins => ${afterMin})
+          AND c.expires_at <= NOW() + make_interval(mins => ${withinMin})
+          AND COALESCE(c.held_at, c.created_at) <= NOW() - make_interval(mins => ${heldForMin})
+          AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
+                           WHERE n.store_id = c.store_id AND n.kind = '${kind}' AND n.ref = c.id
+                             AND n.chat_id = b.telegram_chat_id)
+        ORDER BY c.id`;
+}
+
 async function findCandidates(storeId: number | null): Promise<Candidate[]> {
   const params = [storeId];
   const scope = (col: string) => `($1::bigint IS NULL OR ${col} = $1::bigint)`;
-  const [linked, mismatch, held, ended, remind, remindEarly] = await Promise.all([
+  const [linked, mismatch, held, ended, remind, remindEarly, tillRemind, tillRemindEarly] = await Promise.all([
     pool.query(
       `SELECT v.store_id, v.buyer_id, v.telegram_chat_id AS chat_id, v.id AS ref
          FROM pos_live_verifications v
@@ -523,6 +566,11 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     ),
     pool.query(remindQuery('reminder', 0, REMIND_BEFORE_MINUTES), params),
     pool.query(remindQuery('reminder_early', REMIND_BEFORE_MINUTES, REMIND_EARLY_MINUTES, REMIND_EARLY_AFTER_MINUTES), params),
+    pool.query(tillRemindQuery('till_reminder', 0, REMIND_BEFORE_MINUTES), params),
+    pool.query(
+      tillRemindQuery('till_reminder_early', REMIND_BEFORE_MINUTES, REMIND_EARLY_MINUTES, REMIND_EARLY_AFTER_MINUTES),
+      params
+    ),
   ]);
   return [
     ...linked.rows.map((r) => candidateOf(r, 'linked')),
@@ -531,6 +579,8 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     ...ended.rows.map((r) => candidateOf(r, 'ended')),
     ...remind.rows.map((r) => candidateOf(r, 'reminder')),
     ...remindEarly.rows.map((r) => candidateOf(r, 'reminder_early')),
+    ...tillRemind.rows.map((r) => candidateOf(r, 'till_reminder')),
+    ...tillRemindEarly.rows.map((r) => candidateOf(r, 'till_reminder_early')),
   ];
 }
 
@@ -553,7 +603,8 @@ async function holdsOf(storeId: number, buyerId: number): Promise<HoldLine[]> {
   const { rows } = await pool.query(
     `SELECT c.id, c.quantity, c.expires_at, c.promoted_at, c.held_at,
             CASE WHEN s.module_remotes ? 'online-store' THEN ${SHOP_NAME_SQL} ELSE p.name END AS product_name,
-            v.label, v.price_cents
+            -- ЕФ10, Е22: the price agreed with the buyer, as the cart the link opens.
+            v.label, COALESCE(c.price_cents, v.price_cents) AS price_cents, c.source
        FROM pos_live_claims c
        JOIN pos_stores s ON s.id = c.store_id
        JOIN pos_variants v ON v.id = c.variant_id
@@ -573,6 +624,7 @@ async function holdsOf(storeId: number, buyerId: number): Promise<HoldLine[]> {
     expires_at: r.expires_at == null ? null : new Date(r.expires_at),
     promoted: r.promoted_at != null && r.held_at != null && new Date(r.promoted_at).getTime() === new Date(r.held_at).getTime(),
     held_at: r.held_at == null ? null : new Date(r.held_at),
+    till: r.source === 'till',
   }));
 }
 
@@ -603,16 +655,16 @@ function keyOf(c: Pick<Candidate, 'store_id' | 'kind' | 'ref' | 'chat_id'>): str
   return `${c.store_id}:${c.kind}:${c.ref}:${c.chat_id}`;
 }
 
-/** Messages from notices: one per notice, several `held` of a chat as one. */
+/** Messages from notices: one per notice, several per-claim ones of a kind and chat as one. */
 function groupDeliveries(single: readonly Delivery[]): Delivery[] {
   const out: Delivery[] = [];
   const held = new Map<string, Delivery>();
   for (const s of single) {
-    if (s.kind !== 'held') {
+    if (!PER_CLAIM.has(s.kind)) {
       out.push(s);
       continue;
     }
-    const key = `${s.store_id}:${s.chat_id}:${s.buyer_id}`;
+    const key = `${s.kind}:${s.store_id}:${s.chat_id}:${s.buyer_id}`;
     const d = held.get(key);
     if (d) {
       d.refs.push(...s.refs);
@@ -696,15 +748,15 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
   const refs = new Set(d.refs);
   // The reminder's subject: what runs out within its window (a minute's slack
   // for the database's clock against ours).
-  const soonBy = now.getTime() + ((d.kind === 'reminder_early' ? REMIND_EARLY_MINUTES : REMIND_BEFORE_MINUTES) + 1) * 60_000;
+  const soonBy = now.getTime() + ((EARLY.has(d.kind) ? REMIND_EARLY_MINUTES : REMIND_BEFORE_MINUTES) + 1) * 60_000;
   // An early one leaves out what was just given: its «Річ звільнилась» says so.
   const heldBy =
-    d.kind === 'reminder_early' ? now.getTime() - (REMIND_EARLY_AFTER_MINUTES - 1) * 60_000 : Number.POSITIVE_INFINITY;
+    EARLY.has(d.kind) ? now.getTime() - (REMIND_EARLY_AFTER_MINUTES - 1) * 60_000 : Number.POSITIVE_INFINITY;
   const subject =
-    d.kind === 'held'
+    PER_CLAIM.has(d.kind)
       ? holds.filter((h) => refs.has(h.claim_id))
-      : d.kind === 'reminder' || d.kind === 'reminder_early'
-        ? holds.filter((h) => h.expires_at !== null && h.expires_at.getTime() <= soonBy && (h.held_at?.getTime() ?? 0) <= heldBy)
+      : REMINDERS.has(d.kind)
+        ? holds.filter((h) => !h.till && h.expires_at !== null && h.expires_at.getTime() <= soonBy && (h.held_at?.getTime() ?? 0) <= heldBy)
         : undefined;
   const text = noticeText({
     kind: d.kind,
@@ -807,7 +859,7 @@ export async function sweepLiveBot(options: { storeId?: number; now?: Date } = {
   const asleep = new Map<number, boolean>();
   const kept: Candidate[] = [];
   for (const c of candidates) {
-    if (c.kind === 'reminder' || c.kind === 'reminder_early') {
+    if (REMINDERS.has(c.kind)) {
       if (!asleep.has(c.store_id)) asleep.set(c.store_id, await storeAsleep(c.store_id, now));
       if (asleep.get(c.store_id)) continue;
     }

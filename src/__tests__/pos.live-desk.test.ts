@@ -338,6 +338,9 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       // ЕФ9, Е2/Е3: on by default, after three lapsed holds.
       frame_claims: true,
       hoarder_lapses: 3,
+      // ЕФ10, Е21/Е19: a cart from the till holds 3 days; «Кошик за ніком» off.
+      till_hold_minutes: 4320,
+      nick_cart: false,
     });
 
     const none = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(bare.sellerToken) });
@@ -456,6 +459,9 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       // ЕФ9, Е2/Е3: on by default, after three lapsed holds.
       frame_claims: true,
       hoarder_lapses: 3,
+      // ЕФ10, Е21/Е19: a cart from the till holds 3 days; «Кошик за ніком» off.
+      till_hold_minutes: 4320,
+      nick_cart: false,
     });
     expect((await get(store.sellerToken)).statusCode).toBe(403);
     expect((await put({ hold_minutes: 240 }, store.sellerToken)).statusCode).toBe(403);

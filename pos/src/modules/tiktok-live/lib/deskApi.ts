@@ -18,6 +18,11 @@ import type {
   LiveDesk,
   LiveFindItem,
   LiveFrame,
+  TillBuyerSpec,
+  TillCartBuyer,
+  TillCartLine,
+  TillCartResult,
+  TillCartSummary,
 } from '../types';
 
 /** HTTP status of an axios-shaped error, without importing axios into this chunk. */
@@ -78,6 +83,20 @@ export const deskApi = {
   /** ЕФ9: goods came back — what is free of this variant holds for the oldest in its queue. */
   promoteWaitlist: (variantId: number) =>
     deskRequest<{ promoted: number; claim_ids: number[] }>('post', '/live/waitlist/promote', { variant_id: variantId }),
+  /**
+   * ЕФ10: «Відкласти для покупця» — goods held for a buyer found or made by
+   * phone or nick. The same `client_uuid` again answers what the first did.
+   */
+  putAside: (body: { client_uuid: string; buyer: TillBuyerSpec; lines: TillCartLine[] }) =>
+    deskRequest<TillCartResult>('post', '/live/carts', body),
+  /** ЕФ10: «Кошики» — every buyer with something held or queued. */
+  carts: () => deskRequest<{ carts: TillCartSummary[] }>('get', '/live/carts').then((r) => r.carts),
+  /** ЕФ10, Е22: one unit's price for this buyer; null — the card's. */
+  setPrice: (claimId: number, priceCents: number | null) =>
+    deskRequest<LiveClaim>('post', `/live/claims/${claimId}/price`, { price_cents: priceCents }),
+  /** ЕФ10, Е20: «Це той самий покупець» — `buyerId` joins `into`. */
+  merge: (buyerId: number, into: number) =>
+    deskRequest<{ buyer: TillCartBuyer }>('post', `/live/buyers/${buyerId}/merge`, { into }).then((r) => r.buyer),
   add: (buyer: LiveBuyerRef, variantId: number, comment?: string) =>
     deskRequest<LiveClaim>('post', '/live/claims', {
       ...buyer,
