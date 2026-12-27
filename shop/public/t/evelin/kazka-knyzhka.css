@@ -59,8 +59,8 @@
 .ev-cover-art img{position:absolute;bottom:0;width:auto;height:100px}
 .ev-cover-art .ev-dress{left:0;transform:rotate(-6deg)}
 .ev-cover-art .ev-romper{right:0;transform:rotate(5deg)}
-.ev-cover-skip{margin:14px 0 0}
-.ev-cover-skip a{font-weight:700}
+.ev-cover-skip{margin:4px 0 -10px}
+.ev-cover-skip a{display:inline-block;padding:10px 0;font-weight:700}
 @media(min-width:900px){
 .ev-cover{grid-template-columns:1.1fr 1fr;column-gap:56px;padding:44px 0 16px}
 .ev-cover-text{display:block}

@@ -522,3 +522,7 @@ it('wraps long owner text and marks keyboard focus on broadcast links in both th
   expect(book).toContain('.ev-tt a:focus-visible{outline:3px solid var(--ev-text)');
   expect(contrast(rgb(hex(file('t/evelin/evelin.css'), '--ev-ink')), rgb(hex(book, '--ev-surface')))).toBeGreaterThanOrEqual(4.5);
 });
+
+it('stops a jump under the sticky header, not behind it — «Одразу до каталогу» shows the heading it leads to', () => {
+  expect(file('t/evelin/evelin.css')).toContain('html{scroll-padding-top:130px}');
+});

@@ -194,9 +194,9 @@ function shelf(ctx: PageCtx, list: ShopLabel | 'sale', block: unknown): Html | s
 </section>`;
 }
 
-/** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. */
+/** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. Page 2 on has no cover, so this is its one `h1`. */
 function catalogHead(page: ShopPage, first: boolean): Html {
-  return html`<h2>${first ? 'Каталог' : `Каталог — сторінка ${page.page}`}</h2>${
+  return html`${first ? html`<h2>Каталог</h2>` : html`<h1>Каталог — сторінка ${page.page}</h1>`}${
     page.applied?.sort === 'new' ? html`<p class="ev-found">Спочатку нові надходження, продане — в кінці.</p>` : ''
   }`;
 }
@@ -251,6 +251,13 @@ function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
   const rest = links.filter((l) => l.key !== 'tiktok');
   const details = broadcastDetails(ctx.shop, air.on, ctx.now ?? Date.now());
   const profile = tiktokPage(ctx.shop.tiktok);
+  const status = air.on
+    ? html`${DOT} Ефір іде зараз`
+    : details?.cancelled
+      ? 'Сьогодні ефіру не буде'
+      : air.known
+        ? html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`
+        : '';
   if (!tiktok && !details && !rest.length) return '';
   const buttons = air.on && air.room
     ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
@@ -266,9 +273,7 @@ function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
     <div class="ev-tt-text">
       <h3>Ефіри в TikTok</h3>
       <p>Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.</p>
-      <p class="ev-status">${air.on ? html`${DOT} Ефір іде зараз` : details?.cancelled
-        ? 'Сьогодні ефіру не буде'
-        : html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`}</p>${details?.markup}
+      ${status ? html`<p class="ev-status">${status}</p>` : ''}${details?.markup}
       <div class="ev-live-links">
         ${buttons}
         ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви</a>` : ''}
@@ -670,7 +675,21 @@ ${page
 }
 
 /** The pages the template draws itself; the cart, the checkout and the rest are the base ones in its frame. */
+/** An address that holds nothing: said plainly, with the ways on a lost buyer wants — the goods, the search, the types. */
+export function missingPage(ctx: PageCtx, what: string): Html {
+  const types = tileRow(ctx, TYPE_FOLDER, children(ctx.shop, TYPE_FOLDER), (c) => c.name, true);
+  return frameOf(ctx)(ctx, {
+    title: `${what} — ${ctx.shop.name}`,
+    path: '/',
+    noindex: true,
+    body: html`<h1>${what}</h1>
+<p>Можливо, посилання застаріло або товар уже прибрали з сайту.</p>
+<div class="ev-live-links"><a class="ev-btn" href="${ctx.root}/">На головну магазину</a> <a class="ev-btn ev-btn-quiet" href="${ctx.root}/search">Пошук</a></div>
+${types ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${types}</section>` : ''}`,
+  });
+}
+
 export const EVELIN_PAGES: Partial<PageSet> = {
-  homePage, productPage, categoryPage, searchPage,
+  homePage, productPage, categoryPage, searchPage, missingPage,
   infoPage: (ctx) => infoPage(ctx, dispatch(ctx.shop)),
 };

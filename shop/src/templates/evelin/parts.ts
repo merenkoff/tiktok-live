@@ -8,6 +8,7 @@
 
 import { html, raw, type Html } from '../../html.js';
 import type { PageCtx } from '../../pages.js';
+import type { Shop } from '../../types.js';
 import { CHANNEL_ICON, type Channel } from './channels.js';
 import type { Air, FrameInfo, PageKind } from './frame.js';
 
@@ -35,6 +36,18 @@ export function airRibbon(ctx: PageCtx, air: Air, kind: PageKind): Html | string
       : ''}
   </div>
 </div>
+`;
+}
+
+/**
+ * The shop's announcement above every page (ПШ-Д50): what a buyer must know
+ * before ordering is as true on a product and at the checkout as on the home
+ * page, whose cover carries it itself.
+ */
+export function news(shop: Shop, onCover: boolean): Html | string {
+  const text = shop.storefront?.announcement?.trim();
+  if (!text || onCover) return '';
+  return html`<aside class="wrap ev-news" aria-label="Оголошення"><p class="ev-notice">${text}</p></aside>
 `;
 }
 
@@ -77,8 +90,8 @@ export function lastPage(info: FrameInfo): Html | string {
       : air.on
         ? 'Далі буде — просто зараз, в ефірі'
         : 'Далі буде — в наступному ефірі…';
-  return html`<div class="ev-wrap ev-before-foot"><section class="ev-section ev-social">
-  <h2>${words.title ?? 'Ми в мережах'}</h2>
+  return html`<div class="ev-wrap ev-before-foot"><section class="ev-section ev-social" aria-labelledby="ev-social">
+  <h2 id="ev-social">${words.title ?? 'Ми в мережах'}</h2>
   ${words.text ? html`<p>${words.text}</p>` : html`<p class="ev-lede-usual">Ефіри, новинки й відгуки покупців — у наших каналах.</p>`}
   ${channelCards(links, air)}
   <p class="ev-signoff">${line}</p>

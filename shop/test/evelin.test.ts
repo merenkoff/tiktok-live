@@ -64,6 +64,7 @@ function app(live: boolean | null, shop: Shop = WITH_CHANNELS, templates?: Templ
   const fake = fakeApi({
     [API]: { status: 200, body: shop },
     [`${API}/catalog?tag=1&sort=new`]: { status: 200, body: { products: [], page: 1, pages: 1, total: 0 } },
+    [`${API}/catalog?page=2&sort=new`]: { status: 200, body: { products: [DRESS], page: 2, pages: 2, total: 49 } },
     [`${API}/orders/${UUID}`]: { status: 200, body: ORDER },
     [`${API}/live/${TOKEN}`]: { status: 200, body: LIVE_CART },
     ...(live === null ? {} : { [`${API}/live-verify`]: { status: 200, body: { live } } }),
@@ -151,7 +152,7 @@ describe('the store draws with its own template', () => {
     const main = (body: string) => /<main[^>]*>\n([\s\S]*?)<\/main>/.exec(body)?.[1] ?? '';
     const own = app(null);
     const base = app(null, WITH_CHANNELS, NO_TEMPLATES);
-    const urls = ['/evelin/cart', '/evelin/checkout', '/evelin/info', `/evelin/order/${UUID}`, `/evelin/l/${TOKEN}`, '/evelin/live', '/evelin/p/999', '/evelin/nothing-here'];
+    const urls = ['/evelin/cart', '/evelin/checkout', '/evelin/info', `/evelin/order/${UUID}`, `/evelin/l/${TOKEN}`];
     for (const url of urls) {
       const mine = await own.inject({ url });
       const theirs = await base.inject({ url });
@@ -435,7 +436,7 @@ describe('the book', () => {
     for (const url of [...PAGES, '/evelin/nothing-here']) {
       const body = await page(off, url);
       const block = closing(body);
-      expect(block, url).toContain('<section class="ev-section ev-social">');
+      expect(block, url).toContain('<section class="ev-section ev-social" aria-labelledby="ev-social">');
       expect(body.indexOf(block), url).toBeLessThan(body.indexOf('<footer class="ev-foot">'));
       expect(body.indexOf(block), url).toBeGreaterThan(body.indexOf('</main>'));
       expect(block.match(/class="ev-channel ev-channel-/g) ?? [], url).toHaveLength(4);
@@ -451,12 +452,12 @@ describe('the book', () => {
       expect(footer, url).toContain('href="/evelin/info"');
     }
     // The heading speaks for the page it closes.
-    expect(closing(await page(off, '/evelin/c/1'))).toContain('<h2>Ми в мережах</h2>');
+    expect(closing(await page(off, '/evelin/c/1'))).toContain('<h2 id="ev-social">Ми в мережах</h2>');
     const order = closing(await page(off, `/evelin/order/${UUID}`));
-    expect(order).toContain('<h2>Залишаймося на зв’язку</h2>');
+    expect(order).toContain('<h2 id="ev-social">Залишаймося на зв’язку</h2>');
     expect(order).toContain('От і казці кінець, а хто замовив — молодець!');
     const reserve = await page(off, '/evelin/live');
-    expect(closing(reserve)).toContain('<h2>Щоб не пропустити наступний ефір</h2>');
+    expect(closing(reserve)).toContain('<h2 id="ev-social">Щоб не пропустити наступний ефір</h2>');
     expect(reserve).toContain('Як це працює під час ефіру');
     expect(reserve).not.toContain('Підписатися в TikTok');
 
@@ -468,7 +469,7 @@ describe('the book', () => {
       expect(block, url).toContain('Зараз ефір — заходьте');
     }
     expect(closing(await page(on, '/evelin/p/7'))).toContain('Далі буде — просто зараз, в ефірі');
-    expect(closing(await page(on, '/evelin/live'))).toContain('<h2>Ми в мережах</h2>');
+    expect(closing(await page(on, '/evelin/live'))).toContain('<h2 id="ev-social">Ми в мережах</h2>');
   });
 });
 
@@ -789,4 +790,57 @@ it('keeps default delivery and payment methods alongside dispatch days when ther
   expect(html).toContain('понеділок, п’ятниця');
   expect(html).toContain('Доставка: Нова Пошта');
   expect(html).toContain('Оплата:');
+});
+
+describe('the frame and the home page (ПШ6-А, ПШ6-Б)', () => {
+  it('says neither «ефір» nor «ефіру немає» when the API did not say which', async () => {
+    const answers = { [API]: { status: 200, body: WITH_CHANNELS }, [`${API}/live-verify`]: { status: 503, body: {} } };
+    const down = await page(buildServer({ config: CONFIG, api: new StorefrontApi(CONFIG.apiBase, fakeApi(answers).fetchImpl) }), '/evelin/');
+    // The read failed, and a shop that keeps no reservations: both are «unknown».
+    for (const body of [down, await page(app(null), '/evelin/')]) {
+      expect(body).toContain('Ефіри в TikTok');
+      expect(body).not.toContain('Зараз ефіру немає');
+      expect(body).not.toContain('Ефір іде зараз');
+      expect(body).not.toContain('class="ev-status"');
+    }
+    expect(await page(app(false), '/evelin/')).toContain('Зараз ефіру немає');
+  });
+
+  it('carries the announcement once on every page: the home page on its cover, the rest above the page', async () => {
+    const server = app(false, { ...WITH_CHANNELS, storefront: { announcement: ' З 31 грудня не <b>відправляємо</b>. ' } });
+    const text = '<p class="ev-notice">З 31 грудня не &lt;b&gt;відправляємо&lt;/b&gt;.</p>';
+    const bar = `<aside class="wrap ev-news" aria-label="Оголошення">${text}</aside>\n<main class="ev-main wrap">`;
+    for (const url of [...PAGES, '/evelin/?page=2', '/evelin/checkout', `/evelin/l/${TOKEN}`, '/evelin/nothing-here']) {
+      const body = await page(server, url);
+      expect(body.match(/class="ev-notice"/g) ?? [], url).toHaveLength(1);
+      if (url === '/evelin/') expect(body).not.toContain('ev-news');
+      else expect(body, url).toContain(bar);
+    }
+    const blank = app(false, { ...WITH_CHANNELS, storefront: { announcement: '  ' } });
+    for (const url of ['/evelin/', '/evelin/p/7']) expect(await page(blank, url), url).not.toContain('ev-notice');
+  });
+
+  it('gives a page that is not there ways on: the goods, the search and the types the shop has', async () => {
+    const categories = [...SHOP.categories, { id: 20, parent_id: null, name: 'Тип' }, { id: 21, parent_id: 20, name: 'Боді' }];
+    const server = app(false, { ...WITH_CHANNELS, categories });
+    for (const [url, what] of [['/evelin/nothing-here', 'Сторінку не знайдено'], ['/evelin/p/999', 'Товар не знайдено'], ['/evelin/c/999', 'Категорію не знайдено']] as const) {
+      const res = await server.inject({ url });
+      expect(res.statusCode, url).toBe(404);
+      expect(res.body, url).toContain(`<h1>${what}</h1>`);
+      expect(res.body, url).toContain('<meta name="robots" content="noindex">');
+      expect(res.body, url).toContain('href="/evelin/">На головну магазину</a>');
+      expect(res.body, url).toContain('href="/evelin/search">Пошук</a>');
+      expect(res.body, url).toContain('<a href="/evelin/c/21"><span class="ev-tile-name">Боді</span></a>');
+    }
+    // A shop with no such folder gets no empty heading.
+    expect(await page(app(false), '/evelin/nothing-here')).not.toContain('Що шукаєте');
+  });
+
+  it('has one h1 on every page, the second page of the catalogue included', async () => {
+    const server = app(false);
+    for (const url of [...PAGES, '/evelin/?page=2', '/evelin/nothing-here']) {
+      expect((await page(server, url)).match(/<h1[ >]/g) ?? [], url).toHaveLength(1);
+    }
+    expect(await page(server, '/evelin/?page=2')).toContain('<h1>Каталог — сторінка 2</h1>');
+  });
 });
