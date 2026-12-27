@@ -1,6 +1,6 @@
 import { E as e, N as t, k as n, r, u as i } from "./Page-B1f_23x0.js";
 import { s as a, t as o } from "./formStyles-D6WRE0RY.js";
-import { S as s, _ as c, a as l, f as u } from "./ingredientOptions-TPpkaEgu.js";
+import { S as s, _ as c, a as l, f as u } from "./ingredientOptions-CV_EXNJt.js";
 import { useCallback as d, useEffect as f, useMemo as p, useRef as m, useState as h } from "react";
 import { createPortal as g } from "react-dom";
 import { Link as ee } from "react-router-dom";
@@ -11,13 +11,10 @@ var C = 1e3;
 function w(e) {
 	return Math.round(e / C);
 }
-function T(e, t) {
-	return Math.round(e * 10 / t);
-}
-function E(e) {
+function T(e) {
 	return e.cost_milli == null ? (e.cost_cents ?? 0) * C : e.cost_milli;
 }
-function D(e) {
+function E(e) {
 	let t = (e ?? "").trim();
 	return t === "г" ? {
 		per: 1e3,
@@ -30,14 +27,11 @@ function D(e) {
 		label: t || "шт"
 	};
 }
-function O(e, t) {
-	return !Number.isFinite(e) || !Number.isFinite(t) || t <= 0 ? 0 : Math.round(e * C / t);
-}
-function k(e, t) {
+function D(e, t) {
 	return !Number.isFinite(e) || !Number.isFinite(t) || t <= 0 ? 0 : Math.round(e * t / C);
 }
 // src/modules/products/lib/recipeCost.ts
-function A(e) {
+function O(e) {
 	let t = /* @__PURE__ */ new Map();
 	for (let n of e) {
 		let e = n.kind === "composite";
@@ -46,7 +40,7 @@ function A(e) {
 			productId: n.id,
 			caption: r.label ? `${n.name} · ${r.label}` : n.name,
 			unit: r.unit,
-			costMilli: E(r),
+			costMilli: T(r),
 			prepLossBps: r.prep_loss_bps ?? null,
 			derived: e && n.stock_mode === "derived",
 			recipe: e,
@@ -61,7 +55,7 @@ function A(e) {
 	}
 	return t;
 }
-function j(e, t, n = /* @__PURE__ */ new Set()) {
+function k(e, t, n = /* @__PURE__ */ new Set()) {
 	let r = e.get(t);
 	if (!r) return {
 		milli: 0,
@@ -77,7 +71,7 @@ function j(e, t, n = /* @__PURE__ */ new Set()) {
 	};
 	let i = new Set(n).add(t), a = 0, o = !1;
 	for (let t of r.components) {
-		let n = j(e, t.component_variant_id, i);
+		let n = k(e, t.component_variant_id, i);
 		a += n.milli * t.quantity, n.unpriced && (o = !0);
 	}
 	return {
@@ -88,7 +82,7 @@ function j(e, t, n = /* @__PURE__ */ new Set()) {
 function te(e, t, n, r = 1) {
 	let i = n == null ? /* @__PURE__ */ new Set() : /* @__PURE__ */ new Set([n]), a = [], o = [], s = 0;
 	for (let n of t) {
-		let t = j(e, n.component_variant_id, i), r = t.milli * n.quantity;
+		let t = k(e, n.component_variant_id, i), r = t.milli * n.quantity;
 		s += r, t.unpriced && o.push(e.get(n.component_variant_id)?.caption ?? `Варіант ${n.component_variant_id}`), a.push({
 			variantId: n.component_variant_id,
 			quantity: n.quantity,
@@ -109,64 +103,52 @@ function te(e, t, n, r = 1) {
 	};
 }
 function ne(e, t) {
-	return t <= 0 || e.lines.length === 0 || e.unpriced ? null : T(e.milli, t);
+	return t <= 0 || e.lines.length === 0 || e.unpriced ? null : function(e, t) {
+		return Math.round(e * 10 / t);
+	}(e.milli, t);
 }
 function re(e, t) {
-	return e <= 0 || t <= 0 ? null : Math.ceil(e * 1e4 / t / 100) * 100;
+	let { per: n, label: r } = E(t);
+	return `${A(D(e, n))}/${r}`;
 }
-function M(e, t) {
-	let { per: n, label: r } = D(t);
-	return `${N(k(e, n))}/${r}`;
-}
-function N(e) {
+function A(e) {
 	let t = Math.abs(e), n = Math.floor(t / 100), r = t % 100, i = String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 	return `${e < 0 ? "−" : ""}${i}${r === 0 ? "" : `,${String(r).padStart(2, "0")}`} ₴`;
 }
-function P(e, t) {
-	return O(e, D(t).per);
+function j(e, t) {
+	return function(e, t) {
+		return !Number.isFinite(e) || !Number.isFinite(t) || t <= 0 ? 0 : Math.round(e * C / t);
+	}(e, E(t).per);
 }
-function F(e, t) {
-	return k(e, D(t).per);
-}
-function I(e, t) {
-	return e.map((e) => ({
-		component_variant_id: e.component_variant_id,
-		quantity: Math.max(1, Math.round(e.quantity * t)),
-		loss_bps: e.loss_bps ?? 0
-	}));
+function M(e, t) {
+	return D(e, E(t).per);
 }
 // src/modules/products/lib/recipeLoss.ts
-var L = 9900;
-function R(e) {
+var ie = 9900;
+function N(e) {
 	return {
 		component_variant_id: e.component_variant_id,
 		quantity: e.quantity,
 		loss_bps: e.loss_bps ?? 0
 	};
 }
-function z(e, t) {
+function P(e, t) {
 	return Math.round(e * (1e4 - t) / 1e4);
 }
-function ie(e, t) {
-	return e > 0 ? Math.max(1, Math.round(e * 1e4 / (1e4 - Math.min(t, L)))) : 0;
-}
-function B(e) {
+function F(e) {
 	let t = e.trim().replace("%", "").trim();
 	if (t === "") return 0;
 	if (!/^\d{1,2}([.,]\d{1,2})?$/.test(t)) return null;
 	let n = Math.round(Number(t.replace(",", ".")) * 100);
 	return n >= 0 && n <= 9900 ? n : null;
 }
-function V(e) {
+function I(e) {
 	return e ? String(e / 100).replace(".", ",") : "";
 }
-function ae(e) {
-	return e.some((e) => (e.loss_bps ?? 0) > 0);
-}
-function oe(e, t) {
+function L(e, t) {
 	let n = 0, r = !1, i = [];
 	for (let a of t) {
-		let t = e.get(a.component_variant_id), o = t?.unit ?? "", s = z(a.quantity, a.loss_bps ?? 0);
+		let t = e.get(a.component_variant_id), o = t?.unit ?? "", s = P(a.quantity, a.loss_bps ?? 0);
 		o === "г" || o === "мл" ? (n += s, o === "г" && (r = !0)) : s > 0 && i.push({
 			caption: t?.caption ?? `Варіант ${a.component_variant_id}`,
 			quantity: s,
@@ -179,25 +161,21 @@ function oe(e, t) {
 		pieces: i
 	};
 }
-function se(e) {
+function ae(e) {
 	let t = [];
 	e.weight > 0 && t.push(`≈ ${e.weight} ${e.unit}`);
 	for (let n of e.pieces) t.push(`${n.caption} × ${n.quantity} ${n.unit}`);
 	return t.join(" + ");
 }
-// src/modules/products/components/NewIngredientDialog.tsx
-function H(e) {
-	return e === "г" ? "Грами (ціна за кг)" : e === "мл" ? "Мілілітри (ціна за л)" : e === "шт" ? "Штуки" : e;
-}
-function ce({ name: e, units: t, onCreated: n, onClose: i }) {
-	let c = t.length > 0 ? t : ["шт"], [l, u] = h(e), [d, f] = h(c.includes("г") ? "г" : c[0]), [p, m] = h(""), [g, ee] = h(""), [x, C] = h(!1), [w, T] = h(null), { label: E } = D(d), O = P(S(p), d);
+function oe({ name: e, units: t, onCreated: n, onClose: i }) {
+	let c = t.length > 0 ? t : ["шт"], [l, u] = h(e), [d, f] = h(c.includes("г") ? "г" : c[0]), [p, m] = h(""), [g, ee] = h(""), [x, C] = h(!1), [w, T] = h(null), { label: D } = E(d), O = j(S(p), d);
 	async function k() {
 		if (x) return;
 		if (l.trim() === "") {
 			T("Вкажіть назву");
 			return;
 		}
-		let e = B(g);
+		let e = F(g);
 		if (e == null) T("Відходи — від 0 до 99 %");
 		else {
 			C(!0), T(null);
@@ -271,7 +249,7 @@ function ce({ name: e, units: t, onCreated: n, onClose: i }) {
 						value: d,
 						options: c.map((e) => ({
 							value: e,
-							label: H(e),
+							label: e === "г" ? "Грами (ціна за кг)" : e === "мл" ? "Мілілітри (ціна за л)" : e === "шт" ? "Штуки" : e,
 							testId: `new-ingredient-unit-${e}`
 						})),
 						onChange: f
@@ -284,7 +262,7 @@ function ce({ name: e, units: t, onCreated: n, onClose: i }) {
 							className: o,
 							children: [
 								"Ціна закупівлі за 1 ",
-								E,
+								D,
 								", грн"
 							]
 						}),
@@ -328,30 +306,18 @@ function ce({ name: e, units: t, onCreated: n, onClose: i }) {
 	});
 }
 // src/modules/products/data/techCards.ts
-function le(e) {
+function R(e) {
 	return e.food_cost_bps == null ? e.leaf_count === 0 ? "немає рецепта" : e.price_cents <= 0 ? "немає ціни продажу" : e.has_unpriced_leaf ? "не вистачає собівартості складника" : "немає даних" : null;
 }
-function U(e) {
+function z(e) {
 	return `${(e / 100).toFixed(1).replace(".", ",")} %`;
 }
 // src/modules/products/components/RecipeEditor.tsx
-var W = "products:recipeGrossNet";
-function ue() {
-	try {
-		return window.localStorage.getItem(W) === "1";
-	} catch {
-		return !1;
-	}
-}
-function de(e) {
-	try {
-		e ? window.localStorage.setItem(W, "1") : window.localStorage.removeItem(W);
-	} catch {}
-}
-function fe({ unit: e, onSave: t }) {
-	let [n, r] = h(!1), [i, a] = h(""), [o, s] = h(!1), [c, l] = h(null), { label: u } = D(e);
+var B = "products:recipeGrossNet";
+function se({ unit: e, onSave: t }) {
+	let [n, r] = h(!1), [i, a] = h(""), [o, s] = h(!1), [c, l] = h(null), { label: u } = E(e);
 	async function d() {
-		let n = P(S(i), e);
+		let n = j(S(i), e);
 		if (n <= 0) l("Вкажіть ціну");
 		else {
 			s(!0);
@@ -403,12 +369,12 @@ function fe({ unit: e, onSave: t }) {
 		children: "вказати ціну"
 	});
 }
-function pe({ bps: e, caption: t, onChange: n, onEnter: r }) {
-	let [i, a] = h(() => V(e)), o = m(i);
+function ce({ bps: e, caption: t, onChange: n, onEnter: r }) {
+	let [i, a] = h(() => I(e)), o = m(i);
 	o.current = i, f(() => {
-		B(o.current) !== e && a(V(e));
+		F(o.current) !== e && a(I(e));
 	}, [e]);
-	let s = B(i) == null;
+	let s = F(i) == null;
 	return /* @__PURE__ */ v("input", {
 		className: `sq-input !px-2 text-right tabular-nums ${s ? "ring-2 ring-inset ring-red-500" : ""}`,
 		inputMode: "decimal",
@@ -418,7 +384,7 @@ function pe({ bps: e, caption: t, onChange: n, onEnter: r }) {
 		value: i,
 		onChange: (e) => {
 			a(e.target.value);
-			let t = B(e.target.value);
+			let t = F(e.target.value);
 			t != null && n(t);
 		},
 		onKeyDown: (e) => {
@@ -427,7 +393,7 @@ function pe({ bps: e, caption: t, onChange: n, onEnter: r }) {
 		"data-testid": "recipe-loss"
 	});
 }
-function me({ sources: e, replacing: t, onPick: r, onClose: i }) {
+function le({ sources: e, replacing: t, onPick: r, onClose: i }) {
 	let [o, s] = h(""), [l, d] = h("1"), f = c(o), p = e.filter((e) => u(e.title, f)).slice(0, 30), m = Number(l.trim().replace(",", ".")), g = Number.isFinite(m) && m > 0 && m <= 100;
 	return /* @__PURE__ */ v(a, {
 		title: "Скопіювати рецепт",
@@ -476,7 +442,13 @@ function me({ sources: e, replacing: t, onPick: r, onClose: i }) {
 					children: [p.map((e) => /* @__PURE__ */ v("li", { children: /* @__PURE__ */ y("button", {
 						type: "button",
 						disabled: !g || e.components.length === 0,
-						onClick: () => r(I(e.components, m)),
+						onClick: () => r(function(e, t) {
+							return e.map((e) => ({
+								component_variant_id: e.component_variant_id,
+								quantity: Math.max(1, Math.round(e.quantity * t)),
+								loss_bps: e.loss_bps ?? 0
+							}));
+						}(e.components, m)),
 						"data-testid": `recipe-copy-${e.key}`,
 						className: "w-full text-left flex items-center gap-3 p-3 rounded-xl ring-1 ring-inset ring-sq-divider hover:bg-sq-sidebar disabled:opacity-50 disabled:hover:bg-transparent",
 						children: [
@@ -502,15 +474,21 @@ function me({ sources: e, replacing: t, onPick: r, onClose: i }) {
 		})
 	});
 }
-function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c, onPrint: u, losses: d = !1, emptyText: g = "Порожньо. Складений товар без складу продати не можна.", batch: b, cardHref: x }) {
-	let [S, C] = h(null), [w, T] = h(!1), [E, D] = h(null), O = m(/* @__PURE__ */ new Map()), k = m(/* @__PURE__ */ new Map()), A = m(null), j = ae(n), [P, F] = h(() => j || d && ue());
+function V({ value: n, options: r, onChange: a, money: o, create: s, sources: c, onPrint: u, losses: d = !1, emptyText: g = "Порожньо. Складений товар без складу продати не можна.", batch: b, cardHref: x }) {
+	let [S, C] = h(null), [w, T] = h(!1), [E, D] = h(null), O = m(/* @__PURE__ */ new Map()), k = m(/* @__PURE__ */ new Map()), j = m(null), M = n.some((e) => (e.loss_bps ?? 0) > 0), [N, F] = h(() => M || d && function() {
+		try {
+			return window.localStorage.getItem(B) === "1";
+		} catch {
+			return !1;
+		}
+	}());
 	f(() => {
-		j && F(!0);
-	}, [j]);
-	let I = P || j, L = p(() => new Map(r.map((e) => [e.variant_id, e])), [r]), R = p(() => new Set(n.map((e) => e.component_variant_id)), [n]), B = p(() => r.filter((e) => !R.has(e.variant_id)), [r, R]), V = b && Number(b.value) > 1 ? Number(b.value) : 1, H = p(() => o ? te(o.index, n, o.selfId, V) : null, [
+		M && F(!0);
+	}, [M]);
+	let I = N || M, R = p(() => new Map(r.map((e) => [e.variant_id, e])), [r]), V = p(() => new Set(n.map((e) => e.component_variant_id)), [n]), ue = p(() => r.filter((e) => !V.has(e.variant_id)), [r, V]), H = b && Number(b.value) > 1 ? Number(b.value) : 1, U = p(() => o ? te(o.index, n, o.selfId, H) : null, [
 		o,
 		n,
-		V
+		H
 	]);
 	f(() => {
 		if (E == null) return;
@@ -521,8 +499,8 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 		n,
 		I
 	]);
-	function le(e) {
-		if (R.has(e)) return;
+	function W(e) {
+		if (V.has(e)) return;
 		let t = o?.index.get(e)?.prepLossBps ?? 0;
 		a([...n, {
 			component_variant_id: e,
@@ -530,14 +508,16 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 			loss_bps: t
 		}]), D(e);
 	}
-	function W(e, t) {
+	function G(e, t) {
 		let r = [...n];
 		r[e] = {
 			...n[e],
 			...t
 		}, a(r);
 	}
-	let G = () => A.current?.focus(), K = o && I ? se(oe(o.index, n)) : "", q = o && b && (b.unit === "г" || b.unit === "мл") ? oe(o.index, n).weight : 0, J = b && (b.unit === "г" || b.unit === "мл") ? 100 : 1, Y = H && o ? ne(H, o.priceCents) : null, he = H && o && o.targetBps != null && !H.unpriced ? re(H.cents, o.targetBps) : null, ge = Y != null && o?.targetBps != null && Y > o.targetBps, X = Y != null && Y >= 1e4;
+	let K = () => j.current?.focus(), de = o && I ? ae(L(o.index, n)) : "", q = o && b && (b.unit === "г" || b.unit === "мл") ? L(o.index, n).weight : 0, J = b && (b.unit === "г" || b.unit === "мл") ? 100 : 1, Y = U && o ? ne(U, o.priceCents) : null, X = U && o && o.targetBps != null && !U.unpriced ? function(e, t) {
+		return e <= 0 || t <= 0 ? null : Math.ceil(e * 1e4 / t / 100) * 100;
+	}(U.cents, o.targetBps) : null, et = Y != null && o?.targetBps != null && Y > o.targetBps, Z = Y != null && Y >= 1e4;
 	return /* @__PURE__ */ y("div", {
 		className: "space-y-2",
 		"data-testid": "recipe-editor",
@@ -575,7 +555,7 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 				children: g
 			}),
 			/* @__PURE__ */ v("ul", { children: n.map((e, r) => {
-				let s = L.get(e.component_variant_id), c = o?.index.get(e.component_variant_id), l = H?.lines[r], u = s?.caption ?? c?.caption ?? `Варіант ${e.component_variant_id}`, d = s?.unit ?? c?.unit ?? "", f = !!c && c.derived && c.components.length === 0, p = x && s ? x(s.product_id) : null;
+				let s = R.get(e.component_variant_id), c = o?.index.get(e.component_variant_id), l = U?.lines[r], u = s?.caption ?? c?.caption ?? `Варіант ${e.component_variant_id}`, d = s?.unit ?? c?.unit ?? "", f = !!c && c.derived && c.components.length === 0, p = x && s ? x(s.product_id) : null;
 				return /* @__PURE__ */ y("li", {
 					"data-testid": "composition-row",
 					className: `sq-row flex flex-wrap items-center gap-x-3 gap-y-1 min-h-12 py-1.5 ${l?.unpriced ? "bg-amber-50/60 -mx-2 px-2 rounded-lg" : ""}`,
@@ -624,9 +604,9 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 									inputMode: "numeric",
 									"aria-label": I ? "Брутто" : "Кількість",
 									value: e.quantity > 0 ? String(e.quantity) : "",
-									onChange: (e) => W(r, { quantity: Number(e.target.value.replace(/\D/g, "")) || 0 }),
+									onChange: (e) => G(r, { quantity: Number(e.target.value.replace(/\D/g, "")) || 0 }),
 									onKeyDown: (e) => {
-										e.key === "Enter" && (e.preventDefault(), G());
+										e.key === "Enter" && (e.preventDefault(), K());
 									}
 								}), /* @__PURE__ */ v("span", {
 									className: "w-7 text-[13px] text-sq-muted shrink-0",
@@ -639,11 +619,11 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 							children: [/* @__PURE__ */ v("span", {
 								className: "sm:hidden text-[12px] leading-4 text-sq-muted",
 								children: "втрати %"
-							}), /* @__PURE__ */ v(pe, {
+							}), /* @__PURE__ */ v(ce, {
 								bps: e.loss_bps ?? 0,
 								caption: u,
-								onChange: (e) => W(r, { loss_bps: e }),
-								onEnter: G
+								onChange: (e) => G(r, { loss_bps: e }),
+								onEnter: K
 							})]
 						}),
 						I && /* @__PURE__ */ y("span", {
@@ -660,10 +640,12 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 									className: "sq-input !px-2 text-right tabular-nums",
 									inputMode: "numeric",
 									"aria-label": "Нетто",
-									value: e.quantity > 0 ? String(z(e.quantity, e.loss_bps ?? 0)) : "",
-									onChange: (t) => W(r, { quantity: ie(Number(t.target.value.replace(/\D/g, "")) || 0, e.loss_bps ?? 0) }),
+									value: e.quantity > 0 ? String(P(e.quantity, e.loss_bps ?? 0)) : "",
+									onChange: (t) => G(r, { quantity: function(e, t) {
+										return e > 0 ? Math.max(1, Math.round(e * 1e4 / (1e4 - Math.min(t, ie)))) : 0;
+									}(Number(t.target.value.replace(/\D/g, "")) || 0, e.loss_bps ?? 0) }),
 									onKeyDown: (e) => {
-										e.key === "Enter" && (e.preventDefault(), G());
+										e.key === "Enter" && (e.preventDefault(), K());
 									},
 									"data-testid": "recipe-net"
 								}), /* @__PURE__ */ v("span", {
@@ -675,18 +657,18 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 						o && /* @__PURE__ */ v("span", {
 							className: "w-28 text-right text-[14px] text-sq-secondary tabular-nums",
 							"data-testid": "recipe-unit-price",
-							children: l?.unpriced ? c && !c.derived && o.onSetCost ? /* @__PURE__ */ v(fe, {
+							children: l?.unpriced ? c && !c.derived && o.onSetCost ? /* @__PURE__ */ v(se, {
 								unit: d,
 								onSave: (t) => o.onSetCost(e.component_variant_id, t)
 							}) : /* @__PURE__ */ v("span", {
 								className: "text-amber-700",
 								children: "немає ціни"
-							}) : M(l?.unitMilli ?? 0, d)
+							}) : re(l?.unitMilli ?? 0, d)
 						}),
 						o && /* @__PURE__ */ v("span", {
 							className: `${I ? "w-20" : "w-24"} text-right text-[15px] font-medium text-sq-text tabular-nums`,
 							"data-testid": "recipe-line-sum",
-							children: l?.unpriced ? "—" : N(l?.lineCents ?? 0)
+							children: l?.unpriced ? "—" : A(l?.lineCents ?? 0)
 						}),
 						/* @__PURE__ */ v("button", {
 							type: "button",
@@ -705,19 +687,19 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 					/* @__PURE__ */ v("div", {
 						className: "flex-1 basis-64 min-w-0",
 						children: /* @__PURE__ */ v(l, {
-							options: B,
+							options: ue,
 							value: null,
 							onChange: (e) => {
-								e != null && le(e);
+								e != null && W(e);
 							},
 							placeholder: n.length === 0 ? "Перший складник: почніть набирати назву…" : "Ще складник…",
 							ariaLabel: "Додати складник",
 							noteOf: o ? (e) => {
 								let t = o.index.get(e.variant_id);
-								return t && !t.derived && t.costMilli > 0 ? M(t.costMilli, e.unit) : e.unit;
+								return t && !t.derived && t.costMilli > 0 ? re(t.costMilli, e.unit) : e.unit;
 							} : void 0,
 							onCreate: s ? (e) => C(e) : void 0,
-							inputRef: A,
+							inputRef: j,
 							surface: "page",
 							testId: "recipe-add"
 						})
@@ -729,14 +711,18 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 						"data-testid": "recipe-copy",
 						children: "Скопіювати рецепт…"
 					}),
-					(d || j) && n.length > 0 && /* @__PURE__ */ v("button", {
+					(d || M) && n.length > 0 && /* @__PURE__ */ v("button", {
 						type: "button",
 						"aria-pressed": I,
-						disabled: j,
-						title: j ? "У рецепті є втрати — колонки показуються завжди" : "Показати вагу до обробки, втрати й вагу в страві",
+						disabled: M,
+						title: M ? "У рецепті є втрати — колонки показуються завжди" : "Показати вагу до обробки, втрати й вагу в страві",
 						className: `min-h-11 px-3 rounded-[10px] text-[15px] font-semibold ${I ? "bg-sq-blue/10 text-sq-blue-press" : "text-sq-blue hover:bg-sq-sidebar"} disabled:cursor-default`,
 						onClick: () => {
-							de(!I), F(!I);
+							(function(e) {
+								try {
+									e ? window.localStorage.setItem(B, "1") : window.localStorage.removeItem(B);
+								} catch {}
+							})(!I), F(!I);
 						},
 						"data-testid": "recipe-gross-net",
 						children: "Брутто / нетто"
@@ -792,17 +778,17 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 			I && n.length > 0 && /* @__PURE__ */ y("p", {
 				className: "text-[13px] text-sq-muted leading-snug",
 				"data-testid": "recipe-gross-net-hint",
-				children: ["Брутто — скільки береться зі складу (воно списується й рахується в собівартість). Нетто — скільки потрапляє в страву. Впишіть нетто й відсоток втрат — брутто порахується само.", K && /* @__PURE__ */ y(_, { children: [" ", /* @__PURE__ */ y("strong", {
+				children: ["Брутто — скільки береться зі складу (воно списується й рахується в собівартість). Нетто — скільки потрапляє в страву. Впишіть нетто й відсоток втрат — брутто порахується само.", de && /* @__PURE__ */ y(_, { children: [" ", /* @__PURE__ */ y("strong", {
 					className: "font-semibold text-sq-text tabular-nums",
 					"data-testid": "recipe-yield",
-					children: ["Вихід ", K]
+					children: ["Вихід ", de]
 				})] })]
 			}),
-			H && o && n.length > 0 && /* @__PURE__ */ y("div", {
-				className: `mt-2 rounded-xl p-3.5 flex flex-wrap items-baseline gap-x-6 gap-y-1.5 ${X ? "bg-red-50" : H.unpriced ? "bg-amber-50" : "bg-sq-sidebar"}`,
+			U && o && n.length > 0 && /* @__PURE__ */ y("div", {
+				className: `mt-2 rounded-xl p-3.5 flex flex-wrap items-baseline gap-x-6 gap-y-1.5 ${Z ? "bg-red-50" : U.unpriced ? "bg-amber-50" : "bg-sq-sidebar"}`,
 				"data-testid": "recipe-totals",
 				children: [
-					V > 1 ? /* @__PURE__ */ y("span", {
+					H > 1 ? /* @__PURE__ */ y("span", {
 						className: "text-[15px] text-sq-secondary",
 						"data-testid": "recipe-batch-cost",
 						children: [
@@ -810,7 +796,7 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 							" ",
 							/* @__PURE__ */ v("strong", {
 								className: "text-[17px] font-bold text-sq-heading tabular-nums",
-								children: H.unpriced ? `від ${N(H.batchCents)}` : N(H.batchCents)
+								children: U.unpriced ? `від ${A(U.batchCents)}` : A(U.batchCents)
 							}),
 							/* @__PURE__ */ y("span", {
 								className: "text-[13px] text-sq-muted",
@@ -821,7 +807,7 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 									" ",
 									b.unit,
 									" — ",
-									N(Math.round(H.milli * J / 1e3))
+									A(Math.round(U.milli * J / 1e3))
 								]
 							})
 						]
@@ -832,16 +818,16 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 							" ",
 							/* @__PURE__ */ v("strong", {
 								className: "text-[17px] font-bold text-sq-heading tabular-nums",
-								children: H.unpriced ? `від ${N(H.cents)}` : N(H.cents)
+								children: U.unpriced ? `від ${A(U.cents)}` : A(U.cents)
 							})
 						]
 					}),
-					H.unpriced ? /* @__PURE__ */ y("span", {
+					U.unpriced ? /* @__PURE__ */ y("span", {
 						className: "text-[14px] text-amber-800",
 						children: [
 							"Food cost невідомий — немає ціни: ",
-							H.missing.slice(0, 3).join(", "),
-							H.missing.length > 3 ? ` і ще ${H.missing.length - 3}` : ""
+							U.missing.slice(0, 3).join(", "),
+							U.missing.length > 3 ? ` і ще ${U.missing.length - 3}` : ""
 						]
 					}) : o.priceCents <= 0 ? /* @__PURE__ */ v("span", {
 						className: "text-[14px] text-sq-muted",
@@ -853,13 +839,13 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 								"Food cost",
 								" ",
 								/* @__PURE__ */ v("strong", {
-									className: `text-[17px] font-bold tabular-nums ${X ? "text-red-600" : ge ? "text-amber-700" : "text-sq-heading"}`,
+									className: `text-[17px] font-bold tabular-nums ${Z ? "text-red-600" : et ? "text-amber-700" : "text-sq-heading"}`,
 									"data-testid": "recipe-food-cost",
-									children: Y == null ? "—" : U(Y)
+									children: Y == null ? "—" : z(Y)
 								}),
 								o.targetBps != null && /* @__PURE__ */ y("span", {
 									className: "text-[13px] text-sq-muted",
-									children: [" ціль ", U(o.targetBps)]
+									children: [" ціль ", z(o.targetBps)]
 								})
 							]
 						}),
@@ -869,22 +855,22 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 								"Маржа",
 								" ",
 								/* @__PURE__ */ v("strong", {
-									className: `text-[17px] font-bold tabular-nums ${X ? "text-red-600" : "text-sq-heading"}`,
-									children: N(o.priceCents - H.cents)
+									className: `text-[17px] font-bold tabular-nums ${Z ? "text-red-600" : "text-sq-heading"}`,
+									children: A(o.priceCents - U.cents)
 								})
 							]
 						}),
-						he != null && ge && /* @__PURE__ */ y("span", {
+						X != null && et && /* @__PURE__ */ y("span", {
 							className: "text-[14px] text-sq-secondary",
 							"data-testid": "recipe-suggested",
 							children: [
 								"Для цілі ",
-								U(o.targetBps),
+								z(o.targetBps),
 								" ціна має бути від",
 								" ",
 								/* @__PURE__ */ v("strong", {
 									className: "font-semibold text-sq-text tabular-nums",
-									children: N(he)
+									children: A(X)
 								})
 							]
 						})
@@ -895,21 +881,21 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 					})
 				]
 			}),
-			S != null && s && /* @__PURE__ */ v(ce, {
+			S != null && s && /* @__PURE__ */ v(oe, {
 				name: S,
 				units: s.units,
 				onCreated: (e) => {
 					s.onCreated(e);
 					let t = e.variants[0];
-					t && le(t.id), C(null);
+					t && W(t.id), C(null);
 				},
 				onClose: () => C(null)
 			}),
-			w && c && /* @__PURE__ */ v(me, {
+			w && c && /* @__PURE__ */ v(le, {
 				sources: c,
 				replacing: n.length,
 				onPick: (e) => {
-					let t = e.filter((e) => L.has(e.component_variant_id)), n = /* @__PURE__ */ new Set();
+					let t = e.filter((e) => R.has(e.component_variant_id)), n = /* @__PURE__ */ new Set();
 					a(t.filter((e) => !n.has(e.component_variant_id) && (n.add(e.component_variant_id), !0))), T(!1);
 				},
 				onClose: () => T(!1)
@@ -917,14 +903,10 @@ function G({ value: n, options: r, onChange: a, money: o, create: s, sources: c,
 		]
 	});
 }
-// src/modules/products/lib/productShape.ts
-function K(e) {
-	return e.kind === "composite" ? e.stock_mode === "derived" ? "derived" : "own" : "";
-}
-function q(e) {
+function ue(e) {
 	return e === "derived" ? "Продаж спише складники зі складу." : "Складники спише документ виробництва — «Склад → Виробництво».";
 }
-var J = [
+var H = [
 	{
 		value: "",
 		label: "Звичайний товар"
@@ -939,10 +921,10 @@ var J = [
 	}
 ];
 // src/modules/products/lib/gallery.ts
-function Y(e, t) {
+function U(e, t) {
 	return e.length === t.length && e.every((e, n) => e.url === t[n].url && e.color === t[n].color);
 }
-function he(e) {
+function W(e) {
 	return e.map(({ url: e, color: t }) => {
 		if (!e) throw Error("Фото ще не завантажено");
 		return {
@@ -951,44 +933,41 @@ function he(e) {
 		};
 	});
 }
-function ge(e, t, n) {
+function G(e, t, n) {
 	let r = e.slice();
 	return r.splice(n, 0, ...r.splice(t, 1)), r;
 }
-function X(e, t) {
+function K(e, t) {
 	return e.some((e) => e.error) ? "Повторіть або приберіть невдалі завантаження" : e.some((e) => e.file) ? "Завантажуємо фото…" : e.some((e) => e.color && !t.includes(e.color)) ? "Перевірте кольори фото" : null;
 }
 // src/modules/products/lib/dishNumbers.ts
-function _e(e) {
+function de(e) {
 	if (e == null || !Number.isFinite(e)) return "";
 	let t = Math.floor(e / 10), n = e % 10;
 	return `${t}${n ? `,${n}` : ""}`;
 }
-function ve(e) {
+function q(e) {
 	return e == null || !Number.isFinite(e) ? "" : String(e);
 }
-function ye(e) {
+function J(e) {
 	let t = e.trim();
 	return t === "" ? null : t;
 }
-function be(e) {
-	return ye(e);
-}
 // src/modules/products/lib/productDraft.ts
-function xe(e) {
+function Y(e) {
 	return Number.isFinite(e) ? e % 100 == 0 ? String(e / 100) : (e / 100).toFixed(2) : "";
 }
-function Se(e) {
+function X(e) {
 	return {
 		id: e.id,
 		label: e.label ?? "",
 		quantity: e.quantity ?? 0,
 		attributes: { ...e.attributes ?? {} },
 		unit: e.unit,
-		price: xe(e.price_cents),
+		price: Y(e.price_cents),
 		compareAtCents: e.compare_at_cents ?? null,
-		cost: E(e) > 0 ? xe(F(E(e), e.unit)) : "",
-		costMilli: E(e),
+		cost: T(e) > 0 ? Y(M(T(e), e.unit)) : "",
+		costMilli: T(e),
 		sku: e.sku ?? "",
 		barcode: e.barcode ?? "",
 		pack: {
@@ -997,10 +976,10 @@ function Se(e) {
 		},
 		bottleMl: e.bottle_ml == null ? "" : String(e.bottle_ml),
 		recipeYield: e.recipe_yield == null ? "" : String(e.recipe_yield),
-		components: (e.components ?? []).map(R)
+		components: (e.components ?? []).map(N)
 	};
 }
-function Ce(e) {
+function et(e) {
 	return {
 		name: e.name,
 		onlineName: e.online_name ?? "",
@@ -1008,9 +987,9 @@ function Ce(e) {
 		composition: e.composition ?? "",
 		allergens: [...e.allergens ?? []],
 		menuLabels: [...e.menu_labels ?? []],
-		kcal: ve(e.kcal),
-		strength: _e(e.strength_tenths),
-		prepMinutes: ve(e.prep_minutes),
+		kcal: q(e.kcal),
+		strength: de(e.strength_tenths),
+		prepMinutes: q(e.prep_minutes),
 		imageUrl: e.image_url ?? null,
 		photos: (e.images ?? []).map((e) => ({
 			...e,
@@ -1027,13 +1006,13 @@ function Ce(e) {
 		fiscalExcise: e.fiscal_excise === !0,
 		excisePerUnit: e.excise_per_unit === !0,
 		uktzed: e.fiscal_uktzed ?? "",
-		shape: K(e),
+		shape: e.kind === "composite" ? e.stock_mode === "derived" ? "derived" : "own" : "",
 		tagIds: [...e.tag_ids ?? []],
 		groupIds: [...e.modifier_group_ids ?? []],
-		variants: e.variants.filter((e) => e.is_active).map(Se)
+		variants: e.variants.filter((e) => e.is_active).map(X)
 	};
 }
-function we() {
+function Z() {
 	return {
 		name: "",
 		onlineName: "",
@@ -1060,13 +1039,13 @@ function we() {
 		variants: []
 	};
 }
-function Te(e, t) {
+function tt(e, t) {
 	return e.name.trim() !== "" || e.onlineName.trim() !== "" || e.description.trim() !== "" || e.composition.trim() !== "" || e.allergens.length > 0 || e.menuLabels.length > 0 || e.kcal.trim() !== "" || e.strength.trim() !== "" || e.prepMinutes.trim() !== "" || e.imageUrl != null || e.photos.length > 0 || !e.sellable || e.menuHidden || e.onlineHidden || e.tillHome || e.fiscalRegister !== 1 || e.fiscalExcise || e.uktzed.trim() !== "" || e.shape !== "" || e.tagIds.length > 0 || e.groupIds.length > 0 || t;
 }
-function Ee(e) {
+function nt(e) {
 	return e.label || "Варіант";
 }
-function De(e, t) {
+function rt(e, t) {
 	let n = /* @__PURE__ */ new Set([...Object.keys(e), ...Object.keys(t)]);
 	for (let r of n) {
 		let n = e[r], i = t[r];
@@ -1074,49 +1053,49 @@ function De(e, t) {
 	}
 	return !0;
 }
-function Oe(e, t) {
+function it(e, t) {
 	return e.length === t.length && e.every((e, n) => e.component_variant_id === t[n].component_variant_id && e.quantity === t[n].quantity && (e.loss_bps ?? 0) === (t[n].loss_bps ?? 0));
 }
-function ke(e) {
+function at(e) {
 	return e.trim() === "" ? null : Number(e);
 }
-function Ae(e) {
+function ot(e) {
 	return e == null || e.trim() === "" ? null : Number(e);
 }
-function Z(e) {
+function Q(e) {
 	let t = e == null || e.trim() === "" ? null : Number(e);
 	return t == null || !Number.isFinite(t) || t === 0 || t === 1 ? null : t;
 }
-function je(e, t) {
-	return S(e.price) !== S(t.price) || Q(e) !== Q(t) || (e.compareAtCents ?? null) !== (t.compareAtCents ?? null) || e.sku.trim() !== t.sku.trim() || e.barcode.trim() !== t.barcode.trim() || e.unit !== t.unit || ke(e.pack.qty) !== ke(t.pack.qty) || e.pack.label.trim() !== t.pack.label.trim() || Ae(e.bottleMl) !== Ae(t.bottleMl) || Z(e.recipeYield) !== Z(t.recipeYield) || !De(e.attributes, t.attributes) || !Oe(e.components, t.components);
+function st(e, t) {
+	return S(e.price) !== S(t.price) || ct(e) !== ct(t) || (e.compareAtCents ?? null) !== (t.compareAtCents ?? null) || e.sku.trim() !== t.sku.trim() || e.barcode.trim() !== t.barcode.trim() || e.unit !== t.unit || at(e.pack.qty) !== at(t.pack.qty) || e.pack.label.trim() !== t.pack.label.trim() || ot(e.bottleMl) !== ot(t.bottleMl) || Q(e.recipeYield) !== Q(t.recipeYield) || !rt(e.attributes, t.attributes) || !it(e.components, t.components);
 }
-function Q(e) {
+function ct(e) {
 	let t = S(e.cost);
-	return e.costMilli != null && F(e.costMilli, e.unit) === t ? e.costMilli : P(t, e.unit);
+	return e.costMilli != null && M(e.costMilli, e.unit) === t ? e.costMilli : j(t, e.unit);
 }
-function Me(e, t, n = !1, r) {
+function lt(e, t, n = !1, r) {
 	let i = e.sku.trim(), a = e.barcode.trim();
 	return {
 		attributes: e.attributes,
 		unit: e.unit,
 		price_cents: S(e.price),
 		compare_at_cents: e.compareAtCents ?? null,
-		...n ? {} : { cost_milli: Q(e) },
+		...n ? {} : { cost_milli: ct(e) },
 		...r && r.sku.trim() === i ? {} : { sku: i },
 		...r && r.barcode.trim() === a ? {} : { barcode: a },
-		pack_qty: ke(e.pack.qty),
+		pack_qty: at(e.pack.qty),
 		pack_label: e.pack.label.trim(),
-		bottle_ml: Ae(e.bottleMl),
+		bottle_ml: ot(e.bottleMl),
 		...n ? {} : t === "keep" ? {
 			components: e.components,
-			recipe_yield: Z(e.recipeYield)
+			recipe_yield: Q(e.recipeYield)
 		} : t === "clear" ? {
 			components: [],
 			recipe_yield: null
 		} : {}
 	};
 }
-function Ne(e) {
+function ut(e) {
 	return {
 		name: e.name.trim(),
 		online_name: e.onlineName.trim() || null,
@@ -1124,9 +1103,11 @@ function Ne(e) {
 		composition: e.composition,
 		allergens: e.allergens,
 		menu_labels: e.menuLabels,
-		kcal: ye(e.kcal),
-		strength_percent: be(e.strength),
-		prep_minutes: ye(e.prepMinutes),
+		kcal: J(e.kcal),
+		strength_percent: function(e) {
+			return J(e);
+		}(e.strength),
+		prep_minutes: J(e.prepMinutes),
 		image_url: e.imageUrl,
 		sellable: e.sellable,
 		menu_hidden: e.menuHidden,
@@ -1138,8 +1119,8 @@ function Ne(e) {
 		fiscal_uktzed: e.uktzed.trim() || null
 	};
 }
-function Pe(e, t) {
-	let { menu_labels: n, allergens: r, online_name: i, image_url: a, ...o } = Ne(t);
+function dt(e, t) {
+	let { menu_labels: n, allergens: r, online_name: i, image_url: a, ...o } = ut(t);
 	return {
 		...o,
 		...e.imageUrl === t.imageUrl ? {} : { image_url: a },
@@ -1151,12 +1132,12 @@ function Pe(e, t) {
 function $(e, t) {
 	return e.length === t.length && e.every((e, n) => e === t[n]);
 }
-function Fe(e, t) {
+function en(e, t) {
 	if (e.length !== t.length) return !1;
 	let n = [...e].sort((e, t) => e - t), r = [...t].sort((e, t) => e - t);
 	return n.every((e, t) => e === r[t]);
 }
-function Ie(e, t) {
+function tn(e, t) {
 	let n = new Map(t.variants.map((e) => [e.id, e]));
 	return e.variants.flatMap((e) => {
 		let t = e.sku.trim(), r = n.get(e.id);
@@ -1167,65 +1148,64 @@ function Ie(e, t) {
 		}] : [];
 	});
 }
-function Le(e, t) {
+function nn(e, t) {
 	let n = new Map(e.variants.map((e) => [e.id, e]));
 	return {
-		gallery: !Y(e.photos, t.photos),
+		gallery: !U(e.photos, t.photos),
 		details: e.name.trim() !== t.name.trim() || e.onlineName.trim() !== t.onlineName.trim() || e.description !== t.description || e.composition !== t.composition || !$(e.allergens, t.allergens) || !$(e.menuLabels, t.menuLabels) || e.kcal.trim() !== t.kcal.trim() || e.strength.trim() !== t.strength.trim() || e.prepMinutes.trim() !== t.prepMinutes.trim() || (e.imageUrl ?? null) !== (t.imageUrl ?? null) || e.sellable !== t.sellable || e.menuHidden !== t.menuHidden || e.onlineHidden !== t.onlineHidden || e.tillHome !== t.tillHome || e.fiscalRegister !== t.fiscalRegister || e.fiscalExcise !== t.fiscalExcise || e.excisePerUnit !== t.excisePerUnit || e.uktzed.trim() !== t.uktzed.trim(),
 		shape: e.shape !== t.shape,
-		tags: !Fe(e.tagIds, t.tagIds),
+		tags: !en(e.tagIds, t.tagIds),
 		groups: !$(e.groupIds.map(String), t.groupIds.map(String)),
 		variants: t.variants.filter((e) => {
 			let t = n.get(e.id);
-			return !t || je(t, e);
+			return !t || st(t, e);
 		})
 	};
 }
-function Re(e) {
+function rn(e) {
 	return e.gallery || e.details || e.shape || e.tags || e.groups || e.variants.length > 0;
 }
 // src/modules/products/lib/foodCostTarget.ts
-var ze = "products:foodCostTarget", Be = "products:foodCostTarget";
-function Ve() {
+var an = "products:foodCostTarget", on = "products:foodCostTarget";
+function sn() {
 	try {
-		let e = window.localStorage.getItem(ze), t = e == null ? NaN : Number(e);
+		let e = window.localStorage.getItem(an), t = e == null ? NaN : Number(e);
 		return Number.isInteger(t) && t >= 100 && t <= 9900 ? t : null;
 	} catch {
 		return null;
 	}
 }
-function He(e) {
-	try {
-		e == null ? window.localStorage.removeItem(ze) : window.localStorage.setItem(ze, String(e));
-	} catch {}
-	window.dispatchEvent(new Event(Be));
-}
-function Ue(e) {
+function cn(e) {
 	let t = Number(e.trim().replace(",", "."));
 	return !Number.isFinite(t) || t < 1 || t > 99 ? null : Math.round(t * 100);
 }
-function We() {
-	let [e, t] = h(() => Ve());
+function ln() {
+	let [e, t] = h(() => sn());
 	return f(() => {
-		let e = () => t(Ve());
-		return window.addEventListener(Be, e), () => window.removeEventListener(Be, e);
-	}, []), [e, d((e) => He(e), [])];
+		let e = () => t(sn());
+		return window.addEventListener(on, e), () => window.removeEventListener(on, e);
+	}, []), [e, d((e) => function(e) {
+		try {
+			e == null ? window.localStorage.removeItem(an) : window.localStorage.setItem(an, String(e));
+		} catch {}
+		window.dispatchEvent(new Event(on));
+	}(e), [])];
 }
 // src/modules/products/lib/recipeBatch.ts
-function Ge(e, t) {
+function un(e, t) {
 	let n = t === "г" ? "кг" : t === "мл" ? "л" : null;
 	return n && e >= 1e3 ? `${(e / 1e3).toLocaleString("uk-UA", { maximumFractionDigits: 3 })} ${n}` : `${e.toLocaleString("uk-UA")} ${t}`;
 }
 // src/modules/products/lib/techCardSheet.ts
-function Ke(e) {
+function dn(e) {
 	let t = e.components.filter((e) => e.quantity > 0).map((t) => {
 		let n = e.index.get(t.component_variant_id), r = t.loss_bps ?? 0;
 		return {
 			caption: n?.caption ?? `Варіант ${t.component_variant_id}`,
 			unit: n?.unit ?? "",
 			gross: t.quantity,
-			loss: V(r),
-			net: z(t.quantity, r),
+			loss: I(r),
+			net: P(t.quantity, r),
 			prep: !!n?.recipe
 		};
 	}), n = e.now ?? /* @__PURE__ */ new Date(), r = (e) => String(e).padStart(2, "0");
@@ -1235,12 +1215,12 @@ function Ke(e) {
 		size: e.size,
 		date: `${r(n.getDate())}.${r(n.getMonth() + 1)}.${n.getFullYear()}`,
 		lines: t,
-		yield: e.batch && e.batch.amount > 1 ? `${Ge(e.batch.amount, e.batch.unit)} (склад — на всю варку)` : se(oe(e.index, e.components)),
+		yield: e.batch && e.batch.amount > 1 ? `${un(e.batch.amount, e.batch.unit)} (склад — на всю варку)` : ae(L(e.index, e.components)),
 		lossy: t.some((e) => e.loss !== "")
 	};
 }
 // src/modules/products/components/TechCardPrintable.tsx
-function qe({ sheet: e }) {
+function er({ sheet: e }) {
 	return e ? /* @__PURE__ */ y("div", {
 		className: "act-print-area",
 		"data-testid": "tech-card-printable",
@@ -1292,7 +1272,7 @@ function qe({ sheet: e }) {
 	}) : null;
 }
 // src/modules/products/lib/useTechCardPrint.tsx
-function Je() {
+function tr() {
 	let [e, t] = h(null);
 	return f(() => {
 		if (!e) return;
@@ -1304,17 +1284,17 @@ function Je() {
 		};
 	}, [e]), {
 		print: d((e) => t(e), []),
-		portal: typeof document < "u" ? g(/* @__PURE__ */ v(qe, { sheet: e }), document.body) : null
+		portal: typeof document < "u" ? g(/* @__PURE__ */ v(er, { sheet: e }), document.body) : null
 	};
 }
 // src/modules/products/data/techCardsApi.ts
-function Ye() {
+function nr() {
 	return b.posRequest("get", "/products/tech-cards");
 }
-function Xe(e, t) {
+function rr(e, t) {
 	return b.posRequest("post", "/products/tech-cards/import", {
 		rows: e,
 		apply: t
 	}, { timeout: 12e4 });
 }
-export { V as A, E as B, he as C, G as D, q as E, ne as F, P as I, N as L, R as M, F as N, U as O, A as P, te as R, ge as S, J as T, D as V, Z as _, Ge as a, Me as b, xe as c, Ne as d, Pe as f, Re as g, we as h, Ke as i, B as j, le as k, Ie as l, Ce as m, Ye as n, Ue as o, Le as p, Je as r, We as s, Xe as t, Te as u, Ee as v, Y as w, X as x, Se as y, M as z };
+export { I as A, T as B, W as C, V as D, ue as E, ne as F, j as I, A as L, N as M, M as N, z as O, O as P, te as R, G as S, H as T, E as V, Q as _, un as a, lt as b, Y as c, ut as d, dt as f, rn as g, Z as h, dn as i, F as j, R as k, tn as l, et as m, nr as n, cn as o, nn as p, tr as r, ln as s, rr as t, tt as u, nt as v, U as w, K as x, X as y, re as z };

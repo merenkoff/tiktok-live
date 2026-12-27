@@ -4,14 +4,11 @@ import { api as r } from "@pos/platform";
 // src/lib/money.ts
 var i = "\xA0";
 function a(e) {
-	return e.replace(/\B(?=(\d{3})+(?!\d))/g, i);
-}
-function o(e) {
 	let t = e < 0 ? "-" : "", [n, r] = (Math.abs(e) / 100).toFixed(2).split(".");
-	return `${t}${a(n)},${r} ₴`;
+	return `${t}${n.replace(/\B(?=(\d{3})+(?!\d))/g, i)},${r} ₴`;
 }
 // src/modules/products/components/allergens.ts
-var s = [
+var o = [
 	{
 		code: "gluten",
 		label: "Глютен"
@@ -68,7 +65,7 @@ var s = [
 		code: "molluscs",
 		label: "Молюски"
 	}
-], c = [
+], s = [
 	{
 		code: "spicy",
 		label: "Гостре"
@@ -93,7 +90,7 @@ var s = [
 		code: "recommended",
 		label: "Рекомендуємо"
 	}
-], l = {
+], c = {
 	name: {
 		label: "Назва",
 		kind: "text"
@@ -290,28 +287,28 @@ var s = [
 		label: "Що списує",
 		kind: "text"
 	}
-}, u = {
+}, l = {
 	create: "створено",
 	update: "змінено",
 	archive: "в архіві",
 	restore: "повернуто з архіву",
 	delete: "видалено"
-}, d = {
+}, u = {
 	owner: "власник",
 	seller: "продавець",
 	marketer: "маркетолог"
 };
-function f(e, t) {
+function d(e, t) {
 	return !Array.isArray(t) || t.length === 0 ? "—" : t.map((t) => e.find((e) => e.code === t)?.label ?? String(t)).join(", ");
 }
-function p(e, t) {
+function f(e, t) {
 	if (t == null || t === "") return "—";
 	switch (e) {
-		case "money": return typeof t == "number" ? o(t) : String(t);
+		case "money": return typeof t == "number" ? a(t) : String(t);
 		case "bool": return t === !0 ? "так" : "ні";
 		case "list": return Array.isArray(t) && t.length > 0 ? t.map(String).join(", ") : "—";
-		case "allergens": return f(s, t);
-		case "labels": return f(c, t);
+		case "allergens": return d(o, t);
+		case "labels": return d(s, t);
 		case "kind": return t === "composite" ? "складений" : "простий";
 		case "mode": return t === "derived" ? "збираємо при продажу" : "збираємо заздалегідь";
 		case "register": return `каса ${String(t)}`;
@@ -320,16 +317,16 @@ function p(e, t) {
 		default: return typeof t == "object" ? JSON.stringify(t) : String(t);
 	}
 }
-function m(e) {
+function p(e) {
 	let t = e.variant ? ` (${e.variant})` : "";
-	if (e.field === "variant_added") return `Новий варіант${e.variant ? ` «${e.variant}»` : ""}: ${p("money", e.to)}`;
-	if (e.field === "modifier_added") return `Нова відповідь «${e.variant ?? ""}»: доплата ${p("money", e.to)}`;
+	if (e.field === "variant_added") return `Новий варіант${e.variant ? ` «${e.variant}»` : ""}: ${f("money", e.to)}`;
+	if (e.field === "modifier_added") return `Нова відповідь «${e.variant ?? ""}»: доплата ${f("money", e.to)}`;
 	if (e.field === "modifier_removed") return `Прибрано відповідь «${e.variant ?? ""}»`;
-	let n = l[e.field] ?? {
+	let n = c[e.field] ?? {
 		label: e.field,
 		kind: "text"
 	};
-	if (n.kind === "text" && (e.field === "description" || e.field === "composition")) return `${n.label}${t}: ${p("text", e.to)}`;
+	if (n.kind === "text" && (e.field === "description" || e.field === "composition")) return `${n.label}${t}: ${f("text", e.to)}`;
 	if (e.field === "images") {
 		let t = Array.isArray(e.from) ? e.from : [], n = Array.isArray(e.to) ? e.to : [];
 		if (t.length !== n.length) return `Фото товару: ${t.length} → ${n.length}`;
@@ -339,77 +336,75 @@ function m(e) {
 		}
 		return "Змінено кольори фото";
 	}
-	return e.field === "image_url" ? e.to ? `Фото${t} замінено` : `Фото${t} прибрано` : `${n.label}${t}: ${p(n.kind, e.from)} → ${p(n.kind, e.to)}`;
-}
-function h(e) {
-	let t = d[e.staff_role];
-	return t ? `${e.staff_name} (${t})` : e.staff_name;
-}
-function g(e) {
-	return u[e] ?? e;
-}
-function _(e) {
-	let t = new Date(e);
-	return Number.isNaN(t.getTime()) ? e : t.toLocaleString("uk-UA", {
-		day: "2-digit",
-		month: "2-digit",
-		year: "numeric",
-		hour: "2-digit",
-		minute: "2-digit"
-	});
+	return e.field === "image_url" ? e.to ? `Фото${t} замінено` : `Фото${t} прибрано` : `${n.label}${t}: ${f(n.kind, e.from)} → ${f(n.kind, e.to)}`;
 }
 // src/modules/products/components/MenuChangesList.tsx
-function v({ rows: r, showName: i }) {
-	return /* @__PURE__ */ t("ul", { children: r.map((r) => /* @__PURE__ */ n("li", {
-		className: "sq-row py-2.5 block",
-		"data-testid": "menu-change",
-		children: [
-			/* @__PURE__ */ n("div", {
-				className: "text-[13px] text-sq-muted tabular-nums",
-				children: [
-					_(r.created_at),
-					" · ",
-					h(r)
-				]
-			}),
-			/* @__PURE__ */ n("div", {
-				className: "text-base text-sq-text",
-				children: [
-					i && (r.entity === "product" ? /* @__PURE__ */ t(e, {
-						to: `/admin/products/${r.entity_id}`,
-						className: "font-medium text-sq-blue",
-						children: r.entity_name
-					}) : /* @__PURE__ */ n(e, {
-						to: "/admin/modifiers",
-						className: "font-medium text-sq-blue",
-						children: [
-							"Модифікатор «",
-							r.entity_name,
-							"»"
-						]
-					})),
-					i && " — ",
-					/* @__PURE__ */ t("span", {
-						className: "font-medium",
-						children: g(r.action)
-					})
-				]
-			}),
-			r.changes.length > 0 && /* @__PURE__ */ t("ul", {
-				className: "mt-0.5 text-[14px] text-sq-secondary list-disc pl-5",
-				children: r.changes.map((e, n) => /* @__PURE__ */ t("li", {
-					className: "break-words",
-					children: m(e)
-				}, n))
-			})
-		]
-	}, r.id)) });
+function m({ rows: r, showName: i }) {
+	return /* @__PURE__ */ t("ul", { children: r.map((r) => {
+		var a;
+		return /* @__PURE__ */ n("li", {
+			className: "sq-row py-2.5 block",
+			"data-testid": "menu-change",
+			children: [
+				/* @__PURE__ */ n("div", {
+					className: "text-[13px] text-sq-muted tabular-nums",
+					children: [
+						function(e) {
+							let t = new Date(e);
+							return Number.isNaN(t.getTime()) ? e : t.toLocaleString("uk-UA", {
+								day: "2-digit",
+								month: "2-digit",
+								year: "numeric",
+								hour: "2-digit",
+								minute: "2-digit"
+							});
+						}(r.created_at),
+						" · ",
+						function(e) {
+							let t = u[e.staff_role];
+							return t ? `${e.staff_name} (${t})` : e.staff_name;
+						}(r)
+					]
+				}),
+				/* @__PURE__ */ n("div", {
+					className: "text-base text-sq-text",
+					children: [
+						i && (r.entity === "product" ? /* @__PURE__ */ t(e, {
+							to: `/admin/products/${r.entity_id}`,
+							className: "font-medium text-sq-blue",
+							children: r.entity_name
+						}) : /* @__PURE__ */ n(e, {
+							to: "/admin/modifiers",
+							className: "font-medium text-sq-blue",
+							children: [
+								"Модифікатор «",
+								r.entity_name,
+								"»"
+							]
+						})),
+						i && " — ",
+						/* @__PURE__ */ t("span", {
+							className: "font-medium",
+							children: (a = r.action, l[a] ?? a)
+						})
+					]
+				}),
+				r.changes.length > 0 && /* @__PURE__ */ t("ul", {
+					className: "mt-0.5 text-[14px] text-sq-secondary list-disc pl-5",
+					children: r.changes.map((e, n) => /* @__PURE__ */ t("li", {
+						className: "break-words",
+						children: p(e)
+					}, n))
+				})
+			]
+		}, r.id);
+	}) });
 }
 // src/modules/products/data/menuChangesApi.ts
-async function y(e = {}) {
+async function h(e = {}) {
 	let t = new URLSearchParams();
 	e.entity && t.set("entity", e.entity), e.entityId != null && t.set("entity_id", String(e.entityId)), e.limit != null && t.set("limit", String(e.limit)), e.offset != null && t.set("offset", String(e.offset));
 	let n = t.toString();
 	return r.posRequest("get", `/menu-changes${n ? `?${n}` : ""}`);
 }
-export { s as i, v as n, c as r, y as t };
+export { o as i, m as n, s as r, h as t };

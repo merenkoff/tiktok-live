@@ -1,7 +1,7 @@
 import { useCallback as e, useEffect as t, useState as n } from "react";
 import { useSearchParams as r } from "react-router-dom";
 import { d as i, t as a } from "./Page-B1f_23x0.js";
-import { n as o, t as s } from "./menuChangesApi-PgalDpWQ.js";
+import { n as o, t as s } from "./menuChangesApi-B5TrKXl7.js";
 import { n as c } from "./saveErrors-CKv8J4xz.js";
 import { jsx as l, jsxs as u } from "react/jsx-runtime";
 // src/modules/products/pages/MenuChangesPage.tsx

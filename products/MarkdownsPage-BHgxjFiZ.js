@@ -6,12 +6,7 @@ import { t as s } from "./ConfirmSheet-ZNySQYJR.js";
 import { a as c, c as l, i as u, n as d, s as f, u as p } from "./markdownsApi-B1Iy2_uQ.js";
 import { n as m } from "./saveErrors-CKv8J4xz.js";
 import { jsx as h, jsxs as g } from "react/jsx-runtime";
-// src/modules/products/pages/MarkdownsPage.tsx
-function _(e) {
-	let t = e.ended_at ? new Date(e.ended_at).toLocaleDateString("uk-UA") : "";
-	return e.ended_reason === "expired" ? `завершилась за датою ${t}` : `завершено вручну ${t}`;
-}
-function v({ m: e, onEnd: t }) {
+function _({ m: e, onEnd: t }) {
 	let n = e.ended_at == null;
 	return /* @__PURE__ */ g("li", {
 		className: "sq-row min-h-14 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1",
@@ -32,7 +27,10 @@ function v({ m: e, onEnd: t }) {
 						p(e.rounding).toLowerCase(),
 						" · ",
 						d(e.items, e.products),
-						n ? e.ends_on ? ` · діє до ${c(e.ends_on)}` : " · поки не завершите" : ` · ${_(e)}`
+						n ? e.ends_on ? ` · діє до ${c(e.ends_on)}` : " · поки не завершите" : ` · ${function(e) {
+							let t = e.ended_at ? new Date(e.ended_at).toLocaleDateString("uk-UA") : "";
+							return e.ended_reason === "expired" ? `завершилась за датою ${t}` : `завершено вручну ${t}`;
+						}(e)}`
 					]
 				}),
 				!n && /* @__PURE__ */ g("span", {
@@ -52,21 +50,21 @@ function v({ m: e, onEnd: t }) {
 		})]
 	});
 }
-function y() {
-	let [c, d] = t(null), [p, _] = t(null), [y, b] = t(null), [x, S] = t(null);
+function v() {
+	let [c, d] = t(null), [p, v] = t(null), [y, b] = t(null), [x, S] = t(null);
 	async function C() {
 		d(await f());
 	}
 	e(() => {
-		C().catch(() => _("Не вдалося завантажити уцінки"));
+		C().catch(() => v("Не вдалося завантажити уцінки"));
 	}, []);
 	async function w(e) {
-		S(null), _(null);
+		S(null), v(null);
 		try {
 			let t = await u(e.id);
 			b(`«${l(e)}»: повернуто цін — ${t.restored}` + (t.skipped ? `, залишено як змінені вручну — ${t.skipped}` : "")), await C();
 		} catch (t) {
-			_(m(t, `Не вдалося завершити «${l(e)}»`));
+			v(m(t, `Не вдалося завершити «${l(e)}»`));
 		}
 	}
 	let T = c?.filter((e) => e.ended_at == null) ?? [], E = c?.filter((e) => e.ended_at != null) ?? [];
@@ -111,7 +109,7 @@ function y() {
 				children: [/* @__PURE__ */ h(i, {
 					title: "Діють",
 					count: T.length
-				}), /* @__PURE__ */ h("ul", { children: T.map((e) => /* @__PURE__ */ h(v, {
+				}), /* @__PURE__ */ h("ul", { children: T.map((e) => /* @__PURE__ */ h(_, {
 					m: e,
 					onEnd: () => S(e)
 				}, e.id)) })]
@@ -119,7 +117,7 @@ function y() {
 			E.length > 0 && /* @__PURE__ */ g("section", { children: [/* @__PURE__ */ h(i, {
 				title: "Завершені",
 				count: E.length
-			}), /* @__PURE__ */ h("ul", { children: E.map((e) => /* @__PURE__ */ h(v, { m: e }, e.id)) })] }),
+			}), /* @__PURE__ */ h("ul", { children: E.map((e) => /* @__PURE__ */ h(_, { m: e }, e.id)) })] }),
 			x && n(/* @__PURE__ */ h(s, {
 				title: `Завершити «${l(x)}»?`,
 				message: "Ціни повернуться до тих, що були до уцінки. Варіанти, які ви змінили вручну після неї, залишаться як є.",
@@ -130,4 +128,4 @@ function y() {
 		]
 	});
 }
-export { y as MarkdownsPage };
+export { v as MarkdownsPage };

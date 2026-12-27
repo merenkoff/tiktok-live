@@ -122,9 +122,6 @@ function P({ options: i, value: d, onChange: f, testId: p, placeholder: m = "Ð©Ð
 		let e = b.trim();
 		x(""), C(!1), _?.(e);
 	}
-	function F(e) {
-		e.key === "ArrowDown" ? (e.preventDefault(), T((e) => Math.min(j.length - 1, e + 1))) : e.key === "ArrowUp" ? (e.preventDefault(), T((e) => Math.max(0, e - 1))) : e.key === "Enter" ? (e.preventDefault(), j[w] ? M(j[w]) : _ && b.trim() !== "" && P()) : e.key === "Escape" && S && (e.stopPropagation(), C(!1));
-	}
 	return d == null ? /* @__PURE__ */ u("div", {
 		"data-testid": p,
 		children: [/* @__PURE__ */ u("div", {
@@ -147,7 +144,9 @@ function P({ options: i, value: d, onChange: f, testId: p, placeholder: m = "Ð©Ð
 				onChange: (e) => {
 					x(e.target.value), T(0), C(!0);
 				},
-				onKeyDown: F
+				onKeyDown: function(e) {
+					e.key === "ArrowDown" ? (e.preventDefault(), T((e) => Math.min(j.length - 1, e + 1))) : e.key === "ArrowUp" ? (e.preventDefault(), T((e) => Math.max(0, e - 1))) : e.key === "Enter" ? (e.preventDefault(), j[w] ? M(j[w]) : _ && b.trim() !== "" && P()) : e.key === "Escape" && S && (e.stopPropagation(), C(!1));
+				}
 			})]
 		}), S && /* @__PURE__ */ u("ul", {
 			className: "mt-1 rounded-[10px] bg-sq-surface ring-1 ring-inset ring-sq-divider overflow-hidden",
