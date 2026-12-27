@@ -211,8 +211,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return `${OWN}/${host}${url.startsWith('/') ? url : `/${url}`}`;
     },
   });
-  // ЕФ9: «Прибрати» on the broadcast cart is a plain form button, so it works
-  // without the script; its body (the checkout's fields) is never read.
+  // ЕФ9: «Прибрати» on the broadcast cart is a plain form, so it works without
+  // the script; its body (empty) is never read.
   app.addContentTypeParser(
     'application/x-www-form-urlencoded',
     { parseAs: 'string', bodyLimit: 16384 },

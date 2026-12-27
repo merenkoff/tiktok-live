@@ -518,6 +518,28 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
     expect((await cart(token)).json().items).toHaveLength(1);
   });
 
+  it('takes the queued rest of a «x2» out with it: the item goes to the next buyer (ЕФ9, Е6/Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const { token, claims, who } = await buyerWithCart(broadcast.id);
+    const cancel = (id: number) =>
+      app.inject({ method: 'POST', url: `/api/pos/live/claims/${id}/cancel`, headers: auth(store.sellerToken) });
+    expect((await cancel(claims[1])).statusCode).toBe(200);
+    const say = (from: typeof who, comment: string) =>
+      recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: from, comment });
+    const two = await say(who, 'K7 x2');
+    expect(two).toMatchObject({ status: 'held', quantity: 1 });
+    const waiting = await say(buyer(), 'K7');
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/pos/public/shop/${store.slug}/live/${token}/claims/${two!.id}/remove`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.map((i: { claim_id: number }) => i.claim_id)).toEqual([claims[0]]);
+    expect(res.json().waitlist).toEqual([]);
+    const { rows } = await pool.query(`SELECT status FROM pos_live_claims WHERE id = $1`, [waiting!.id]);
+    expect(rows[0].status).toBe('held');
+  });
+
   it('calls the goods by the website’s name on the page and in the order, the shop’s card by the till’s (153)', async () => {
     const dressProduct = (await pool.query(`SELECT product_id FROM pos_variants WHERE id = $1`, [dress])).rows[0].product_id;
     await pool.query(`UPDATE pos_products SET online_name = 'Сукня з ромашками' WHERE id = $1`, [dressProduct]);

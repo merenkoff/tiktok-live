@@ -667,9 +667,11 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
     const picture = imageUrl(ctx, item.thumb_url ?? item.image_url);
-    // ЕФ9, Е6: «Прибрати» asks once more (a <details>, no script) and posts as
-    // a plain form button, so it works where the page's script does not.
-    const remove = html`<details class="live-remove" data-live-remove-box><summary>Прибрати</summary><button type="submit" class="remove" formaction="${ctx.root}/l/${token}/remove/${String(item.claim_id)}" formmethod="post" formnovalidate data-live-remove>Так, прибрати</button></details>`;
+    // ЕФ9, Е6: «Прибрати» asks once more (a <details>, no script). The button
+    // belongs to a small form of its own after the checkout (`form=`), never to
+    // the checkout: there it would be the first submit button, the one Enter in
+    // any field presses. Plain HTML, so it works without the page's script.
+    const remove = html`<details class="live-remove" data-live-remove-box><summary>Прибрати</summary><button type="submit" class="remove" form="live-remove-${String(item.claim_id)}">Так, прибрати</button></details>`;
     return html`<li><span class="line-main">${picture ? html`<img src="${picture}" alt="" width="56" height="56" loading="lazy">` : ''}<span>${item.name}${
       item.label ? html` <span class="muted">· ${item.label}</span>` : ''
     }${item.quantity > 1 ? html` × ${item.quantity}` : ''}${remove}</span></span><span>${
@@ -680,6 +682,10 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   ${holdsText ? html`<p class="muted"${cart.first_paid ? raw(' data-live-first-paid') : ''}>${holdsText}</p>` : ''}
   ${more}
 </section>`;
+  const removeForms = cart.items.map(
+    (item) =>
+      html`<form id="live-remove-${String(item.claim_id)}" method="post" action="${ctx.root}/l/${token}/remove/${String(item.claim_id)}" data-live-remove-form hidden></form>`
+  );
   const settled = other.length
     ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
         (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
@@ -705,6 +711,7 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
 ${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
+${removeForms}
 ${settled || gone || waitlist || orders ? html`<div class="live-after">${settled}${gone}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}

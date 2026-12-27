@@ -704,6 +704,37 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     expect(desk.find((c) => c.id !== second!.id)).toMatchObject({ status: 'waitlist', quantity: 1, note: 'remainder' });
   });
 
+  it('gives what a «x2» let go to the next in the queue, not back to the same buyer (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await comment('K7 x2', buyer(), broadcast.id);
+    const next = await comment('K7', buyer(), broadcast.id);
+    expect(next).toMatchObject({ status: 'waitlist', waitlist_position: 2 });
+    await cancelClaim(store.storeId, claim!.id);
+    const desk = (await readDesk(store.storeId, broadcast.id)).claims;
+    expect(desk.find((c) => c.id === next!.id)).toMatchObject({ status: 'held' });
+    // The rest of the same «x2» closed with it.
+    expect(desk.find((c) => c.note === 'remainder')).toMatchObject({ status: 'cancelled', reason: 'desk' });
+  });
+
+  it('puts the rest of a lapsed «x2» behind the others in the queue (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await comment('K7 x2', buyer(), broadcast.id);
+    const next = await comment('K7', buyer(), broadcast.id);
+    await endBroadcast(store.storeId, 'stop');
+    const lapse = async (id: number) => {
+      await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [id]);
+      await expireLiveClaims();
+      return (await readDesk(store.storeId, broadcast.id)).claims;
+    };
+    const first = await lapse(claim!.id);
+    expect(first.find((c) => c.id === claim!.id)).toMatchObject({ status: 'expired' });
+    expect(first.find((c) => c.id === next!.id)).toMatchObject({ status: 'held' });
+    expect(first.find((c) => c.note === 'remainder')).toMatchObject({ status: 'waitlist', waitlist_position: 1 });
+    // It still has its turn once the others had theirs.
+    const second = await lapse(next!.id);
+    expect(second.find((c) => c.note === 'remainder')).toMatchObject({ status: 'held' });
+  });
+
   it('gives goods back on the shelf to the queue only when the desk says so (ЕФ9, Е8)', async () => {
     const broadcast = await openBroadcast(store.storeId, null);
     await comment('K7', buyer(), broadcast.id);
