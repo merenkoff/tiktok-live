@@ -25,6 +25,7 @@
 
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
+import { checkUpload } from './product-images.js';
 import { createProductInTx, generateInternalBarcode } from './products.service.js';
 import {
   priceOfComposition,
@@ -228,6 +229,7 @@ export async function assembleForShowcase(input: ShowcaseInput): Promise<Showcas
     // are price/weight codes a scale prints, which a till parses by prefix, and
     // `24`–`28` are reserved.
     const barcode = await generateInternalBarcode(input.storeId, client);
+    if (input.imageUrl?.trim()) await checkUpload(client, input.storeId, input.imageUrl.trim());
     const { productId, variantIds } = await createProductInTx(client, input.storeId, {
       name,
       description: `Зібрано на столі флориста, ${docNumber}`,
@@ -551,12 +553,13 @@ export async function setShowcasePhoto(params: {
     throw new BenchError('Некоректне посилання на фото');
   }
 
+  await checkUpload(pool, params.storeId, imageUrl);
   const updated = await pool.query(
     `UPDATE pos_products p
         SET image_url = $3, updated_at = NOW()
        FROM pos_variants v
       WHERE v.id = $2 AND v.product_id = p.id
-        AND p.store_id = $1 AND p.one_off = TRUE
+        AND p.store_id = $1 AND p.one_off = TRUE AND p.images_version = 0
       RETURNING p.id`,
     [params.storeId, params.variantId, imageUrl]
   );
@@ -629,6 +632,7 @@ export async function saveAsRecipe(input: RecipeInput): Promise<RecipeResult> {
     const priceCents =
       input.priceCents ?? (await priceOfComposition(client, input.storeId, components));
 
+    if (input.imageUrl?.trim()) await checkUpload(client, input.storeId, input.imageUrl.trim());
     const { productId, variantIds } = await createProductInTx(client, input.storeId, {
       name,
       description: 'Рецепт, збережений на столі флориста',

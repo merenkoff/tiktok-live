@@ -12,7 +12,7 @@ import * as saleCodes from '../sale-codes.service.js';
 import { invalidatePublicMenu } from '../public-menu/menu.service.js';
 import * as markdownsService from '../markdowns.service.js';
 import * as tagsService from '../tags.service.js';
-import { saveProductImage } from '../uploads.service.js';
+import { GalleryError, saveStorePhoto } from '../product-images.js';
 import { logger } from '../../logger.js';
 import { errorMessage, isUniqueViolation } from './_shared.js';
 import {
@@ -173,6 +173,7 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
       return reply.code(201).send(forRole(auth, product));
     } catch (error) {
       if (error instanceof MarketerFieldError) return sendMarketerRefusal(reply, error);
+      if (error instanceof GalleryError) return reply.code(error.status).send({ code: error.code, error: error.message });
       const status = isUniqueViolation(error) ? 409 : 400;
       logger.error('Create product failed', { error: errorMessage(error) });
       return reply.code(status).send({ error: errorMessage(error) });
@@ -202,6 +203,7 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
       return forRole(auth, product);
     } catch (error) {
       if (error instanceof MarketerFieldError) return sendMarketerRefusal(reply, error);
+      if (error instanceof GalleryError) return reply.code(error.status).send({ code: error.code, error: error.message });
       return reply.code(400).send({ error: errorMessage(error) });
     }
   });
@@ -212,7 +214,7 @@ export function registerProductsRoutes(fastify: FastifyInstance): void {
     try {
       const file = await request.file();
       if (!file) return reply.code(400).send({ error: 'file required' });
-      const saved = await saveProductImage(file);
+      const saved = await saveStorePhoto(auth.storeId, file);
       return reply.code(201).send(saved);
     } catch (error) {
       return reply.code(400).send({ error: errorMessage(error) });

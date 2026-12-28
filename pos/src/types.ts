@@ -378,6 +378,7 @@ export interface AuthResponse {
     enabled_modules?: string[];
     /** Module-remote map (roadmap #9 string form / #13 Part C object form). Absent on older cached auth. */
     module_remotes?: Record<string, string | ModuleRemoteEntry>;
+    product_gallery?: true;
     /**
      * Per-store menu appearance. Absent on older cached auth → factory menus.
      * It ships with the login because the desktop cashier rebuilds its whole
@@ -995,7 +996,15 @@ export interface ProductVariant {
   price_per?: number;
 }
 
+export interface ProductImage {
+  url: string;
+  color: string | null;
+}
+
 export interface Product {
+  images?: ProductImage[];
+  images_version?: number;
+  images_conflict?: boolean;
   id: number;
   name: string;
   description: string | null;

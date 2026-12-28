@@ -13,16 +13,21 @@
 //   - the ПРРО's offline mode or a second register stops it (ОП-Д14);
 //   - `card_online` is chosen only while card payment is ready, and the
 //     storefront offers it only then, without rewriting the owner's list;
-//   - the payer's personal fields are stripped in one place.
+//   - the payer's personal fields are stripped in one place;
+//   - the state child payment cards (ОП4-А): appendix 1 as a constant, the
+//     switches only on its MCC with the day, kept by new keys, and told to the
+//     storefront only while card payment is offered.
 // LiqPay itself is the adapter's `probe`, stubbed — no network.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { localDateString } from '../pos/core/localDate.js';
 import { generateSecretsKey } from '../pos/core/secrets.js';
 import { AcquiringError } from '../pos/acquiring/errors.js';
 import { liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
 import { stripPersonal } from '../pos/acquiring/personal.js';
+import { CHILD_CARD_EDITION, CHILD_CARD_MCC, childCardList, isChildCardMcc } from '../pos/acquiring/child-cards.js';
 import {
   acquiringForStore,
   getAcquiringView,
@@ -83,6 +88,72 @@ describe('acquiring settings — pure rules', () => {
     expect(() => normalizePrograms({ mcc_checked_on: '2026-02-31' })).toThrow(/справжній день/);
     expect(normalizePrograms({ mcc_checked_on: '2028-02-29' })).toEqual({ mcc_checked_on: '2028-02-29' });
     expect(() => normalizePrograms({ bank: 'Приват' })).toThrow(/Невідоме/);
+  });
+
+  it('holds appendix 1 to the Порядок № 1751 as read: 31 codes, the clothes ones in, the near ones out (П3)', () => {
+    expect(CHILD_CARD_MCC).toHaveLength(31);
+    const codes = CHILD_CARD_MCC.map((row) => row.mcc);
+    expect(new Set(codes).size).toBe(31);
+    for (const code of codes) expect(code).toMatch(/^\d{4}$/);
+    for (const code of ['5641', '5651', '5661', '5945', '5310', '8071', '8351']) expect(isChildCardMcc(code), code).toBe(true);
+    for (const code of ['5691', '5699', '5999', '5311', '', '05641']) expect(isChildCardMcc(code), code).toBe(false);
+    expect(isChildCardMcc(5641)).toBe(false);
+    expect(CHILD_CARD_MCC.find((row) => row.mcc === '5641')!.title).toBe('Дитячий одяг');
+    expect(CHILD_CARD_EDITION.act).toMatch(/№ 617/);
+    expect(CHILD_CARD_EDITION.act).toMatch(/№ 1403/);
+    expect(CHILD_CARD_EDITION.source_url).toMatch(/^https:\/\/zakon\.rada\.gov\.ua\/laws\/show\/1751-2001/);
+    // A copy for the page: changing it changes nothing here.
+    const list = childCardList();
+    list.codes[0].title = 'інше';
+    expect(CHILD_CARD_MCC[0].title).toBe('Служба швидкої допомоги');
+  });
+
+  it('opens the child payment cards only on an MCC of appendix 1 with its day (ОП-Д28)', () => {
+    expect(normalizePrograms({ mcc: '5641', mcc_checked_on: '2026-12-20', child_cards: true })).toEqual({
+      mcc: '5641',
+      mcc_checked_on: '2026-12-20',
+      child_cards: true,
+    });
+    // Off is the switch's absence.
+    expect(normalizePrograms({ mcc: '5691', child_cards: false, old_packet: false })).toEqual({ mcc: '5691' });
+    // An MCC off the list is still a note — it just opens nothing.
+    expect(normalizePrograms({ mcc: '5999', mcc_checked_on: '2026-12-20' })).toEqual({
+      mcc: '5999',
+      mcc_checked_on: '2026-12-20',
+    });
+    expect(() => normalizePrograms({ child_cards: true })).toThrow(/оберіть MCC/);
+    expect(() => normalizePrograms({ mcc: '5999', mcc_checked_on: '2026-12-20', child_cards: true })).toThrow(
+      /MCC 5999 немає в додатку 1/
+    );
+    expect(() => normalizePrograms({ mcc: '5641', child_cards: true })).toThrow(/«Дитячий одяг».*дату|дату.*«Дитячий одяг»/);
+    expect(() => normalizePrograms({ mcc: '5641', mcc_checked_on: '2026-12-20', child_cards: 'так' })).toThrow(/так або ні/);
+  });
+
+  it('opens the old «пакунок малюка» cards only beside the new ones, with the day of the list', () => {
+    const base = { mcc: '5641', mcc_checked_on: '2026-12-20' };
+    expect(
+      normalizePrograms({ ...base, child_cards: true, old_packet: true, old_packet_listed_on: '2026-12-21' })
+    ).toEqual({ ...base, child_cards: true, old_packet: true, old_packet_listed_on: '2026-12-21' });
+    expect(() => normalizePrograms({ ...base, old_packet: true, old_packet_listed_on: '2026-12-21' })).toThrow(
+      /лише разом/
+    );
+    expect(() => normalizePrograms({ ...base, child_cards: true, old_packet: true })).toThrow(/31\.12\.2025/);
+    expect(() => normalizePrograms({ ...base, old_packet_listed_on: '2026-02-30' })).toThrow(/справжній день/);
+  });
+
+  it('refuses a check or an answer dated later than today, and takes today\'s', () => {
+    const today = '2026-12-28';
+    const base = { mcc: '5641', mcc_checked_on: today, child_cards: true };
+    expect(normalizePrograms(base, today)).toEqual(base);
+    expect(() => normalizePrograms({ ...base, mcc_checked_on: '2026-12-29' }, today)).toThrow(/MCC ще не настала/);
+    expect(() => normalizePrograms({ ...base, mcc_checked_on: '2027-12-20' }, today)).toThrow(/MCC ще не настала/);
+    // Also without the switch: the same day would open it at the next save.
+    expect(() => normalizePrograms({ mcc: '5641', mcc_checked_on: '2026-12-29' }, today)).toThrow(/ще не настала/);
+    const old = { ...base, old_packet: true, old_packet_listed_on: today };
+    expect(normalizePrograms(old, today)).toEqual(old);
+    expect(() => normalizePrograms({ ...old, old_packet_listed_on: '2026-12-29' }, today)).toThrow(
+      /про перелік ще не настала/
+    );
   });
 
   it('strips the payer\'s personal fields at any depth, keeping the rest', () => {
@@ -206,6 +277,7 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
       checked_at: null,
       receipt_at: 'payment',
       programs: {},
+      child_card_list: childCardList(),
       blocked: null,
       ready: false,
     });
@@ -368,6 +440,95 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     });
     expect(order.statusCode).toBe(400);
     expect(order.json().error).toMatch(/спосіб оплати/);
+  });
+
+  // ── the state child payment cards (ОП4-А) ────────────────────────────
+
+  const CHILD = { mcc: '5641', mcc_checked_on: '2026-12-20', child_cards: true };
+
+  it('gives the owner appendix 1 to choose from, and refuses a switch the MCC cannot carry', async () => {
+    const list = (await view()).child_card_list;
+    expect(list.codes).toHaveLength(31);
+    expect(list.codes).toContainEqual({ mcc: '5651', title: 'Сімейний одяг' });
+    expect(list.act).toMatch(/№ 1751/);
+
+    const refused = await save({ programs: { mcc: '5691', mcc_checked_on: '2026-12-20', child_cards: true } });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().error).toMatch(/MCC 5691 немає в додатку 1/);
+    expect((await view()).programs).toEqual({});
+
+    const saved = await save({ programs: CHILD });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().programs).toEqual(CHILD);
+  });
+
+  it('judges the day of the check on the store\'s calendar, not the server\'s', async () => {
+    // 23:30 UTC on 28 December is already the 29th in Kyiv.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-28T23:30:00Z'));
+      expect(localDateString('Europe/Kyiv')).toBe('2026-12-29');
+      const tomorrow = await save({ programs: { ...CHILD, mcc_checked_on: '2026-12-30' } });
+      expect(tomorrow.statusCode).toBe(400);
+      expect(tomorrow.json().error).toMatch(/ще не настала/);
+      expect((await view()).programs).toEqual({});
+
+      const today = await save({ programs: { ...CHILD, mcc_checked_on: '2026-12-29' } });
+      expect(today.statusCode).toBe(200);
+      expect(today.json().programs).toEqual({ ...CHILD, mcc_checked_on: '2026-12-29' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the note and its switches through new keys: the MCC is the bank contract\'s, not the keys\'', async () => {
+    await ready();
+    await save({ programs: { ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' } });
+    await save({ public_key: 'sandbox_i00000000002', private_key: PRIV });
+    expect((await view()).programs).toEqual({ ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' });
+    await save({ public_key: null, private_key: null });
+    expect((await view()).programs).toEqual({ ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' });
+  });
+
+  it('tells the storefront about the child payment cards only while it offers card payment', async () => {
+    await openShop(['cod_np', 'card_online']);
+    await save({ programs: CHILD });
+    // Not ready yet: card payment is not offered, nor anything about it.
+    expect((await shopAs()).json().card_programs).toBeNull();
+
+    await ready();
+    const token = (await view()).test_token as string;
+    // Test keys: the buyer without the link sees no card payment at all.
+    expect((await shopAs()).json().card_programs).toBeNull();
+    expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: false });
+
+    await save({ programs: { ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' } });
+    expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: true });
+
+    await save({ programs: { mcc: '5641', mcc_checked_on: '2026-12-20' } });
+    expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: false, old_packet: false });
+
+    // Card payment not among the shop's methods: nothing to say.
+    await openShop(['cod_np']);
+    expect((await shopAs(token)).json().card_programs).toBeNull();
+  });
+
+  it('reads a switch a later edition of appendix 1 no longer carries as off, keeping the note', async () => {
+    await openShop(['cod_np', 'card_online']);
+    await ready();
+    const token = (await view()).test_token as string;
+    // As if the code left the list after the owner switched the cards on.
+    await pool.query(`UPDATE pos_acquiring_settings SET programs = $2::jsonb WHERE store_id = $1`, [
+      store.storeId,
+      JSON.stringify({ mcc: '5999', mcc_checked_on: '2026-01-10', note: 'з банку', child_cards: true, old_packet: true, old_packet_listed_on: '2026-01-11' }),
+    ]);
+    expect((await view()).programs).toEqual({
+      mcc: '5999',
+      mcc_checked_on: '2026-01-10',
+      note: 'з банку',
+      old_packet_listed_on: '2026-01-11',
+    });
+    expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: false, old_packet: false });
   });
 
   // ── the review of #630 ────────────────────────────────────────────────

@@ -10,7 +10,8 @@ export function holdChoiceText(minutes: number): string {
   if (minutes < 60) return `${minutes} хвилин`;
   if (minutes % 1440 === 0) {
     const days = minutes / 1440;
-    return days === 1 ? '1 день' : `${days} дні`;
+    if (days === 1) return '1 день';
+    return days >= 2 && days <= 4 ? `${days} дні` : `${days} днів`;
   }
   const hours = minutes / 60;
   if (hours === 1) return '1 година';

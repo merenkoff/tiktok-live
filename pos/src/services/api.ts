@@ -387,6 +387,7 @@ class PosApi {
     strength_percent?: string | number | null;
     prep_minutes?: string | number | null;
     image_url?: string | null;
+    images?: Product['images'];
     kind?: ProductKind;
     stock_mode?: ProductStockMode;
     sellable?: boolean;
@@ -433,6 +434,9 @@ class PosApi {
       strength_percent: string | number | null;
       prep_minutes: string | number | null;
       image_url: string | null;
+      images: Product['images'];
+      images_version: number;
+      expected_cover: string | null;
       is_active: boolean;
       kind: ProductKind;
       stock_mode: ProductStockMode;

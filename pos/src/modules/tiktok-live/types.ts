@@ -102,6 +102,11 @@ export interface LiveClaim {
    * goods go to whoever orders first. Absent from an older server.
    */
   soft?: boolean;
+  /**
+   * ЕФ9: for a `waitlist` claim, how many of its variant are free on the shelf
+   * now — «Віддати черзі» is offered above 0. Absent from an older server.
+   */
+  free_now?: number | null;
   buyer: LiveClaimBuyer | null;
   /**
    * `name` is the till's, what the desk shows. `site_name` (migration 153) is
@@ -110,13 +115,24 @@ export interface LiveClaim {
    */
   product: { id: number; name: string; site_name?: string | null } | null;
   variant: { id: number; label: string; price_cents: number } | null;
+  /**
+   * ЕФ10, Е22: the price of ONE unit agreed with this buyer («Ціна для
+   * покупця»), or null — the card's (`variant.price_cents`). Absent from an
+   * older server.
+   */
+  price_cents?: number | null;
 }
 
 export interface LiveClaimBuyer {
   id: number;
-  tiktok_user_id: string;
+  /** Null for a buyer the till made by phone without a nick (ЕФ10). */
+  tiktok_user_id: string | null;
   handle: string | null;
   nickname: string | null;
+  /** ЕФ10: what the shop called a buyer it put goods aside for. Absent from an older server. */
+  display_name?: string | null;
+  /** ЕФ10: `tiktok` | `till` — who first knew the buyer. Absent from an older server. */
+  source?: string;
   /** ЕФ8 — absent from an older server. */
   first_paid?: boolean;
   /** The rule put the mark (holds kept lapsing), not the desk. */
@@ -143,6 +159,10 @@ export interface LiveBroadcastSettings {
   frame_claims: boolean;
   /** After this many lapsed holds a buyer is «лише після оплати» (0 = never). */
   hoarder_lapses: number;
+  /** ЕФ10, Е21: how long a cart put aside at the till holds, in minutes (60…10080). Absent from an older server. */
+  till_hold_minutes?: number;
+  /** ЕФ10, Е19: «Кошик за ніком без коду» on the reserve page. Absent from an older server. */
+  nick_cart?: boolean;
 }
 
 export interface LiveBroadcast {
@@ -264,4 +284,76 @@ export interface LiveBuyerRef {
   tiktok_user_id?: string | null;
   handle?: string | null;
   nickname?: string | null;
+}
+
+// ── The cart made at the till (ЕФ10, TechDocs/POS_LIVE_DESK.md §21) ─────
+// Mirrors of `src/pos/live-till-cart.service.ts`.
+
+/** Who a cart is for: the desk's id, or a phone and/or a nick (Е18), a name, the till's chosen customer. */
+export interface TillBuyerSpec {
+  buyer_id?: number;
+  phone?: string;
+  handle?: string;
+  name?: string;
+  customer_id?: number;
+}
+
+/** One line of «Відкласти»: `total_cents` — what the till shows for it after every discount. */
+export interface TillCartLine {
+  variant_id: number;
+  quantity: number;
+  total_cents?: number | null;
+  /** Е23: what is not on the shelf waits in the queue, only on the shop's word. */
+  queue?: boolean;
+}
+
+export interface TillCartBuyer {
+  id: number;
+  name: string;
+  phone: string | null;
+  handle: string | null;
+  claimed_handle: string | null;
+  created: boolean;
+}
+
+/** A line that got less than it asked. */
+export interface TillShortLine {
+  variant_id: number;
+  name: string;
+  label: string;
+  wanted: number;
+  held: number;
+  queued: number;
+}
+
+/** `POST /live/carts`. */
+export interface TillCartResult {
+  buyer: TillCartBuyer;
+  claims: LiveClaim[];
+  short: TillShortLine[];
+  link: { url: string } | null;
+  /** Why there is no link (the storefront or the links are off), in words. */
+  link_error: string | null;
+  replay: boolean;
+}
+
+/** `GET /live/carts` — one buyer with something held or queued, from the broadcast or the till. */
+export interface TillCartSummary {
+  buyer: {
+    id: number;
+    name: string;
+    source: string;
+    display_name: string | null;
+    handle: string | null;
+    nickname: string | null;
+    claimed_handle: string | null;
+    phone: string | null;
+    first_paid: boolean;
+  };
+  claims: LiveClaim[];
+  total_cents: number;
+  hold_until: string | null;
+  link: { url: string; given_at: string | null; opened_at: string | null } | null;
+  /** Е20: other buyers who look like the same person — the shop joins them, or not. */
+  same_as: Array<{ id: number; name: string; source: string }>;
 }

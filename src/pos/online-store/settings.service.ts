@@ -12,7 +12,7 @@
 // switched the storefront on all read as the same 404.
 
 import { pool } from '../../db.js';
-import { getAcquiringView, storefrontOffersCard } from '../acquiring/settings.service.js';
+import { getAcquiringView, storefrontCard, type StorefrontCard } from '../acquiring/settings.service.js';
 
 export const ONLINE_STORE_MODULE = 'online-store';
 
@@ -280,6 +280,12 @@ export interface ShopStore {
   name: string;
   timezone: string;
   settings: OnlineStoreSettings;
+  storefront: unknown;
+  /**
+   * Card payment as offered to this request (ОП4-А): null when it is not —
+   * also when `card_online` is not among the store's methods.
+   */
+  card?: StorefrontCard | null;
 }
 
 const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
@@ -304,17 +310,17 @@ export async function findShopStore(rawKey: unknown, opts: { payTest?: unknown }
   // The storefront offers what can be paid NOW: card payment only while the
   // acquirer is ready and nothing blocks it — and on test keys only to whoever
   // brings the test link (ОП-Д18). The owner's stored list is not rewritten.
-  if (
-    settings.payment_methods.includes('card_online') &&
-    !(await storefrontOffersCard(Number(row.sid), row.module_remotes, opts.payTest))
-  ) {
-    settings.payment_methods = settings.payment_methods.filter((m) => m !== 'card_online');
-  }
+  const card = settings.payment_methods.includes('card_online')
+    ? await storefrontCard(Number(row.sid), row.module_remotes, opts.payTest)
+    : null;
+  if (!card) settings.payment_methods = settings.payment_methods.filter((m) => m !== 'card_online');
   return {
     id: Number(row.sid),
     code: String(row.slug),
     name: String(row.name),
     timezone: String(row.timezone || 'Europe/Kyiv'),
     settings,
+    storefront: row.storefront,
+    card,
   };
 }

@@ -318,8 +318,11 @@ lucide, на цьому хості працює як і був — жоден й
 зібрані під 27, вантажаться як були. Модулі банківських терміналів (#611, #612) теж збиралися піднімати до 28:
 хто з них зіллється після цього, дописує свою причину до 28, доки збірку з 28 не опубліковано.
 
-Також у 28 (#612, збірку з 28 ще не опубліковано) — термінал SSI JSON. Барель експортує `ssiTerminal` /
-`ssiTerminalInterrupt` (обгортки команд Tauri `ssi_terminal` / `ssi_terminal_interrupt`) і типи `SsiTerminalOp`,
-`SsiTerminalReply`, `SsiTerminalMessage` ([POS_CARD_TERMINAL_SSI.md](POS_CARD_TERMINAL_SSI.md)). Гнізда ті самі, що
-в 27. `ssi-terminal`, зібраний під 28, на хості 27 не має команди, тож мусить чекати хоста 28.
+### 29 (2026-12-28) — термінал SSI JSON
 
+Барель експортує `ssiTerminal` / `ssiTerminalInterrupt` (обгортки команд Tauri `ssi_terminal` /
+`ssi_terminal_interrupt`) і типи `SsiTerminalOp`, `SsiTerminalReply`, `SsiTerminalMessage`
+([POS_CARD_TERMINAL_SSI.md](POS_CARD_TERMINAL_SSI.md)). Гнізда ті самі, що в 27.
+
+Лише додавання: модулі, зібрані під 28, вантажаться як були. Збірку з 28 (2.12.x) уже опубліковано без цих команд,
+тому SSI бере окремий номер: `ssi-terminal`, зібраний під 29, на хості 28 не має команди й мусить чекати хоста 29.

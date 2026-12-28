@@ -17,8 +17,7 @@
 // (`links: { [sourceId]: 'new' }`) or point at another card of B.
 //
 // What is copied: the card (name, description, the guest's composition,
-// allergens, labels, kcal, strength, time, kind, `stock_mode`, `sellable`, the
-// photo BY REFERENCE — an uploaded file is never rewritten); its variants
+// allergens, labels, kcal, strength, time, kind, `stock_mode`, `sellable`); its variants
 // (caption, attributes, unit, the article and barcode when free in B — else
 // dropped and named); the price when the card is created and, on an update,
 // only with «Ціни теж» (Д12); the purchase price only on creation (B keeps its
@@ -28,7 +27,7 @@
 // — a missing ingredient is copied as a card the till does not sell, through
 // the same map, and one counted in another unit refuses the card.
 //
-// Never: stock (a new card has 0), the remote kitchen's links, «головна каси»,
+// Never: photos (store-owned uploads), stock (a new card has 0), the remote kitchen's links, «головна каси»,
 // the QR menu's settings. A card of B the remote kitchen cooks is passed by
 // with its reason; a card of A that is itself a remote kitchen's dish is
 // refused. Same type of business only (Д20).
@@ -189,7 +188,6 @@ export interface SourceProduct {
   kind: 'simple' | 'composite';
   stock_mode: 'own' | 'derived';
   sellable: boolean;
-  image_url: string | null;
   tags: string[];
   variants: number;
   price_min_cents: number | null;
@@ -215,7 +213,7 @@ export async function listSourceProducts(
 ): Promise<{ store: { id: number; name: string }; products: SourceProduct[] }> {
   const store = await sourceStore(auth, sourceStoreId);
   const cards = await pool.query(
-    `SELECT p.id, p.name, p.kind, p.stock_mode, p.sellable, p.image_url,
+    `SELECT p.id, p.name, p.kind, p.stock_mode, p.sellable,
             count(v.id) FILTER (WHERE v.is_active)::int AS variants,
             min(v.price_cents) FILTER (WHERE v.is_active) AS price_min,
             max(v.price_cents) FILTER (WHERE v.is_active) AS price_max,
@@ -244,7 +242,6 @@ export async function listSourceProducts(
       kind: r.kind === 'composite' ? 'composite' : 'simple',
       stock_mode: r.stock_mode === 'derived' ? 'derived' : 'own',
       sellable: r.sellable !== false,
-      image_url: (r.image_url as string | null) ?? null,
       tags: (tagPaths.get(Number(r.id)) ?? []).map((path) => path.map((t) => t.name).join(' / ')),
       variants: Number(r.variants),
       price_min_cents: r.price_min == null ? null : Number(r.price_min),
@@ -827,7 +824,6 @@ async function createCard(
       kcal: card.kcal,
       strength_tenths: card.strength_tenths,
       prep_minutes: card.prep_minutes,
-      image_url: card.image_url,
       kind: card.kind,
       stock_mode: card.stock_mode,
       sellable: options.sellable,
@@ -858,13 +854,13 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
   await run.noteBefore(target.id);
   await run.client.query(
     `UPDATE pos_products
-        SET name = $3, description = CASE WHEN $13 THEN description ELSE $4 END,
+        SET name = $3, description = CASE WHEN $12 THEN description ELSE $4 END,
             composition = $5, allergens = $6::text[], menu_labels = $7::text[],
             kcal = $8, strength_tenths = $9, prep_minutes = $10,
-            image_url = COALESCE($11, image_url), sellable = $12,
-            menu_hidden = $14, online_hidden = $15,
-            fiscal_excise = $16, excise_per_unit = $17, fiscal_uktzed = $18,
-            online_name = COALESCE($19, online_name),
+            sellable = $11,
+            menu_hidden = $13, online_hidden = $14,
+            fiscal_excise = $15, excise_per_unit = $16, fiscal_uktzed = $17,
+            online_name = COALESCE($18, online_name),
             updated_at = NOW()
       WHERE id = $1 AND store_id = $2`,
     [
@@ -878,7 +874,6 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
       card.kcal,
       card.strength_tenths,
       card.prep_minutes,
-      card.image_url,
       card.sellable,
       // A's description is internal text while A's card waits for review: B keeps its own.
       card.needs_review === true,
@@ -887,7 +882,7 @@ async function updateCard(run: Run, card: Card, target: TargetCard, notes: strin
       card.fiscal_excise === true,
       card.excise_per_unit === true,
       card.fiscal_uktzed ?? null,
-      // Like the photo: the website's name comes over only when A has one, so a
+      // The website's name comes over only when A has one, so a
       // store that sells online loses none to one that does not (migration 153).
       card.online_name,
     ]

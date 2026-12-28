@@ -18,6 +18,8 @@ export type ContactsState = 'loading' | 'ready' | 'unavailable' | 'error';
 export interface Contacts {
   state: ContactsState;
   draft: ContactsDraft | null;
+  /** Last profile confirmed by the server, even if the latest write failed. */
+  savedTiktok: string;
   /** What a save would send; null — nothing changed. */
   patch: Record<string, string | null> | null;
   uploading: boolean;
@@ -106,5 +108,5 @@ export function useContacts(): Contacts {
     }
   }
 
-  return { state, draft, patch, uploading, logoError, saveError, setField, pickLogo, removeLogo, save };
+  return { state, draft, savedTiktok: saved?.tiktok ?? '', patch, uploading, logoError, saveError, setField, pickLogo, removeLogo, save };
 }

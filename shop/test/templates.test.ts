@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { html } from '../src/html.js';
@@ -248,3 +249,42 @@ describe('the contract every template keeps', () => {
   });
 });
 
+
+describe('a list\'s filters the server opened, on a narrow screen', () => {
+  // The real shop.js, with a page that holds only the <details> in question:
+  // with no data-store on the body the rest of the script returns at once.
+  const run = (width: number, attrs: { open: boolean; shutBelow?: string }) => {
+    const box = {
+      open: attrs.open,
+      getAttribute: (name: string) => (name === 'data-shut-below' ? (attrs.shutBelow ?? null) : null),
+    };
+    const matches = (box.open && attrs.shutBelow !== undefined) ? [box] : [];
+    const document = {
+      body: { getAttribute: () => null },
+      querySelectorAll: (sel: string) => (sel === 'details[open][data-shut-below]' ? matches : []),
+      querySelector: () => null,
+    };
+    const window = {
+      matchMedia: (query: string) => {
+        const max = /max-width:\s*(\d+)px/.exec(query);
+        return { matches: max ? width <= Number(max[1]) : false };
+      },
+    };
+    vm.runInNewContext(readFileSync(join(BASE_PUBLIC, 'shop.js'), 'utf8'), { window, document });
+    return box.open;
+  };
+
+  it('shuts on a phone, so the goods just asked for are not under the drawer', () => {
+    expect(run(375, { open: true, shutBelow: '700' })).toBe(false);
+    expect(run(699, { open: true, shutBelow: '700' })).toBe(false);
+  });
+
+  it('stays open from that width up, where the form stands above the list', () => {
+    expect(run(700, { open: true, shutBelow: '700' })).toBe(true);
+    expect(run(1280, { open: true, shutBelow: '700' })).toBe(true);
+  });
+
+  it('leaves alone a <details> that does not ask for it', () => {
+    expect(run(375, { open: true })).toBe(true);
+  });
+});

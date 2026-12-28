@@ -44,9 +44,12 @@ function oldest(a: LiveClaim, b: LiveClaim): number {
   return t !== 0 ? t : a.id - b.id;
 }
 
-/** The claim's worth at the price it was held at. */
+/**
+ * The claim's worth: at the price agreed with the buyer (ЕФ10, Е22 — «Ціна для
+ * покупця»), else at the card's — what the cart page and the order charge.
+ */
 export function claimCents(claim: LiveClaim): number {
-  return (claim.variant?.price_cents ?? 0) * claim.quantity;
+  return (claim.price_cents ?? claim.variant?.price_cents ?? 0) * claim.quantity;
 }
 
 /**
@@ -74,7 +77,8 @@ export function groupByBuyer(claims: readonly LiveClaim[]): BuyerGroup[] {
       groups.set(key, g);
     }
     const tone = claimTone(claim);
-    if (tone === 'held') {
+    // A soft claim (ЕФ8) is in the buyer's cart while the goods are free.
+    if (tone === 'held' || tone === 'soft') {
       g.held.push(claim);
       g.heldCents += claimCents(claim);
       if (claim.status === 'held' && claim.expires_at && (!g.holdUntil || claim.expires_at < g.holdUntil)) {
@@ -125,6 +129,8 @@ export interface MessageOptions {
   link?: string | null;
   /** A second message to someone who has not ordered yet. */
   reminder?: boolean;
+  /** ЕФ10: the goods were put aside at the till, not taken from a broadcast. */
+  till?: boolean;
 }
 
 /** A message the buyer reads calls the goods by the website's name. */
@@ -145,11 +151,12 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
   const lines: string[] = [];
   const named = g.name.startsWith('@');
   const hello = named ? `Вітаємо, ${g.name}!` : 'Вітаємо!';
+  const from = options.till ? 'відклали для вас' : 'з ефіру за вами';
   if (holding.length > 0) {
     lines.push(
       options.reminder
-        ? `${named ? `Нагадуємо, ${g.name}:` : 'Нагадуємо:'} з ефіру за вами досі чекають:`
-        : `${hello} З ефіру за вами:`
+        ? `${named ? `Нагадуємо, ${g.name}:` : 'Нагадуємо:'} ${options.till ? 'для вас досі відкладено' : 'з ефіру за вами досі чекають'}:`
+        : `${hello} ${from[0]!.toUpperCase()}${from.slice(1)}:`
     );
     let sum = 0;
     for (const c of holding) {
@@ -231,6 +238,10 @@ export interface WaitGroup {
   key: string;
   title: string;
   entries: LiveClaim[];
+  /** The size's variant, or null for a queue on something the catalogue does not name. */
+  variantId: number | null;
+  /** ЕФ9, Е8: how many are free on the shelf now — «Віддати черзі» above 0. */
+  freeNow: number;
 }
 
 /** The waiting list of a broadcast, by size, first in line first. */
@@ -241,10 +252,11 @@ export function waitlistGroups(claims: readonly LiveClaim[]): WaitGroup[] {
     const key = claim.variant ? `v${claim.variant.id}` : `c${claim.id}`;
     let g = groups.get(key);
     if (!g) {
-      g = { key, title: itemText({ ...claim, quantity: 1 }), entries: [] };
+      g = { key, title: itemText({ ...claim, quantity: 1 }), entries: [], variantId: claim.variant?.id ?? null, freeNow: 0 };
       groups.set(key, g);
     }
     g.entries.push(claim);
+    g.freeNow = Math.max(g.freeNow, claim.free_now ?? 0);
   }
   for (const g of groups.values()) {
     g.entries.sort((a, b) => (a.waitlist_position ?? 1e9) - (b.waitlist_position ?? 1e9) || oldest(a, b));

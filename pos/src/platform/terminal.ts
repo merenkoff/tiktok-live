@@ -5,7 +5,7 @@
 // Card terminals on the payment screen (platform 27,
 // TechDocs/POS_MODULE_SLOTS.md «Платіжний термінал»): the contract a module's
 // terminal fills for the host's `CheckoutModal`, and the host-owned roads to
-// the terminals — PrivatBank's JSON protocol (27) and SSI's JSON protocol (28,
+// the terminals — PrivatBank's JSON protocol (27) and SSI's JSON protocol (29,
 // monobank, PUMB, Pivdennyi, Ukreximbank, A-Bank). Their Tauri commands ship
 // with the desktop app, while the modules that use them ship on their own.
 

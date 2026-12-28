@@ -67,7 +67,7 @@
 
 Термінал кожного банку — окремий модуль: перший мешканець `privat-terminal`
 ([POS_CARD_TERMINAL_PRIVATBANK.md](POS_CARD_TERMINAL_PRIVATBANK.md)), далі `ssi-terminal` — протокол SSI JSON
-кількох банків (платформа 28, [POS_CARD_TERMINAL_SSI.md](POS_CARD_TERMINAL_SSI.md)). Сокет до термінала — команда Tauri
+кількох банків (платформа 29, [POS_CARD_TERMINAL_SSI.md](POS_CARD_TERMINAL_SSI.md)). Сокет до термінала — команда Tauri
 хоста, тож новий банк — це спершу Rust-команда й обгортка в `@pos/platform` (POS Release), а вже потім модуль.
 
 Контракт:

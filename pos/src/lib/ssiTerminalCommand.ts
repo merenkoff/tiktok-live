@@ -11,7 +11,7 @@
  * Host-owned like `privatTerminal`: the network is the desktop shell's, so it
  * ships only with a POS Release, while what the terminal's answers mean and the
  * screens around them are the online module `ssi-terminal`'s. Exported from
- * `@pos/platform` since platform 28.
+ * `@pos/platform` since platform 29.
  */
 
 import { invoke } from '@tauri-apps/api/core';

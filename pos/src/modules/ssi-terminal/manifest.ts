@@ -18,7 +18,7 @@
 //  - `hardware.Card` — the terminal's card on «Обладнання»;
 //  - `checkout.cardTerminal` — the terminal for «Картка» and «Змішана».
 // The network is the desktop shell's: the Tauri commands `ssi_terminal` /
-// `ssi_terminal_interrupt` ship with a POS Release (platform 28), reached
+// `ssi_terminal_interrupt` ship with a POS Release (platform 29), reached
 // through `ssiTerminal` from `@pos/platform`. Desktop only.
 
 // Type-only import — erased at build time, so this does NOT pull the bundled

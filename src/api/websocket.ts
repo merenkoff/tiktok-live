@@ -11,7 +11,7 @@ import { FastifyInstance, FastifyRequest } from 'fastify';
 import { sessionManager } from '../sessions/sessions.manager.js';
 import { verifyToken } from '../core/auth.js';
 import { logger } from '../logger.js';
-import { liveDeskEvents, liveStoreIdsOfUser, type LiveDeskEvent } from '../pos/live-desk.service.js';
+import { deskFrameOf, liveDeskEvents, liveStoreIdsOfUser, type LiveDeskEvent } from '../pos/live-desk.service.js';
 
 type LogsStreamQuery = {
   Querystring: {
@@ -135,12 +135,10 @@ export async function setupWebSocket(
         });
         const onDeskChange = (event: LiveDeskEvent) => {
           if (!deskStores.has(event.storeId) || socket.readyState !== socket.OPEN) return;
+          const frame = deskFrameOf(event);
+          if (!frame) return;
           try {
-            socket.send(JSON.stringify(
-              event.kind === 'claim'
-                ? { type: 'liveClaim', storeId: event.storeId, claim: event.claim, timestamp: new Date().toISOString() }
-                : { type: 'liveBroadcast', storeId: event.storeId, broadcast: event.broadcast, timestamp: new Date().toISOString() }
-            ));
+            socket.send(JSON.stringify({ ...frame, timestamp: new Date().toISOString() }));
           } catch (error) {
             logger.error('Error sending a desk change via WebSocket', { error });
           }

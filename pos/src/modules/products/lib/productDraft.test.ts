@@ -363,7 +363,7 @@ describe('detailsPatch — what an edit sends about the card itself', () => {
 
   it('is everything else detailsOf sends', () => {
     const d = { ...emptyDraft(), name: 'Сукня' };
-    const { menu_labels: _l, allergens: _a, online_name: _o, ...rest } = detailsOf(d);
+    const { menu_labels: _l, allergens: _a, online_name: _o, image_url: _photo, ...rest } = detailsOf(d);
     expect(detailsPatch(d, d)).toEqual(rest);
   });
 

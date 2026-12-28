@@ -14,7 +14,8 @@
     "online-store",
     "store-group",
     "privat-terminal",
-    "ssi-terminal"
+    "ssi-terminal",
+    "online-pay"
   ],
   "libraries": ["fiscal-core"]
 }

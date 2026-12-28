@@ -423,6 +423,7 @@ describe.skipIf(!hasDb)('dish facts through the API', () => {
     it('reaches the guest for an uploaded photo and stays null for a demo picture', async () => {
       const saved = await saveImageBuffer(TINY_PNG);
       uploaded.push(saved.filename);
+      await pool.query("INSERT INTO pos_product_uploads(store_id,url) VALUES ($1,$2)", [cafe.storeId, saved.url]);
       const photo = (await post({ name: 'З фото', image_url: saved.url, variants })).json();
       const drawing = (await post({ name: 'З малюнком', image_url: '/demo-cafe/latte.svg', variants })).json();
       invalidatePublicMenu(cafe.storeId);
