@@ -1313,6 +1313,11 @@ export const FEATURES = {
     label:
       'Кошик покупця з ефіру на сторінці магазину: доставка Новою Поштою й оплата — покупець вписує сам; посилання від продавця, «Мої резерви» через код у чаті ефіру або бот Telegram, що надсилає кошик і нагадування',
   },
+  liveTillCart: {
+    status: 'available',
+    label:
+      'Кошик з каси: «Відкласти для покупця» за телефоном чи ніком TikTok — речі тримаються за ним за вашою ціною (нижчою за цінник, якщо в ефірі дешевше), а посилання на кошик іде у Viber чи Telegram; «Кошики» на пульті й «Це той самий покупець?»',
+  },
   liveAiComments: { status: 'coming', label: 'AI-відповіді в коментарях ефіру' },
   liveStockOverlay: { status: 'coming', label: 'Оверлей залишків для ефіру' },
   liveAnalytics: { status: 'coming', label: 'Аналітика ефірів' },
@@ -1387,6 +1392,7 @@ export const LIVE_FEATURE_IDS: FeatureId[] = [
   'liveWaitlist',
   'liveDesk',
   'liveBuyerCart',
+  'liveTillCart',
   'liveAiComments',
   'liveStockOverlay',
   'liveAnalytics',
