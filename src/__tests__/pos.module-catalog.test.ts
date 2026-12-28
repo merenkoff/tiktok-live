@@ -133,8 +133,14 @@ describe.skipIf(!hasDb)('module catalog routes', () => {
     expect(byId.get('tables')!.nav).toEqual([{ label: 'Столи', location: 'cashier-primary', order: 60, icon: 'Table', match: '/tables' }]);
     expect(byId.get('vertical-flowers')).toMatchObject({ kind: 'vertical', verticals: ['flowers'] });
     expect(byId.get('fiscal-cashalot')).toMatchObject({ kind: 'fiscal', verticals: [] });
-    // What the catalog shows the operator is what the server enforces.
-    for (const [id, needs] of Object.entries(MODULE_REQUIRES)) expect(byId.get(id)!.requires).toEqual([...needs]);
+    // What the catalog shows the operator is what the server enforces — for
+    // every module it lists. One that came after the seed (`online-pay`, ОП4-Б)
+    // is listed by its first release, its card's dependencies held by
+    // `pos.module-presentation.test.ts`.
+    for (const [id, needs] of Object.entries(MODULE_REQUIRES)) {
+      if (byId.has(id)) expect(byId.get(id)!.requires).toEqual([...needs]);
+    }
+    expect(byId.get('pass')!.requires).toEqual(['tables']);
     expect(Array.isArray(list.unlisted)).toBe(true);
   });
 

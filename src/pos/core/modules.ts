@@ -284,6 +284,9 @@ export const MODULE_REQUIRES: Readonly<Record<string, readonly string[]>> = {
   // the kitchen's board are the café vertical's — without it the kitchen has
   // no board to cook from and the cafe no café till to ask from.
   'remote-kitchen': ['vertical-cafe'],
+  // «Оплата карткою на сайті» (TechDocs/POS_ONLINE_PAYMENT.md §17.3) pays the
+  // website's orders: without the online store there is nothing to pay.
+  'online-pay': ['online-store'],
 };
 
 /** Refuse a `module_remotes` map in which a module comes without what it needs. */
