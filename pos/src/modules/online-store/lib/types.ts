@@ -8,7 +8,38 @@
 
 export type OrderStatus = 'new' | 'confirmed' | 'packed' | 'shipped' | 'done' | 'cancelled' | 'expired';
 export type DeliveryMethod = 'np_warehouse' | 'np_postomat' | 'pickup';
-export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' | 'pay_on_pickup';
+export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' | 'pay_on_pickup' | 'card_online';
+
+/** Where one attempt to pay by card on the website stands (track ОП, `pos_online_payments.state`). */
+export type CardAttemptState = 'created' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
+
+/**
+ * One attempt to pay the order by card on LiqPay's page, as the order's card
+ * carries it (`payments[]`, ОП2-В). `decline` is a kind, not LiqPay's code.
+ */
+export interface CardAttempt {
+  id: number;
+  state: CardAttemptState;
+  amount_cents: number;
+  /** `sandbox_` keys: no money moved, no receipt. */
+  testing: boolean;
+  decline: string | null;
+  card_mask: string | null;
+  pay_type: string | null;
+  expires_at: string;
+  paid_at: string | null;
+  sale_id: number | null;
+  attention: string | null;
+  attention_seen: boolean;
+  created_at: string;
+}
+
+/** A card payment waiting for the owner, with the server's sentence (ОП2-В). */
+export interface PaymentAttention {
+  payment_id: number;
+  code: string;
+  text: string;
+}
 
 export interface OrderDelivery {
   method: DeliveryMethod;
@@ -79,6 +110,15 @@ export interface OnlineOrder {
    * before ІМ3-Г.
    */
   sold_after_close?: { at: string; seen: boolean } | null;
+  /** Card payments waiting for the owner; emptied by «Зрозуміло». Absent from a server before ОП2-В. */
+  payment_attention?: PaymentAttention[];
+  /**
+   * `card_online` only (ОП4-В): whether a paid attempt stands and whether it
+   * was a test one. Null for any other payment; absent from an older server.
+   */
+  card?: { paid: boolean; testing: boolean } | null;
+  /** One order's card only: every attempt to pay it by card on the website. */
+  payments?: CardAttempt[];
   created_at: string;
   updated_at: string;
   items: OrderItem[];

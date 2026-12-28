@@ -16,7 +16,7 @@ import { framedBase } from '../lib/paths';
 import { StatusPill } from '../components/StatusPill';
 import { listOrders } from '../lib/ordersApi';
 import { serverMessage } from '../lib/hostPlatform';
-import { itemsCount, reserveText } from '../lib/words';
+import { cardBadge, itemsCount, reserveText } from '../lib/words';
 import type { ListFilter, OnlineOrder } from '../lib/types';
 
 type FilterChoice = Exclude<ListFilter, ''> | 'all';
@@ -37,6 +37,18 @@ const FILTERS: ReadonlyArray<{ value: FilterChoice; label: string }> = [
 
 const POLL_MS = 30_000;
 const PAGE = 50;
+
+/** «Сплачено карткою» / «Чекає оплати карткою» beside a card order (ОП4-В); nothing for any other. */
+function CardBadge({ order }: { order: OnlineOrder }) {
+  const badge = cardBadge(order);
+  if (!badge) return null;
+  const tone = badge.tone === 'paid' ? 'bg-sq-sidebar text-sq-success-ink' : 'bg-sq-selected text-sq-heading';
+  return (
+    <span className={`rounded-full px-2.5 py-0.5 text-[13px] font-semibold ${tone}`} data-testid="online-order-card-badge">
+      {badge.text}
+    </span>
+  );
+}
 
 function filterOf(raw: string | null): FilterChoice {
   const found = FILTERS.find((f) => f.value === (raw ?? 'active'));
@@ -171,6 +183,7 @@ export function OrdersPage({ frame }: { frame: OrdersFrame }) {
                   {order.source === 'live' && <span className="text-sq-blue"> · з ефіру</span>}
                 </span>
                 <span className="font-semibold">{formatUah(order.total_cents)}</span>
+                <CardBadge order={order} />
                 <span className="basis-full text-[13px] text-sq-muted">{reserveText(order)}</span>
               </Link>
             </li>

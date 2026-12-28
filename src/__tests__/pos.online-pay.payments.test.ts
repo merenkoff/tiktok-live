@@ -413,6 +413,8 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(attempt.testing).toBe(true);
     expect(await salesOf(order.id)).toHaveLength(0);
     expect((await buyerOrder(uuid)).card_payment.state).toBe('paid');
+    const card = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${order.id}`, headers: owner() });
+    expect(card.json().card).toEqual({ paid: true, testing: true });
   });
 
   it('with the receipt at handover, a payment sells nothing and the till sells it as that card payment (ОП-Д19)', async () => {
@@ -420,7 +422,13 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     const uuid = await placeOrder();
     const order = await orderRow(uuid);
     const ref = await refOf(uuid);
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/api/pos/online-orders?status=active', headers: owner() }))
+        .json()
+        .orders.find((o: { id: number }) => o.id === Number(order.id));
+    expect((await listed()).card).toEqual({ paid: false, testing: false });
     expect((await notify(notification(ref, { payment_id: 999001 }))).statusCode).toBe(200);
+    expect((await listed()).card).toEqual({ paid: true, testing: false });
 
     expect(await salesOf(order.id)).toHaveLength(0);
     const held = await orderRow(uuid);

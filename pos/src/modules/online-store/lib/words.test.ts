@@ -4,6 +4,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  attemptText,
+  cardBadge,
+  cardMaskText,
   canCancel,
   canRelease,
   canRestore,
@@ -13,11 +16,14 @@ import {
   itemsCount,
   liveSourceText,
   nextStep,
+  paidCardAttempt,
+  PAYMENT_RECEIPT_HINT,
+  PAYMENT_WORDS,
   phoneText,
   reserveText,
   timeLeft,
 } from './words';
-import type { OnlineOrder } from './types';
+import type { CardAttempt, OnlineOrder } from './types';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -114,5 +120,67 @@ describe('online-store words', () => {
     );
     expect(liveSourceText(order({ source: 'live', live_buyer: { id: 1, handle: null, nickname: 'Олена' } }))).toBe('З ефіру · Олена');
     expect(liveSourceText(order({ source: 'live' }))).toBe('З ефіру');
+  });
+});
+
+function attempt(patch: Partial<CardAttempt> = {}): CardAttempt {
+  return {
+    id: 1,
+    state: 'paid',
+    amount_cents: 69000,
+    testing: false,
+    decline: null,
+    card_mask: '424242*42',
+    pay_type: 'card',
+    expires_at: '2026-12-01T12:30:00Z',
+    paid_at: '2026-12-01T12:05:00Z',
+    sale_id: null,
+    attention: null,
+    attention_seen: false,
+    created_at: '2026-12-01T12:00:00Z',
+    ...patch,
+  };
+}
+
+describe('card payment on the website (ОП4-В)', () => {
+  it('names the way to pay and what it means for the receipt', () => {
+    expect(PAYMENT_WORDS.card_online).toBe('Карткою на сайті');
+    expect(PAYMENT_RECEIPT_HINT.card_online).toContain('чек пробивається сам');
+  });
+
+  it('says each attempt in words, a decline by its kind, never a code', () => {
+    expect(attemptText(attempt())).toBe('Сплачено · картка 424242…42');
+    expect(attemptText(attempt({ state: 'failed', decline: 'insufficient_funds', card_mask: null }))).toBe(
+      'Банк відхилив оплату: недостатньо коштів'
+    );
+    expect(attemptText(attempt({ state: 'failed', decline: 'some_new_kind' }))).toBe('Банк відхилив оплату: причину не названо');
+    expect(attemptText(attempt({ state: 'expired' }))).toBe('Час на оплату минув');
+    expect(attemptText(attempt({ state: 'reversed' }))).toBe('Гроші повернулися на картку · картка 424242…42');
+  });
+
+  it('shows a mask only when it is one', () => {
+    expect(cardMaskText('400000*63')).toBe('картка 400000…63');
+    expect(cardMaskText(null)).toBeNull();
+    expect(cardMaskText('4242')).toBeNull();
+    expect(cardMaskText('<b>*</b>')).toBeNull();
+  });
+
+  it('the till sells a paid order as that card only when it is real money no sale took yet', () => {
+    expect(paidCardAttempt(order({ payments: [attempt({ state: 'failed' }), attempt({ id: 2 })] }))?.id).toBe(2);
+    expect(paidCardAttempt(order({ payments: [attempt({ testing: true })] }))).toBeNull();
+    expect(paidCardAttempt(order({ payments: [attempt({ sale_id: 9 })] }))).toBeNull();
+    expect(paidCardAttempt(order({ sale_id: 9, payments: [attempt()] }))).toBeNull();
+    expect(paidCardAttempt(order({}))).toBeNull();
+  });
+
+  it('marks a card order in the list: paid, a test payment, or still waiting while new', () => {
+    const card = order({ payment: 'card_online' });
+    expect(cardBadge({ ...card, card: { paid: true, testing: false } })).toEqual({ text: 'Сплачено карткою', tone: 'paid' });
+    expect(cardBadge({ ...card, card: { paid: true, testing: true } })?.text).toBe('Сплачено карткою · тест');
+    expect(cardBadge({ ...card, card: { paid: false, testing: false } })).toEqual({ text: 'Чекає оплати карткою', tone: 'waiting' });
+    expect(cardBadge({ ...card, status: 'expired', card: { paid: false, testing: false } })).toBeNull();
+    // An older server sends no `card`; any other payment has none.
+    expect(cardBadge(card)).toBeNull();
+    expect(cardBadge(order({ card: null }))).toBeNull();
   });
 });

@@ -36,6 +36,8 @@ import { openPdf } from '../lib/pdf';
 import { serverMessage } from '../lib/hostPlatform';
 import { useReceiptPrint } from '../lib/useReceiptPrint';
 import {
+  attemptText,
+  CARD_REFUND_TEXT,
   canCancel,
   canRelease,
   canRestore,
@@ -148,6 +150,9 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
   const shipsByPost = order.delivery.method !== 'pickup';
   const live = ['new', 'confirmed', 'packed'].includes(order.status);
   const waybillPending = order.waybill?.pending === true;
+  const paymentAttention = order.payment_attention ?? [];
+  const attempts = order.payments ?? [];
+  const cardPaid = attempts.some((a) => a.state === 'paid' && !a.testing);
 
   return (
     <Frame frame={frame}>
@@ -169,13 +174,27 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
         </p>
       )}
 
-      {order.sold_after_close && !order.sold_after_close.seen && (
+      {((order.sold_after_close && !order.sold_after_close.seen) || paymentAttention.length > 0) && (
         <section
           className="mb-4 rounded-xl bg-[rgba(255,159,10,.12)] px-4 py-3 text-[14px]"
           data-testid="online-order-attention"
         >
-          <p className="font-semibold text-sq-heading">Продано після закриття</p>
-          <p className="mt-1">{soldAfterCloseText(order)}</p>
+          {order.sold_after_close && !order.sold_after_close.seen && (
+            <>
+              <p className="font-semibold text-sq-heading">Продано після закриття</p>
+              <p className="mt-1">{soldAfterCloseText(order)}</p>
+            </>
+          )}
+          {paymentAttention.length > 0 && (
+            <>
+              <p className="font-semibold text-sq-heading">Оплата карткою потребує уваги</p>
+              <ul className="mt-1 space-y-1" data-testid="online-order-payment-attention">
+                {paymentAttention.map((a) => (
+                  <li key={`${a.payment_id}:${a.code}`}>{a.text}</li>
+                ))}
+              </ul>
+            </>
+          )}
           <button
             type="button"
             className="sq-btn-quiet mt-3 min-h-[44px]"
@@ -218,6 +237,27 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
         <p className="mt-1 text-sq-secondary">{PAYMENT_WORDS[order.payment]}</p>
         {order.comment && <p className="mt-3 whitespace-pre-line text-sq-secondary">«{order.comment}»</p>}
       </section>
+
+      {attempts.length > 0 && (
+        <section className="sq-card p-4 mb-4" data-testid="online-order-card-payments">
+          <h2 className="font-semibold text-sq-heading mb-2">Оплата карткою</h2>
+          <ul className="divide-y divide-sq-divider text-[14px]">
+            {attempts.map((attempt) => (
+              <li key={attempt.id} className="py-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5">
+                <span className={attempt.state === 'paid' ? 'font-semibold text-sq-success-ink' : ''}>
+                  {attemptText(attempt)}
+                  {attempt.testing && <span className="text-sq-muted"> · тест, без грошей</span>}
+                </span>
+                <span className="shrink-0">
+                  {formatUah(attempt.amount_cents)}
+                  <span className="text-sq-muted"> · {when(attempt.paid_at ?? attempt.created_at)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {cardPaid && <p className="mt-2 text-[13px] text-sq-muted">{CARD_REFUND_TEXT}</p>}
+        </section>
+      )}
 
       <section className="sq-card p-4 mb-4">
         <ul className="divide-y divide-sq-divider">

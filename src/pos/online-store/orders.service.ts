@@ -263,6 +263,13 @@ export interface OnlineOrder {
    * each with its sentence; empty once «Зрозуміло» was pressed.
    */
   payment_attention: PaymentAttention[];
+  /**
+   * An order paid by card on the website (`card_online`, ОП4-В): whether a
+   * paid attempt stands and whether it was a test payment (`sandbox_` keys —
+   * no money). Null for every other way of paying; what the list says beside
+   * the payment («Сплачено карткою» / «Чекає оплати карткою»).
+   */
+  card: { paid: boolean; testing: boolean } | null;
   created_at: string;
   updated_at: string;
   items: OnlineOrderItem[];
@@ -328,7 +335,9 @@ function mapItem(row: Record<string, unknown>): OnlineOrderItem {
 const ORDER_COLUMNS = `o.*, ${HELD_SQL} AS reserve_held,
   (SELECT json_build_object('id', lb.id, 'handle', lb.handle, 'nickname', lb.nickname)
      FROM pos_live_buyers lb WHERE lb.id = o.live_buyer_id) AS live_buyer,
-  ${PAYMENT_ATTENTION_SQL} AS payment_attention`;
+  ${PAYMENT_ATTENTION_SQL} AS payment_attention,
+  (SELECT bool_and(p.testing) FROM pos_online_payments p
+    WHERE p.order_id = o.id AND p.state = 'paid') AS card_paid_testing`;
 
 function liveBuyerOf(raw: unknown): OnlineOrder['live_buyer'] {
   if (!raw || typeof raw !== 'object') return null;
@@ -376,6 +385,11 @@ function mapOrder(row: Record<string, unknown>, items: OnlineOrderItem[]): Onlin
         ? null
         : { at: iso(row.sold_after_close_at)!, seen: row.attention_seen_at != null },
     payment_attention: paymentAttentionOf(row.payment_attention),
+    // `bool_and` over the paid attempts: null — none paid; true — only test ones.
+    card:
+      row.payment === 'card_online'
+        ? { paid: row.card_paid_testing != null, testing: row.card_paid_testing === true }
+        : null,
     created_at: iso(row.created_at)!,
     updated_at: iso(row.updated_at)!,
     items,

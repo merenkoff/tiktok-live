@@ -17,7 +17,8 @@ import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { getSettings, saveSettings } from '../lib/ordersApi';
 import { storefrontUrl } from '../lib/paths';
 import { serverMessage } from '../lib/hostPlatform';
-import { DELIVERY_WORDS, PAID_ON_HANDOVER, PAYMENT_WORDS } from '../lib/words';
+import { CARD_SETTINGS_HREF, readCardReadiness, type CardReadiness } from '../lib/cardReadiness';
+import { DELIVERY_WORDS, PAID_BY_TRANSFER, PAYMENT_WORDS } from '../lib/words';
 import type { DeliveryMethod, OnlineStoreSettings, PaymentMethod, TextKey } from '../lib/types';
 
 const DELIVERY: DeliveryMethod[] = ['np_warehouse', 'np_postomat', 'pickup'];
@@ -43,6 +44,18 @@ export function SettingsPage() {
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const contacts = useContacts();
   const content = useStorefrontContent(saved?.storefront_supported === true);
+  // undefined — still reading; null — could not tell (ОП4-В).
+  const [card, setCard] = useState<CardReadiness | null | undefined>(undefined);
+
+  useEffect(() => {
+    let live = true;
+    void readCardReadiness().then((found) => {
+      if (live) setCard(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     getSettings()
@@ -110,7 +123,13 @@ export function SettingsPage() {
     if (await save()) navigate(href);
   }
 
-  const prepaid = draft?.payment_methods.some((m) => !PAID_ON_HANDOVER.includes(m)) ?? false;
+  const prepaid = draft?.payment_methods.some((m) => PAID_BY_TRANSFER.includes(m)) ?? false;
+  // Card payment may leave the storefront without this page (the server's
+  // rule): it never counts as the one way to pay.
+  const steady = draft?.payment_methods.filter((m) => m !== 'card_online') ?? [];
+  const cardChosen = draft?.payment_methods.includes('card_online') ?? false;
+  const cardConnected = card?.connected === true;
+  const cardOffered = card != null && card.connected && card.ready;
 
   return (
     <div className="max-w-3xl text-sq-text">
@@ -199,13 +218,47 @@ export function SettingsPage() {
                     {PAYMENT_WORDS[method]}
                   </label>
                 ))}
+                {(cardConnected || cardChosen) && (
+                  <div data-testid="online-store-card-online">
+                    <label className="flex items-center gap-3 py-1">
+                      <input
+                        type="checkbox"
+                        checked={cardChosen}
+                        onChange={(e) =>
+                          edit({ payment_methods: toggle(draft.payment_methods, 'card_online', e.target.checked) })
+                        }
+                      />
+                      {PAYMENT_WORDS.card_online}
+                    </label>
+                    {card != null && !cardOffered && (
+                      <p className="ml-7 text-[13px] text-sq-muted" data-testid="online-store-card-online-off">
+                        {cardChosen ? 'Зараз не пропонується покупцям: ' : 'Спершу підключіть оплату: '}
+                        {card.connected ? card.reason : 'модуль «Оплата карткою на сайті» не підключено.'}
+                        {card.connected && (
+                          <>
+                            {' '}
+                            <Link to={CARD_SETTINGS_HREF} className="font-semibold text-sq-blue">
+                              «Оплата карткою»
+                            </Link>
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {cardChosen && steady.length === 0 && (
+                  <p className="mt-2 text-[13px] text-sq-danger">
+                    Залиште ще один спосіб оплати, крім картки на сайті: оплата карткою може тимчасово зникнути.
+                  </p>
+                )}
                 {draft.payment_methods.includes('pay_on_pickup') && !draft.delivery_methods.includes('pickup') && (
                   <p className="mt-2 text-[13px] text-sq-danger">
                     «Оплата в магазині» працює лише разом із самовивозом — увімкніть його в «Доставці» вище.
                   </p>
                 )}
                 {draft.delivery_methods.some((d) => d !== 'pickup') &&
-                  !draft.payment_methods.some((m) => m !== 'pay_on_pickup') && (
+                  !(cardChosen && steady.length === 0) &&
+                  !steady.some((m) => m !== 'pay_on_pickup') && (
                     <p className="mt-2 text-[13px] text-sq-danger">
                       Для доставки Новою Поштою потрібен ще один спосіб оплати, крім «Оплата в магазині».
                     </p>
