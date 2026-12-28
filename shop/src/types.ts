@@ -70,6 +70,8 @@ export interface ShopVariant {
   price_cents: number;
   compare_at_cents: number | null;
   available: boolean;
+  /** The shop's own article. Only in a product's own answer, and absent from an older API. */
+  sku?: string | null;
 }
 
 /**

@@ -63,6 +63,11 @@ export interface PublicShopVariant {
   /** The price before a markdown — only when it is higher. */
   compare_at_cents: number | null;
   available: boolean;
+  /**
+   * The shop's own article, which a buyer names to the shop. Only in a product's
+   * own answer: a list, like the barcode and the stock, never carries it.
+   */
+  sku?: string | null;
 }
 
 export interface PublicShopProduct {
@@ -260,6 +265,8 @@ interface VariantRow {
   attributes: unknown;
   price_cents: number;
   compare_at_cents: number | null;
+  /** Read for a product's own answer only. */
+  sku?: string | null;
   free: number;
 }
 
@@ -299,6 +306,7 @@ function projectProducts(rows: VariantRow[], tagsByProduct: Map<number, number[]
       compare_at_cents:
         row.compare_at_cents != null && row.compare_at_cents > row.price_cents ? row.compare_at_cents : null,
       available,
+      ...(row.sku !== undefined ? { sku: row.sku } : {}),
     });
     current.available ||= available;
     current.price_from_cents = Math.min(current.price_from_cents, row.price_cents);
@@ -314,7 +322,7 @@ async function readVariants(storeId: number, productIds: number[], detail = fals
             ${detail ? `CASE WHEN row_number() OVER (PARTITION BY p.id ORDER BY v.label, v.id) = 1
                          THEN ${GALLERY_SQL} END` : 'NULL'} AS gallery,
             v.id AS variant_id, v.label, v.attributes, v.price_cents, v.compare_at_cents,
-            ${FREE_QTY_SQL}::int AS free
+            ${detail ? 'v.sku,' : ''} ${FREE_QTY_SQL}::int AS free
      FROM pos_products p
      JOIN pos_variants v ON v.product_id = p.id
      LEFT JOIN pos_stock s ON s.variant_id = v.id
@@ -336,6 +344,7 @@ async function readVariants(storeId: number, productIds: number[], detail = fals
     attributes: row.attributes,
     price_cents: Number(row.price_cents),
     compare_at_cents: row.compare_at_cents == null ? null : Number(row.compare_at_cents),
+    ...(detail ? { sku: text(row.sku) } : {}),
     free: Number(row.free),
   }));
 }

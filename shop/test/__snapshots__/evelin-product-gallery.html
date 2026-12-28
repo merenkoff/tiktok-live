@@ -80,8 +80,9 @@
     <h1>Сукня «Ромашка» &lt;script&gt;alert(1)&lt;/script&gt;</h1>
     <p class="ev-price-big"><span data-price><span class="price sale">690 ₴</span> <s class="old">890 ₴</s></span></p>
     <form class="pick ev-pick" data-pick>
+      <p class="muted">Колір: біла</p>
       <fieldset>
-        <legend>біла</legend>
+        <legend>Розмір</legend>
         <div class="chips-row"><label class="chip">
   <input type="radio" name="variant" value="70"
     data-price="69000" data-old="89000" data-label="біла · 98-104">
@@ -98,12 +99,13 @@
   <table><thead><tr><th scope="col">Розмір</th><th scope="col">Приблизно на вік</th></tr></thead>
   <tbody><tr><td>98-104</td><td>2–4 роки</td></tr><tr><td>110</td><td>4–5 років</td></tr></tbody></table>
 </details>
-      <p class="avail" data-avail>Оберіть розмір</p>
       <div class="ev-addbar">
+        <p class="avail" role="status"><span data-chosen></span><span data-avail>Оберіть розмір</span></p>
+        <p class="added" role="status" data-added hidden>Додано. <a href="/evelin/cart">Перейти в кошик</a></p>
         <button type="submit" class="btn big ev-btn" data-add>Додати в кошик</button>
       </div>
-      <p class="added" data-added hidden>Додано. <a href="/evelin/cart">Перейти в кошик</a></p>
     </form>
+    <script src="/assets/t/evelin/product.js" defer></script>
     <div class="ev-desc"><p>Бавовна.</p><p>Прати при 30°.</p></div>
     <div class="ev-info">
   <p><strong>Доставка:</strong> Нова Пошта — відділення, Нова Пошта — поштомат, Самовивіз</p>

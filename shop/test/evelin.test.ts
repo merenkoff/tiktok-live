@@ -229,8 +229,8 @@ describe('the night theme, on every page of the store', () => {
         const res = await server.inject({ url });
         const body = res.body;
         expect(body, url).toMatch(BOOK);
-        // Two scripts: the theme's, which may not wait, and the shop's own, deferred.
-        expect(body.match(/<script src=/g), url).toHaveLength(2);
+        // Two scripts: the theme's, which may not wait, and the shop's own, deferred; the product page has one of its own.
+        expect(body.match(/<script src=/g), url).toHaveLength(url.includes('/p/') ? 3 : 2);
         expect(body.match(/<script src="\/assets\/t\/evelin\/theme\.[0-9a-f]{8}\.js"><\/script>/g), url).toHaveLength(1);
         expect(body.match(/<link rel="stylesheet" href="\/assets\/t\/evelin\/kazka-nich\.[0-9a-f]{8}\.css">/g), url).toHaveLength(1);
         expect(body.match(/data-theme-toggle/g), url).toHaveLength(1);
