@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { choiceOf, reach, sameColour, unsized } from '../src/templates/evelin/choice.js';
+import { choiceOf, reach, sameColour, sizeValues, unsized } from '../src/templates/evelin/choice.js';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
 import type { ShopProduct, ShopVariant } from '../src/types.js';
@@ -29,6 +29,17 @@ async function page(patch: Partial<ShopProduct>): Promise<string> {
   expect(res.statusCode).toBe(200);
   return res.body;
 }
+
+describe('the sizes «Схожі речі» asks for', () => {
+  it('names a size as the API’s own filter does', async () => {
+    // The API's own code, by address: it is outside this app's `rootDir`.
+    const api = (path: string) => import(new URL(`../../src/pos/${path}`, import.meta.url).href);
+    const [{ sizeValues: apiSizeValues }, { sizeHint }] = await Promise.all([api('online-store/catalog-query.ts'), api('verticals/sizeLadder.ts')]);
+    const sizes = ['50', '52', '56', '62', '98-104', '98–104', '100', '100-102', '56-74', '164', '166', '158-170', '0–3 міс', '3–6 міс', '12–18 міс', '2–4 роки', '3-4 роки', '38', 'M', 'One size', '5 років'];
+    for (const size of sizes) expect(sizeValues(v(null, size, sizeHint(size))), size).toEqual(apiSizeValues(size));
+    expect(sizeValues(v('білий', null))).toEqual([]);
+  });
+});
 
 describe('the groups of a product', () => {
   it('says the one colour once and leaves only the sizes to choose', () => {

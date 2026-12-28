@@ -1,0 +1,326 @@
+{
+  "types": [
+    {
+      "code": "body",
+      "name": "Боді"
+    },
+    {
+      "code": "sleepsuit",
+      "name": "Чоловічки й ромпери"
+    },
+    {
+      "code": "set",
+      "name": "Костюми й комплекти"
+    },
+    {
+      "code": "pajamas",
+      "name": "Піжами й халати"
+    },
+    {
+      "code": "top",
+      "name": "Кофти, світшоти, реглани"
+    },
+    {
+      "code": "outer",
+      "name": "Верхній одяг"
+    },
+    {
+      "code": "dress",
+      "name": "Сукні"
+    },
+    {
+      "code": "acc",
+      "name": "Шапочки, шкарпетки, колготи"
+    },
+    {
+      "code": "textile",
+      "name": "Пелюшки, пледи, кокони"
+    },
+    {
+      "code": "underwear",
+      "name": "Білизна й повзунки"
+    }
+  ],
+  "items": [
+    {
+      "id": 332,
+      "old_name": "плюшевий ромпер",
+      "name": "",
+      "description": "",
+      "type": "sleepsuit"
+    },
+    {
+      "id": 1201,
+      "old_name": "Колготи (без утеплення)",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1577,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1578,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1579,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1580,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1581,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1582,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1583,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1584,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1585,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1586,
+      "old_name": "пісочник",
+      "name": "",
+      "description": "",
+      "type": "sleepsuit"
+    },
+    {
+      "id": 1587,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1588,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1589,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1590,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1591,
+      "old_name": "боді",
+      "name": "",
+      "description": "",
+      "type": "body"
+    },
+    {
+      "id": 1592,
+      "old_name": "чобітки дівч",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1593,
+      "old_name": "костюмчик малючок",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1594,
+      "old_name": "костюмчик малючок",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1595,
+      "old_name": "костюмчик малючок",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1596,
+      "old_name": "костюмчик хрестини",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1597,
+      "old_name": "Шкарпетки С",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1598,
+      "old_name": "Шкарпетки",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1599,
+      "old_name": "Повзунята",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1600,
+      "old_name": "Шкарпетки нарядні",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1601,
+      "old_name": "Костюмчик пологовий блакитний",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1602,
+      "old_name": "Костюмчик пологовий рожевий",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1603,
+      "old_name": "Трусики шортики",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1604,
+      "old_name": "костюм пологовий",
+      "name": "",
+      "description": "",
+      "type": "set"
+    },
+    {
+      "id": 1605,
+      "old_name": "трусикі шортики",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1606,
+      "old_name": "трусикі шортики дівчинка",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1607,
+      "old_name": "трусики шортики хлопчик",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1608,
+      "old_name": "трусики шортики дівчинка",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1609,
+      "old_name": "трусики дівчинка",
+      "name": "",
+      "description": "",
+      "type": "underwear"
+    },
+    {
+      "id": 1610,
+      "old_name": "шапочка з пов'язочками",
+      "name": "",
+      "description": "",
+      "type": "acc"
+    },
+    {
+      "id": 1611,
+      "old_name": "кофта Гарі Потер",
+      "name": "",
+      "description": "",
+      "type": "top"
+    },
+    {
+      "id": 1612,
+      "old_name": "кофта Гарі Потер",
+      "name": "",
+      "description": "",
+      "type": "top"
+    },
+    {
+      "id": 1613,
+      "old_name": "кофта Марвел",
+      "name": "",
+      "description": "",
+      "type": "top"
+    },
+    {
+      "id": 1614,
+      "old_name": "кофта Гарі Потер",
+      "name": "",
+      "description": "",
+      "type": "top"
+    }
+  ]
+}
