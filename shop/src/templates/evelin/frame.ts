@@ -20,8 +20,8 @@
 import { html, jsonForScript, raw, type Html } from '../../html.js';
 import { canonical, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import type { LiveVerifyInfo } from '../../types.js';
-import { channels, tiktokOf, type Channel } from './channels.js';
-import { airRibbon, contents, lastPage, pageEnd } from './parts.js';
+import { channels, roomOf, type Channel } from './channels.js';
+import { airRibbon, contents, lastPage, news, pageEnd } from './parts.js';
 
 export const BRAND = 't/evelin/brand';
 /** Day or night: decided on the device, before the page is painted (loaded in the head, never deferred). */
@@ -53,6 +53,8 @@ export function kindOf(opts: Pick<LayoutOpts, 'kind' | 'ogType' | 'path'>): Page
  */
 export interface Air {
   on: boolean;
+  /** The API answered whether a broadcast is on. Without its word the page says neither «ефір» nor «ефіру немає». */
+  known: boolean;
   /** `/live` — «Мої резерви з ефіру» — exists for this shop. */
   reserves: boolean;
   /** The broadcast room in TikTok, or null for a shop that named no account. */
@@ -62,7 +64,7 @@ export interface Air {
 export function airOf(ctx: PageCtx): Air {
   const info = ctx.blocks.live as LiveVerifyInfo | null | undefined;
   const shown = ctx.demo === 'live';
-  return { on: shown || info?.live === true, reserves: shown || !!info, room: tiktokOf(ctx.shop)?.room ?? null };
+  return { on: shown || info?.live === true, known: shown || !!info, reserves: shown || !!info, room: roomOf(ctx.shop) };
 }
 
 /** What the frame's own parts are drawn with: the page, the broadcast, the channels. */
@@ -158,7 +160,7 @@ ${previewBar(ctx)}<header class="ev-top">
           : ''}
         <a href="${root}/info"${info.kind === 'info' ? raw(' aria-current="page"') : ''}>Доставка, оплата й повернення</a>
         ${shop.phone ? html`<a href="tel:${phoneDigits}">${shop.phone}</a>` : ''}
-        ${contents(info)}
+        ${contents(info, shop.storefront?.live ? info.air.room : null)}
       </nav>
     </details>
     <button class="ev-icon ev-theme" type="button" data-theme-toggle aria-label="Нічна тема" aria-pressed="false" hidden>${ICON.moon}${ICON.sun}</button>
@@ -176,7 +178,7 @@ ${previewBar(ctx)}<header class="ev-top">
     : ''}
   ${airRibbon(ctx, info.air, info.kind)}
 </header>
-<main class="ev-main wrap">
+${news(shop, info.kind === 'home' && opts.path === '/')}<main class="ev-main wrap">
 ${opts.body}
 ${pageEnd(ctx, info)}</main>
 ${lastPage(info)}<footer class="ev-foot">

@@ -10,6 +10,14 @@
 (function () {
   'use strict';
   var body = document.body;
+  // A <details> the server opened for a wide screen — a list's chosen filters,
+  // a form above the list — would cover the page on a narrow one, where the same
+  // form is a drawer over the goods just asked for: there it is shut, one tap
+  // from open again. `data-shut-below` is the width (px) from which it may stay open.
+  Array.prototype.forEach.call(document.querySelectorAll('details[open][data-shut-below]'), function (box) {
+    var wide = Number(box.getAttribute('data-shut-below'));
+    if (wide > 0 && window.matchMedia && window.matchMedia('(max-width: ' + (wide - 1) + 'px)').matches) box.open = false;
+  });
   var store = body.getAttribute('data-store');
   var root = body.getAttribute('data-root') || '';
   if (!store) return;
@@ -260,7 +268,9 @@
     window.location.reload();
   }
   if (liveToken) {
-    write(LIVE_CART_KEY, liveToken);
+    // A cart opened by nick has a key for a day (ЕФ10): the buyer's own link,
+    // if this device keeps one, stays.
+    if (!liveBox.hasAttribute('data-live-day-key')) write(LIVE_CART_KEY, liveToken);
     var reloadedByScript = false;
     try {
       reloadedByScript = window.sessionStorage.getItem(AUTO_RELOAD_KEY) === liveToken;
@@ -269,12 +279,13 @@
     if (!reloadedByScript) {
       try { fetch(root + '/api/live/' + liveToken + '/seen', { method: 'POST' }).catch(function () { /* not important */ }); } catch (e) { /* nothing */ }
     }
+    // After the broadcast too: «Прибрати» keeps what was typed only if anything was.
+    liveBox.addEventListener('input', function () { liveFormTouched = true; });
+    liveBox.addEventListener('change', function () { liveFormTouched = true; });
     // While the broadcast is on, new holds appear by themselves (ЕФ6: a buyer
     // who wrote the code first lands here before claiming) — but never under
     // a form with anything of the buyer's in it, and only while the page is in view.
     if (liveBox.hasAttribute('data-live-on')) {
-      liveBox.addEventListener('input', function () { liveFormTouched = true; });
-      liveBox.addEventListener('change', function () { liveFormTouched = true; });
       setInterval(function () {
         if (!liveFormTouched && document.visibilityState === 'visible') reloadLive();
       }, 30000);
@@ -552,7 +563,8 @@
     }
     syncDelivery();
 
-    // A broadcast cart reloads when its holds changed under it (stale_cart).
+    // A broadcast cart reloads when its holds changed under it (stale_cart) or
+    // the buyer took one out («Прибрати»).
     // What the buyer typed survives the reload — in this tab only, read once.
     var FORM_KEY = formLive ? ORDER_KEY + ':form' : null;
     function keepLiveForm() {
@@ -596,7 +608,15 @@
         if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
       });
     }
-    if (FORM_KEY) restoreLiveForm();
+    if (FORM_KEY) {
+      restoreLiveForm();
+      // ЕФ9: «Прибрати» is a form of its own that posts natively and comes back
+      // to the cart — what the buyer typed so far comes back with it. So is
+      // «Зберегти нік» (ЕФ10).
+      document.querySelectorAll('[data-live-remove-form], [data-live-handle]').forEach(function (f) {
+        f.addEventListener('submit', function () { if (liveFormTouched) keepLiveForm(); });
+      });
+    }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
@@ -622,8 +642,11 @@
         website: String(data.get('website') || ''),
       };
       // The site's cart sends its lines; a broadcast cart names the holds it showed.
-      if (formLive) payload.claim_ids = claimIds;
-      else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
+      if (formLive) {
+        payload.claim_ids = claimIds;
+        // Its sum too: a price changed meanwhile is a changed cart.
+        payload.shown_total_cents = Number(form.getAttribute('data-shown-total'));
+      } else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
       var key = orderKey(payload);
       payload.client_uuid = key;
       submit.disabled = true;

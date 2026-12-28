@@ -11,7 +11,22 @@ export interface ShopCategory {
   name: string;
 }
 
+export interface Storefront {
+  hero?: { title: string; intro?: string };
+  announcement?: string;
+  about?: string;
+  timezone?: string;
+  dispatch_days?: number[];
+  live?: {
+    room: string | null;
+    alternatives: string[];
+    weekly?: Array<{ day: number; time: string }>;
+    cancelled_on?: string;
+  };
+}
+
 export interface Shop {
+  storefront?: Storefront;
   code: string;
   name: string;
   currency: 'UAH';
@@ -66,7 +81,16 @@ export interface ShopImage {
   sizes: Array<{ url: string; width: number }>;
 }
 
+export interface ShopPhoto {
+  url: string;
+  color: string | null;
+  thumb_url: string | null;
+  image: ShopImage | null;
+}
+
 export interface ShopProduct {
+  /** Only on detail responses from an API with galleries. The cover is first. */
+  images?: ShopPhoto[];
   id: number;
   name: string;
   description: string | null;
@@ -135,11 +159,27 @@ export interface BuyerOrder {
 /** `GET …/live-verify` (ЕФ6): the store keeps reservations by code; is a broadcast on now. */
 export interface LiveVerifyInfo {
   live: boolean;
+  /** Ф16: the code in the chat is a way in; absent from an older API (= on). */
+  codes?: boolean;
+  /** ЕФ10, Е19: «Кошик за ніком без коду» is on; absent from an older API. */
+  nick_cart?: boolean;
+}
+
+/** `POST …/live-cart-by-nick` (ЕФ10, Е19): a day's key to the cart, or «вкажіть номер». */
+export interface NickCartAnswer {
+  token: string | null;
+  phone_needed: boolean;
 }
 
 /** A broadcast buyer's personal cart (ЕФ5): `GET /public/shop/:code/live/:token`. */
 export interface LiveCart {
-  buyer: { name: string | null };
+  /**
+   * ЕФ10: `asks_handle` — nobody knows this buyer's TikTok nick, so the page
+   * asks (Е20); `contact_known` — the shop has their phone, else the page asks
+   * them to follow its channels (Е18); `day_key` — the page was opened by
+   * «Кошик за ніком» with a key that lives a day (Е19). All absent from an older API.
+   */
+  buyer: { name: string | null; asks_handle?: boolean; contact_known?: boolean; day_key?: boolean };
   items: Array<{
     claim_id: number;
     product_id: number;

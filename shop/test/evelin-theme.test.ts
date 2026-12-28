@@ -450,7 +450,8 @@ describe('the night stylesheet', () => {
   it('leaves the paper to the day: nothing on the sheet itself is recoloured', () => {
     // What gets the night's values are the places of the sky; the sheet — `.ev-main` — is given the day's own paper.
     const sky = rules.find((rule) => rule.body.includes('--ev-text:var(--ev-night-ink)'))!;
-    expect(sky.selectors).toEqual(['.ev-night .ev-cover', '.ev-night .ev-community', '.ev-night .ev-social', '.ev-night .ev-foot']);
+    // The announcement sits between the cover and chapter one, so it is the same sky, not a strip of paper.
+    expect(sky.selectors).toEqual(['.ev-night .ev-cover', '.ev-night .ev-notice', '.ev-night .ev-community', '.ev-night .ev-social', '.ev-night .ev-foot']);
     const sheet = rules.find((rule) => rule.selectors.includes('.ev-night .ev-main'))!;
     expect(sheet.body).toContain('--ev-sheet:var(--ev-bg)');
     expect(sheet.body).toContain('background:var(--ev-sheet)');
@@ -493,4 +494,37 @@ describe('the night stylesheet', () => {
     // The budget of ПШ8-А for a look's own styles.
     expect(bytes.reduce((sum, b) => sum + b, 0)).toBeLessThanOrEqual(40_000);
   });
+});
+
+it('lays the filters over the dimmed page on a phone, so a tap in them is a tap in the form and not «close»', () => {
+  // The dim is the summary's own ::before, painted inside the summary's stacking context: the
+  // form must stand above the summary, or every tap on a size closes the drawer (seen on a
+  // phone after #664, where the form had 41 and the summary 42).
+  const css = file('t/evelin/evelin.css');
+  const z = (selector: string) => {
+    const rule = new RegExp(`${selector.replace(/[[\]>.]/g, '\\$&')}\\{[^}]*z-index:(-?\\d+)`).exec(css);
+    expect(rule, selector).not.toBeNull();
+    return Number(rule![1]);
+  };
+  const summary = z('.ev-filters[open]>summary');
+  const form = z('.ev-filters[open]>.ev-filter-form');
+  expect(form).toBeGreaterThan(summary);
+  expect(css).toMatch(/\.ev-filters\[open\]>summary::before\{content:"";position:fixed;z-index:-1;inset:0/);
+  // The drawer is the phone's below 700 px — the width the list page asks shop.js to shut it under.
+  expect(css).toContain('@media(max-width:699px){.ev-filters[open]{');
+  // Nothing after it moves the drawer's layers.
+  for (const path of EVELIN.styles.filter((p) => p !== 't/evelin/evelin.css')) {
+    expect(file(path), path).not.toMatch(/\.ev-filters\[open\][^{]*\{[^}]*z-index/);
+  }
+});
+
+it('wraps long owner text and marks keyboard focus on broadcast links in both themes', () => {
+  const book = file('t/evelin/kazka-knyzhka.css');
+  expect(book).toContain('.ev-cover,.ev-notice,.ev-about,.ev-tt-text{overflow-wrap:anywhere}');
+  expect(book).toContain('.ev-tt a:focus-visible{outline:3px solid var(--ev-text)');
+  expect(contrast(rgb(hex(file('t/evelin/evelin.css'), '--ev-ink')), rgb(hex(book, '--ev-surface')))).toBeGreaterThanOrEqual(4.5);
+});
+
+it('stops a jump under the sticky header, not behind it — «Одразу до каталогу» shows the heading it leads to', () => {
+  expect(file('t/evelin/evelin.css')).toContain('html{scroll-padding-top:130px}');
 });

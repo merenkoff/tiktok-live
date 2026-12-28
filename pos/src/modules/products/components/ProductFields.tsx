@@ -2,7 +2,7 @@
 // Licensed under the OwnNet Source License 1.1 (source-available). See LICENSE.
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { ProductPhotoField } from '@pos/platform/ui';
 import { DishFactsFields } from './DishFactsFields';
 import { captionClass } from './formStyles';
@@ -31,6 +31,7 @@ type Fields = Pick<
  * same order whether the card is new or old.
  */
 export function ProductFields({
+  photoField,
   value,
   onPatch,
   showShape,
@@ -39,6 +40,7 @@ export function ProductFields({
   allergenHints,
   online = false,
 }: {
+  photoField?: ReactNode;
   /**
    * The store sells online (the `online-store` module): «Назва» is the till's,
    * the website may show a name of its own, and «Опис» is what its buyers read
@@ -59,7 +61,7 @@ export function ProductFields({
   const hintClass = 'text-[13px] text-sq-muted';
   return (
     <div className="grid sm:grid-cols-2 gap-x-4 gap-y-4">
-      <ProductPhotoField value={value.imageUrl} onChange={(imageUrl) => onPatch({ imageUrl })} />
+      {photoField ?? <ProductPhotoField value={value.imageUrl} onChange={(imageUrl) => onPatch({ imageUrl })} />}
       <div className="flex flex-col gap-4">
         {/* The hints sit outside the labels, so a field's name stays its
             caption alone; `aria-describedby` reads them after it. */}

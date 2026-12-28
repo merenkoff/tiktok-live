@@ -14,6 +14,7 @@ import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImag
 import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
 
 export interface PageCtx {
+  now?: number;
   shop: Shop;
   /** Path prefix of the store: `/evelin`. */
   root: string;
@@ -565,14 +566,14 @@ ${checkoutForm(ctx, html`<section class="box" data-summary><p class="muted">За
 /**
  * The checkout form: who, where, how to pay. The site's cart fills `summary`
  * from this browser; a broadcast cart (ЕФ5) draws its lines on the server and
- * names its token and the claims it showed, which the order must match.
+ * names its token, the claims and the sum it showed, which the order must match.
  */
-function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[] }): Html {
+function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claimIds: number[]; totalCents: number }): Html {
   const { shop } = ctx;
   const methods = shop.delivery_methods;
   const payments = shop.payment_methods;
   return html`<form class="checkout" data-checkout${
-    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}"` : ''
+    live ? html` data-live-token="${live.token}" data-claims="${live.claimIds.join(',')}" data-shown-total="${live.totalCents}"` : ''
   } novalidate>
   ${summary}
   <section class="box">
@@ -643,7 +644,63 @@ function queuePlace(position: number): string {
  * still holds, with the site's own checkout under it. Never indexed, never
  * cached — the link is personal and the holds change.
  */
-export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html {
+/** What the page says back after «Зберегти нік» (ЕФ10): saved, or the refusal with what was typed. */
+export interface LiveCartNote {
+  /** `'saved'`, or the sentence that refused the nick. */
+  handle: string;
+  typed?: string;
+}
+
+/**
+ * ЕФ10, Е20: a cart the shop made at the till knows no TikTok nick — the page
+ * asks for one, optional, so goods taken in a broadcast can join this cart (the
+ * shop joins them by hand). A plain form of its own, never inside the checkout.
+ */
+function handleBox(ctx: PageCtx, token: string, cart: LiveCart, note?: LiveCartNote): Html | string {
+  if (note?.handle === 'saved') {
+    return html`<section class="box" data-live-handle-saved role="status"><p>Дякуємо! Ваш нік запам’ятали — продавець поєднає його з вашим кошиком, і речі з ефіру потраплятимуть сюди.</p></section>`;
+  }
+  if (!cart.buyer.asks_handle) return '';
+  return html`<form class="checkout box live-handle" method="post" action="${ctx.root}/l/${token}/handle" data-live-handle>
+  <h2>Ваш нік у TikTok <span class="muted">(необов’язково)</span></h2>
+  <p class="muted">Назвіть його, щоб речі, які ви візьмете в нашому ефірі, потрапляли в цей самий кошик.</p>
+  <label>Нік
+    <input name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@nick" maxlength="60" value="${note?.typed ?? ''}" required>
+  </label>
+  ${note ? html`<p class="warn" role="alert" data-live-handle-error>${note.handle}</p>` : ''}
+  <button type="submit" class="btn">Зберегти нік</button>
+</form>`;
+}
+
+/**
+ * ЕФ10, Е18: the shop has no phone of this buyer — ask them to follow its
+ * channels, so they can remind the shop of themselves. Only what the store's
+ * profile has; none at all — nothing drawn.
+ */
+function followBox(ctx: PageCtx, cart: LiveCart): Html | string {
+  if (cart.buyer.contact_known !== false) return '';
+  const { shop } = ctx;
+  const links: Array<[string, string | null]> = [
+    ['Viber', messengerLink(shop.viber)],
+    ['Telegram', messengerLink(shop.telegram)],
+    ['Instagram', shop.instagram ? `https://instagram.com/${encodeURIComponent(shop.instagram)}` : null],
+  ];
+  const shown = links.filter((l): l is [string, string] => l[1] !== null);
+  if (shown.length === 0) return '';
+  return html`<section class="box live-follow" data-live-follow>
+  <h2>Підпишіться, щоб не загубитися</h2>
+  <p class="muted">У нас немає вашого номера телефону. Підпишіться на нас — так ви зможете нагадати про себе й не пропустите наступний ефір.</p>
+  <p class="live-follow-links">${shown.map(([name, url]) => html`<a class="btn" href="${url}" rel="noopener" target="_blank">${name}</a> `)}</p>
+</section>`;
+}
+
+/** Both boxes, each on its own line — nothing at all for a cart that needs neither (the page as before ЕФ10). */
+function tillExtras(ctx: PageCtx, token: string, cart: LiveCart, note?: LiveCartNote): Html | string {
+  const parts = [handleBox(ctx, token, cart, note), followBox(ctx, cart)].filter((p) => p !== '');
+  return parts.length ? html`${parts.map((p) => html`\n${p}`)}` : '';
+}
+
+export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart, note?: LiveCartNote): Html {
   const hello = cart.buyer.name ? html`<p class="muted">Вітаємо, ${cart.buyer.name}!</p>` : '';
   // A cart may mix a broadcast still on with an earlier one whose holds run out first.
   const holds = cart.live
@@ -666,9 +723,14 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   <h2>Ваші речі з ефіру</h2>
   <ul class="lines">${cart.items.map((item) => {
     const picture = imageUrl(ctx, item.thumb_url ?? item.image_url);
+    // ЕФ9, Е6: «Прибрати» asks once more (a <details>, no script). The button
+    // belongs to a small form of its own after the checkout (`form=`), never to
+    // the checkout: there it would be the first submit button, the one Enter in
+    // any field presses. Plain HTML, so it works without the page's script.
+    const remove = html`<details class="live-remove" data-live-remove-box><summary>Прибрати</summary><button type="submit" class="remove" form="live-remove-${String(item.claim_id)}">Так, прибрати</button></details>`;
     return html`<li><span class="line-main">${picture ? html`<img src="${picture}" alt="" width="56" height="56" loading="lazy">` : ''}<span>${item.name}${
       item.label ? html` <span class="muted">· ${item.label}</span>` : ''
-    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}</span></span><span>${
+    }${item.quantity > 1 ? html` × ${item.quantity}` : ''}${remove}</span></span><span>${
       item.compare_at_cents ? html`<s class="muted">${uah(item.compare_at_cents * item.quantity)}</s> ` : ''
     }${uah(item.price_cents * item.quantity)}</span></li>`;
   })}</ul>
@@ -676,6 +738,10 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
   ${holdsText ? html`<p class="muted"${cart.first_paid ? raw(' data-live-first-paid') : ''}>${holdsText}</p>` : ''}
   ${more}
 </section>`;
+  const removeForms = cart.items.map(
+    (item) =>
+      html`<form id="live-remove-${String(item.claim_id)}" method="post" action="${ctx.root}/l/${token}/remove/${String(item.claim_id)}" data-live-remove-form hidden></form>`
+  );
   const settled = other.length
     ? html`<section class="box" data-live-other><h2>Оформить продавець</h2><ul class="lines">${other.map(
         (o) => html`<li><span>${o.name}${o.label ? html` <span class="muted">· ${o.label}</span>` : ''}</span></li>`
@@ -700,7 +766,8 @@ export function liveCartPage(ctx: PageCtx, token: string, cart: LiveCart): Html 
     cart.items.length > 0
       ? html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
-${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id) })}
+${checkoutForm(ctx, lines, { token, claimIds: cart.items.map((i) => i.claim_id), totalCents: cart.total_cents })}
+${removeForms}${tillExtras(ctx, token, cart, note)}
 ${settled || gone || waitlist || orders ? html`<div class="live-after">${settled}${gone}${waitlist}${orders}</div>` : ''}`
       : html`<h1>Ваш кошик з ефіру</h1>
 ${hello}
@@ -712,13 +779,15 @@ ${hello}
 ${settled}
 ${gone}
 ${orders}
-${waitlist}
+${waitlist}${tillExtras(ctx, token, cart, note)}
 <p><a href="${ctx.root}/">До каталогу</a></p>`;
   return frameOf(ctx)(ctx, {
     title: `Ваш кошик з ефіру — ${ctx.shop.name}`,
     path: `/l/${token}`,
     noindex: true,
-    body: html`<div data-live data-live-token="${token}"${cart.live ? raw(' data-live-on') : ''}>${body}</div>`,
+    // A day's key (ЕФ10, Е19) is never remembered as the device's cart: it would
+    // take the place of the buyer's own link and lead nowhere tomorrow.
+    body: html`<div data-live data-live-token="${token}"${cart.live ? raw(' data-live-on') : ''}${cart.buyer.day_key === true ? raw(' data-live-day-key') : ''}>${body}</div>`,
   });
 }
 
@@ -731,8 +800,44 @@ ${waitlist}
  * everyone: never indexed or cached, and everything personal is drawn by the
  * script with `textContent`.
  */
-export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo): Html {
-  const form = info.live
+/** What the nick form says back (ЕФ10): what was typed, and why no cart opened. */
+export interface NickCartNote {
+  nick: string;
+  phone: string;
+  message: string;
+  /** The cart is there, held for a phone: the phone field becomes the question. */
+  phoneNeeded: boolean;
+}
+
+/**
+ * ЕФ10, Е19: «Кошик за ніком» — where the owner switched it on, the simpler way
+ * in comes first: the nick (and the phone, when the cart already has one)
+ * opens the cart without a code in the chat or a broadcast on. A plain form;
+ * the storefront's server answers it.
+ */
+function nickBox(ctx: PageCtx, note?: NickCartNote): Html {
+  return html`<form class="checkout box" method="post" action="${ctx.root}/live/nick" data-nick-form novalidate>
+  <h2>Знайти кошик за ніком</h2>
+  <label>Ваш нік у TikTok
+    <input name="nick" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@nick" maxlength="60" value="${note?.nick ?? ''}" required>
+  </label>
+  <label>Телефон${note?.phoneNeeded ? '' : html` <span class="muted">(необов’язково)</span>`}
+    <input name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="067 123 45 67" maxlength="20" value="${note?.phone ?? ''}"${note?.phoneNeeded ? raw(' required autofocus') : ''}>
+  </label>
+  <div class="hp" aria-hidden="true"><label>Сайт <input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <p class="muted">Телефон потрібен, щоб продавець міг з вами зв’язатися. Якщо кошик уже закріплено за номером, він відкриється лише з цим номером.</p>
+  ${note ? html`<p class="warn" role="alert" data-nick-error>${note.message}</p>` : ''}
+  <button type="submit" class="btn big">Відкрити кошик</button>
+</form>`;
+}
+
+export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo, nick?: NickCartNote): Html {
+  // An older API says neither: the code is on, the nick is not.
+  const codes = info.codes !== false;
+  const byNick = info.nick_cart === true ? nickBox(ctx, nick) : '';
+  const form = !codes
+    ? ''
+    : info.live
     ? html`<form class="checkout box" data-reserve-form novalidate>
   <label>Ваш нік у TikTok
     <input name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@nick" maxlength="60" required>
@@ -753,7 +858,9 @@ export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo): Html {
     noindex: true,
     body: html`<div class="reserve" data-live-reserve>
 <h1>Мої резерви з ефіру</h1>
-<p>Пишете в чаті ефіру код речі — і ми тримаємо її за вами. Тут ви знайдете свої речі й оформите замовлення.</p>
+<p>Пишете в чаті ефіру код речі — і ми тримаємо її за вами. Тут ви знайдете свої речі й оформите замовлення.</p>${
+  byNick ? html`\n${byNick}${codes ? html`\n<h2 class="reserve-or">Або кодом у чаті ефіру</h2>` : ''}` : ''
+}
 <section class="box" data-reserve-known hidden>
   <p>На цьому пристрої вже відкривали ваш кошик з ефіру.</p>
   <p><a class="btn" data-reserve-cart href="${ctx.root}/live">Мій кошик</a> <button type="button" class="remove" data-reserve-forget>Це не я</button></p>
@@ -803,15 +910,16 @@ ${order.hold_until ? html`<p class="muted">Товар зарезервовано
   });
 }
 
-export function infoPage(ctx: PageCtx): Html {
+export function infoPage(ctx: PageCtx, dispatch?: Html): Html {
   const { texts } = ctx.shop;
-  const block = (title: string, text: string | undefined) => (text ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}</section>` : '');
+  const block = (title: string, text: string | undefined, extra?: Html) =>
+    text || extra ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}${extra}</section>` : '';
   const any = texts.delivery || texts.payment || texts.returns;
   return frameOf(ctx)(ctx, {
     title: `Доставка, оплата й повернення — ${ctx.shop.name}`,
     path: '/info',
     body: html`<h1>Доставка, оплата й повернення</h1>
-${block('Доставка', texts.delivery)}
+${block('Доставка', texts.delivery, dispatch)}
 ${block('Оплата', texts.payment)}
 ${block('Обмін і повернення', texts.returns)}
 ${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}`,

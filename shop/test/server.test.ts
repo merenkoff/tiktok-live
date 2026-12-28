@@ -3,6 +3,8 @@
 // pages kept out of search, a missing store a 404 that names nobody, a dead
 // API a 503, and the order passed on to the API as the browser sent it.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
@@ -522,6 +524,166 @@ describe('a broadcast buyer\'s personal cart (ЕФ5)', () => {
     expect(seen.statusCode).toBe(204);
     expect(calls.at(-1)!.url).toBe(`/api/pos/public/shop/evelin/live/${TOKEN}/seen`);
     expect((await server.inject({ method: 'POST', url: '/evelin/api/live/bad/orders', payload: body })).statusCode).toBe(404);
+  });
+
+  it('offers «Прибрати» on every line, asked once more and posted by a form of its own (ЕФ9)', async () => {
+    const { server } = app(cartAt(CART));
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain('<summary>Прибрати</summary>');
+    expect(page).toContain(`<form id="live-remove-11" method="post" action="/evelin/l/${TOKEN}/remove/11" data-live-remove-form hidden></form>`);
+    expect(page).toContain('form="live-remove-11">Так, прибрати</button>');
+    // Enter in a field presses the checkout's FIRST submit button: it must be the
+    // order's, so nothing else in that form may submit it.
+    const checkout = /<form class="checkout"[\s\S]*?<\/form>/.exec(page)![0];
+    const own = (checkout.match(/<button type="submit"[^>]*>/g) ?? []).filter((b) => !b.includes(' form="'));
+    expect(own).toEqual(['<button type="submit" class="btn big" data-submit>']);
+    expect(page).toContain(`action="/evelin/l/${TOKEN}/remove/12"`);
+  });
+
+  it('removes a hold through the API and goes back to the cart, the form\'s fields never sent on', async () => {
+    const { server, calls } = app({
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/claims/11/remove`]: { status: 200, body: CART },
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/claims/12/remove`]: { status: 409, body: { error: 'Ваш кошик змінився', code: 'stale_cart' } },
+    });
+    const form = { 'content-type': 'application/x-www-form-urlencoded' };
+    const done = await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/11`, headers: form, payload: 'name=%D0%9E%D0%BB%D1%8F&phone=0671234567' });
+    expect(done.statusCode).toBe(303);
+    expect(done.headers.location).toBe(`/evelin/l/${TOKEN}`);
+    const sent = calls.find((c) => c.url.endsWith('/claims/11/remove'))!;
+    expect(sent.method).toBe('POST');
+    expect(sent.body ?? '').not.toContain('0671234567');
+    // A hold that already went: back to the cart as it is now.
+    const stale = await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/12`, headers: form, payload: '' });
+    expect(stale.statusCode).toBe(303);
+    // A token or a claim that is no such thing is never asked.
+    expect((await server.inject({ method: 'POST', url: `/evelin/l/short/remove/11`, headers: form, payload: '' })).statusCode).toBe(404);
+    expect((await server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/remove/abc`, headers: form, payload: '' })).statusCode).toBe(404);
+    expect(calls.filter((c) => c.url.includes('/remove')).length).toBe(2);
+  });
+});
+
+// ЕФ10, Е18–Е20: a cart the shop made at the till — the buyer may name a
+// nick, and without a phone is asked to follow the shop's channels.
+describe('the cart made at the till', () => {
+  const TOKEN = 'Till_cart-0123456789abcd';
+  const TILL_CART = {
+    buyer: { name: 'Оля', asks_handle: true, contact_known: false },
+    items: [
+      {
+        claim_id: 21, product_id: 7, variant_id: 70, name: 'Сукня', label: '98', quantity: 1,
+        price_cents: 60000, compare_at_cents: 69000, image_url: null, thumb_url: null,
+      },
+    ],
+    total_cents: 60000,
+    live: false,
+    hold_until: '2026-12-30T16:00:00.000Z',
+    waitlist: [],
+    orders: [],
+  };
+  const cart = (body: unknown) => ({ [`/api/pos/public/shop/evelin/live/${TOKEN}`]: { status: 200, body } });
+  const form = { 'content-type': 'application/x-www-form-urlencoded' };
+
+  it('asks the nick in a form of its own and the channels where there is no phone', async () => {
+    const page = (await app(cart(TILL_CART)).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain(`<form class="checkout box live-handle" method="post" action="/evelin/l/${TOKEN}/handle" data-live-handle>`);
+    // Never inside the checkout: a nested form would be dropped by the browser.
+    expect(page.indexOf('data-live-handle')).toBeGreaterThan(page.indexOf('</form>'));
+    expect(page).toContain('data-live-follow');
+    expect(page).toContain('href="https://instagram.com/evelin.kids"');
+    expect(page).toContain('<s class="muted">690 ₴</s> 600 ₴');
+  });
+
+  // Review of #675: a cart opened by nick has a key for a day — the device must
+  // not keep it in place of the buyer's own link; and «Зберегти нік» keeps what
+  // was typed into the checkout, as «Прибрати» does.
+  it('marks a cart opened by a day key, and the script keeps the buyer’s link and the typed form', async () => {
+    const own = (await app(cart(TILL_CART)).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(own).not.toContain('data-live-day-key');
+    const day = (await app(cart({ ...TILL_CART, buyer: { ...TILL_CART.buyer, day_key: true } })).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(day).toContain(`<div data-live data-live-token="${TOKEN}" data-live-day-key>`);
+    const script = readFileSync(fileURLToPath(new URL('../public/shop.js', import.meta.url)), 'utf8');
+    expect(script).toContain("if (!liveBox.hasAttribute('data-live-day-key')) write(LIVE_CART_KEY, liveToken);");
+    expect(script).toContain("document.querySelectorAll('[data-live-remove-form], [data-live-handle]')");
+  });
+
+  it('draws neither for a buyer the shop knows, nor the channels for a shop without any', async () => {
+    const known = (await app(cart({ ...TILL_CART, buyer: { name: 'Оля', asks_handle: false, contact_known: true } })).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(known).not.toContain('data-live-handle');
+    expect(known).not.toContain('data-live-follow');
+    const bare = await app({
+      '/api/pos/public/shop/evelin': { status: 200, body: { ...SHOP, instagram: null, telegram: null, viber: null } },
+      ...cart(TILL_CART),
+    }).server.inject({ url: `/evelin/l/${TOKEN}` });
+    expect(bare.body).toContain('data-live-handle');
+    expect(bare.body).not.toContain('data-live-follow');
+  });
+
+  it('passes the nick on and goes back to the cart, or says the refusal on the cart with what was typed', async () => {
+    const saved = app({ ...cart(TILL_CART), [`/api/pos/public/shop/evelin/live/${TOKEN}/handle`]: { status: 200, body: { claimed_handle: 'mama_oli' } } });
+    const done = await saved.server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/handle`, headers: form, payload: 'handle=%40mama_oli' });
+    expect(done.statusCode).toBe(303);
+    expect(done.headers.location).toBe(`/evelin/l/${TOKEN}?named=1`);
+    expect(JSON.parse(saved.calls.find((c) => c.url.endsWith('/handle'))!.body!)).toEqual({ handle: '@mama_oli' });
+    const back = await saved.server.inject({ url: `/evelin/l/${TOKEN}?named=1` });
+    expect(back.body).toContain('data-live-handle-saved');
+    const refused = app({
+      ...cart(TILL_CART),
+      [`/api/pos/public/shop/evelin/live/${TOKEN}/handle`]: { status: 400, body: { error: 'Нік у TikTok — латинські літери, цифри, крапка й підкреслення.', code: 'bad_handle' } },
+    });
+    const bad = await refused.server.inject({ method: 'POST', url: `/evelin/l/${TOKEN}/handle`, headers: form, payload: 'handle=%D0%BC%D0%B0%D0%BC%D0%B0' });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).toContain('Нік у TikTok — латинські літери');
+    expect(bad.body).toContain('value="мама"');
+    expect((await refused.server.inject({ method: 'POST', url: '/evelin/l/short/handle', headers: form, payload: 'handle=x' })).statusCode).toBe(404);
+  });
+});
+
+// ЕФ10, Е19: «Кошик за ніком» on the reserve page.
+describe('the cart by nick', () => {
+  const on = { '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: false, codes: true, nick_cart: true } } };
+  const form = { 'content-type': 'application/x-www-form-urlencoded' };
+  const KEY = 'K'.repeat(24);
+
+  it('offers the nick first where the owner switched it on, and no code form when the code is off', async () => {
+    const page = (await app(on).server.inject({ url: '/evelin/live' })).body;
+    expect(page).toContain('action="/evelin/live/nick" data-nick-form');
+    expect(page).toContain('Або кодом у чаті ефіру');
+    expect(page.indexOf('data-nick-form')).toBeLessThan(page.indexOf('data-reserve-off'));
+    const nickOnly = (await app({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: true, codes: false, nick_cart: true } } }).server.inject({ url: '/evelin/live' })).body;
+    expect(nickOnly).toContain('data-nick-form');
+    expect(nickOnly).not.toContain('data-reserve-form');
+    expect(nickOnly).not.toContain('Або кодом');
+    const older = (await app({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: true } } }).server.inject({ url: '/evelin/live' })).body;
+    expect(older).not.toContain('data-nick-form');
+    expect(older).toContain('data-reserve-form');
+  });
+
+  it('opens the cart by its day’s key, and keeps what was typed when a phone is needed', async () => {
+    const found = app({ ...on, '/api/pos/public/shop/evelin/live-cart-by-nick': { status: 200, body: { token: KEY, phone_needed: false } } });
+    const go = await found.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=%40mama_oli&phone=&website=' });
+    expect(go.statusCode).toBe(303);
+    expect(go.headers.location).toBe(`/evelin/l/${KEY}`);
+    expect(JSON.parse(found.calls.find((c) => c.url.endsWith('/live-cart-by-nick'))!.body!)).toEqual({ nick: '@mama_oli', phone: '', website: '' });
+    const locked = app({ ...on, '/api/pos/public/shop/evelin/live-cart-by-nick': { status: 200, body: { token: null, phone_needed: true } } });
+    const ask = await locked.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=mama_oli' });
+    expect(ask.statusCode).toBe(200);
+    expect(ask.body).toContain('За цим кошиком уже є номер телефону');
+    expect(ask.body).toContain('value="mama_oli"');
+    expect(ask.body).toContain('required autofocus');
+    const other = await locked.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=mama_oli&phone=0671112233' });
+    expect(other.body).toContain('закріплено за іншим номером');
+  });
+
+  it('says «no cart» and the limits in the API’s words, and is no page where the owner left it off', async () => {
+    const none = app({ ...on, '/api/pos/public/shop/evelin/live-cart-by-nick': { status: 404, body: { error: 'Кошика за цим ніком немає — напишіть нам.', code: 'no_cart' } } });
+    const miss = await none.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=nobody' });
+    expect(miss.statusCode).toBe(200);
+    expect(miss.body).toContain('Кошика за цим ніком немає');
+    const busy = app({ ...on, '/api/pos/public/shop/evelin/live-cart-by-nick': { status: 429, body: { error: 'Забагато спроб для цього ніку — спробуйте за кілька хвилин.' } } });
+    expect((await busy.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=x' })).statusCode).toBe(429);
+    const off = app({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: true, codes: true, nick_cart: false } } });
+    expect((await off.server.inject({ method: 'POST', url: '/evelin/live/nick', headers: form, payload: 'nick=x' })).statusCode).toBe(404);
+    expect(off.calls.some((c) => c.url.endsWith('/live-cart-by-nick'))).toBe(false);
   });
 });
 

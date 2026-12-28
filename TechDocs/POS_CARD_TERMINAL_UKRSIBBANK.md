@@ -20,7 +20,7 @@
 
 - **Rust** — `pos/src-tauri/src/hardware/bpos_terminal.rs`, команди `bpos_terminal(host, port, op)` і `bpos_terminal_interrupt()`. Код не залежить від банку. Одне TCP-з'єднання на операцію, одна операція за раз (друга — відмова «Термінал ще виконує попередню операцію», нічого не надіслано), переривання — `EOT` у клон сокета. На `PUR` зі `RC=0` каса одразу надсилає `CON` з `INVOICE`, але лише коли `AMOUNT` у відповіді немає або він дорівнює запитаній сумі; інша сума — `CON` не надсилається, і термінал сам скасовує оплату. Відповідь: `{ sent, response, confirmation, error }` — `sent: false`: нічого не дійшло; `response` без `confirmation`: оплата могла пройти, але не підтверджена. Ліміти: `PUR` чекає до 180 с, решта до 15 с.
 - **Межа довіри.** Команди не під ACL (`POS_MODULE_TAURI_CAPABILITIES.md`): адреса — лише IP-літерал у локальній мережі; операції — закритий enum `BposOp` (`acquirers` = `ACQ`, `purchase` від 1 коп. до 100 000 ₴); `CON` каса надсилає сама лише в межах щойно проведеної `PUR`; повернень і скасувань грошей (`REF`, `CAN`) з каси немає.
-- **Платформа** — `pos/src/lib/bposTerminalCommand.ts`, у `@pos/platform` як `bposTerminal(host, port, op)` і `bposTerminalInterrupt()` (платформа 28).
+- **Платформа** — `pos/src/lib/bposTerminalCommand.ts`, у `@pos/platform` як `bposTerminal(host, port, op)` і `bposTerminalInterrupt()` (платформа 29).
 - **Модуль `ukrsib-terminal`** — `pos/src/modules/ukrsib-terminal/` (онлайн-модуль, лише шел `cashier`, без сторінки): `lib/bposTerminal.ts` — частина, незалежна від банку (налаштування, `classifyBposPurchase`, `bposTerminalProvider(bank)`), `lib/ukrsib.ts` — банк (`cardTerminalUkrsib` у Dexie `meta`, префікс `ukrsibbank`), `components/UkrsibTerminalCard.tsx` (гніздо `hardware.Card`, «Перевірити зв'язок» → `ACQ` → «TID …»). Гніздо `checkout.cardTerminal` і поведінка екрана оплати — ті самі, що для ПриватБанку ([POS_CARD_TERMINAL_PRIVATBANK.md](POS_CARD_TERMINAL_PRIVATBANK.md)).
 - Схвалено й підтверджено → `payments[].provider_ref = "ukrsibbank:<TID>:<INVOICE>:<RRN>"`.
 - Відповідь загубилась → «Перевірити останню операцію» каже, що протокол її не віддає: касир дивиться чек термінала й підтверджує вручну.
@@ -41,7 +41,7 @@
 2. На роутері закріпити за терміналом постійну IP-адресу (DHCP-резервація).
 3. «Обладнання» → «Термінал Укрсиббанку»: увімкнути, IP, порт, «Перевірити зв'язок».
 
-Порядок викатки: POS Release (команда `bpos_terminal` і платформа 28), потім Module Release `ukrsib-terminal`, потім запис у `module_remotes` магазину. На касі з платформою 27 і старше модуль не вантажиться.
+Порядок викатки: POS Release (команда `bpos_terminal` і платформа 29), потім Module Release `ukrsib-terminal`, потім запис у `module_remotes` магазину. На касі з платформою 28 і старше модуль не вантажиться.
 
 ## Інші банки на B-POS Light
 

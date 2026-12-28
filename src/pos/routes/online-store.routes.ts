@@ -29,6 +29,12 @@ import {
   type ShopStore,
 } from '../online-store/settings.service.js';
 import { getShopProduct, listShopCatalog, shopInfo, ShopQueryError } from '../online-store/storefront.service.js';
+import {
+  ContentConflict,
+  ContentInputError,
+  getStorefrontContent,
+  updateStorefrontContent,
+} from '../online-store/storefront-content.js';
 import { takeDirectorySlot } from '../online-store/np-limit.js';
 import { findShopByHost } from '../store-domains.service.js';
 import {
@@ -44,8 +50,9 @@ import {
   restoreReserve,
   updateOnlineOrder,
 } from '../online-store/orders.service.js';
-import { createLiveOrder, markLiveCartSeen, readLiveCart } from '../live-link.service.js';
+import { createLiveOrder, markLiveCartSeen, readLiveCart, removeLiveCartClaim } from '../live-link.service.js';
 import { liveVerifyInfo, readLiveVerification, startLiveVerification } from '../live-verify.service.js';
+import { cartByNick, claimCartHandle } from '../live-till-cart.service.js';
 import { createOrderWaybill, deleteOrderWaybill, orderWaybillLabel } from '../online-store/waybill.service.js';
 import { novaPoshtaForStore } from '../delivery/settings.service.js';
 import { directoryQuery, findWarehouses, searchCities } from '../delivery/directory.js';
@@ -165,6 +172,20 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     return reply.code(204).send();
   });
 
+  // ЕФ9, Е6: «Прибрати» — the buyer takes one hold out of the cart; the goods
+  // go to the queue. Answers the cart as it is now.
+  fastify.post('/public/shop/:key/live/:token/claims/:claimId/remove', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    try {
+      const cart = await removeLiveCartClaim(store, tokenOf(request), (request.params as { claimId?: string }).claimId);
+      if (!cart) return reply.code(404).send(NO_CART);
+      return cart;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
   fastify.post('/public/shop/:key/live/:token/orders', { bodyLimit: 8192 }, async (request, reply) => {
     const store = await shopOf(request, reply);
     if (!store) return;
@@ -182,6 +203,39 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  // ЕФ10, Е20: the buyer names their TikTok nick on the cart — remembered for
+  // the shop to join, never trusted by itself.
+  fastify.post('/public/shop/:key/live/:token/handle', { bodyLimit: 1024 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    try {
+      const done = await claimCartHandle(store, tokenOf(request), (request.body as { handle?: unknown } | undefined)?.handle);
+      if (!done) return reply.code(404).send(NO_CART);
+      return done;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
+
+  const NO_CART_BY_NICK = { error: 'Кошика за цим ніком немає — напишіть нам.', code: 'no_cart' };
+  // ЕФ10, Е19: «Кошик за ніком» — a store that has not switched it on has no
+  // such way in: the same 404 as a nick with nothing held.
+  fastify.post('/public/shop/:key/live-cart-by-nick', { bodyLimit: 2048 }, async (request, reply) => {
+    const store = await shopOf(request, reply);
+    if (!store) return;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof body.website === 'string' && body.website.trim() !== '') {
+      logger.warn('Nick cart honeypot filled', { storeId: store.id });
+      return reply.code(404).send(NO_CART_BY_NICK);
+    }
+    try {
+      const found = await cartByNick(store, body);
+      if (!found) return reply.code(404).send(NO_CART_BY_NICK);
+      return found;
+    } catch (error) {
+      return sendOrderError(reply, error);
+    }
+  });
   // ЕФ6, path (а): «Мої резерви з ефіру». A store that does not broadcast has
   // no such page — the same 404; the attempt is read by its secret only.
   const NO_PAGE = { error: 'Сторінку не знайдено' };
@@ -306,16 +360,39 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
   fastify.get('/online-store/settings', async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
-    return getOnlineStoreSettings(auth.storeId);
+    return { ...await getOnlineStoreSettings(auth.storeId), storefront_supported: true };
   });
 
   fastify.patch('/online-store/settings', { bodyLimit: 16384 }, async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
-      return await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      const settings = await updateOnlineStoreSettings(auth.storeId, (request.body ?? {}) as Record<string, unknown>);
+      return { ...settings, storefront_supported: true };
     } catch (error) {
       if (error instanceof OnlineStoreInputError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  fastify.get('/online-store/storefront', async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    return getStorefrontContent(auth.storeId);
+  });
+
+  fastify.patch('/online-store/storefront', { bodyLimit: 32 * 1024 }, async (request, reply) => {
+    const auth = await ensurePosOwner(request, reply);
+    if (!auth || !(await gate(auth.storeId, reply))) return;
+    try {
+      return await updateStorefrontContent(auth.storeId, request.body);
+    } catch (error) {
+      if (error instanceof ContentInputError) {
+        return reply.code(400).send({ error: error.message, field: error.field });
+      }
+      if (error instanceof ContentConflict) {
+        return reply.code(409).send({ code: 'storefront_changed', error: error.message, current: error.current });
+      }
       throw error;
     }
   });

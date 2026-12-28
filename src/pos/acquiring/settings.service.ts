@@ -27,13 +27,23 @@
 //   till's, at handover (`receipt_at`, ОП-Д19); a second register always stops
 //   it (ОП-Д14). The switch is refused, and a store that turns either on later
 //   simply stops offering it (`blocked`) — the stored switch is not rewritten
-//   behind the owner's back.
+//   behind the owner's back;
+// - the state child payment cards (ОП4-А, ОП-Д28) are a promise only the
+//   shop's MCC can keep: `programs.child_cards` is accepted only with an MCC of
+//   appendix 1 (`child-cards.ts`) and the day it was checked, the old
+//   «пакунок малюка» cards only beside it and with the day the shop was
+//   confirmed on their list. Neither day may be later than today on the
+//   store's calendar: an answer nobody gave yet proves nothing. The note belongs to the contract with the bank,
+//   not to the keys: new keys keep it. A switch whose MCC a later edition of
+//   the appendix drops reads as off, its note kept.
 
 import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { pool } from '../../db.js';
 import { decryptSecrets, encryptSecrets, isSecretsKeyConfigured, SECRETS_KEY_VERSION } from '../core/secrets.js';
+import { readStoreClock } from '../core/storeClock.js';
 import { activeRegisters } from '../fiscal/routing.js';
+import { childCardList, childCardMcc, isChildCardMcc } from './child-cards.js';
 import { AcquiringError } from './errors.js';
 import { liqpayProvider } from './providers/liqpay/index.js';
 import type { AcquiringCredentials, AcquiringProvider, AcquiringProviderId } from './types.js';
@@ -88,13 +98,22 @@ const BLOCK_WORDS: Readonly<Record<AcquiringBlock, string>> = {
     'Оплата карткою на сайті поки не працює в магазині з другою касою: одне замовлення могло б стати двома чеками й двома платежами.',
 };
 
-/** The owner's note that the shop's MCC was checked for the state child payment cards (§3.2). */
+/**
+ * The owner's note that the shop's MCC was checked for the state child payment
+ * cards (§3.2), and the two switches that note opens (§3.3, ОП-Д28).
+ */
 export interface AcquiringPrograms {
   /** Four digits, as LiqPay's cabinet or the bank shows it. */
   mcc?: string;
   /** `YYYY-MM-DD` — the day the owner checked it. */
   mcc_checked_on?: string;
   note?: string;
+  /** «Приймаємо картки дитячих виплат» — only with an MCC of appendix 1 and its day. */
+  child_cards?: true;
+  /** «Старі картки «Пакунок малюка»» — only beside `child_cards`, with `old_packet_listed_on`. */
+  old_packet?: true;
+  /** `YYYY-MM-DD` — the day the bank said the shop was on the old cards' list of 31.12.2025. */
+  old_packet_listed_on?: string;
 }
 
 export interface AcquiringSettingsView {
@@ -117,6 +136,8 @@ export interface AcquiringSettingsView {
   /** Where the fiscal receipt of a card payment is made (ОП-Д19). */
   receipt_at: ReceiptAt;
   programs: AcquiringPrograms;
+  /** Appendix 1 as this server reads it: what the owner chooses the MCC from (ОП-Д29). */
+  child_card_list: ReturnType<typeof childCardList>;
   /** Why card payment is not offered right now although switched on; null = nothing stops it. */
   blocked: { code: AcquiringBlock; text: string } | null;
   /** Switched on, proved, not blocked, the module connected: the storefront offers card payment. */
@@ -228,8 +249,17 @@ function isCalendarDay(text: string): boolean {
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text;
 }
 
-/** The owner's note of the MCC check, replaced wholesale; null clears it. */
-export function normalizePrograms(raw: unknown): AcquiringPrograms {
+const SWITCHES = ['child_cards', 'old_packet'] as const;
+
+/**
+ * The owner's note of the MCC check and its switches, replaced wholesale; null
+ * clears it. A switch is written only as `true`: off is its absence.
+ *
+ * `today` (`YYYY-MM-DD` on the store's calendar) is what a save passes: a check
+ * dated later than it has not happened yet and is refused. Reading a stored
+ * note passes none — its days were judged when it was saved.
+ */
+export function normalizePrograms(raw: unknown, today?: string): AcquiringPrograms {
   if (raw === null) return {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AcquiringInputError('Відмітка про MCC має бути об\'єктом.');
@@ -237,6 +267,11 @@ export function normalizePrograms(raw: unknown): AcquiringPrograms {
   const out: AcquiringPrograms = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (value === null || value === undefined || value === '') continue;
+    if ((SWITCHES as readonly string[]).includes(key)) {
+      if (typeof value !== 'boolean') throw new AcquiringInputError(`Перемикач ${key}: так або ні.`);
+      if (value) out[key as (typeof SWITCHES)[number]] = true;
+      continue;
+    }
     if (typeof value !== 'string') throw new AcquiringInputError(`Поле ${key}: очікується текст.`);
     const text = value.trim();
     if (!text) continue;
@@ -247,7 +282,22 @@ export function normalizePrograms(raw: unknown): AcquiringPrograms {
       if (!isCalendarDay(text)) {
         throw new AcquiringInputError('Дата перевірки MCC — справжній день у форматі РРРР-ММ-ДД.');
       }
+      if (today !== undefined && text > today) {
+        throw new AcquiringInputError(
+          'Дата перевірки MCC ще не настала. Вкажіть день, коли банк назвав MCC магазину, — сьогоднішній або раніший.'
+        );
+      }
       out.mcc_checked_on = text;
+    } else if (key === 'old_packet_listed_on') {
+      if (!isCalendarDay(text)) {
+        throw new AcquiringInputError('Дата відповіді про перелік — справжній день у форматі РРРР-ММ-ДД.');
+      }
+      if (today !== undefined && text > today) {
+        throw new AcquiringInputError(
+          'Дата відповіді про перелік ще не настала. Вкажіть день, коли надійшла відповідь, — сьогоднішній або раніший.'
+        );
+      }
+      out.old_packet_listed_on = text;
     } else if (key === 'note') {
       if (text.length > NOTE_MAX) throw new AcquiringInputError(`Примітка: не довше ${NOTE_MAX} символів.`);
       out.note = text;
@@ -255,12 +305,55 @@ export function normalizePrograms(raw: unknown): AcquiringPrograms {
       throw new AcquiringInputError(`Невідоме поле відмітки: ${key}.`);
     }
   }
+  if (out.child_cards) {
+    if (!out.mcc) {
+      throw new AcquiringInputError(
+        'Щоб приймати картки дитячих виплат, оберіть MCC магазину зі списку додатка 1 до Порядку № 1751 — той, що встановив банк-еквайр (для LiqPay — ПриватБанк), — і вкажіть, коли його перевірили.'
+      );
+    }
+    if (!isChildCardMcc(out.mcc)) {
+      throw new AcquiringInputError(
+        `MCC ${out.mcc} немає в додатку 1 до Порядку № 1751: картки дитячих виплат у магазині з ним не пройдуть. Дізнайтеся в банку-еквайра (для LiqPay — у ПриватБанку), який MCC стоїть у магазину; якщо він інший, попросіть установити код зі списку.`
+      );
+    }
+    if (!out.mcc_checked_on) {
+      throw new AcquiringInputError(
+        `Вкажіть дату, коли перевірили MCC ${out.mcc} «${childCardMcc(out.mcc)!.title}» у банку: без неї картки дитячих виплат не вмикаються.`
+      );
+    }
+  }
+  if (out.old_packet) {
+    if (!out.child_cards) {
+      throw new AcquiringInputError(
+        'Старі картки «Пакунок малюка» вмикаються лише разом із картками дитячих виплат.'
+      );
+    }
+    if (!out.old_packet_listed_on) {
+      throw new AcquiringInputError(
+        'Старі картки «Пакунок малюка» платять лише в магазинах, внесених до переліку до 31.12.2025. Вкажіть дату, коли банк підтвердив, що магазин у ньому.'
+      );
+    }
+  }
   return out;
 }
 
+/**
+ * The stored note as it stands under THIS edition of appendix 1: a switch its
+ * rules no longer carry (the MCC left the list) reads as off and the rest of
+ * the note stays; a note that cannot be read at all reads as none.
+ */
 function readPrograms(raw: unknown): AcquiringPrograms {
   try {
     return normalizePrograms(raw ?? null);
+  } catch {
+    // fall through: try the note without its switches
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const note: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  delete note.child_cards;
+  delete note.old_packet;
+  try {
+    return normalizePrograms(note);
   } catch {
     return {};
   }
@@ -357,6 +450,7 @@ export async function getAcquiringView(storeId: number): Promise<AcquiringSettin
     checked_at: row?.checked_at ? row.checked_at.toISOString() : null,
     receipt_at: row?.receiptAt ?? 'payment',
     programs: row?.programs ?? {},
+    child_card_list: childCardList(),
     blocked: block ? { code: block, text: BLOCK_WORDS[block] } : null,
     ready: connected && enabled && Boolean(keys) && Boolean(row?.checked_at) && !block,
   };
@@ -420,12 +514,35 @@ export async function storefrontOffersCard(
   moduleRemotes: unknown,
   payTest?: unknown
 ): Promise<boolean> {
-  if (!remotesConnect(moduleRemotes)) return false;
+  return (await storefrontCard(storeId, moduleRemotes, payTest)) !== null;
+}
+
+/** What the storefront may say about card payment, when it offers it at all. */
+export interface StorefrontCard {
+  /** The state child payment cards: the owner's switch, on an MCC of appendix 1 (ОП-Д28). */
+  child_cards: boolean;
+  /** The old «пакунок малюка» cards: only beside `child_cards`. */
+  old_packet: boolean;
+}
+
+/**
+ * `storefrontOffersCard` with what the storefront may promise beside it (ОП4-А):
+ * null when card payment is not offered to this request; else the child
+ * payment cards' switches as they stand under this edition of appendix 1.
+ */
+export async function storefrontCard(
+  storeId: number,
+  moduleRemotes: unknown,
+  payTest?: unknown
+): Promise<StorefrontCard | null> {
+  if (!remotesConnect(moduleRemotes)) return null;
   const row = await readRow(pool, storeId);
-  if (!row?.enabled || !row.checked_at || !row.secrets) return false;
-  if (row.testing && !sameToken(row.testToken, payTest)) return false;
-  if (await acquiringBlock(storeId, row.receiptAt)) return false;
-  return decrypt(storeId, row) !== null;
+  if (!row?.enabled || !row.checked_at || !row.secrets) return null;
+  if (row.testing && !sameToken(row.testToken, payTest)) return null;
+  if (await acquiringBlock(storeId, row.receiptAt)) return null;
+  if (decrypt(storeId, row) === null) return null;
+  const childCards = row.programs.child_cards === true;
+  return { child_cards: childCards, old_packet: childCards && row.programs.old_packet === true };
 }
 
 function encryptPair(storeId: number, provider: AcquiringProviderId, publicKey: string, privateKey: string): Buffer {
@@ -461,7 +578,10 @@ export async function saveAcquiring(
   body: AcquiringPatch
 ): Promise<AcquiringSettingsView> {
   const keys = keysPatch(body);
-  const programs = body.programs === undefined ? undefined : normalizePrograms(body.programs);
+  const programs =
+    body.programs === undefined
+      ? undefined
+      : normalizePrograms(body.programs, (await readStoreClock(storeId)).today);
   if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
     throw new AcquiringInputError('Перемикач оплати: так або ні.');
   }

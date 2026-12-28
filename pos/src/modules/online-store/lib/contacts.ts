@@ -89,8 +89,10 @@ export function logoProblem(file: { type: string; size: number }): string | null
 }
 
 /** The parts of the «Інтернет-магазин» page that differ from what the server holds, in the owner's words. */
-export function unsavedParts(settings: boolean, contacts: boolean): string[] {
-  return [settings ? 'налаштування сайту' : null, contacts ? 'контакти й логотип' : null].filter(
-    (part): part is string => part !== null
-  );
+export function unsavedParts(settings: boolean, contacts: boolean, content = false): string[] {
+  return [
+    settings ? 'налаштування сайту' : null,
+    contacts ? 'контакти й логотип' : null,
+    content ? 'вміст вітрини' : null,
+  ].filter((part): part is string => part !== null);
 }

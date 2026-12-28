@@ -19,6 +19,7 @@ import {
   colourGroups,
   frameOf,
   imageUrl,
+  infoPage,
   pager,
   pictureOf,
   priceLine,
@@ -27,23 +28,17 @@ import {
   trail,
   variantChip,
   type PageCtx,
+  type Picture,
 } from '../../pages.js';
 import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters, type ShopLabel } from '../../catalogQuery.js';
 import type { PageSet } from '../types.js';
-import type { Shop, ShopCategory, ShopPage, ShopProduct } from '../../types.js';
+import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
-import { CHANNEL_ICON, channels, type Channel } from './channels.js';
+import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
 import { BRAND, airOf, type Air } from './frame.js';
+import { broadcastDetails, dispatch } from './content.js';
 import { DOT } from './parts.js';
-
-/** The folders the home page lays out as tiles, by their name in the till (a client's taxonomy, kept here). */
-export const AGE_FOLDER = 'Вік';
-export const SIZE_FOLDER = 'Розмір';
-
-export function children(shop: Shop, name: string): ShopCategory[] {
-  const parent = shop.categories.find((c) => c.parent_id == null && c.name.trim().toLowerCase() === name.toLowerCase());
-  return parent ? shop.categories.filter((c) => c.parent_id === parent.id) : [];
-}
+import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
 /**
  * An age folder named by a bare number reads as completed years — the way this
@@ -171,12 +166,12 @@ function trust(shop: Shop): string[] {
   return lines;
 }
 
-/** One row of tiles under a small caption — two of them make «За віком і зростом» under one heading. */
-function tileRow(ctx: PageCtx, caption: string, list: ShopCategory[], label: (c: ShopCategory) => string): Html | string {
+/** One row of tiles under a small caption. */
+function tileRow(ctx: PageCtx, caption: string, list: ShopCategory[], label: (c: ShopCategory) => string, grid = false): Html | string {
   if (!list.length) return '';
   return html`<div class="ev-by-row">
   <p class="ev-by-cap">${caption}</p>
-  <ul class="ev-tiles">${list.map((c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span></a></li>`)}</ul>
+  <ul class="ev-tiles${grid ? ' ev-types' : ''}">${list.map((c) => html`<li><a href="${ctx.root}/c/${c.id}"><span class="ev-tile-name">${label(c)}</span></a></li>`)}</ul>
 </div>`;
 }
 
@@ -199,20 +194,23 @@ function shelf(ctx: PageCtx, list: ShopLabel | 'sale', block: unknown): Html | s
 </section>`;
 }
 
-/** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. */
+/** The whole catalogue under the shelves: «Каталог», saying so when the newest come first. Page 2 on has no cover, so this is its one `h1`. */
 function catalogHead(page: ShopPage, first: boolean): Html {
-  return html`<h2>${first ? 'Каталог' : `Каталог — сторінка ${page.page}`}</h2>${
+  return html`${first ? html`<h2>Каталог</h2>` : html`<h1>Каталог — сторінка ${page.page}</h1>`}${
     page.applied?.sort === 'new' ? html`<p class="ev-found">Спочатку нові надходження, продане — в кінці.</p>` : ''
   }`;
 }
 
 /** The cover: the shop's words, the two drawn garments small beside them, and the way straight to the goods. */
 function cover(ctx: PageCtx): Html {
+  const hero = ctx.shop.storefront?.hero;
   return html`<section class="ev-cover">
   <div class="ev-cover-text">
     <p class="ev-kicker">магазин дитячого одягу</p>
-    <h1>Одяг, у якому дитині <span class="ev-accent">затишно</span></h1>
-    <p class="ev-lede">Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.</p>
+    ${hero?.title
+      ? html`<h1>${hero.title}</h1>${hero.intro ? html`<p class="ev-lede">${hero.intro}</p>` : ''}`
+      : html`<h1>Одяг, у якому дитині <span class="ev-accent">затишно</span></h1>
+    <p class="ev-lede">Від перших днів до школи. Розміри за зростом і віком, наявність — наживо з магазину.</p>`}
     <p class="ev-cover-skip"><a href="#catalog">Одразу до каталогу ↓</a></p>
   </div>
   <div class="ev-cover-art" aria-hidden="true">
@@ -225,7 +223,7 @@ function cover(ctx: PageCtx): Html {
 /** While a broadcast is on it takes the cover: the shop's own heading stays, small, as the running head. */
 function coverOnAir(ctx: PageCtx, air: Air): Html {
   return html`<section class="ev-cover ev-cover-air" aria-label="Ефір">
-  <h1 class="ev-running">Одяг, у якому дитині затишно</h1>
+  <h1 class="ev-running">${ctx.shop.storefront?.hero?.title || 'Одяг, у якому дитині затишно'}</h1>
   <div class="ev-cover-page">
     <span class="ev-lyasse" aria-hidden="true"></span>
     <p class="ev-kicker">казка наживо</p>
@@ -251,20 +249,33 @@ const MINI: Partial<Record<Channel['key'], string>> = {
 function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
   const tiktok = links.find((l) => l.key === 'tiktok');
   const rest = links.filter((l) => l.key !== 'tiktok');
-  if (!tiktok && !rest.length) return '';
+  const details = broadcastDetails(ctx.shop, air.on, ctx.now ?? Date.now());
+  const profile = tiktokPage(ctx.shop.tiktok);
+  const status = air.on
+    ? html`${DOT} Ефір іде зараз`
+    : details?.cancelled
+      ? 'Сьогодні ефіру не буде'
+      : air.known
+        ? html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`
+        : '';
+  if (!tiktok && !details && !rest.length) return '';
+  const buttons = air.on && air.room
+    ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
+    : [
+        profile ? html`<a class="ev-btn" href="${profile}" rel="noopener">Підписатися</a>` : '',
+        details && air.room ? html`<a class="ev-btn ev-btn-quiet" href="${air.room}" rel="noopener">Кімната ефіру</a>` : '',
+      ];
   return html`<section class="ev-section ev-community" id="community">
   <h2>Ефіри й спільнота</h2>
-  ${tiktok
+  ${tiktok || details
     ? html`<div class="ev-tt${air.on ? ' is-on' : ''}">
     <span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span>
     <div class="ev-tt-text">
       <h3>Ефіри в TikTok</h3>
       <p>Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.</p>
-      <p class="ev-status">${air.on ? html`${DOT} Ефір іде зараз` : html`<span class="ev-dot-off" aria-hidden="true"></span> Зараз ефіру немає`}</p>
+      ${status ? html`<p class="ev-status">${status}</p>` : ''}${details?.markup}
       <div class="ev-live-links">
-        ${air.on && air.room
-          ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>`
-          : html`<a class="ev-btn" href="${tiktok.href}" rel="noopener">Підписатися</a>`}
+        ${buttons}
         ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви</a>` : ''}
       </div>
     </div>
@@ -291,17 +302,19 @@ function opening(ctx: PageCtx, catalog: Html): Html {
   const air = airOf(ctx);
   const phone = shop.phone?.replace(/[^\d+]/g, '') ?? '';
   const where = [shop.address, shop.phone ? html`<a href="tel:${phone}">${shop.phone}</a>` : ''].filter(Boolean);
+  const types = tileRow(ctx, TYPE_FOLDER, children(shop, TYPE_FOLDER), (c) => c.name, true);
   const ages = tileRow(ctx, 'Вік', children(shop, AGE_FOLDER), (c) => ageTile(c.name));
   const sizes = tileRow(ctx, 'Зріст, см', children(shop, SIZE_FOLDER), (c) => c.name);
   const lines = trust(shop);
   const terms = lines.length ? html`<section class="ev-trust" aria-label="Доставка й оплата"><ul>${lines.map((l) => html`<li>${l}</li>`)}</ul></section>` : '';
   const shelfOf = (list: ShopLabel | 'sale') => shelf(ctx, list, ctx.blocks[SHELF_BLOCK[list]]);
-  return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}
+  const { announcement, about } = shop.storefront ?? {};
+  return html`${air.on ? coverOnAir(ctx, air) : cover(ctx)}${announcement?.trim() ? html`<p class="ev-notice">${announcement}</p>` : ''}
 ${community(ctx, air, channels(shop))}
-${ages || sizes ? html`<section class="ev-section ev-by"><h2>За віком і зростом</h2>${ages}${sizes}</section>` : ''}
+${types || ages || sizes ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${types}${ages}${sizes}</section>` : ''}
 ${shelfOf('recommended')}
 ${shelfOf('hit')}
-${shelfOf('sale')}
+${shelfOf('sale')}${about?.trim() ? html`<section class="ev-section ev-about"><h2>Про нас</h2>${paragraphs(about)}</section>` : ''}
 ${catalog}
 ${terms || where.length
   ? html`<section class="ev-section ev-terms">
@@ -350,10 +363,59 @@ function deliveryBlock(ctx: PageCtx): Html {
   const delivery = shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).filter(Boolean);
   const payment = shop.payment_methods.map((m) => PAYMENT_WORDS[m]).filter(Boolean);
   return html`<div class="ev-info">
-  ${delivery.length ? html`<p><strong>Доставка:</strong> ${delivery.join(', ')}</p>` : ''}
+  ${delivery.length ? html`<p><strong>Доставка:</strong> ${delivery.join(', ')}</p>` : ''}${dispatch(shop)}
   ${payment.length ? html`<p><strong>Оплата:</strong> ${payment.join('; ')}</p>` : ''}
   <p><a href="${ctx.root}/info">Доставка, оплата й повернення — докладно</a></p>
 </div>`;
+}
+
+/** The cover stays authoritative even when the API sends a stale or incomplete series. */
+function gallery(ctx: PageCtx, product: ShopProduct, image: string | null, copies: Picture | null): Html {
+  const cover = copies
+    ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
+    : image
+      ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
+      : html`<div class="ev-noimg"></div>`;
+  const photos = product.images;
+  if (!image || !Array.isArray(photos) || photos.length < 2 || photos[0]?.url !== product.image_url) return cover;
+
+  const seen = new Set<string>();
+  const frames: Array<{ photo: ShopPhoto; url: string; color: string }> = [];
+  for (const photo of photos) {
+    const url = typeof photo?.url === 'string' && imageUrl(ctx, photo.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const color = typeof photo.color === 'string' ? photo.color.trim() : '';
+    frames.push({ photo, url, color });
+    if (frames.length === 8) break;
+  }
+  if (frames.length < 2) return cover;
+
+  const label = (i: number) => `Фото ${i + 1} з ${frames.length}`;
+  return html`<div class="ev-reel" role="region" aria-label="Фото товару" tabindex="0">
+    ${frames.map(({ photo, url, color }, i) => html`<figure class="ev-shot" id="photo-${i + 1}" tabindex="-1">
+      ${i === 0 ? cover : extraPhoto(ctx, photo, url, `${product.name} — ${label(i)}`)}
+      <figcaption><span>${i + 1} / ${frames.length}</span>${color}</figcaption>
+    </figure>`)}
+  </div>
+  <nav class="ev-photo-nav" aria-label="Перейти до фото">
+    ${frames.map((_, i) => html`<a href="#photo-${i + 1}" aria-label="${label(i)}">${i + 1}</a>`)}
+  </nav>`;
+}
+
+/** Browsers may eagerly fetch adjacent lazy slides. Never offer a large original in their srcset. */
+function extraPhoto(ctx: PageCtx, photo: ShopPhoto, url: string, alt: string): Html {
+  // A pending thumbnail has no dimensions yet. Contain it until we know the aspect ratio.
+  const source = photo.image?.url === photo.url ? photo.image : null;
+  const copies = pictureOf(ctx, source, 720, { copiesOnly: true });
+  if (copies) {
+    return html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${alt}" width="640" height="800" loading="lazy"${wideClass(copies.wide)}>`;
+  }
+  const thumb = typeof photo.thumb_url === 'string' && imageUrl(ctx, photo.thumb_url);
+  if (thumb && thumb !== url) {
+    return html`<img src="${thumb}" alt="${alt}" width="640" height="800" loading="lazy"${wideClass(!source || source.width > source.height)}>`;
+  }
+  return html`<a class="ev-original" href="${url}" aria-label="Відкрити оригінал · ${alt}">Відкрити оригінал</a>`;
 }
 
 export function productPage(ctx: PageCtx, product: ShopProduct): Html {
@@ -361,14 +423,13 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const copies = pictureOf(ctx, product.image, 720);
   const groups = colourGroups(product.variants);
   const only = product.variants.length === 1;
-  const firstTag = product.tag_ids.map((id) => ctx.shop.categories.find((c) => c.id === id)).find(Boolean);
+  const { tag: primaryTag, type } = leadTag(ctx.shop, product);
   const crumbs = breadcrumbs(ctx, [
-    ...(firstTag ? trail(ctx.shop, firstTag.id).map((c) => ({ name: labelOf(ctx.shop, c), path: `/c/${c.id}` })) : []),
+    ...(primaryTag ? trail(ctx.shop, primaryTag.id).map((c) => ({ name: labelOf(ctx.shop, c), path: `/c/${c.id}` })) : []),
     { name: product.name, path: `/p/${product.id}` },
   ]);
-  const similar = ((ctx.blocks.similar as ShopPage | null | undefined)?.products ?? [])
-    .filter((p) => p.id !== product.id)
-    .slice(0, 8);
+  const similar = ctx.blocks.similar as ShopPage | null | undefined;
+  const ld = productJsonLd(ctx, product);
   return frameOf(ctx)(ctx, {
     title: `${product.name} — ${ctx.shop.name}`,
     description:
@@ -378,18 +439,12 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     image,
     ogType: 'product',
     kind: 'product',
-    activeTag: firstTag ? trail(ctx.shop, firstTag.id)[0]?.id : undefined,
-    jsonLd: [productJsonLd(ctx, product), crumbs.ld],
+    activeTag: primaryTag ? trail(ctx.shop, primaryTag.id)[0]?.id : undefined,
+    jsonLd: [type ? { ...(ld as object), category: type.name } : ld, crumbs.ld],
     preload: copies ? { picture: copies, sizes: PRODUCT_SIZES } : null,
     body: html`${crumbs.markup}
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
-  <div class="ev-gallery">${
-    copies
-      ? html`<img src="${copies.src}" srcset="${copies.srcset}" sizes="${PRODUCT_SIZES}" alt="${product.name}" width="640" height="800" fetchpriority="high"${wideClass(copies.wide)}>`
-      : image
-        ? html`<img src="${image}" alt="${product.name}" width="640" height="800">`
-        : html`<div class="ev-noimg"></div>`
-  }</div>
+  <div class="ev-gallery">${gallery(ctx, product, image, copies)}</div>
   <div class="ev-buy">
     <h1>${product.name}</h1>
     <p class="ev-price-big"><span data-price>${priceLine(product)}</span></p>
@@ -411,7 +466,9 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ${deliveryBlock(ctx)}
   </div>
 </article>
-${similar.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar)}</section>` : ''}`,
+${similar?.products.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar.products)}
+${type ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/c/${type.id}?available=1">Увесь розділ «${type.name}» — ${similar.total} →</a></p>` : ''}
+</section>` : ''}`,
   });
 }
 
@@ -458,9 +515,9 @@ function filterForm(
     html`<label class="ev-size"><input type="checkbox" name="${name}" value="${value}"${checked ? raw(' checked') : ''}><span>${words}${
       hint ? html`<small>${hint}</small>` : ''
     }</span></label>`;
-  return html`<details class="ev-filters"${count ? raw(' open') : ''}>
-  <summary>Фільтри${count ? ` (${count})` : ''}</summary>
-  <form class="ev-filter-form" method="get" action="${ctx.root}${path}">
+  return html`<details class="ev-filters" data-shut-below="700"${count ? raw(' open') : ''}>
+  <summary aria-controls="ev-filter-panel">Фільтри${count ? ` (${count})` : ''}</summary>
+  <form class="ev-filter-form" id="ev-filter-panel" method="get" action="${ctx.root}${path}">
     ${Object.entries(keep).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
     <label class="ev-field">Порядок
       <select name="sort">${SORT_WORDS.map(
@@ -485,7 +542,7 @@ function filterForm(
     ${showSale ? html`<label class="ev-check"><input type="checkbox" name="sale" value="1"${listing.sale ? raw(' checked') : ''}> Лише зі знижкою</label>` : ''}
     <label class="ev-check"><input type="checkbox" name="available" value="1"${listing.available ? raw(' checked') : ''}> Лише в наявності</label>
     <div class="ev-filter-actions">
-      <button class="ev-btn" type="submit">Показати</button>
+      <button class="ev-btn" type="submit">Показати товари</button>
       ${changed ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}${path}${reset ? `?${reset}` : ''}">Скинути</a>` : ''}
     </div>
   </form>
@@ -618,4 +675,21 @@ ${page
 }
 
 /** The pages the template draws itself; the cart, the checkout and the rest are the base ones in its frame. */
-export const EVELIN_PAGES: Partial<PageSet> = { homePage, productPage, categoryPage, searchPage };
+/** An address that holds nothing: said plainly, with the ways on a lost buyer wants — the goods, the search, the types. */
+export function missingPage(ctx: PageCtx, what: string): Html {
+  const types = tileRow(ctx, TYPE_FOLDER, children(ctx.shop, TYPE_FOLDER), (c) => c.name, true);
+  return frameOf(ctx)(ctx, {
+    title: `${what} — ${ctx.shop.name}`,
+    path: '/',
+    noindex: true,
+    body: html`<h1>${what}</h1>
+<p>Можливо, посилання застаріло або товар уже прибрали з сайту.</p>
+<div class="ev-live-links"><a class="ev-btn" href="${ctx.root}/">На головну магазину</a> <a class="ev-btn ev-btn-quiet" href="${ctx.root}/search">Пошук</a></div>
+${types ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${types}</section>` : ''}`,
+  });
+}
+
+export const EVELIN_PAGES: Partial<PageSet> = {
+  homePage, productPage, categoryPage, searchPage, missingPage,
+  infoPage: (ctx) => infoPage(ctx, dispatch(ctx.shop)),
+};

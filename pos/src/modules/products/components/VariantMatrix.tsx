@@ -28,6 +28,8 @@ export interface MatrixVariant {
 }
 
 export interface MatrixResult {
+  /** Available even before prices are entered. */
+  colors: string[];
   /** What to send — the rows that are new and were not struck out. */
   variants: MatrixVariant[];
   /** How many cells the card already has (they are listed, never created twice). */
@@ -206,7 +208,8 @@ export function VariantMatrix({
     // Last: a price that is missing is the first thing to fix, and with no rows
     // to create there is nothing for an article to repeat on.
     if (live.length > 0) problem ??= articles.problem;
-    return { variants: problem ? [] : variants, already, problem };
+    const colors = [...new Set(live.map(row => row.cell.color).filter((c): c is string => !!c))];
+    return { variants: problem ? [] : variants, already, problem, colors };
   }, [rows, price, cost, qty, unit, existing, colours, sizes, articles]);
 
   // Report only a real change: the parent re-renders on every report, and the

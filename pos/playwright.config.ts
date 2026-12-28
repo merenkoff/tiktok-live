@@ -27,7 +27,7 @@ export default defineConfig({
     // that serve them skip (e2e/_private.ts) instead of failing the whole job
     // on a missing build script (open-core, POS_OPENCORE.md §5, O-2).
     command:
-      'VITE_REMOTE_ALLOW_DEV_KEY=1 npm run build && npm run build:stocktake-remote && node scripts/build-private-remotes.mjs && npm run preview -- --host localhost --port 4173',
+      'VITE_REMOTE_ALLOW_DEV_KEY=1 npm run build && npm run build:stocktake-remote && npm run build:products-remote && node scripts/build-private-remotes.mjs && npm run preview -- --host localhost --port 4173',
     url: 'http://localhost:4173',
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

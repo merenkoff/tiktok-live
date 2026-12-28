@@ -6,6 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { actionWord, authorOf, describeChange, formatValue } from './menuChangeWords';
 
 describe('menu change words', () => {
+  it('distinguishes a gallery reorder from adding or recoloring photos', () => {
+    const a = { url: '/a', color: null };
+    const b = { url: '/b', color: null };
+    expect(describeChange({ field: 'images', from: [a], to: [a, b] })).toBe('Фото товару: 1 → 2');
+    expect(describeChange({ field: 'images', from: [a, b], to: [b, a] })).toBe('Змінено порядок фото');
+    expect(describeChange({ field: 'images', from: [a], to: [{ ...a, color: 'білий' }] })).toBe('Змінено кольори фото');
+  });
+
   it('says a price change in hryvnias with the variant', () => {
     expect(describeChange({ field: 'variant.price_cents', variant: 'M', from: 5500, to: 6000 })).toBe(
       'Ціна (M): 55,00 ₴ → 60,00 ₴'

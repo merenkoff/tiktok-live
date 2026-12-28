@@ -26,6 +26,8 @@ const LiveDeskPage = lazyWithRetry(() =>
 const LiveSettingsPage = lazyWithRetry(() =>
   import('./pages/LiveSettingsPage').then((m) => ({ default: m.LiveSettingsPage }))
 );
+// ЕФ10: «Відкласти для покупця» beside «Оплатити» (TechDocs/POS_LIVE_DESK.md §21.3).
+const PutAsideAction = lazyWithRetry(() => import('./components/PutAsideAction'));
 
 export const TIKTOK_LIVE_MODULE_ID = 'tiktok-live';
 
@@ -65,4 +67,6 @@ export const tiktokLiveModule: RemoteModuleDescriptor = {
     // feed itself from the till rail.
     { to: '/admin/live', label: 'Прямий ефір', location: 'admin-sidebar', order: 60 },
   ],
+  // ЕФ10, Е17: the till's cart put aside for a buyer, to order on the site.
+  checkout: { Action: PutAsideAction },
 };

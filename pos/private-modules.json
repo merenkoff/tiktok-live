@@ -14,7 +14,8 @@
     "online-store",
     "store-group",
     "privat-terminal",
-    "ukrsib-terminal"
+    "ukrsib-terminal",
+    "online-pay"
   ],
   "libraries": ["fiscal-core"]
 }

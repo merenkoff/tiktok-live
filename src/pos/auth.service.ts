@@ -147,6 +147,8 @@ export interface AuthResponse {
      * for the desktop cashier (roadmap #13 Part C).
      */
     module_remotes: Record<string, string | ModuleRemoteEntry>;
+    /** The product editor can offer multiple photos even before the first card exists. */
+    product_gallery?: true;
     /**
      * Per-store menu appearance (label/icon/order per nav entry). It travels
      * with the login for the same reason the module set does: the desktop
@@ -498,6 +500,7 @@ function toAuthResponse(
       feedback_url: auth.feedbackUrl,
       enabled_modules: effectiveEnabledModules(auth.enabledModules),
       module_remotes: moduleRemotes,
+      ...(Object.prototype.hasOwnProperty.call(moduleRemotes, 'online-store') ? { product_gallery: true as const } : {}),
       nav_overrides: auth.navOverrides,
       bottles: facts.bottles,
       remote_kitchen: facts.remoteKitchen,

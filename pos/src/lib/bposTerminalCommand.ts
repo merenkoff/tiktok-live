@@ -10,7 +10,7 @@
  * terminals run B-POS Light is reached the same way, each by a module of its own.
  *
  * Host-owned like `privatTerminal`: the network is the desktop shell's, so it
- * ships only with a POS Release. Exported from `@pos/platform` since platform 28.
+ * ships only with a POS Release. Exported from `@pos/platform` since platform 29.
  */
 
 import { invoke } from '@tauri-apps/api/core';

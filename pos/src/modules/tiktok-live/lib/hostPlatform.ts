@@ -201,3 +201,33 @@ export function printSheet(): void {
   if (typeof hostPrint === 'function') (hostPrint as () => void)();
   else window.print();
 }
+
+// ── Optional capability: is the till online (ЕФ10) ─────────────────────────
+//
+// «Відкласти для покупця» holds goods on the server and writes nothing at the
+// till, so without a network it says «Потрібна мережа» rather than timing out.
+// A host without the offline store is the web, which is online when it runs.
+
+type OfflineStatusHook = (select: (s: { online: boolean }) => boolean) => boolean;
+// Read once, at the first call, and kept: the branch in `useOnline` is then a
+// constant for the page's life and React's hook order stays stable. Read in a
+// `try` — a module namespace that lacks the export may throw on access.
+let hostOfflineStatus: OfflineStatusHook | null | undefined;
+
+function offlineStatusHook(): OfflineStatusHook | null {
+  if (hostOfflineStatus === undefined) {
+    try {
+      const hook = (host as { useOfflineStatus?: unknown }).useOfflineStatus;
+      hostOfflineStatus = hasFn(hook) ? (hook as OfflineStatusHook) : null;
+    } catch {
+      hostOfflineStatus = null;
+    }
+  }
+  return hostOfflineStatus;
+}
+
+/** Whether the till has a network now, by the host's own word; true where the host cannot say. */
+export function useOnline(): boolean {
+  const hook = offlineStatusHook();
+  return hook ? hook((s) => s.online) : true;
+}

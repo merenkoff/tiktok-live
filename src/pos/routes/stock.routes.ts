@@ -5,7 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { ensureModule } from '../core/auth.js';
 import * as benchService from '../bench.service.js';
-import { saveProductImage } from '../uploads.service.js';
+import { saveStorePhoto } from '../product-images.js';
 import * as stockService from '../stock.service.js';
 import * as stockDocumentsService from '../stock-documents.service.js';
 import * as stockReportsService from '../stock-reports.service.js';
@@ -197,7 +197,7 @@ export function registerStockRoutes(fastify: FastifyInstance): void {
     try {
       const file = await request.file();
       if (!file) return reply.code(400).send({ error: 'file required' });
-      const saved = await saveProductImage(file);
+      const saved = await saveStorePhoto(auth.storeId, file);
       return reply.code(201).send(saved);
     } catch (error) {
       return reply.code(400).send({ error: errorMessage(error) });

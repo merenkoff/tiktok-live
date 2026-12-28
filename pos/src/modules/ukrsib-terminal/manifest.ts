@@ -13,7 +13,7 @@
 // host's `hardware.Card` and `checkout.cardTerminal` slots (platform 27).
 //
 // The network is the desktop shell's: the Tauri commands `bpos_terminal` /
-// `bpos_terminal_interrupt` (platform 28) ship with a POS Release and are named
+// `bpos_terminal_interrupt` (platform 29) ship with a POS Release and are named
 // after the protocol, so another bank's B-POS Light module reuses them and
 // `lib/bposTerminal.ts`. Desktop only — the web and the tablet have no sockets.
 

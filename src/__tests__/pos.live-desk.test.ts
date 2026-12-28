@@ -34,6 +34,7 @@ import {
   recordComment,
 } from '../pos/live-desk.service.js';
 import { clothingVertical, normalizeVariant } from '../pos/verticals/index.js';
+import { readMigration } from '../pos/migrations.js';
 import {
   applyPosMigrations,
   auth,
@@ -334,8 +335,12 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       night_pause: true,
       waitlist_limit: 10,
       paths: { link: true, reserves: true, bot: true },
-      frame_claims: false,
-      hoarder_lapses: 0,
+      // ЕФ9, Е2/Е3: on by default, after three lapsed holds.
+      frame_claims: true,
+      hoarder_lapses: 3,
+      // ЕФ10, Е21/Е19: a cart from the till holds 3 days; «Кошик за ніком» off.
+      till_hold_minutes: 4320,
+      nick_cart: false,
     });
 
     const none = await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(bare.sellerToken) });
@@ -451,8 +456,12 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
       night_pause: true,
       waitlist_limit: 10,
       paths: { link: true, reserves: true, bot: true },
-      frame_claims: false,
-      hoarder_lapses: 0,
+      // ЕФ9, Е2/Е3: on by default, after three lapsed holds.
+      frame_claims: true,
+      hoarder_lapses: 3,
+      // ЕФ10, Е21/Е19: a cart from the till holds 3 days; «Кошик за ніком» off.
+      till_hold_minutes: 4320,
+      nick_cart: false,
     });
     expect((await get(store.sellerToken)).statusCode).toBe(403);
     expect((await put({ hold_minutes: 240 }, store.sellerToken)).statusCode).toBe(403);
@@ -485,10 +494,12 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     const set = await frame({ product_id: productId, code: 'а12' });
     expect(set.json()).toEqual({ live: true, product_id: productId, code: 'A12' });
 
-    // Off (the default): «беру 104» is chat.
+    // Switched off by the owner: «беру 104» is chat.
+    await pool.query(`INSERT INTO pos_live_settings (store_id, frame_claims) VALUES ($1, FALSE)`, [store.storeId]);
     expect(await comment('беру 104', buyer(), broadcast.id)).toBeNull();
 
-    await pool.query(`INSERT INTO pos_live_settings (store_id, frame_claims) VALUES ($1, TRUE)`, [store.storeId]);
+    // On — the default since ЕФ9 (Е2), a store with no settings saved included.
+    await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
     const taken = await comment('беру 104', buyer(), broadcast.id);
     expect(taken).toMatchObject({ status: 'held', source: 'frame', code: 'A12', variant: { id: v104 } });
     const plus = await comment('+', buyer(), broadcast.id);
@@ -670,4 +681,104 @@ describe.skipIf(!hasDb)('the broadcast desk — claims and holds (ЕФ2)', () =>
     expect(await comment('беру❤️', buyer(), broadcast.id)).toMatchObject({ status: 'needs_size', source: 'frame' });
     expect(await comment('😍😍', buyer(), broadcast.id)).toBeNull();
   });
+
+  // ── ЕФ9-А ──────────────────────────────────────────────────────────
+
+  it('holds what is free of «x2» and queues the rest as a claim of its own (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const b = buyer();
+    const claim = await comment('A12 98 x2', b, broadcast.id);
+    expect(claim).toMatchObject({ status: 'held', quantity: 1, requested: 1 });
+    const desk = (await readDesk(store.storeId, broadcast.id)).claims;
+    const rest = desk.find((c) => c.id !== claim!.id && c.buyer?.id === claim!.buyer!.id);
+    expect(rest).toMatchObject({ status: 'waitlist', quantity: 1, requested: 1, note: 'remainder', variant: { id: v98 } });
+    expect(rest?.waitlist_position).toBe(1);
+    // It keeps the first claim's place: one who wrote later stands behind it.
+    const later = await comment('A12 98', buyer(), broadcast.id);
+    const places = new Map((await readDesk(store.storeId, broadcast.id)).claims.map((c) => [c.id, c.waitlist_position]));
+    expect(places.get(later!.id)).toBe(2);
+  });
+
+  it('queues the rest of a «x2» that gets only part of the goods when its turn comes (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const first = await comment('K7', buyer(), broadcast.id);
+    const second = await comment('K7 x2', buyer(), broadcast.id);
+    expect(second).toMatchObject({ status: 'waitlist', requested: 2 });
+    await cancelClaim(store.storeId, first!.id);
+    const desk = (await readDesk(store.storeId, broadcast.id)).claims.filter((c) => c.buyer?.id === second!.buyer!.id);
+    expect(desk.find((c) => c.id === second!.id)).toMatchObject({ status: 'held', quantity: 1, requested: 1 });
+    expect(desk.find((c) => c.id !== second!.id)).toMatchObject({ status: 'waitlist', quantity: 1, note: 'remainder' });
+  });
+
+  it('gives what a «x2» let go to the next in the queue, not back to the same buyer (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await comment('K7 x2', buyer(), broadcast.id);
+    const next = await comment('K7', buyer(), broadcast.id);
+    expect(next).toMatchObject({ status: 'waitlist', waitlist_position: 2 });
+    await cancelClaim(store.storeId, claim!.id);
+    const desk = (await readDesk(store.storeId, broadcast.id)).claims;
+    expect(desk.find((c) => c.id === next!.id)).toMatchObject({ status: 'held' });
+    // The rest of the same «x2» closed with it.
+    expect(desk.find((c) => c.note === 'remainder')).toMatchObject({ status: 'cancelled', reason: 'desk' });
+  });
+
+  it('puts the rest of a lapsed «x2» behind the others in the queue (ЕФ9, Е7)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    const claim = await comment('K7 x2', buyer(), broadcast.id);
+    const next = await comment('K7', buyer(), broadcast.id);
+    await endBroadcast(store.storeId, 'stop');
+    const lapse = async (id: number) => {
+      await pool.query(`UPDATE pos_live_claims SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [id]);
+      await expireLiveClaims();
+      return (await readDesk(store.storeId, broadcast.id)).claims;
+    };
+    const first = await lapse(claim!.id);
+    expect(first.find((c) => c.id === claim!.id)).toMatchObject({ status: 'expired' });
+    expect(first.find((c) => c.id === next!.id)).toMatchObject({ status: 'held' });
+    expect(first.find((c) => c.note === 'remainder')).toMatchObject({ status: 'waitlist', waitlist_position: 1 });
+    // It still has its turn once the others had theirs.
+    const second = await lapse(next!.id);
+    expect(second.find((c) => c.note === 'remainder')).toMatchObject({ status: 'held' });
+  });
+
+  it('gives goods back on the shelf to the queue only when the desk says so (ЕФ9, Е8)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
+    await comment('K7', buyer(), broadcast.id);
+    const queued = await comment('K7', buyer(), broadcast.id);
+    expect(queued).toMatchObject({ status: 'waitlist', free_now: 0 });
+
+    // A receipt brought one more: nothing moves by itself, the desk sees it is free.
+    await setStock(oneVariant, 2);
+    const seen = (await readDesk(store.storeId, broadcast.id)).claims.find((c) => c.id === queued!.id);
+    expect(seen).toMatchObject({ status: 'waitlist', free_now: 1 });
+
+    const promote = (variant_id: unknown, token = store.sellerToken) =>
+      app.inject({ method: 'POST', url: '/api/pos/live/waitlist/promote', headers: auth(token), payload: { variant_id } });
+    const res = await promote(oneVariant);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ promoted: 1, claim_ids: [queued!.id] });
+    const now = (await readDesk(store.storeId, broadcast.id)).claims.find((c) => c.id === queued!.id);
+    expect(now).toMatchObject({ status: 'held', free_now: null });
+    expect(now?.expires_at).toBeNull();
+    // Nothing more to give: the same answer, no error.
+    expect((await promote(oneVariant)).json()).toEqual({ promoted: 0, claim_ids: [] });
+    // Another store's variant, or nothing at all, is refused.
+    const other = await seedProduct(bare.storeId, { name: 'Чуже', attributes: { size: '1' }, quantity: 3 });
+    expect((await promote(other.variantId)).statusCode).toBe(404);
+    expect((await promote(undefined)).statusCode).toBe(400);
+    expect((await promote(oneVariant, bare.sellerToken)).statusCode).toBe(404);
+  });
+
+  it('turns «беру» and «лише після оплати» on once for stores that saved before, never after (ЕФ9, Е2/Е3)', async () => {
+    await pool.query(`INSERT INTO pos_live_settings (store_id, frame_claims, hoarder_lapses) VALUES ($1, FALSE, 0)`, [
+      store.storeId,
+    ]);
+    // Every boot runs the migration again: an owner's «off» after it stays off.
+    await pool.query(readMigration('156_pos_live_defaults.sql'));
+    const { rows } = await pool.query(`SELECT frame_claims, hoarder_lapses FROM pos_live_settings WHERE store_id = $1`, [
+      store.storeId,
+    ]);
+    expect(rows[0]).toEqual({ frame_claims: false, hoarder_lapses: 0 });
+  });
 });
+

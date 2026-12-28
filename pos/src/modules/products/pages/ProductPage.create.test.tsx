@@ -33,6 +33,7 @@ const setVertical = (id: 'clothing' | 'flowers') => {
 };
 
 const getProducts = vi.fn<[], Promise<Product[]>>();
+let online = false;
 const createProduct = vi.fn();
 const setProductTags = vi.fn(() => Promise.resolve([]));
 const setProductModifierGroups = vi.fn(() => Promise.resolve([]));
@@ -42,8 +43,11 @@ vi.mock('@pos/platform', async () => {
   return {
     ...real,
     useVertical: () => vertical,
-    useAuthStore: () => null,
+    useAuthStore: (select: (s: unknown) => unknown) => online ? select({
+      auth: { staff: { role: 'owner' }, store: { product_gallery: true, module_remotes: { 'online-store': 'url' } } },
+    }) : null,
     api: {
+      uploadProductImage: async () => ({ url: '/uploaded' }),
       getProducts: () => getProducts(),
       getTags: () => Promise.resolve([{ id: 1, name: 'Новинки', parent_id: null, color: null, show_in_catalog_bar: false }]),
       listModifierGroups: () =>
@@ -102,6 +106,7 @@ function Probe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  online = false;
   setVertical('clothing');
   getProducts.mockResolvedValue([card(7, 'Костюмчик Зайчик', [variant(70, 7, 'блакитний', '86')])]);
   createProduct.mockResolvedValue({ id: 99 });
@@ -309,4 +314,74 @@ describe('the create page — the price is never invented', () => {
       variants: [{ attributes: { color: 'рожева' }, price_cents: 12000, quantity: 30 }],
     });
   });
+});
+
+
+it.each([true, false])('checks the catalogue after a lost creation reply (found = %s)', async found => {
+  online = true;
+  const user = userEvent.setup();
+  const form = await openCreate();
+  await user.type(form.getByPlaceholderText('Назва'), 'Реглан');
+  await user.type(form.getByLabelText('Новий колір'), 'блакитний{Enter}');
+  await user.click(sizes(form).getByRole('button', { name: '86' }));
+  await user.type(form.getByPlaceholderText('Ціна, грн'), '350');
+  await user.upload(form.getByLabelText('Файли фото'), new File(['a'], 'a.jpg', { type: 'image/jpeg' }));
+  createProduct.mockImplementationOnce(async () => {
+    const created = { ...card(99, 'Реглан', []), images: [{ url: '/uploaded', color: null }] };
+    getProducts.mockResolvedValue(found ? [created] : []);
+    throw new Error('timeout');
+  });
+  const create = form.getByRole('button', { name: 'Створити' });
+  await user.click(create);
+  if (found) {
+    await screen.findByText('Картка');
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin/products/99');
+  } else {
+    await screen.findByText(/спершу перевіримо, чи товар уже є в списку/);
+    expect(create).toBeEnabled();
+  }
+  expect(createProduct).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('after a lost reply «Створити» looks first, then creates only if nothing came (came = %s)', async came => {
+  online = true;
+  const user = userEvent.setup();
+  const form = await openCreate();
+  await user.type(form.getByPlaceholderText('Назва'), 'Реглан');
+  await user.type(form.getByLabelText('Новий колір'), 'блакитний{Enter}');
+  await user.click(sizes(form).getByRole('button', { name: '86' }));
+  await user.type(form.getByPlaceholderText('Ціна, грн'), '350');
+  await user.upload(form.getByLabelText('Файли фото'), new File(['a'], 'a.jpg', { type: 'image/jpeg' }));
+  createProduct.mockImplementationOnce(async () => {
+    getProducts.mockResolvedValue([]);
+    throw new Error('timeout');
+  });
+  const create = form.getByRole('button', { name: 'Створити' });
+  await user.click(create);
+  await screen.findByText(/спершу перевіримо/);
+  // Meanwhile the first request did (or did not) make the card.
+  const created = { ...card(99, 'Реглан', []), images: [{ url: '/uploaded', color: null }] };
+  getProducts.mockResolvedValue(came ? [created] : []);
+  if (!came) createProduct.mockResolvedValueOnce({ id: 100 });
+  await user.click(create);
+  await screen.findByText('Картка');
+  expect(screen.getByTestId('where')).toHaveTextContent(came ? '/admin/products/99' : '/admin/products/100');
+  expect(createProduct).toHaveBeenCalledTimes(came ? 1 : 2);
+});
+
+it('creates a card with no photos in a gallery store without an empty gallery, and never looks for it', async () => {
+  online = true;
+  const user = userEvent.setup();
+  const form = await openCreate();
+  await user.type(form.getByPlaceholderText('Назва'), 'Реглан');
+  await user.type(form.getByLabelText('Новий колір'), 'блакитний{Enter}');
+  await user.click(sizes(form).getByRole('button', { name: '86' }));
+  await user.type(form.getByPlaceholderText('Ціна, грн'), '350');
+  getProducts.mockClear();
+  createProduct.mockRejectedValueOnce(new Error('timeout'));
+  await user.click(form.getByRole('button', { name: 'Створити' }));
+  await waitFor(() => expect(createProduct).toHaveBeenCalledTimes(1));
+  expect(createProduct.mock.calls[0]![0]).not.toHaveProperty('images');
+  expect(screen.queryByText(/спершу перевіримо/)).toBeNull();
+  expect(getProducts).not.toHaveBeenCalled();
 });

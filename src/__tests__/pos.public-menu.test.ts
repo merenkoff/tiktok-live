@@ -106,8 +106,10 @@ describe.skipIf(!hasDb)('POS guest QR menu', () => {
         { size: 'S', price: 5000, qty: 10 },
         { size: 'M', price: 6000, qty: 0 },
       ],
-      { description: 'Ніжний <b>смак</b>', image_url: 'javascript:alert(1)' }
+      { description: 'Ніжний <b>смак</b>' }
     );
+    // A pre-gallery legacy value: new product writes reject arbitrary URLs.
+    await pool.query('UPDATE pos_products SET image_url=$1 WHERE id=$2', ['javascript:alert(1)', latte.id]);
     await tagIt(latte.id, coffee.id);
     let milk = await modifiers.createGroup(store.storeId, { name: 'Молоко', min_select: 0, max_select: 1 });
     milk = await modifiers.createModifier(store.storeId, milk.id, { name: 'звичайне', is_default: true });

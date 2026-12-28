@@ -134,5 +134,14 @@
     "verticals": [],
     "requires": [],
     "description": "Каса сама надсилає суму оплати карткою на термінал Ingenico Укрсиббанку (протокол B-POS Light) й чекає відповідь банку. Лише десктопна каса."
+  },
+  "online-pay": {
+    "title": "Оплата карткою на сайті",
+    "routePath": "/online-pay",
+    "nav": [{ "label": "Оплата карткою", "location": "admin-sidebar", "order": 45, "icon": "CreditCard" }],
+    "icon": "CreditCard",
+    "verticals": [],
+    "requires": ["online-store"],
+    "description": "Оплата замовлень із сайту карткою через LiqPay: ключі, перемикач, коли пробивається чек, тестова оплата й картки дитячих виплат."
   }
 }

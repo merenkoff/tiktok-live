@@ -211,6 +211,14 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       return `${OWN}/${host}${url.startsWith('/') ? url : `/${url}`}`;
     },
   });
+  // ЕФ9: «Прибрати» on the broadcast cart is a plain form, so it works without
+  // the script; since ЕФ10 the nick forms are too, so the fields are read
+  // (strings only, the last of a repeated name).
+  app.addContentTypeParser(
+    'application/x-www-form-urlencoded',
+    { parseAs: 'string', bodyLimit: 16384 },
+    (_request, body, done) => done(null, Object.fromEntries(new URLSearchParams(String(body))))
+  );
   const assets = buildManifest(options.publicDir ?? PUBLIC_DIR);
   const registry = options.templates ?? REGISTRY;
   const sitemaps = new Map<string, { at: number; xml: string }>();
@@ -310,6 +318,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   /** The page context of a resolved store, drawn with `template`. */
   function ctxOf(at: Where, template: StoreTemplate, look: string | null): PageCtx {
     return {
+      now: now(),
       shop: at.shop,
       root: at.root,
       publicBase: config.publicBase,
@@ -585,7 +594,61 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       try {
         const cart = await api.liveCart(ctx.shop.code, token);
         if (!cart) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
-        return send(reply, pagesOf(ctx).liveCartPage(ctx, token, cart), 200, 'no-store');
+        // ЕФ10: back from «Зберегти нік» (a form, so no script is needed).
+        const named = (request.query as { named?: string }).named === '1';
+        return send(reply, pagesOf(ctx).liveCartPage(ctx, token, cart, named ? { handle: 'saved' } : undefined), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    // ЕФ10, Е20: the buyer names their TikTok nick on the cart the shop made at
+    // the till. Only remembered — the shop joins it to a broadcast buyer by
+    // hand — so a mistyped nick is said on the same page, never a dead end.
+    app.post(`${prefix}/l/:token/handle`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const token = (request.params as { token: string }).token;
+      if (!LIVE_TOKEN_RE.test(token)) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+      const handle = String((request.body as { handle?: unknown } | undefined)?.handle ?? '').slice(0, 60);
+      try {
+        const answer = await api.raw(ctx.shop.code, `/live/${token}/handle`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ handle }),
+        });
+        if (answer.status === 404) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        if (answer.status >= 500 || answer.status === 0) throw new Error(`handle answered ${answer.status}`);
+        if (answer.status < 300) return reply.header('Cache-Control', 'no-store').redirect(`${ctx.root}/l/${token}?named=1`, 303);
+        const cart = await api.liveCart(ctx.shop.code, token);
+        if (!cart) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        const said = (answer.body as { error?: unknown } | null)?.error;
+        return send(
+          reply,
+          pagesOf(ctx).liveCartPage(ctx, token, cart, { handle: typeof said === 'string' ? said : 'Не вдалося зберегти нік — перевірте, як він написаний.', typed: handle }),
+          400,
+          'no-store'
+        );
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    // ЕФ9, Е6: «Прибрати» — the buyer takes one hold out of the cart (a form
+    // button, so no script is needed); back to the cart, which shows it gone.
+    app.post(`${prefix}/l/:token/remove/:claimId`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const { token, claimId } = request.params as { token: string; claimId: string };
+      if (!LIVE_TOKEN_RE.test(token) || !/^[1-9][0-9]{0,17}$/.test(claimId)) {
+        return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+      }
+      try {
+        const answer = await api.raw(ctx.shop.code, `/live/${token}/claims/${claimId}/remove`, { method: 'POST' });
+        if (answer.status === 404) return send(reply, pagesOf(ctx).missingPage(ctx, 'Посилання не знайдено'), 404, 'no-store');
+        // A 409 (the hold already went) shows the cart as it is now, too.
+        if (answer.status >= 500) throw new Error(`remove answered ${answer.status}`);
+        return reply.header('Cache-Control', 'no-store').redirect(`${ctx.root}/l/${token}`, 303);
       } catch (error) {
         return failed(reply, error);
       }
@@ -600,6 +663,51 @@ export function buildServer(options: BuildOptions): FastifyInstance {
         const info = await api.liveVerifyInfo(ctx.shop.code);
         if (!info) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
         return send(reply, pagesOf(ctx).liveReservePage(ctx, info), 200, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    // ЕФ10, Е19: «Кошик за ніком» — a plain form. A cart that opens goes to
+    // its day's key (`/l/<key>`); anything else is said on the same page with
+    // what the buyer typed kept, so they only add the phone.
+    app.post(`${prefix}/live/nick`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const nick = String(body.nick ?? '').slice(0, 60);
+      const phone = String(body.phone ?? '').slice(0, 20);
+      const website = String(body.website ?? '').slice(0, 200);
+      try {
+        const info = await api.liveVerifyInfo(ctx.shop.code);
+        if (!info || !info.nick_cart) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
+        const answer = await api.raw(ctx.shop.code, '/live-cart-by-nick', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nick, phone, website }),
+        });
+        if (answer.status >= 500 || answer.status === 0) throw new Error(`nick cart answered ${answer.status}`);
+        const found = answer.status < 300 ? (answer.body as { token?: unknown; phone_needed?: unknown } | null) : null;
+        if (found && typeof found.token === 'string' && LIVE_TOKEN_RE.test(found.token)) {
+          return reply.header('Cache-Control', 'no-store').redirect(`${ctx.root}/l/${found.token}`, 303);
+        }
+        const said = (answer.body as { error?: unknown } | null)?.error;
+        const message =
+          found && found.phone_needed === true
+            ? phone
+              ? 'Цей кошик закріплено за іншим номером. Вкажіть номер, на який його оформлено, або напишіть продавцю.'
+              : 'За цим кошиком уже є номер телефону. Вкажіть його — і кошик відкриється.'
+            : typeof said === 'string'
+              ? said
+              : 'Кошика за цим ніком немає — напишіть нам.';
+        // A nick with nothing held is no missing page: the page is there, the cart is not.
+        const status = answer.status === 429 ? 429 : answer.status === 400 ? 400 : 200;
+        return send(
+          reply,
+          pagesOf(ctx).liveReservePage(ctx, info, { nick, phone, message, phoneNeeded: found?.phone_needed === true }),
+          status,
+          'no-store'
+        );
       } catch (error) {
         return failed(reply, error);
       }

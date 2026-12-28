@@ -547,6 +547,8 @@ describe.skipIf(!hasDb)('POS products & catalog routes', () => {
       expect(res.statusCode).toBe(201);
       expect(res.json().url).toBe(`/pos-uploads/${res.json().filename}`);
       uploaded.push(res.json().filename);
+      const owner = await pool.query('SELECT store_id FROM pos_product_uploads WHERE url=$1', [res.json().url]);
+      expect(Number(owner.rows[0].store_id)).toBe(store.storeId);
     });
 
     it('serves the stored file back over the static prefix', async () => {

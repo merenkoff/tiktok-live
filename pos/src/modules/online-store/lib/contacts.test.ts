@@ -59,6 +59,8 @@ describe('the contacts form', () => {
   });
 
   it('names the parts of the page that are not saved yet', () => {
+    expect(unsavedParts(false, false, true)).toEqual(['вміст вітрини']);
+    expect(unsavedParts(true, true, true)).toEqual(['налаштування сайту', 'контакти й логотип', 'вміст вітрини']);
     expect(unsavedParts(false, false)).toEqual([]);
     expect(unsavedParts(false, true)).toEqual(['контакти й логотип']);
     expect(unsavedParts(true, true)).toEqual(['налаштування сайту', 'контакти й логотип']);
