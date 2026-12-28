@@ -32,7 +32,8 @@
 //   shop's MCC can keep: `programs.child_cards` is accepted only with an MCC of
 //   appendix 1 (`child-cards.ts`) and the day it was checked, the old
 //   «пакунок малюка» cards only beside it and with the day the shop was
-//   confirmed on their list. The note belongs to the contract with the bank,
+//   confirmed on their list. Neither day may be later than today on the
+//   store's calendar: an answer nobody gave yet proves nothing. The note belongs to the contract with the bank,
 //   not to the keys: new keys keep it. A switch whose MCC a later edition of
 //   the appendix drops reads as off, its note kept.
 
@@ -40,6 +41,7 @@ import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { pool } from '../../db.js';
 import { decryptSecrets, encryptSecrets, isSecretsKeyConfigured, SECRETS_KEY_VERSION } from '../core/secrets.js';
+import { readStoreClock } from '../core/storeClock.js';
 import { activeRegisters } from '../fiscal/routing.js';
 import { childCardList, childCardMcc, isChildCardMcc } from './child-cards.js';
 import { AcquiringError } from './errors.js';
@@ -252,8 +254,12 @@ const SWITCHES = ['child_cards', 'old_packet'] as const;
 /**
  * The owner's note of the MCC check and its switches, replaced wholesale; null
  * clears it. A switch is written only as `true`: off is its absence.
+ *
+ * `today` (`YYYY-MM-DD` on the store's calendar) is what a save passes: a check
+ * dated later than it has not happened yet and is refused. Reading a stored
+ * note passes none — its days were judged when it was saved.
  */
-export function normalizePrograms(raw: unknown): AcquiringPrograms {
+export function normalizePrograms(raw: unknown, today?: string): AcquiringPrograms {
   if (raw === null) return {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AcquiringInputError('Відмітка про MCC має бути об\'єктом.');
@@ -276,10 +282,20 @@ export function normalizePrograms(raw: unknown): AcquiringPrograms {
       if (!isCalendarDay(text)) {
         throw new AcquiringInputError('Дата перевірки MCC — справжній день у форматі РРРР-ММ-ДД.');
       }
+      if (today !== undefined && text > today) {
+        throw new AcquiringInputError(
+          'Дата перевірки MCC ще не настала. Вкажіть день, коли банк назвав MCC магазину, — сьогоднішній або раніший.'
+        );
+      }
       out.mcc_checked_on = text;
     } else if (key === 'old_packet_listed_on') {
       if (!isCalendarDay(text)) {
         throw new AcquiringInputError('Дата відповіді про перелік — справжній день у форматі РРРР-ММ-ДД.');
+      }
+      if (today !== undefined && text > today) {
+        throw new AcquiringInputError(
+          'Дата відповіді про перелік ще не настала. Вкажіть день, коли надійшла відповідь, — сьогоднішній або раніший.'
+        );
       }
       out.old_packet_listed_on = text;
     } else if (key === 'note') {
@@ -562,7 +578,10 @@ export async function saveAcquiring(
   body: AcquiringPatch
 ): Promise<AcquiringSettingsView> {
   const keys = keysPatch(body);
-  const programs = body.programs === undefined ? undefined : normalizePrograms(body.programs);
+  const programs =
+    body.programs === undefined
+      ? undefined
+      : normalizePrograms(body.programs, (await readStoreClock(storeId)).today);
   if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
     throw new AcquiringInputError('Перемикач оплати: так або ні.');
   }

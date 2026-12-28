@@ -22,6 +22,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { localDateString } from '../pos/core/localDate.js';
 import { generateSecretsKey } from '../pos/core/secrets.js';
 import { AcquiringError } from '../pos/acquiring/errors.js';
 import { liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
@@ -138,6 +139,21 @@ describe('acquiring settings — pure rules', () => {
     );
     expect(() => normalizePrograms({ ...base, child_cards: true, old_packet: true })).toThrow(/31\.12\.2025/);
     expect(() => normalizePrograms({ ...base, old_packet_listed_on: '2026-02-30' })).toThrow(/справжній день/);
+  });
+
+  it('refuses a check or an answer dated later than today, and takes today\'s', () => {
+    const today = '2026-12-28';
+    const base = { mcc: '5641', mcc_checked_on: today, child_cards: true };
+    expect(normalizePrograms(base, today)).toEqual(base);
+    expect(() => normalizePrograms({ ...base, mcc_checked_on: '2026-12-29' }, today)).toThrow(/MCC ще не настала/);
+    expect(() => normalizePrograms({ ...base, mcc_checked_on: '2027-12-20' }, today)).toThrow(/MCC ще не настала/);
+    // Also without the switch: the same day would open it at the next save.
+    expect(() => normalizePrograms({ mcc: '5641', mcc_checked_on: '2026-12-29' }, today)).toThrow(/ще не настала/);
+    const old = { ...base, old_packet: true, old_packet_listed_on: today };
+    expect(normalizePrograms(old, today)).toEqual(old);
+    expect(() => normalizePrograms({ ...old, old_packet_listed_on: '2026-12-29' }, today)).toThrow(
+      /про перелік ще не настала/
+    );
   });
 
   it('strips the payer\'s personal fields at any depth, keeping the rest', () => {
@@ -444,6 +460,25 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     const saved = await save({ programs: CHILD });
     expect(saved.statusCode).toBe(200);
     expect(saved.json().programs).toEqual(CHILD);
+  });
+
+  it('judges the day of the check on the store\'s calendar, not the server\'s', async () => {
+    // 23:30 UTC on 28 December is already the 29th in Kyiv.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-28T23:30:00Z'));
+      expect(localDateString('Europe/Kyiv')).toBe('2026-12-29');
+      const tomorrow = await save({ programs: { ...CHILD, mcc_checked_on: '2026-12-30' } });
+      expect(tomorrow.statusCode).toBe(400);
+      expect(tomorrow.json().error).toMatch(/ще не настала/);
+      expect((await view()).programs).toEqual({});
+
+      const today = await save({ programs: { ...CHILD, mcc_checked_on: '2026-12-29' } });
+      expect(today.statusCode).toBe(200);
+      expect(today.json().programs).toEqual({ ...CHILD, mcc_checked_on: '2026-12-29' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the note and its switches through new keys: the MCC is the bank contract\'s, not the keys\'', async () => {
