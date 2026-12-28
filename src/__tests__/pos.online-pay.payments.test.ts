@@ -413,6 +413,8 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(attempt.testing).toBe(true);
     expect(await salesOf(order.id)).toHaveLength(0);
     expect((await buyerOrder(uuid)).card_payment.state).toBe('paid');
+    const card = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${order.id}`, headers: owner() });
+    expect(card.json().card).toEqual({ paid: true, testing: true, reversed: false });
   });
 
   it('with the receipt at handover, a payment sells nothing and the till sells it as that card payment (ОП-Д19)', async () => {
@@ -420,7 +422,13 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     const uuid = await placeOrder();
     const order = await orderRow(uuid);
     const ref = await refOf(uuid);
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/api/pos/online-orders?status=active', headers: owner() }))
+        .json()
+        .orders.find((o: { id: number }) => o.id === Number(order.id));
+    expect((await listed()).card).toEqual({ paid: false, testing: false, reversed: false });
     expect((await notify(notification(ref, { payment_id: 999001 }))).statusCode).toBe(200);
+    expect((await listed()).card).toEqual({ paid: true, testing: false, reversed: false });
 
     expect(await salesOf(order.id)).toHaveLength(0);
     const held = await orderRow(uuid);
@@ -442,6 +450,19 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(Number((await attempts(order.id))[0].sale_id)).toBe(saleId);
     // A till with nothing to send may sell it too.
     expect(sold.json().staff_name ?? '').not.toBe('Сайт');
+  });
+
+  it('an order whose money went back is not one that waits for a payment (ОП4-В)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV }, { receipt_at: 'handover' });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref, { payment_id: 999002 }))).statusCode).toBe(200);
+    expect((await notify(notification(ref, { payment_id: 999002, status: 'reversed' }))).statusCode).toBe(200);
+    const read = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${order.id}`, headers: owner() });
+    expect(read.json().card).toEqual({ paid: false, testing: false, reversed: true });
+    // …and the site takes no second payment of it.
+    expect((await buyerOrder(uuid)).card_payment.can_retry).toBe(false);
   });
 
   it('money we did not ask for sells nothing and asks the owner', async () => {
