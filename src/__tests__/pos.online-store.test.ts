@@ -188,6 +188,63 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect((await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${hidden.productId}` })).statusCode).toBe(404);
   });
 
+  it('says who sells and the public offer, both the owner\'s, and refuses half a seller (158)', async () => {
+    const url = `/api/pos/public/shop/${store.slug}`;
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: '/api/pos/online-store/settings', headers: auth(store.ownerToken), payload });
+    try {
+      expect((await app.inject({ method: 'GET', url })).json()).toMatchObject({ seller: null, offer: null });
+      const offer = 'Ї'.repeat(20000);
+      const saved = await patch({ seller: { name: ' ФОП Коваль Олена ', tax_id: '1234567890' }, offer });
+      expect(saved.statusCode).toBe(200);
+      const shop = (await app.inject({ method: 'GET', url })).json();
+      expect(shop.seller).toEqual({ name: 'ФОП Коваль Олена', tax_id: '1234567890', address: null });
+      expect(shop.offer).toHaveLength(20000);
+
+      // A save that does not name them keeps them (an older client).
+      expect((await patch({ title: 'Крамниця' })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url })).json().seller.name).toBe('ФОП Коваль Олена');
+
+      for (const bad of [
+        { seller: { tax_id: '1234567890' } },
+        { seller: { name: 'ФОП', tax_id: '123' } },
+        { seller: { name: 'ФОП', iban: 'UA' } },
+        { seller: 'ФОП' },
+        { offer: 'x'.repeat(20001) },
+        { complete_only: 'так' },
+      ]) {
+        const res = await patch(bad);
+        expect(res.statusCode, JSON.stringify(bad).slice(0, 60)).toBe(400);
+      }
+    } finally {
+      await patch({ seller: null, offer: null });
+    }
+    expect((await app.inject({ method: 'GET', url })).json()).toMatchObject({ seller: null, offer: null });
+  });
+
+  it('shows only goods with a photo and a description where the owner asked for finished cards (158)', async () => {
+    const full = await seedProduct(store.storeId, { name: 'Готова картка' });
+    const bareCard = await seedProduct(store.storeId, { name: 'Гола картка' });
+    await pool.query(`UPDATE pos_products SET image_url = '/pos-uploads/a.jpg', description = 'Бавовна' WHERE id = $1`, [full.productId]);
+    const seen = async (id: number) =>
+      (await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${id}` })).statusCode;
+    try {
+      expect(await seen(bareCard.productId)).toBe(200);
+      await enable(store.storeId, { complete_only: true });
+      expect(await seen(full.productId)).toBe(200);
+      expect(await seen(bareCard.productId)).toBe(404);
+      // Nor can it be ordered from the site.
+      expect((await place(order(bareCard.variantId))).statusCode).not.toBe(201);
+      // A photo alone is not enough; with words it comes back by itself.
+      await pool.query(`UPDATE pos_products SET image_url = '/pos-uploads/b.jpg', description = '  ' WHERE id = $1`, [bareCard.productId]);
+      expect(await seen(bareCard.productId)).toBe(404);
+      await pool.query(`UPDATE pos_products SET description = 'Вовна' WHERE id = $1`, [bareCard.productId]);
+      expect(await seen(bareCard.productId)).toBe(200);
+    } finally {
+      await pool.query(`UPDATE pos_online_store SET complete_only = FALSE WHERE store_id = $1`, [store.storeId]);
+    }
+  });
+
   it('gives a product the photo\'s size and its smaller copies, and null for a picture it does not hold (ПШ1-В)', async () => {
     setUploadSizesForTests(true); // under vitest an upload cuts no sizes unless a test asks
     const photo = await saveImageBuffer(

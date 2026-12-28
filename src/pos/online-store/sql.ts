@@ -23,8 +23,14 @@ export const SHOP_ORDERABLE_SQL = `
     WHERE pg.product_id = p.id AND g.is_active AND g.min_select > 0
   )`;
 
-/** The products a storefront may show: what it may order, unless the owner hid it from the site. */
-export const SHOP_VISIBLE_SQL = `${SHOP_ORDERABLE_SQL} AND NOT p.online_hidden`;
+/**
+ * The products a storefront may show: what it may order, unless the owner hid
+ * it from the site — and, in a store that shows only finished cards
+ * (`complete_only`, migration 158), only goods with a photo and a description.
+ */
+export const SHOP_VISIBLE_SQL = `${SHOP_ORDERABLE_SQL} AND NOT p.online_hidden
+  AND ((COALESCE(btrim(p.image_url), '') <> '' AND COALESCE(btrim(p.description), '') <> '')
+    OR NOT EXISTS (SELECT 1 FROM pos_online_store os WHERE os.store_id = p.store_id AND os.complete_only))`;
 
 /**
  * What a BUYER reads as the product's name: the website's own (migration 153),

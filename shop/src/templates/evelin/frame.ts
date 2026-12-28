@@ -24,6 +24,19 @@ import { channels, roomOf, type Channel } from './channels.js';
 import { airRibbon, contents, lastPage, news, pageEnd } from './parts.js';
 
 export const BRAND = 't/evelin/brand';
+
+/**
+ * Card payment on the site goes through LiqPay, whose rules ask for its logo —
+ * the file of its brand book as it is, on white. Until the storefront may offer
+ * it (`card_online`) the words say it is being connected, never that it works.
+ */
+export function cardPay(ctx: PageCtx): Html | undefined {
+  if (!ctx.shop.offer) return undefined;
+  const on = (ctx.shop.payment_methods as string[]).includes('card_online');
+  return html`<div class="ev-cardpay"><img src="${ctx.asset(`${BRAND}/liqpay.svg`)}" alt="LiqPay" width="96" height="20" loading="lazy"><p>${
+    on ? 'Оплата карткою на сайті — через LiqPay' : 'Оплату карткою на сайті підключаємо'
+  }</p></div>`;
+}
 /** Day or night: decided on the device, before the page is painted (loaded in the head, never deferred). */
 export const THEME_SCRIPT = 't/evelin/theme.js';
 
@@ -193,7 +206,14 @@ ${lastPage(info)}<footer class="ev-foot">
       ${shop.address ? html`<span>${shop.address}</span>` : ''}
       <a href="${root}/info">Доставка, оплата й повернення</a>
       ${info.air.reserves ? html`<a href="${root}/live">Мої резерви з ефіру</a>` : ''}
-    </div>
+    </div>${shop.seller || shop.offer
+      ? html`
+    <div class="ev-foot-col">
+      ${shop.seller ? html`<a href="${root}/info#seller">Продавець: ${shop.seller.name}</a>` : ''}
+      ${shop.offer ? html`<a href="${root}/offer">Публічна оферта</a>` : ''}
+      ${cardPay(ctx) ?? ''}
+    </div>`
+      : ''}
   </div>
   <p class="ev-wrap ev-credit">Магазин працює на <a href="https://the-live.shop/pos" rel="noopener">The Live Shop</a></p>
 </footer>

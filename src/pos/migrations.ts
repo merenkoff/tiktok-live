@@ -338,6 +338,9 @@ export const POS_MIGRATIONS = [
   // The cart made at the till: a buyer by phone or nick, a price per line,
   // «Кошик за ніком» (track ЕФ, ЕФ10-А, TechDocs/POS_LIVE_DESK.md §21).
   '157_pos_live_till_carts.sql',
+  // What an acquirer asks a website to say (track ОП, TechDocs/POS_ONLINE_PAYMENT.md
+  // §18): the seller, the public offer, and «лише товари з фото й описом».
+  '158_pos_shop_seller_offer.sql',
 ] as const;
 
 export function readMigration(file: string): string {

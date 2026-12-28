@@ -44,6 +44,9 @@ export interface Shop {
   delivery_methods: DeliveryMethod[];
   payment_methods: PaymentMethod[];
   hold_hours: number;
+  /** Who sells, and the public offer (migration 158). Absent from an older API, null while not filled in. */
+  seller?: { name: string; tax_id: string | null; address: string | null } | null;
+  offer?: string | null;
   categories: ShopCategory[];
   /** The store's primary domain (ІМ6), or null. Absent from an API older than ІМ6. */
   domain?: string | null;

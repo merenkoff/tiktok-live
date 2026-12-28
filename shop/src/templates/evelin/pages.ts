@@ -35,7 +35,7 @@ import type { PageSet } from '../types.js';
 import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct } from '../../types.js';
 import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
 import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
-import { BRAND, airOf, type Air } from './frame.js';
+import { BRAND, airOf, cardPay, type Air } from './frame.js';
 import { broadcastDetails, dispatch } from './content.js';
 import { DOT } from './parts.js';
 import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
@@ -691,5 +691,5 @@ ${types ? html`<section class="ev-section ev-by"><h2>Що шукаєте</h2>${t
 
 export const EVELIN_PAGES: Partial<PageSet> = {
   homePage, productPage, categoryPage, searchPage, missingPage,
-  infoPage: (ctx) => infoPage(ctx, dispatch(ctx.shop)),
+  infoPage: (ctx) => infoPage(ctx, dispatch(ctx.shop), cardPay(ctx)),
 };

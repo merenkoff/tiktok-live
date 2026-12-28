@@ -48,11 +48,24 @@ export const TEXT_KEYS = ['delivery', 'payment', 'returns'] as const;
 const TEXT_MAX = 2000;
 const TITLE_MAX = 120;
 const PREPAY_MAX = 500;
+const OFFER_MAX = 20000;
+const SELLER_NAME_MAX = 160;
+const SELLER_ADDRESS_MAX = 240;
 export const HOLD_MIN_MINUTES = 60;
 export const HOLD_MAX_MINUTES = 7 * 24 * 60;
 export const HOLD_DEFAULT_MINUTES = 24 * 60;
 
 export class OnlineStoreInputError extends Error {}
+
+/** Who sells, as the storefront says it (migration 158). A field nobody filled in is absent. */
+export interface ShopSeller {
+  /** «ФОП Коваль Олена Іванівна», «ТОВ «Ромашка»». */
+  name?: string;
+  /** РНОКПП (10 digits) or ЄДРПОУ (8). */
+  tax_id?: string;
+  /** The seller's registered address, where it is not the shop's own. */
+  address?: string;
+}
 
 export interface OnlineStoreSettings {
   enabled: boolean;
@@ -62,6 +75,11 @@ export interface OnlineStoreSettings {
   payment_methods: PaymentMethod[];
   prepay_details: string | null;
   hold_minutes: number;
+  seller: ShopSeller;
+  /** The public offer, or null — the storefront has its page only while there is one. */
+  offer: string | null;
+  /** Show only goods with a photo and a description. */
+  complete_only: boolean;
   /** The storefront's address on our domain (Д14), whatever the switch says. */
   store_code: string;
 }
@@ -96,6 +114,16 @@ function readTexts(raw: unknown): OnlineStoreSettings['texts'] {
   return out;
 }
 
+function readSeller(raw: unknown): ShopSeller {
+  const out: ShopSeller = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of ['name', 'tax_id', 'address'] as const) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+  }
+  return out;
+}
+
 function toSettings(row: Record<string, unknown> | undefined, code: string): OnlineStoreSettings {
   return {
     enabled: row?.enabled === true,
@@ -106,6 +134,9 @@ function toSettings(row: Record<string, unknown> | undefined, code: string): Onl
     prepay_details:
       typeof row?.prepay_details === 'string' && row.prepay_details.trim() ? row.prepay_details : null,
     hold_minutes: row?.hold_minutes == null ? HOLD_DEFAULT_MINUTES : Number(row.hold_minutes),
+    seller: readSeller(row?.seller),
+    offer: typeof row?.offer === 'string' && row.offer.trim() ? row.offer : null,
+    complete_only: row?.complete_only === true,
     store_code: code,
   };
 }
@@ -129,6 +160,24 @@ function cleanText(raw: unknown, max: number, what: string): string | null {
   return text || null;
 }
 
+/** The seller, replaced whole; null clears it. A number is a person's or a company's, never half typed. */
+function cleanSeller(raw: unknown): ShopSeller {
+  if (raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new OnlineStoreInputError('Продавець: очікується об\'єкт.');
+  const body = raw as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    if (!['name', 'tax_id', 'address'].includes(key)) throw new OnlineStoreInputError(`Продавець: невідоме поле ${key}.`);
+  }
+  const name = cleanText(body.name, SELLER_NAME_MAX, 'Продавець');
+  const taxId = cleanText(body.tax_id, 20, 'Код продавця');
+  const address = cleanText(body.address, SELLER_ADDRESS_MAX, 'Адреса продавця');
+  if (taxId && !/^(\d{8}|\d{10})$/.test(taxId)) {
+    throw new OnlineStoreInputError('Код продавця: 10 цифр РНОКПП або 8 цифр ЄДРПОУ.');
+  }
+  if (!name && (taxId || address)) throw new OnlineStoreInputError('Вкажіть, хто продавець: ФОП або назва компанії.');
+  return { ...(name ? { name } : {}), ...(taxId ? { tax_id: taxId } : {}), ...(address ? { address } : {}) };
+}
+
 function cleanMethods<T extends string>(raw: unknown, known: readonly T[], what: string): T[] {
   if (!Array.isArray(raw)) throw new OnlineStoreInputError(`${what}: очікується список.`);
   for (const value of raw) {
@@ -149,6 +198,9 @@ export interface OnlineStorePatch {
   payment_methods?: unknown;
   prepay_details?: unknown;
   hold_minutes?: unknown;
+  seller?: unknown;
+  offer?: unknown;
+  complete_only?: unknown;
 }
 
 /**
@@ -196,6 +248,13 @@ export async function updateOnlineStoreSettings(
       throw new OnlineStoreInputError('Резерв: від 1 години до 7 днів, у хвилинах.');
     }
     next.hold_minutes = minutes;
+  }
+
+  if (patch.seller !== undefined) next.seller = cleanSeller(patch.seller);
+  if (patch.offer !== undefined) next.offer = cleanText(patch.offer, OFFER_MAX, 'Оферта');
+  if (patch.complete_only !== undefined) {
+    if (typeof patch.complete_only !== 'boolean') throw new OnlineStoreInputError('complete_only: так або ні.');
+    next.complete_only = patch.complete_only;
   }
 
   if (next.payment_methods.includes('pay_on_pickup') && !next.delivery_methods.includes('pickup')) {
@@ -248,8 +307,9 @@ export async function updateOnlineStoreSettings(
 
   await pool.query(
     `INSERT INTO pos_online_store
-       (store_id, enabled, title, texts, delivery_methods, payment_methods, prepay_details, hold_minutes)
-     VALUES ($1, $2, $3, $4::jsonb, $5::text[], $6::text[], $7, $8)
+       (store_id, enabled, title, texts, delivery_methods, payment_methods, prepay_details, hold_minutes,
+        seller, offer, complete_only)
+     VALUES ($1, $2, $3, $4::jsonb, $5::text[], $6::text[], $7, $8, $9::jsonb, $10, $11)
      ON CONFLICT (store_id) DO UPDATE SET
        enabled = EXCLUDED.enabled,
        title = EXCLUDED.title,
@@ -258,6 +318,9 @@ export async function updateOnlineStoreSettings(
        payment_methods = EXCLUDED.payment_methods,
        prepay_details = EXCLUDED.prepay_details,
        hold_minutes = EXCLUDED.hold_minutes,
+       seller = EXCLUDED.seller,
+       offer = EXCLUDED.offer,
+       complete_only = EXCLUDED.complete_only,
        updated_at = NOW()`,
     [
       storeId,
@@ -268,6 +331,9 @@ export async function updateOnlineStoreSettings(
       next.payment_methods,
       next.prepay_details,
       next.hold_minutes,
+      JSON.stringify(next.seller),
+      next.offer,
+      next.complete_only,
     ]
   );
   return getOnlineStoreSettings(storeId);
