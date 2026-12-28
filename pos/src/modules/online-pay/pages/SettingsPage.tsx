@@ -20,7 +20,7 @@ import { PageHeader } from '@pos/platform/ui';
 import { Sheet } from '../components/Sheet';
 import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { checkKeys, getSettings, saveSettings } from '../lib/settingsApi';
-import { serverMessage, storeCode } from '../lib/hostPlatform';
+import { serverMessage, statusOf, storeCode } from '../lib/hostPlatform';
 import {
   BLOCK_WORDS,
   RECEIPT_WORDS,
@@ -121,6 +121,20 @@ export function SettingsPage() {
       return true;
     } catch (e) {
       setErrors((x) => ({ ...x, [kind]: serverMessage(e, 'Не вдалося зберегти. Спробуйте ще раз.') }));
+      // A 409 may come AFTER the server changed something: keys LiqPay turned
+      // down switch card payment off (`keys_rejected`), keys saved meanwhile
+      // are others (`keys_changed`). Read what it holds now, so the summary
+      // and the switch never say payment is on when it is not; typing in any
+      // block is kept, as after a save.
+      if (statusOf(e) === 409) {
+        try {
+          const fresh = await getSettings();
+          setDraft((d) => (d ? rebase(view, fresh, d, null) : d));
+          setView(fresh);
+        } catch {
+          // The refusal is already on screen; the next read will catch up.
+        }
+      }
       return false;
     } finally {
       setBusy(null);

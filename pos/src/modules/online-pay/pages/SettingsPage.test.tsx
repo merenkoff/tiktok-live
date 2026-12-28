@@ -120,6 +120,32 @@ describe('«Оплата карткою на сайті»', () => {
     expect(writes().at(-1)).toEqual(['patch', '/online-pay/settings', { enabled: true }]);
   });
 
+  it('reads the settings again when LiqPay turns the keys down, so payment no longer reads as on', async () => {
+    const on = view({ secrets_set: true, public_key: 'i1…01', checked_at: '2026-12-27T10:00:00Z', enabled: true, ready: true });
+    // What the server holds after `keys_rejected`: unproved and switched off.
+    const off = view({ secrets_set: true, public_key: 'i1…01', checked_at: null, enabled: false, ready: false });
+    let reads = 0;
+    posRequest.mockImplementation(async (method: string, path: string) => {
+      if (method === 'get' && path === '/online-pay/settings') return reads++ === 0 ? on : off;
+      if (method === 'post' && path === '/online-pay/settings/check') {
+        throw { response: { status: 409, data: { error: 'LiqPay не прийняв ці ключі. Перевірте ключі.', code: 'keys_rejected' } } };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    // Typed in another block first: the refresh must not wipe it.
+    await userEvent.click(screen.getByLabelText(/Під час видачі на касі/));
+    expect(screen.getByTestId('online-pay-summary')).toHaveTextContent('Покупці бачать оплату карткою');
+    await userEvent.click(screen.getByRole('button', { name: 'Перевірити ключі' }));
+
+    await waitFor(() => expect(screen.getByTestId('online-pay-summary')).toHaveTextContent('ключі не перевірено'));
+    expect(screen.getByText('LiqPay не прийняв ці ключі. Перевірте ключі.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('online-pay-switch')).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByTestId('online-pay-keys')).toHaveTextContent('Ще не перевірено');
+    expect(screen.getByLabelText(/Під час видачі на касі/)).toBeChecked();
+    expect(reads).toBe(2);
+  });
+
   it('shows the server\'s refusal of the switch as it is', async () => {
     serve(view({ secrets_set: true, checked_at: '2026-12-28T10:00:00Z' }), () => {
       throw { response: { status: 409, data: { error: 'Оплата карткою на сайті поки не працює в магазині з другою касою.', code: 'second_register' } } };
