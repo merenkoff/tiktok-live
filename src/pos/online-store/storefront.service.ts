@@ -120,6 +120,12 @@ export interface PublicShop {
   payment_methods: ShopStore['settings']['payment_methods'];
   /** Hours an unpaid order holds its goods — said to the buyer before ordering. */
   hold_hours: number;
+  /**
+   * With card payment offered (ОП4-А): may the storefront say the state child
+   * payment cards are accepted, and the old «пакунок малюка» ones? null when
+   * card payment is not offered. ОП5 draws it; until then nobody reads it.
+   */
+  card_programs: { child_cards: boolean; old_packet: boolean } | null;
   categories: PublicShopCategory[];
   /**
    * The store's primary domain (ІМ6), or null. While there is one, the
@@ -222,6 +228,7 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     delivery_methods: store.settings.delivery_methods,
     payment_methods: store.settings.payment_methods,
     hold_hours: Math.round(store.settings.hold_minutes / 60),
+    card_programs: store.card ? { child_cards: store.card.child_cards, old_packet: store.card.old_packet } : null,
     categories,
     domain,
   };
