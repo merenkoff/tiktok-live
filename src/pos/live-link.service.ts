@@ -255,7 +255,8 @@ export async function deskLinks(
   return {
     // ЕФ8: a way the owner switched off is not offered.
     links: base != null && settings.paths.link,
-    reserve_url: base && settings.paths.reserves ? `${base}/live` : null,
+    // ЕФ10: the same page opens a cart by nick, so it is the profile's address then too.
+    reserve_url: base && (settings.paths.reserves || settings.nick_cart) ? `${base}/live` : null,
     buyers: buyers.rows.map((row) => ({
       id: Number(row.id),
       link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
@@ -295,7 +296,11 @@ export interface LiveCartItem {
 /** What `/<code>/l/<token>` shows. No phone, no comment text, nothing of the shop's staff. */
 export interface LiveCartView {
   /** The name the buyer wrote under in the broadcast (or the shop's name for them). */
-  buyer: { name: string | null; asks_handle?: boolean; contact_known?: boolean };
+  /**
+   * `day_key` (ЕФ10, Е19): opened by «Кошик за ніком» — a key that lives a day,
+   * so the page must not remember it as the device's cart.
+   */
+  buyer: { name: string | null; asks_handle?: boolean; contact_known?: boolean; day_key?: boolean };
   items: LiveCartItem[];
   total_cents: number;
   /** Some of the goods are held by a broadcast still on: they hold until it ends and then some. */
@@ -537,7 +542,7 @@ export async function readLiveCart(store: ShopStore, rawToken: unknown): Promise
   if (!buyer.by_nick) return cart;
   // Found by nick alone (Е19): the goods, never the name or the orders — an
   // order's page has the city, the warehouse and the parcel's number.
-  return { ...cart, buyer: { ...cart.buyer, name: buyer.handle ? `@${buyer.handle}` : null }, orders: [] };
+  return { ...cart, buyer: { ...cart.buyer, name: buyer.handle ? `@${buyer.handle}` : null, day_key: true }, orders: [] };
 }
 
 /** The same cart by the buyer's id, for the server's own use: whoever shows it decides what of it. */
