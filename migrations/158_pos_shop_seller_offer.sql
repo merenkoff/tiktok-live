@@ -23,6 +23,7 @@
 DO $once$
 DECLARE
   v_store BIGINT;
+  v_fix RECORD;
 BEGIN
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -70,6 +71,54 @@ BEGIN
          description = 'Плюшевий ромпер темно-синього кольору в білих зірочках, з довгим рукавом і м''якими манжетами.',
          updated_at = NOW()
    WHERE store_id = v_store AND id = 332 AND COALESCE(btrim(description), '') = '';
+
+  -- «Бодік» is a colloquial word: the cards say «боді» (neuter), as their names
+  -- do. Longest first, so an adjective is changed together with its noun.
+  FOR v_fix IN SELECT * FROM (VALUES
+      (1, 'сіро-блакитний з лосями й листочками та однотонний молочний', 'сіро-блакитне з лосями й листочками та однотонне молочне'),
+      (2, 'Однотонний сіро-блакитний бодік', 'Однотонне сіро-блакитне боді'),
+      (3, 'білий у дрібних тигренятах', 'біле в дрібних тигренятах'),
+      (4, 'Червоний новорічний бодік', 'Червоне новорічне боді'),
+      (5, 'Молочний однотонний бодік', 'Молочне однотонне боді'),
+      (6, 'рубчик, яскраво-рожевий.', 'рубчик, яскраво-рожеве.'),
+      (7, 'без рукавів, бірюзовий,', 'без рукавів, бірюзове,'),
+      (8, 'Білий однотонний бодік', 'Біле однотонне боді'),
+      (9, 'Сірий меланжевий бодік', 'Сіре меланжеве боді'),
+      (10, 'Літній бірюзовий бодік', 'Літнє бірюзове боді'),
+      (11, 'Сіро-блакитний бодік', 'Сіро-блакитне боді'),
+      (12, 'Ніжно-рожевий бодік', 'Ніжно-рожеве боді'),
+      (13, 'темно-синій бодік', 'темно-синє боді'),
+      (14, 'Темно-синій бодік', 'Темно-синє боді'),
+      (15, 'Однотонний бодік', 'Однотонне боді'),
+      (16, 'Утеплений бодік', 'Утеплене боді'),
+      (17, 'молочний бодік', 'молочне боді'),
+      (18, 'Молочний бодік', 'Молочне боді'),
+      (19, 'Рожевий бодік', 'Рожеве боді'),
+      (20, 'Бежевий бодік', 'Бежеве боді'),
+      (21, 'Літній бодік', 'Літнє боді'),
+      (22, 'білий бодік', 'біле боді'),
+      (23, 'Білий бодік', 'Біле боді'),
+      (24, 'бодіків', 'боді'),
+      (25, 'бодік', 'боді'),
+      (26, 'Бодік', 'Боді')
+    ) AS f(n, was, now_is) ORDER BY n
+  LOOP
+    UPDATE pos_products SET description = replace(description, v_fix.was, v_fix.now_is), updated_at = NOW()
+     WHERE store_id = v_store AND strpos(description, v_fix.was) > 0
+       AND id IN (20, 35, 725, 1221, 1222, 1225, 1226, 1484, 1486, 1487, 1488, 1489, 1490, 1491, 1492, 1493, 1494, 1496, 1497, 1498, 1499, 1500, 1501, 1502, 1503, 1504, 1509, 1510, 1511);
+  END LOOP;
+
+  -- The delivery and return texts: a list written with asterisks, double spaces,
+  -- and the fourteen days, which a distance sale counts from the day of receipt.
+  UPDATE pos_online_store o
+     SET texts = o.texts
+         || CASE WHEN o.texts ->> 'delivery' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('delivery',
+              replace(replace(replace(o.texts ->> 'delivery', E'\n* ', E'\n— '), E'поштомат. \n(Відправляємо', E'поштомат.\nВідправляємо'),
+                      'того ж дня.)', 'того ж дня.')) END
+         || CASE WHEN o.texts ->> 'returns' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('returns',
+              replace(replace(o.texts ->> 'returns', 'при обміні  оплачує', 'при обміні оплачує'),
+                      'не рахуючи дня покупки', 'не рахуючи дня отримання')) END
+   WHERE o.store_id = v_store;
 
   UPDATE pos_online_store SET offer = $offer$Редакція від 28 грудня 2026 року.
 

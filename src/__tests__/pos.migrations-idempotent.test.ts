@@ -408,7 +408,10 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     expect(shops).toHaveLength(2);
     const [mine, other] = shops.map((s) => s.id);
     for (const id of [mine, other]) {
-      await probe.query(`INSERT INTO pos_online_store (store_id, enabled) VALUES ($1, TRUE)`, [id]);
+      await probe.query(`INSERT INTO pos_online_store (store_id, enabled, texts) VALUES ($1, TRUE, $2::jsonb)`, [
+        id,
+        JSON.stringify({ delivery: 'Працюємо:\n* пн–пт', payment: 'Готівка  або картка' }),
+      ]);
       await probe.query(`INSERT INTO pos_fiscal_settings (store_id, requisites) VALUES ($1, $2::jsonb)`, [
         id,
         JSON.stringify({ organization: { name: 'Коваль Олена Іванівна', edrpou: '1234567890' } }),
@@ -418,6 +421,7 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     await probe.query(
       `INSERT INTO pos_products (id, store_id, name, description, image_url) OVERRIDING SYSTEM VALUE
        VALUES (1613, $1, 'Кофта', NULL, NULL), (332, $1, 'Ромпер', NULL, '/pos-uploads/r.jpg'), (900001, $1, 'Сукня', 'Літня', '/pos-uploads/s.jpg'),
+              (1487, $1, 'Боді', 'Сірий меланжевий бодік з довгим рукавом.', '/pos-uploads/b.jpg'),
               (1614, $2, 'Кофта', NULL, NULL)
        ON CONFLICT (id) DO UPDATE SET store_id = EXCLUDED.store_id, name = EXCLUDED.name, description = EXCLUDED.description, online_hidden = FALSE`,
       [mine, other]
@@ -438,6 +442,12 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     expect(await hidden()).toEqual([1613]);
     const romper = await probe.query(`SELECT description, online_name FROM pos_products WHERE id = 332`);
     expect(romper.rows[0].description).toMatch(/зірочках/);
+
+    const body = await probe.query(`SELECT description FROM pos_products WHERE id = 1487`);
+    expect(body.rows[0].description).toBe('Сіре меланжеве боді з довгим рукавом.');
+    const { rows: words } = await probe.query(`SELECT store_id, texts FROM pos_online_store WHERE store_id IN ($1, $2)`, [mine, other]);
+    expect(words.find((w) => w.store_id === mine).texts).toEqual({ delivery: 'Працюємо:\n— пн–пт', payment: 'Готівка  або картка' });
+    expect(words.find((w) => w.store_id === other).texts.delivery).toBe('Працюємо:\n* пн–пт');
 
     // The owner's word stands on every later boot.
     await probe.query(`UPDATE pos_products SET online_hidden = FALSE WHERE id = 1613`);
