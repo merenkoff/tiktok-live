@@ -114,9 +114,10 @@ export interface OnlineOrder {
   payment_attention?: PaymentAttention[];
   /**
    * `card_online` only (ОП4-В): whether a paid attempt stands and whether it
-   * was a test one. Null for any other payment; absent from an older server.
+   * was a test one; `reversed` — none stands and the money of an earlier one
+   * went back. Null for any other payment; absent from an older server.
    */
-  card?: { paid: boolean; testing: boolean } | null;
+  card?: { paid: boolean; testing: boolean; reversed?: boolean } | null;
   /** One order's card only: every attempt to pay it by card on the website. */
   payments?: CardAttempt[];
   created_at: string;

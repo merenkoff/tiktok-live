@@ -32,14 +32,17 @@ export const PAID_ON_HANDOVER: readonly PaymentMethod[] = ['cod_np', 'pay_on_pic
 /** Paid by a transfer the buyer makes: the store's details are needed (the server's `PAID_BY_TRANSFER`). */
 export const PAID_BY_TRANSFER: readonly PaymentMethod[] = ['iban_bank', 'card_or_payment_account'];
 
-/** What the payment means for the receipt (§7.2 of the plan, the ДПС's own answers). */
+/**
+ * What the payment means for the receipt (§7.2 of the plan, the ДПС's own
+ * answers). `card_online` is read only when no real payment stands on the
+ * order (`paidCardAttempt` is null): the money, if any, came another way.
+ */
 export const PAYMENT_RECEIPT_HINT: Record<PaymentMethod, string> = {
   cod_np: 'Чек пробивається до відправлення посилки — продайте замовлення перед тим, як віддати його Новій Пошті.',
   iban_bank: 'Переказ на банківський рахунок — чек ПРРО не потрібен; продаж усе одно списує товар.',
   card_or_payment_account: 'Переказ на картку — потрібен чек ПРРО: продайте замовлення, щойно гроші надійшли.',
   pay_on_pickup: 'Покупець платить у магазині — продайте замовлення на касі, коли віддаєте товар.',
-  card_online:
-    'Карткою на сайті — чек пробивається сам після оплати або під час продажу на касі, як обрано на сторінці «Оплата карткою».',
+  card_online: 'Продавайте, лише якщо гроші вже у вас, — і оберіть, як ви їх отримали.',
 };
 
 export const DELIVERY_WORDS: Record<DeliveryMethod, string> = {
@@ -268,12 +271,26 @@ export function paidCardAttempt(order: Pick<OnlineOrder, 'payments' | 'sale_id'>
   return order.payments?.find((a) => a.state === 'paid' && !a.testing && a.sale_id == null) ?? null;
 }
 
+/** Why a card order has no website money for the till to take — the first line of its sale. */
+export function unpaidCardText(order: Pick<OnlineOrder, 'payments'>): string {
+  const attempts = order.payments ?? [];
+  if (attempts.some((a) => a.state === 'reversed' && !a.testing)) return 'Гроші за оплату на сайті повернулися покупцю.';
+  if (attempts.some((a) => a.state === 'paid' && a.testing)) {
+    return 'Оплата на сайті була тестовою — грошей магазин не отримав.';
+  }
+  return 'Замовлення не оплачено карткою на сайті.';
+}
+
 /** What the list says beside a card order's payment; null for any other order. */
 export function cardBadge(
   order: Pick<OnlineOrder, 'card' | 'payment' | 'status' | 'sale_id'>
-): { text: string; tone: 'paid' | 'waiting' } | null {
+): { text: string; tone: 'paid' | 'returned' | 'waiting' } | null {
   if (order.payment !== 'card_online' || !order.card) return null;
   if (order.card.paid) return { text: order.card.testing ? 'Сплачено карткою · тест' : 'Сплачено карткою', tone: 'paid' };
-  if (order.sale_id == null && order.status === 'new') return { text: 'Чекає оплати карткою', tone: 'waiting' };
+  // The website takes no second payment after a reversal, so it waits for nothing.
+  if (order.card.reversed) return { text: 'Гроші повернуто', tone: 'returned' };
+  // A confirmed or packed order can still be paid (the server's LIVE_ORDER),
+  // and whoever packs it must see that the money has not come.
+  if (order.sale_id == null && ['new', 'confirmed', 'packed'].includes(order.status)) return { text: 'Чекає оплати карткою', tone: 'waiting' };
   return null;
 }

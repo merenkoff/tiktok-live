@@ -426,6 +426,17 @@ describe('«Карткою на сайті» (ОП4-В)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Оплата карткою не працює з другою касою.');
   });
 
+  it('on test keys can be ticked, but says that buyers do not see it', async () => {
+    cardView = { ready: true, testing: true, blocked: null };
+    serve();
+    await openPage();
+    const off = await screen.findByTestId('online-store-card-online-off');
+    expect(off).toHaveTextContent('Зараз не пропонується покупцям: ключі LiqPay тестові');
+    await userEvent.click(screen.getByLabelText('Карткою на сайті'));
+    expect(off).toHaveTextContent('Зараз не пропонується покупцям: ключі LiqPay тестові');
+    expect(screen.getByRole('link', { name: '«Оплата карткою»' })).toBeInTheDocument();
+  });
+
   it('keeps an already chosen card payment visible when the module is gone, saying buyers do not see it', async () => {
     serve();
     posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {

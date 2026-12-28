@@ -42,6 +42,7 @@ import {
   canRelease,
   canRestore,
   canSell,
+  cardBadge,
   deliveryLine,
   eventText,
   liveSourceText,
@@ -152,6 +153,8 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
   const waybillPending = order.waybill?.pending === true;
   const paymentAttention = order.payment_attention ?? [];
   const attempts = order.payments ?? [];
+  // The paid ones are in the block below; an order nobody tried to pay has no block.
+  const cardState = cardBadge(order);
   const cardPaid = attempts.some((a) => a.state === 'paid' && !a.testing);
 
   return (
@@ -234,7 +237,15 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
           {phoneText(order.buyer_phone)}
         </a>
         <p className="mt-3">{deliveryLine(order)}</p>
-        <p className="mt-1 text-sq-secondary">{PAYMENT_WORDS[order.payment]}</p>
+        <p className="mt-1 text-sq-secondary">
+          {PAYMENT_WORDS[order.payment]}
+          {cardState && cardState.tone !== 'paid' && (
+            <span className="font-semibold text-sq-heading" data-testid="online-order-card-state">
+              {' '}
+              · {cardState.text}
+            </span>
+          )}
+        </p>
         {order.comment && <p className="mt-3 whitespace-pre-line text-sq-secondary">«{order.comment}»</p>}
       </section>
 

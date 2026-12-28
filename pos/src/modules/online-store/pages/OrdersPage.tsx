@@ -38,7 +38,7 @@ const FILTERS: ReadonlyArray<{ value: FilterChoice; label: string }> = [
 const POLL_MS = 30_000;
 const PAGE = 50;
 
-/** «Сплачено карткою» / «Чекає оплати карткою» beside a card order (ОП4-В); nothing for any other. */
+/** «Сплачено карткою» / «Гроші повернуто» / «Чекає оплати карткою» beside a card order (ОП4-В); nothing for any other. */
 function CardBadge({ order }: { order: OnlineOrder }) {
   const badge = cardBadge(order);
   if (!badge) return null;

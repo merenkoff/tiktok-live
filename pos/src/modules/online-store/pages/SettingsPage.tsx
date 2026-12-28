@@ -129,7 +129,9 @@ export function SettingsPage() {
   const steady = draft?.payment_methods.filter((m) => m !== 'card_online') ?? [];
   const cardChosen = draft?.payment_methods.includes('card_online') ?? false;
   const cardConnected = card?.connected === true;
-  const cardOffered = card != null && card.connected && card.ready;
+  // «Ready» on test keys is ready for the test link alone: buyers see no card.
+  const cardOffered = card != null && card.connected && card.ready && !card.testing;
+  const cardTickable = card != null && card.connected && card.ready;
 
   return (
     <div className="max-w-3xl text-sq-text">
@@ -232,7 +234,7 @@ export function SettingsPage() {
                     </label>
                     {card != null && !cardOffered && (
                       <p className="ml-7 text-[13px] text-sq-muted" data-testid="online-store-card-online-off">
-                        {cardChosen ? 'Зараз не пропонується покупцям: ' : 'Спершу підключіть оплату: '}
+                        {cardChosen || cardTickable ? 'Зараз не пропонується покупцям: ' : 'Спершу підключіть оплату: '}
                         {card.connected ? card.reason : 'модуль «Оплата карткою на сайті» не підключено.'}
                         {card.connected && (
                           <>

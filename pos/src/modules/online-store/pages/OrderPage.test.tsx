@@ -262,6 +262,8 @@ describe('OrderPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Продати' }));
     const sheet = await screen.findByTestId('online-order-pay');
     expect(sheet).toHaveTextContent('Сплачено карткою на сайті: 1 500,00');
+    expect(sheet).toHaveTextContent('Сума чека');
+    expect(sheet).not.toHaveTextContent('До сплати');
     expect(screen.queryByRole('radiogroup', { name: 'Як надійшли гроші' })).not.toBeInTheDocument();
     expect(screen.queryByText('Готівка / післяплата')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Продати й пробити чек' }));
@@ -287,5 +289,32 @@ describe('OrderPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Продати' }));
     expect(await screen.findByText('Готівка / післяплата')).toBeInTheDocument();
     expect(screen.queryByTestId('online-order-paid-online')).not.toBeInTheDocument();
+    expect(screen.getByTestId('online-order-card-unpaid')).toHaveTextContent('була тестовою');
+  });
+
+  it('says an unpaid card order is unpaid, and makes no receipt until the clerk names how the money came', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    current = order({ payment: 'card_online', status: 'confirmed', card: { paid: false, testing: false, reversed: false }, payments: [] });
+    posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'get' && path === '/online-orders/7') return current;
+      if (method === 'post' && path === '/sales/complete') {
+        bodies.push(body!);
+        return { id: 77, receipt_number: 'R-1', items: [], payments: [], total_cents: 150000, refunds: [] };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    renderPage();
+    expect(await screen.findByTestId('online-order-card-state')).toHaveTextContent('Чекає оплати карткою');
+    await userEvent.click(screen.getByRole('button', { name: 'Продати' }));
+    const sheet = await screen.findByTestId('online-order-pay');
+    expect(sheet).toHaveTextContent('Замовлення не оплачено карткою на сайті.');
+    expect(sheet).toHaveTextContent('До сплати');
+    const sell = screen.getByRole('button', { name: /Продати за/ });
+    expect(sell).toBeDisabled();
+    await userEvent.click(screen.getByText('Картка / переказ'));
+    expect(sell).toBeEnabled();
+    await userEvent.click(sell);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ payments: [{ method: 'card', amount_cents: 150000 }] });
   });
 });

@@ -12,12 +12,21 @@ import { posRequest, statusOf } from './hostPlatform';
 
 export type CardReadiness =
   | { connected: false }
-  | { connected: true; ready: boolean; reason: string | null };
+  | {
+      connected: true;
+      ready: boolean;
+      /** `sandbox_` keys: only the test link offers it, never a buyer. */
+      testing: boolean;
+      reason: string | null;
+    };
 
 const NOT_READY = 'введіть і перевірте ключі LiqPay та ввімкніть оплату.';
 
+const TESTING = 'ключі LiqPay тестові — оплату бачить лише той, хто відкрив тестове посилання.';
+
 interface AcquiringAnswer {
   ready?: unknown;
+  testing?: unknown;
   blocked?: { text?: unknown } | null;
 }
 
@@ -25,9 +34,10 @@ interface AcquiringAnswer {
 export async function readCardReadiness(): Promise<CardReadiness | null> {
   try {
     const view = await posRequest<AcquiringAnswer>('get', '/online-pay/settings');
-    if (view.ready === true) return { connected: true, ready: true, reason: null };
+    const testing = view.testing === true;
+    if (view.ready === true) return { connected: true, ready: true, testing, reason: testing ? TESTING : null };
     const text = typeof view.blocked?.text === 'string' && view.blocked.text.trim() ? view.blocked.text : NOT_READY;
-    return { connected: true, ready: false, reason: text };
+    return { connected: true, ready: false, testing, reason: text };
   } catch (e) {
     return statusOf(e) === 404 ? { connected: false } : null;
   }

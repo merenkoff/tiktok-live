@@ -22,6 +22,7 @@ import {
   phoneText,
   reserveText,
   timeLeft,
+  unpaidCardText,
 } from './words';
 import type { CardAttempt, OnlineOrder } from './types';
 
@@ -145,7 +146,7 @@ function attempt(patch: Partial<CardAttempt> = {}): CardAttempt {
 describe('card payment on the website (ОП4-В)', () => {
   it('names the way to pay and what it means for the receipt', () => {
     expect(PAYMENT_WORDS.card_online).toBe('Карткою на сайті');
-    expect(PAYMENT_RECEIPT_HINT.card_online).toContain('чек пробивається сам');
+    expect(PAYMENT_RECEIPT_HINT.card_online).toContain('лише якщо гроші вже у вас');
   });
 
   it('says each attempt in words, a decline by its kind, never a code', () => {
@@ -173,12 +174,26 @@ describe('card payment on the website (ОП4-В)', () => {
     expect(paidCardAttempt(order({}))).toBeNull();
   });
 
+  it('says why there is no website money to sell the order by', () => {
+    expect(unpaidCardText(order({}))).toBe('Замовлення не оплачено карткою на сайті.');
+    expect(unpaidCardText(order({ payments: [attempt({ state: 'pending' })] }))).toBe('Замовлення не оплачено карткою на сайті.');
+    expect(unpaidCardText(order({ payments: [attempt({ testing: true })] }))).toContain('тестовою');
+    expect(unpaidCardText(order({ payments: [attempt({ state: 'reversed' })] }))).toContain('повернулися покупцю');
+  });
+
   it('marks a card order in the list: paid, a test payment, or still waiting while new', () => {
     const card = order({ payment: 'card_online' });
     expect(cardBadge({ ...card, card: { paid: true, testing: false } })).toEqual({ text: 'Сплачено карткою', tone: 'paid' });
     expect(cardBadge({ ...card, card: { paid: true, testing: true } })?.text).toBe('Сплачено карткою · тест');
     expect(cardBadge({ ...card, card: { paid: false, testing: false } })).toEqual({ text: 'Чекає оплати карткою', tone: 'waiting' });
     expect(cardBadge({ ...card, status: 'expired', card: { paid: false, testing: false } })).toBeNull();
+    // Still payable, still unpaid: whoever packs it must see that.
+    for (const status of ['confirmed', 'packed'] as const) {
+      expect(cardBadge({ ...card, status, card: { paid: false, testing: false } })?.text).toBe('Чекає оплати карткою');
+    }
+    expect(cardBadge({ ...card, status: 'packed', sale_id: 9, card: { paid: false, testing: false } })).toBeNull();
+    // The money went back: the site takes no second payment, so nothing is awaited.
+    expect(cardBadge({ ...card, card: { paid: false, testing: false, reversed: true } })).toEqual({ text: 'Гроші повернуто', tone: 'returned' });
     // An older server sends no `card`; any other payment has none.
     expect(cardBadge(card)).toBeNull();
     expect(cardBadge(order({ card: null }))).toBeNull();
