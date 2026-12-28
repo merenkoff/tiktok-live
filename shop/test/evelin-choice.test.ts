@@ -106,6 +106,20 @@ describe('the product page', () => {
     const bar = (await page({})).match(/<div class="ev-addbar">[\s\S]*?<\/div>/)![0];
     for (const part of ['data-chosen', 'data-avail', 'data-added', 'data-add>', 'role="status"']) expect(bar).toContain(part);
   });
+
+  it('says the shop’s own articles, each size with its own, and nothing where the API or the card has none', async () => {
+    const two = await page({ variants: [{ ...v(null, '86'), sku: 'т00057' }, { ...v(null, '92', null, false), sku: ' т00058 ' }] });
+    expect(two).toContain('Артикул: <span data-articles>т00057, т00058</span>');
+    expect(two.match(/data-article="[^"]*"/g)).toEqual(['data-article="т00057"', 'data-article="т00058"']);
+    const four = ['86', '92', '98', '104'].map((size, i) => ({ ...v(null, size), sku: `000${i + 1}` }));
+    expect(await page({ variants: four })).toContain('<span data-articles>0001 і ще 3</span>');
+    expect(await page({ variants: [{ ...v(null, '86'), sku: '<b>1' }] })).toContain('<span data-articles>&lt;b&gt;1</span>');
+    for (const sku of [undefined, null, ' ']) {
+      const none = await page({ variants: [{ ...v(null, '86'), sku }] });
+      expect(none).not.toContain('Артикул');
+      expect(none).not.toContain('data-article');
+    }
+  });
 });
 
 describe('the page’s own script', () => {
@@ -117,10 +131,11 @@ describe('the page’s own script', () => {
     const focused: number[] = [];
     const shown: unknown[] = [];
     const inputs = [['біла / 86', {}], ['рожева · 86', { 'data-shot': 'photo-2', 'data-thumb': '/pink' }]].map(([label, group], i) => ({
-      ...attrs({ 'data-label': label as string }), closest: () => ({ ...attrs(group as Record<string, string>), scrollIntoView: (how: unknown) => shown.push(how) }), focus: () => focused.push(i),
+      ...attrs({ 'data-label': label as string, ...(i ? { 'data-article': 'т00058' } : {}) }), closest: () => ({ ...attrs(group as Record<string, string>), scrollIntoView: (how: unknown) => shown.push(how) }), focus: () => focused.push(i),
     }));
     let at = checked;
     const said = { textContent: '' };
+    const articles = { textContent: 'т00057, т00058' };
     const reel = { scrollLeft: 0, firstElementChild: { offsetLeft: 16 } };
     const article = attrs({ 'data-image': '/cover' });
     const pick = {
@@ -128,12 +143,12 @@ describe('the page’s own script', () => {
       addEventListener: (type: string, run: (event: unknown) => void) => { heard[type] = run; },
     };
     const document = {
-      querySelector: (sel: string) => ({ '[data-pick]': pick, '[data-product]': article, '.ev-reel': reel })[sel] ?? null,
+      querySelector: (sel: string) => ({ '[data-pick]': pick, '[data-product]': article, '.ev-reel': reel, '[data-articles]': articles })[sel] ?? null,
       getElementById: (key: string) => (key === 'photo-2' ? { offsetLeft: 418 } : null),
     };
     vm.runInNewContext(SCRIPT, { document, window: { addEventListener: (type: string, run: (event: unknown) => void) => { heard[type] = run; } } });
     return {
-      said, reel, focused, shown, image: () => article.all['data-image'],
+      said, reel, focused, shown, articles, image: () => article.all['data-image'],
       choose: (i: number) => { at = i; heard.change!({ target: inputs[i] }); },
       restore: (i: number) => { at = i; heard.pageshow!({}); },
       submit: () => heard.submit!({}),
@@ -147,6 +162,15 @@ describe('the page’s own script', () => {
     expect([p.said.textContent, p.reel.scrollLeft, p.image()]).toEqual(['Обрано: рожева, 86 · ', 402, '/pink']);
     p.choose(0);
     expect([p.said.textContent, p.reel.scrollLeft, p.image()]).toEqual(['Обрано: біла, 86 · ', 402, '/cover']);
+  });
+
+  it('narrows the articles to the chosen size’s own; a size without one keeps them all', () => {
+    const p = open(null);
+    expect(p.articles.textContent).toBe('т00057, т00058');
+    p.choose(1);
+    expect(p.articles.textContent).toBe('т00058');
+    p.choose(0);
+    expect(p.articles.textContent).toBe('т00057, т00058');
   });
 
   it('leads a tap with nothing chosen to the sizes, and stays out of the way of one with a choice', () => {

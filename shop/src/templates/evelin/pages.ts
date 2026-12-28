@@ -439,6 +439,8 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
   const frames = framesOf(ctx, product);
   const choice = choiceOf(product.variants);
   const only = product.variants.length === 1;
+  // Each size has its own article: all of them until one is chosen (`product.js`); any of them finds the goods on the till, so a long row is cut.
+  const articles = [...new Set(choice.groups.flatMap((g) => g.variants.map((v) => v.sku?.trim())).filter(Boolean))];
   const { tag: primaryTag, type } = leadTag(ctx.shop, product);
   const crumbs = breadcrumbs(ctx, [
     ...(primaryTag ? trail(ctx.shop, primaryTag.id).map((c) => ({ name: labelOf(ctx.shop, c), path: `/c/${c.id}` })) : []),
@@ -462,7 +464,8 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
 <article class="ev-product product" data-product="${product.id}" data-name="${product.name}" data-image="${imageUrl(ctx, product.thumb_url ?? product.image_url) ?? ''}">
   <div class="ev-gallery">${gallery(ctx, product, image, copies, frames)}</div>
   <div class="ev-buy">
-    <h1>${product.name}</h1>
+    <h1>${product.name}</h1>${articles.length ? html`
+    <p class="muted">Артикул: <span data-articles>${articles.length > 3 ? `${articles[0]} і ще ${articles.length - 1}` : articles.join(', ')}</span></p>` : ''}
     <p class="ev-price-big"><span data-price>${priceLine(product)}</span></p>
     <form class="pick ev-pick" data-pick>
       ${choice.colour ? html`<p class="muted">Колір: ${choice.colour}</p>` : ''}
@@ -471,7 +474,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
         const thumb = shot < 0 ? null : imageUrl(ctx, frames[shot]!.photo.thumb_url ?? null);
         return html`<fieldset${shot < 0 ? '' : html` data-shot="photo-${shot + 1}"`}${thumb ? html` data-thumb="${thumb}"` : ''}>
         <legend>${choice.groups.length === 1 ? 'Розмір' : (g.colour ?? 'Колір не вказано')}</legend>
-        <div class="chips-row">${thumb ? html`<a class="ev-swatch" href="#photo-${shot + 1}"><img src="${thumb}" alt="Фото: ${g.colour}" width="44" height="55"></a>` : ''}${g.variants.map((v) => variantChip(v, only, unsized(v, g)))}</div>
+        <div class="chips-row">${thumb ? html`<a class="ev-swatch" href="#photo-${shot + 1}"><img src="${thumb}" alt="Фото: ${g.colour}" width="44" height="55"></a>` : ''}${g.variants.map((v) => variantChip(v, only, unsized(v, g), v.sku?.trim() || null))}</div>
       </fieldset>`;
       })}
       ${sizeHelp(choice.groups.flatMap((g) => g.variants))}

@@ -178,6 +178,9 @@ describe.skipIf(!hasDb)('online store — storefront, orders and the reserve (І
     expect(Object.keys(product.list_price).sort()).toEqual(['cents', 'compare_at_cents', 'from']);
     const own = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/products/${product.id}` });
     expect(own.json()).not.toHaveProperty('list_price'); // a list's figure, never a product's own answer
+    // The article is in a product's own answer only: a buyer names it to the shop.
+    expect(own.json().variants[0].sku).toBe('R-1');
+    expect(JSON.stringify(own.json())).not.toMatch(/2900000000017|30000|"quantity"|"cost/);
     expect(Object.keys(product.variants[0]).sort()).toEqual(
       ['available', 'color', 'compare_at_cents', 'id', 'label', 'price_cents', 'size', 'size_hint'].sort()
     );

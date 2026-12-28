@@ -1,5 +1,5 @@
 // The product page's own script, beside the storefront's `shop.js`, which keeps
-// the choice, the price and the cart. It says what is chosen, shows the photo
+// the choice, the price and the cart. It says what is chosen and its article, shows the photo
 // of the chosen colour, gives that photo to the cart, and leads a tap on «Додати
 // в кошик» with nothing chosen to the sizes. The page sells without it.
 (function () {
@@ -8,6 +8,8 @@
   var article = document.querySelector('[data-product]');
   if (!pick || !article) return;
   var said = pick.querySelector('[data-chosen]');
+  var articles = document.querySelector('[data-articles]');
+  var every = articles && articles.textContent;
   var reel = document.querySelector('.ev-reel');
   var cover = article.getAttribute('data-image') || '';
   function chosen() { return pick.querySelector('input[name="variant"]:checked'); }
@@ -17,6 +19,8 @@
     if (!input) return;
     var label = (input.getAttribute('data-label') || '').replace(/ [\/·] /g, ', ');
     if (said) said.textContent = label ? 'Обрано: ' + label + ' · ' : '';
+    // The chosen size's own article: what the buyer names to the shop.
+    if (articles) articles.textContent = input.getAttribute('data-article') || every;
     var group = input.closest('fieldset');
     // A colour with no photo of its own goes to the cart under the cover.
     article.setAttribute('data-image', (group && group.getAttribute('data-thumb')) || cover);
