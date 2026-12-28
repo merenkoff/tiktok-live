@@ -56,6 +56,15 @@ export function uah(cents: number): string {
   return `${sign}${digits}${kop ? `,${String(kop).padStart(2, '0')}` : ''} ₴`;
 }
 
+/** A long text an owner typed: a block that is one short numbered line («3. Товар і ціна») is a heading. */
+export function sections(text: string): Html {
+  return html`${text
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => (/^\d{1,2}\. [^\n]{1,80}$/.test(block) && !/[.;:]$/.test(block) ? html`<h2>${block}</h2>` : paragraphs(block)))}`;
+}
+
 /** Several lines an owner typed, kept as lines. */
 export function paragraphs(text: string | null | undefined): Html {
   if (!text) return raw('');

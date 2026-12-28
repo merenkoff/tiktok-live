@@ -41,6 +41,7 @@ import {
   liveCartPage,
   liveReservePage,
   missingPage,
+  offerPage,
   orderPage,
   productPage,
   searchPage,
@@ -66,6 +67,7 @@ const BASE_PAGES: PageSet = {
   liveReservePage,
   orderPage,
   infoPage,
+  offerPage,
   missingPage,
 };
 /** The cookie that keeps a previewed look (`?look=<id>`) for a day; `?look=off` drops it. */
@@ -570,6 +572,13 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
       return send(reply, pagesOf(ctx).infoPage(ctx), 200, 'public, max-age=60');
+    });
+
+    app.get(`${prefix}/offer`, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      if (!ctx.shop.offer) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+      return send(reply, pagesOf(ctx).offerPage(ctx), 200, 'public, max-age=60');
     });
 
     app.get(`${prefix}/cart`, async (request, reply) => {

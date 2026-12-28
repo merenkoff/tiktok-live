@@ -402,6 +402,51 @@ describe.skipIf(!hasDb || !canCreate)('POS migrations, applied the way the runne
     expect((await read())[0]).toEqual({ slug: 'evelin', roll: false });
   });
 
+  it('fills one shop’s seller, offer and hidden goods once (158), from its own ПРРО, and leaves other shops alone', async () => {
+    await probe.query(`ALTER TABLE pos_online_store DROP COLUMN seller, DROP COLUMN offer, DROP COLUMN complete_only`);
+    const { rows: shops } = await probe.query(`SELECT id, slug FROM pos_stores WHERE slug IN ('evelin', 'evelin-2') ORDER BY slug`);
+    expect(shops).toHaveLength(2);
+    const [mine, other] = shops.map((s) => s.id);
+    for (const id of [mine, other]) {
+      await probe.query(`INSERT INTO pos_online_store (store_id, enabled) VALUES ($1, TRUE)`, [id]);
+      await probe.query(`INSERT INTO pos_fiscal_settings (store_id, requisites) VALUES ($1, $2::jsonb)`, [
+        id,
+        JSON.stringify({ organization: { name: 'Коваль Олена Іванівна', edrpou: '1234567890' } }),
+      ]);
+    }
+    // Two of the listed cards and one that is not, in the shop; a listed number cannot belong to another shop.
+    await probe.query(
+      `INSERT INTO pos_products (id, store_id, name, description, image_url) OVERRIDING SYSTEM VALUE
+       VALUES (1613, $1, 'Кофта', NULL, NULL), (332, $1, 'Ромпер', NULL, '/pos-uploads/r.jpg'), (900001, $1, 'Сукня', 'Літня', '/pos-uploads/s.jpg'),
+              (1614, $2, 'Кофта', NULL, NULL)
+       ON CONFLICT (id) DO UPDATE SET store_id = EXCLUDED.store_id, name = EXCLUDED.name, description = EXCLUDED.description, online_hidden = FALSE`,
+      [mine, other]
+    );
+    const read = async (id: unknown) =>
+      (await probe.query(`SELECT seller, offer, complete_only FROM pos_online_store WHERE store_id = $1`, [id])).rows[0];
+    const hidden = async () =>
+      (await probe.query(`SELECT id::int FROM pos_products WHERE store_id IN ($1, $2) AND online_hidden ORDER BY id`, [mine, other])).rows.map((r) => r.id);
+
+    await expect(applyAll(probe)).resolves.toBeUndefined();
+    const filled = await read(mine);
+    expect(filled.seller).toEqual({ name: 'ФОП Коваль Олена Іванівна', tax_id: '1234567890' });
+    expect(filled.offer).toMatch(/^Редакція від/);
+    // The seller's own data live in their row, never in the offer's text.
+    expect(filled.offer).not.toMatch(/\d{8,}/);
+    expect(filled.complete_only).toBe(true);
+    expect(await read(other)).toEqual({ seller: {}, offer: null, complete_only: false });
+    expect(await hidden()).toEqual([1613]);
+    const romper = await probe.query(`SELECT description, online_name FROM pos_products WHERE id = 332`);
+    expect(romper.rows[0].description).toMatch(/зірочках/);
+
+    // The owner's word stands on every later boot.
+    await probe.query(`UPDATE pos_products SET online_hidden = FALSE WHERE id = 1613`);
+    await probe.query(`UPDATE pos_online_store SET complete_only = FALSE, offer = NULL, seller = '{}' WHERE store_id = $1`, [mine]);
+    await expect(applyAll(probe)).resolves.toBeUndefined();
+    expect(await read(mine)).toEqual({ seller: {}, offer: null, complete_only: false });
+    expect(await hidden()).toEqual([]);
+  });
+
   it('fills the module catalog once (120) from the releases the stores run, and the operator’s edits survive the next boot', async () => {
     // The boot before 120: no catalog yet, and stores that already run modules.
     // 121's journal of rollouts refers to the releases, so it goes first; it is

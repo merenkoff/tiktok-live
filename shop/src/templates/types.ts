@@ -28,6 +28,7 @@ export type PageSet = Pick<
   | 'liveReservePage'
   | 'orderPage'
   | 'infoPage'
+  | 'offerPage'
   | 'missingPage'
 >;
 

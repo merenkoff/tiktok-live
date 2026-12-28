@@ -7,7 +7,7 @@
 // `ctx.canonicalBase`, which is the store's primary address wherever the page
 // is served.
 
-import { html, jsonForScript, paragraphs, raw, uah, type Html } from './html.js';
+import { html, jsonForScript, paragraphs, raw, sections, uah, type Html } from './html.js';
 import type { ListFilters } from './catalogQuery.js';
 import type { StoreTemplate } from './templates/types.js';
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
@@ -255,10 +255,12 @@ function footer(ctx: PageCtx): Html {
       <strong>${shop.name}</strong>
       ${shop.address ? html`<p>${shop.address}</p>` : ''}
       ${shop.phone ? html`<p><a href="tel:${phoneDigits}">${shop.phone}</a></p>` : ''}
-      ${shop.email ? html`<p><a href="mailto:${shop.email}">${shop.email}</a></p>` : ''}
+      ${shop.email ? html`<p><a href="mailto:${shop.email}">${shop.email}</a></p>` : ''}${shop.seller ? html`
+      <p>Продавець: ${shop.seller.name}</p>` : ''}
     </div>
     <div class="foot-links">
-      <a href="${root}/info">Доставка, оплата й повернення</a>
+      <a href="${root}/info">Доставка, оплата й повернення</a>${shop.offer ? html`
+      <a href="${root}/offer">Публічна оферта</a>` : ''}
       ${socials
         .filter(([, href]) => href)
         .map(([name, href]) => html`<a href="${href!}" rel="noopener">${name}</a>`)}
@@ -616,7 +618,8 @@ function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claim
     <label>Коментар (необов’язково)<textarea name="comment" maxlength="500" rows="3"></textarea></label>
     <label class="hp" aria-hidden="true">Сайт<input name="website" tabindex="-1" autocomplete="off"></label>
   </section>
-  <p class="muted">Неоплачене замовлення тримаємо за вами ${shop.hold_hours} год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>
+  <p class="muted">Неоплачене замовлення тримаємо за вами ${shop.hold_hours} год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>${shop.offer ? html`
+  <p class="muted">Підтверджуючи замовлення, ви приймаєте умови <a href="${ctx.root}/offer" target="_blank" rel="noopener">публічної оферти</a>.</p>` : ''}
   <p class="warn" data-checkout-error role="alert" hidden></p>
   <button type="submit" class="btn big" data-submit>Підтвердити замовлення</button>
 </form>
@@ -910,7 +913,33 @@ ${order.hold_until ? html`<p class="muted">Товар зарезервовано
   });
 }
 
-export function infoPage(ctx: PageCtx, dispatch?: Html): Html {
+/** Who sells and how to reach them — nothing while the owner has not said who (migration 158). */
+function sellerBox(shop: Shop): Html | string {
+  if (!shop.seller) return '';
+  const { name, tax_id, address } = shop.seller;
+  return html`<section class="box" id="seller"><h2>Продавець</h2>
+<p>${name}</p>
+${tax_id ? html`<p>${tax_id.length === 10 ? 'РНОКПП' : 'ЄДРПОУ'}: ${tax_id}</p>` : ''}
+${address ? html`<p>Адреса: ${address}</p>` : ''}
+${shop.address ? html`<p>Адреса магазину: ${shop.address}</p>` : ''}
+${shop.phone ? html`<p>Телефон: <a href="tel:${shop.phone.replace(/[^\d+]/g, '')}">${shop.phone}</a></p>` : ''}
+${shop.email ? html`<p>E-mail: <a href="mailto:${shop.email}">${shop.email}</a></p>` : ''}
+</section>`;
+}
+
+/** The public offer — a page only while the owner has one; the server answers 404 otherwise. */
+export function offerPage(ctx: PageCtx): Html {
+  return frameOf(ctx)(ctx, {
+    title: `Публічна оферта — ${ctx.shop.name}`,
+    path: '/offer',
+    body: html`<h1>Публічна оферта</h1>
+<section class="box">${sections(ctx.shop.offer ?? '')}
+<p><a href="${ctx.root}/info">Доставка, оплата й повернення</a></p></section>
+${sellerBox(ctx.shop)}`,
+  });
+}
+
+export function infoPage(ctx: PageCtx, dispatch?: Html, card?: Html): Html {
   const { texts } = ctx.shop;
   const block = (title: string, text: string | undefined, extra?: Html) =>
     text || extra ? html`<section class="box"><h2>${title}</h2>${paragraphs(text)}${extra}</section>` : '';
@@ -920,9 +949,11 @@ export function infoPage(ctx: PageCtx, dispatch?: Html): Html {
     path: '/info',
     body: html`<h1>Доставка, оплата й повернення</h1>
 ${block('Доставка', texts.delivery, dispatch)}
-${block('Оплата', texts.payment)}
+${block('Оплата', texts.payment, card)}
 ${block('Обмін і повернення', texts.returns)}
-${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}`,
+${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}${sellerBox(ctx.shop)}${
+      ctx.shop.offer ? html`<p><a href="${ctx.root}/offer">Публічна оферта</a></p>` : ''
+    }`,
   });
 }
 

@@ -126,6 +126,10 @@ export interface PublicShop {
    * card payment is not offered. ОП5 draws it; until then nobody reads it.
    */
   card_programs: { child_cards: boolean; old_packet: boolean } | null;
+  /** Who sells (migration 158), or null while the owner has not said. */
+  seller: { name: string; tax_id: string | null; address: string | null } | null;
+  /** The public offer's text, or null — then the storefront has no such page. */
+  offer: string | null;
   categories: PublicShopCategory[];
   /**
    * The store's primary domain (ІМ6), or null. While there is one, the
@@ -229,6 +233,14 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     payment_methods: store.settings.payment_methods,
     hold_hours: Math.round(store.settings.hold_minutes / 60),
     card_programs: store.card ? { child_cards: store.card.child_cards, old_packet: store.card.old_packet } : null,
+    seller: store.settings.seller.name
+      ? {
+          name: store.settings.seller.name,
+          tax_id: store.settings.seller.tax_id ?? null,
+          address: store.settings.seller.address ?? null,
+        }
+      : null,
+    offer: store.settings.offer,
     categories,
     domain,
   };

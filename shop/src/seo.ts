@@ -30,7 +30,7 @@ export function robotsTxt(sitemaps: string[] = [], opts: { ownDomain?: boolean }
 const MAX_PAGES = 40;
 
 export async function sitemapXml(api: StorefrontApi, shop: Shop, base: string): Promise<string> {
-  const urls: string[] = [`${base}/`, `${base}/info`];
+  const urls: string[] = [`${base}/`, `${base}/info`, ...(shop.offer ? [`${base}/offer`] : [])];
   for (const c of shop.categories) urls.push(`${base}/c/${c.id}`);
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const found = await api.catalog(shop.code, { page });

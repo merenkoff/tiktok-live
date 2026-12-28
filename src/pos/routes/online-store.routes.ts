@@ -363,7 +363,8 @@ export function registerOnlineStoreRoutes(fastify: FastifyInstance): void {
     return { ...await getOnlineStoreSettings(auth.storeId), storefront_supported: true };
   });
 
-  fastify.patch('/online-store/settings', { bodyLimit: 16384 }, async (request, reply) => {
+  // The offer alone may be 20 000 Cyrillic letters — two bytes each.
+  fastify.patch('/online-store/settings', { bodyLimit: 64 * 1024 }, async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
