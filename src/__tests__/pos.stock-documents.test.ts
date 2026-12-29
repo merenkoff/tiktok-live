@@ -281,6 +281,48 @@ describe.skipIf(!hasDb)('POS stock documents ledger', () => {
     expect(original?.status).toBe('reversed');
   });
 
+  it('a posted line says what the shelf was, what it became and what it is now', async () => {
+    const start = await stockQty(variantId);
+    const doc = await createDocument({ storeId, staffId, type: 'adjustment', reasonCode: 'found' });
+    await addAdjustmentToTarget({ storeId, documentId: doc.id, variantId, targetQty: start + 10 });
+    const draft = await getDocument(storeId, doc.id);
+    expect(draft!.lines![0]!.movement).toBeNull();
+
+    const posted = await postDocument({ storeId, documentId: doc.id, staffId });
+    expect(posted.lines![0]!.movement).toEqual({
+      delta: 10,
+      before: start,
+      after: start + 10,
+      now: start + 10,
+    });
+
+    // A later document moves only «now»: the first one's own figures are history.
+    // Its date is typed in the past, which must not put it before the first.
+    const later = await createDocument({
+      storeId,
+      staffId,
+      type: 'writeoff',
+      reasonCode: 'damaged',
+      occurredAt: '2020-01-01T10:00:00.000Z',
+    });
+    await addLine({ storeId, documentId: later.id, variantId, quantity: 4 });
+    await postDocument({ storeId, documentId: later.id, staffId });
+    const again = await getDocument(storeId, doc.id);
+    expect(again!.lines![0]!.movement).toEqual({
+      delta: 10,
+      before: start,
+      after: start + 10,
+      now: start + 6,
+    });
+    const writeoff = await getDocument(storeId, later.id);
+    expect(writeoff!.lines![0]!.movement).toEqual({
+      delta: -4,
+      before: start + 10,
+      after: start + 6,
+      now: start + 6,
+    });
+  });
+
   it('SUM(delta) equals pos_stock after series of ops', async () => {
     const total = await sumMovements(storeId, variantId);
     expect(total).toBe(await stockQty(variantId));

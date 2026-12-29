@@ -60,6 +60,20 @@ export interface StockDocumentLine {
   sku?: string | null;
   barcode?: string | null;
   is_active?: boolean | null;
+  /**
+   * What the document did to this variant's shelf (`getDocument` only); null
+   * while it is a draft, and on a line that changed nothing. Per VARIANT, not
+   * per line: a movement does not say which line it came from.
+   */
+  movement?: StockLineMovement | null;
+}
+
+export interface StockLineMovement {
+  delta: number;
+  before: number;
+  after: number;
+  /** The shelf today — later sales and documents included. */
+  now: number;
 }
 
 export interface StockDocument {
@@ -141,6 +155,14 @@ function mapDoc(row: Record<string, unknown>): StockDocument {
   };
 }
 
+function mapMovement(row: Record<string, unknown>): StockLineMovement | null {
+  if (row.moved_delta == null || row.stock_now == null) return null;
+  const delta = Number(row.moved_delta);
+  const now = Number(row.stock_now);
+  const after = now - Number(row.moved_later);
+  return { delta, before: after - delta, after, now };
+}
+
 function mapLine(row: Record<string, unknown>): StockDocumentLine {
   return {
     id: Number(row.id),
@@ -177,6 +199,7 @@ function mapLine(row: Record<string, unknown>): StockDocumentLine {
       sku: row.sku == null ? null : String(row.sku),
       barcode: row.barcode == null ? null : String(row.barcode),
       is_active: row.is_active == null ? null : Boolean(row.is_active),
+      movement: mapMovement(row),
     }),
   };
 }
@@ -224,10 +247,26 @@ async function loadLines(client: DbClient, documentId: number): Promise<StockDoc
             COALESCE(v.label, l.placeholder_label) AS label,
             COALESCE(v.unit, l.placeholder_unit) AS unit,
             p.id AS product_id,
-            v.price_cents, v.compare_at_cents, v.price_per, v.sku, v.barcode, v.is_active
+            v.price_cents, v.compare_at_cents, v.price_per, v.sku, v.barcode, v.is_active,
+            m.delta AS moved_delta, k.quantity AS stock_now, later.delta AS moved_later
      FROM pos_stock_document_lines l
      LEFT JOIN pos_variants v ON v.id = l.variant_id
      LEFT JOIN pos_products p ON p.id = v.product_id
+     LEFT JOIN pos_stock k ON k.variant_id = l.variant_id AND k.store_id = l.store_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(x.delta) AS delta, MAX(x.id) AS last_id
+       FROM pos_stock_movements x
+       WHERE x.reference_type = 'stock_document' AND x.reference_id = l.document_id
+         AND x.variant_id = l.variant_id
+     ) m ON TRUE
+     -- Counted back from today's shelf. Ids, not dates: every movement of a
+     -- variant is written under its pos_stock row lock, so ids are their real
+     -- order, while occurred_at may be typed or come from an offline till.
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(SUM(x.delta), 0) AS delta
+       FROM pos_stock_movements x
+       WHERE x.variant_id = l.variant_id AND x.id > m.last_id
+     ) later ON TRUE
      WHERE l.document_id = $1
      ORDER BY l.id ASC`,
     [documentId]
