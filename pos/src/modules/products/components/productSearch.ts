@@ -11,6 +11,10 @@
 // A product matches when EACH word matches its name or any one of its active
 // variants (caption, colour/size, article, barcode): «зайчик 86» is a name and a
 // size that live on different rows of one card.
+//
+// A card in the archive is read by ALL its variants: archiving takes every one
+// of them down with the card, and by the live ones alone an archived card could
+// be found by its name and never by its article.
 
 import { matchesToken, searchTokens } from '../../../lib/searchTokens';
 
@@ -28,6 +32,7 @@ interface SearchableProduct {
   name: string;
   /** The website's name (migration 153): the owner finds a card by either. */
   online_name?: string | null;
+  is_active?: boolean;
   variants: ReadonlyArray<SearchableVariant>;
 }
 
@@ -37,7 +42,8 @@ const ADMIN_SEARCH_KEYS = ['color', 'size'];
 export function productMatchesQuery(product: SearchableProduct, query: string): boolean {
   const tokens = searchTokens(query);
   if (tokens.length === 0) return true;
-  const variants = product.variants.filter((v) => v.is_active !== false);
+  const variants =
+    product.is_active === false ? product.variants : product.variants.filter((v) => v.is_active !== false);
   return tokens.every((token) => {
     if (matchesToken({ product_name: product.name, label: '', sku: null, barcode: null }, token, [])) return true;
     if (product.online_name && matchesToken({ product_name: product.online_name, label: '', sku: null, barcode: null }, token, [])) {
@@ -59,4 +65,18 @@ export function productMatchesQuery(product: SearchableProduct, query: string): 
       )
     );
   });
+}
+
+/**
+ * A LIVE card the words reach only through the article or the barcode of a
+ * variant in its archive. That variant still holds its code, so «немає такого»
+ * would send the owner looking for goods that sit on this very card. Codes
+ * only: a colour or a size nobody sells any more is not a way to find a card.
+ */
+export function matchesArchivedCode(product: SearchableProduct, query: string): boolean {
+  if (product.is_active === false || productMatchesQuery(product, query)) return false;
+  const variants = product.variants.map((v) =>
+    v.is_active === false ? { sku: v.sku, barcode: v.barcode, is_active: true } : v
+  );
+  return productMatchesQuery({ ...product, variants }, query);
 }

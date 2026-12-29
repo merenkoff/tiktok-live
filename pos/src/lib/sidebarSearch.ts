@@ -17,7 +17,7 @@ export interface SearchHit {
   key: string;
   kind: 'page' | 'product';
   title: string;
-  /** «інгредієнт», «є рецепт» — what the thing is, quietly. */
+  /** «інгредієнт», «є рецепт», «в архіві» — what the thing is, quietly. */
   hint?: string;
   to: string;
   /** A dish with a recipe also opens straight on its tech card. */
@@ -38,8 +38,9 @@ function score(name: string, words: string[]): number {
 
 /**
  * Pages by their menu label first, then products by name — best match first,
- * then by the alphabet. `recipes` says whether this person may open the tech
- * cards at all (the marketer may not).
+ * then by the alphabet; the archived ones after every live one, saying so.
+ * `recipes` says whether this person may open the tech cards at all (the
+ * marketer may not).
  */
 export function searchSidebar(
   query: string,
@@ -59,12 +60,27 @@ export function searchSidebar(
     .map(({ page }) => ({ key: `page:${page.to}`, kind: 'page' as const, title: page.label, hint: 'розділ', to: page.to }));
 
   const productHits: SearchHit[] = products
-    .filter((p) => p.is_active)
     .map((product) => ({ product, rank: score(product.name, words) }))
     .filter((x) => x.rank >= 0)
-    .sort((a, b) => b.rank - a.rank || a.product.name.localeCompare(b.product.name, 'uk'))
+    .sort(
+      (a, b) =>
+        Number(b.product.is_active) - Number(a.product.is_active) ||
+        b.rank - a.rank ||
+        a.product.name.localeCompare(b.product.name, 'uk')
+    )
     .slice(0, Math.max(0, limit - pageHits.length))
     .map(({ product }) => {
+      // An archived card has no page of its own: the hit opens the archive on
+      // it, where «Повернути» is.
+      if (!product.is_active) {
+        return {
+          key: `product:${product.id}`,
+          kind: 'product' as const,
+          title: product.name,
+          hint: 'в архіві',
+          to: `/admin/products?${new URLSearchParams({ tag: 'archived', q: product.name }).toString()}`,
+        };
+      }
       const recipe = product.kind === 'composite';
       return {
         key: `product:${product.id}`,
@@ -92,7 +108,7 @@ export function keepCatalogue(products: Product[], now = Date.now()): void {
   kept = { at: now, products };
 }
 
-/** For tests: forget the catalogue between cases. */
+/** Ask again on the next focus: a card was archived or brought back (and, in tests, between cases). */
 export function forgetCatalogue(): void {
   kept = null;
 }
