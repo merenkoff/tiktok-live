@@ -7,7 +7,6 @@
 import { logger } from '../logger.js';
 import { sessionManager } from './sessions.manager.js';
 import { TikTokInstance } from '../tiktok/tiktok.instance.js';
-import { TelegramInstance } from '../telegram/telegram.instance.js';
 import { catalogStoreForNickname, openBroadcast } from '../pos/live-desk.service.js';
 // import * as usersService from '../users/users.service.js';
 
@@ -90,26 +89,9 @@ export async function startUserSession(userId: number): Promise<void> {
       throw error;
     }
 
-    // 3. Initialize and start Telegram bot — the buyers' channel (ЕФ7); a
-    // seller without one broadcasts without it.
-    if (!activeSession.settings.telegram_bot_token?.trim()) {
-      logger.info(`No Telegram bot for user ${userId}`);
-    } else {
-      try {
-        logger.info(`🤖 Initializing Telegram bot for user ${userId}...`);
-        const telegramInstance = new TelegramInstance(userId, activeSession.settings);
-        sessionManager.setTelegramManager(userId, telegramInstance);
-        await telegramInstance.start();
-        logger.info(`✅ Telegram bot started for user ${userId}`);
-      } catch (error) {
-        logger.error(`Failed to start Telegram bot for user ${userId}`, { error });
-        await sessionManager.addLog(
-          userId,
-          'error',
-          `Failed to start Telegram bot: ${error instanceof Error ? error.message : 'Unknown error'}`
-        );
-      }
-    }
+    // 3. The shop's Telegram bot is no longer the session's (ЕФ9-Б): the API
+    // keeps it online for the store between broadcasts too
+    // (src/telegram/live-bots.ts), so a session starts and stops nothing there.
 
     // 4. Log session start
     await sessionManager.addLog(

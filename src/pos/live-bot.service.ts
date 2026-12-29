@@ -41,11 +41,17 @@
 //   tied later had its holds in «Готово».
 // - **No reminder at night** when the store's night pause is on (П6) — the
 //   hold clock sleeps then too; the reminder waits for the morning.
-// - **The bot's token is the running session's** while one polls for the
-//   store (`useSessionBot` — the session's snapshot: a token typed mid-
-//   broadcast is another bot, which Telegram refuses for these chats), else
-//   the LIVE account's (`user_settings`), found through the store's TikTok
-//   nick; a store with no bot sends nothing.
+// - **The bot's token is the store's own** (ЕФ9-Б, `pos_live_bot_tokens`,
+//   src/pos/live-bot-token.ts), else the LIVE account's (`user_settings`),
+//   found through the store's TikTok nick; a store with no bot sends nothing.
+//   The always-online bot (src/telegram/live-bots.ts) polls with the same
+//   token, so a chat is always written to by the bot it talked to — and a
+//   token the owner replaces is another bot, which Telegram refuses (403) for
+//   the chats tied through the old one: they are untied, as they must be.
+// - **An order from the cart is said twice** (ЕФ9-Б, Е10): «прийнято» once the
+//   shop confirms it, «відправлено, ТТН …» once it ships with a waybill — only
+//   to the chat tied to the buyer whose cart it was, and only within a day of
+//   the step, so an old order never reaches a chat tied since.
 
 import { Telegram } from 'telegraf';
 import { pool } from '../db.js';
@@ -65,6 +71,8 @@ import {
 import { OnlineOrderError } from './online-store/orders.service.js';
 import { SHOP_NAME_SQL } from './online-store/sql.js';
 import { formatUahGuestCompact } from './public-menu/format.js';
+import { onBotTokenChanged, storeBotToken } from './live-bot-token.js';
+import { orderNumberText } from './online-store/orders.service.js';
 
 /** Codes one chat may ask for in an hour. */
 export const BOT_CODES_PER_CHAT = 6;
@@ -100,7 +108,9 @@ export type BotNoticeKind =
   | 'reminder'
   | 'reminder_early'
   | 'till_reminder'
-  | 'till_reminder_early';
+  | 'till_reminder_early'
+  | 'order_accepted'
+  | 'order_shipped';
 
 /** The two reminders of a kind of hold: a broadcast's, and a cart's from the till (ЕФ10). */
 const REMINDERS: ReadonlySet<BotNoticeKind> = new Set(['reminder', 'reminder_early', 'till_reminder', 'till_reminder_early']);
@@ -126,45 +136,35 @@ export function setLiveBotSenderForTests(fn: BotSender | null): void {
 export function setLiveBotTokenForTests(fn: ((storeId: number) => Promise<string | null>) | null): void {
   tokenResolver = fn;
   tokenCache.clear();
-  sessionBots.clear();
 }
 
 const tokenCache = new Map<number, { at: number; token: string | null }>();
 const TOKEN_TTL_MS = 60_000;
+// A token written here is read at once, not a minute later.
+onBotTokenChanged((storeIds) => {
+  for (const id of storeIds) tokenCache.delete(id);
+});
 
 /**
- * The token of the bot a running LIVE session polls with, per store: the
- * session's snapshot of `user_settings` (CLAUDE.md: one broadcast runs on one
- * set of settings). A chat belongs to the bot it started; a token the seller
- * typed mid-broadcast is another bot, which Telegram refuses (403) for every
- * chat tied through this one — and a 403 unties the chat.
+ * The bot token for this store: its own (ЕФ9-Б), else that of the LIVE account
+ * that broadcasts as the store's TikTok nick. Throws when it could not be read
+ * — a message is then tried again, never taken for «no bot».
  */
-const sessionBots = new Map<number, string>();
-
-/** A session's bot is polling for this store (telegram.instance.ts). */
-export function useSessionBot(storeId: number, token: string): void {
-  const clean = token.trim();
-  if (clean) sessionBots.set(storeId, clean);
+export async function liveBotToken(storeId: number): Promise<string | null> {
+  return botTokenOf(storeId);
 }
 
-/** That session's bot stopped; only its own token is dropped. */
-export function dropSessionBot(storeId: number, token: string): void {
-  if (sessionBots.get(storeId) === token.trim()) sessionBots.delete(storeId);
-}
-
-/**
- * The bot token for this store: its running session's, else that of the LIVE
- * account that broadcasts as the store's TikTok nick. Throws when the account
- * could not be read — a message is then tried again, never taken for «no bot».
- */
 async function botTokenOf(storeId: number): Promise<string | null> {
-  const live = sessionBots.get(storeId);
-  if (live) return live;
   if (tokenResolver) return tokenResolver(storeId);
   const hit = tokenCache.get(storeId);
   if (hit && Date.now() - hit.at < TOKEN_TTL_MS) return hit.token;
-  let token: string | null = null;
+  let token: string | null;
   try {
+    token = await storeBotToken(storeId);
+    if (token) {
+      tokenCache.set(storeId, { at: Date.now(), token });
+      return token;
+    }
     const exists = await pool.query(
       `SELECT to_regclass('users') IS NOT NULL AND to_regclass('user_settings') IS NOT NULL AS ok`
     );
@@ -358,8 +358,24 @@ function cartLine(url: string | null, lead = 'Ваш кошик'): string {
   return url ? `${lead}: ${url}` : 'Оформити замовлення допоможе продавчиня.';
 }
 
+/** An order from the buyer's cart, for «прийнято» / «відправлено» (ЕФ9-Б, Е10). */
+export interface OrderLine {
+  number: string;
+  total_cents: number;
+  ttn: string | null;
+  /** The buyer's own page of the order on the shop's website, when there is one. */
+  url: string | null;
+}
+
+/** Nova Poshta's own tracking page for a waybill. */
+export function trackingUrl(ttn: string): string {
+  return `https://novaposhta.ua/tracking/?cargo_number=${encodeURIComponent(ttn)}`;
+}
+
 export interface NoticeWords {
   kind: BotNoticeKind;
+  /** The order an `order_*` message is about; null once it is gone. */
+  order?: OrderLine | null;
   handle: string | null;
   code?: string | null;
   url: string | null;
@@ -408,6 +424,17 @@ export function noticeText(words: NoticeWords): string | null {
     case 'ended':
       if (words.holds.length === 0) return null;
       return `Ефір закінчився. Тримаємо для вас${until}:\n${all.list}\nРазом: ${totalText(words.holds)}\n\n${cartLine(words.url, 'Оформіть замовлення')}`;
+    case 'order_accepted': {
+      const o = words.order;
+      if (!o) return null;
+      const page = o.url ? `\n\nЗамовлення на сайті: ${o.url}` : '';
+      return `Замовлення ${o.number} прийнято — ${formatUahGuestCompact(o.total_cents)}. Напишу сюди, коли відправимо.${page}`;
+    }
+    case 'order_shipped': {
+      const o = words.order;
+      if (!o?.ttn) return null;
+      return `Замовлення ${o.number} відправили Новою Поштою, ТТН ${o.ttn}.\n\nВідстежити: ${trackingUrl(o.ttn)}`;
+    }
     case 'reminder':
     case 'reminder_early':
     case 'till_reminder':
@@ -496,7 +523,7 @@ function tillRemindQuery(
 async function findCandidates(storeId: number | null): Promise<Candidate[]> {
   const params = [storeId];
   const scope = (col: string) => `($1::bigint IS NULL OR ${col} = $1::bigint)`;
-  const [linked, mismatch, held, ended, remind, remindEarly, tillRemind, tillRemindEarly] = await Promise.all([
+  const [linked, mismatch, held, ended, remind, remindEarly, tillRemind, tillRemindEarly, accepted, shipped] = await Promise.all([
     pool.query(
       `SELECT v.store_id, v.buyer_id, v.telegram_chat_id AS chat_id, v.id AS ref
          FROM pos_live_verifications v
@@ -571,6 +598,8 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
       tillRemindQuery('till_reminder_early', REMIND_BEFORE_MINUTES, REMIND_EARLY_MINUTES, REMIND_EARLY_AFTER_MINUTES),
       params
     ),
+    pool.query(orderQuery('order_accepted'), params),
+    pool.query(orderQuery('order_shipped'), params),
   ]);
   return [
     ...linked.rows.map((r) => candidateOf(r, 'linked')),
@@ -581,7 +610,61 @@ async function findCandidates(storeId: number | null): Promise<Candidate[]> {
     ...remindEarly.rows.map((r) => candidateOf(r, 'reminder_early')),
     ...tillRemind.rows.map((r) => candidateOf(r, 'till_reminder')),
     ...tillRemindEarly.rows.map((r) => candidateOf(r, 'till_reminder_early')),
+    ...accepted.rows.map((r) => candidateOf(r, 'order_accepted')),
+    ...shipped.rows.map((r) => candidateOf(r, 'order_shipped')),
   ];
+}
+
+/** How recent a step of an order must be for the bot to say it. */
+const ORDER_STEP_WITHIN_HOURS = 24;
+
+/**
+ * Orders from a buyer's cart (`live_buyer_id`) whose step the bot has not
+ * said yet (ЕФ9-Б, Е10): «прийнято» once the shop confirmed it, «відправлено»
+ * once it shipped with a waybill (the waybill may be typed after the step).
+ * Only a step of the last day, so an old order never reaches a chat tied
+ * since; an order that went past «confirmed» without it says only its waybill.
+ */
+function orderQuery(kind: 'order_accepted' | 'order_shipped'): string {
+  const step =
+    kind === 'order_accepted'
+      ? `o.status IN ('confirmed', 'packed') AND e.kind = 'confirmed'`
+      : `o.status IN ('shipped', 'done') AND o.ttn IS NOT NULL AND e.kind IN ('shipped', 'ttn', 'waybill')`;
+  return `SELECT DISTINCT o.store_id, b.id AS buyer_id, b.telegram_chat_id AS chat_id, o.id AS ref
+         FROM pos_online_orders o
+         JOIN pos_online_order_events e ON e.order_id = o.id AND e.store_id = o.store_id
+              AND e.created_at > NOW() - make_interval(hours => ${ORDER_STEP_WITHIN_HOURS})
+         JOIN pos_live_buyers b ON b.id = o.live_buyer_id AND b.store_id = o.store_id
+        WHERE ($1::bigint IS NULL OR o.store_id = $1::bigint) AND o.live_buyer_id IS NOT NULL
+          AND ${step}
+          AND b.telegram_chat_id IS NOT NULL AND b.blocked_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM pos_live_bot_notices n
+                           WHERE n.store_id = o.store_id AND n.kind = '${kind}' AND n.ref = o.id
+                             AND n.chat_id = b.telegram_chat_id)`;
+}
+
+const ORDER_KINDS: ReadonlySet<BotNoticeKind> = new Set(['order_accepted', 'order_shipped']);
+
+/** The order a message is about, as it stands now; null when it is no longer at that step. */
+async function orderOf(storeId: number, orderId: number, kind: BotNoticeKind, buyerId: number | null): Promise<OrderLine | null> {
+  const { rows } = await pool.query(
+    `SELECT o.number, o.total_cents, o.ttn, o.status, o.client_uuid, o.live_buyer_id
+       FROM pos_online_orders o WHERE o.store_id = $1 AND o.id = $2`,
+    [storeId, orderId]
+  );
+  const row = rows[0];
+  if (!row || (buyerId !== null && Number(row.live_buyer_id) !== buyerId)) return null;
+  const status = String(row.status);
+  const ok =
+    kind === 'order_accepted' ? status === 'confirmed' || status === 'packed' : (status === 'shipped' || status === 'done') && row.ttn;
+  if (!ok) return null;
+  const base = await shopLinkBase(storeId);
+  return {
+    number: orderNumberText(Number(row.number)),
+    total_cents: Number(row.total_cents),
+    ttn: row.ttn == null ? null : String(row.ttn),
+    url: base && row.client_uuid ? `${base}/order/${String(row.client_uuid)}` : null,
+  };
 }
 
 /** One message to send: the notice rows it answers for (several `held` go as one). */
@@ -744,7 +827,9 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
       d.noticeIds,
     ]);
   }
-  const holds = d.buyer_id !== null ? await holdsOf(d.store_id, d.buyer_id) : [];
+  const orderKind = ORDER_KINDS.has(d.kind);
+  const holds = d.buyer_id !== null && !orderKind ? await holdsOf(d.store_id, d.buyer_id) : [];
+  const order = orderKind ? await orderOf(d.store_id, d.refs[0]!, d.kind, d.buyer_id) : undefined;
   const refs = new Set(d.refs);
   // The reminder's subject: what runs out within its window (a minute's slack
   // for the database's clock against ours).
@@ -760,6 +845,7 @@ async function deliver(d: Delivery, now: Date): Promise<'sent' | 'skipped' | 'fa
         : undefined;
   const text = noticeText({
     kind: d.kind,
+    order,
     handle,
     code,
     url: buyer ? await cartUrl(d.store_id, buyer.link_token) : null,

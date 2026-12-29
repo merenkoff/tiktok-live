@@ -17,6 +17,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db.js';
+import { generateSecretsKey } from '../pos/core/secrets.js';
+import { copyLiveBotTokens, storeBotToken } from '../pos/live-bot-token.js';
 import {
   applyLiveMigrations,
   applyPosMigrations,
@@ -51,7 +53,11 @@ describe.skipIf(!hasDb)('POS LIVE settings proxy', () => {
     return rows[0];
   }
 
+  let previousKey: string | undefined;
+
   beforeAll(async () => {
+    previousKey = process.env.POS_SECRETS_KEY;
+    process.env.POS_SECRETS_KEY = generateSecretsKey();
     await applyPosMigrations();
     await applyLiveMigrations();
     store = await createTestStore('rlset');
@@ -81,6 +87,8 @@ describe.skipIf(!hasDb)('POS LIVE settings proxy', () => {
   });
 
   afterAll(async () => {
+    if (previousKey === undefined) delete process.env.POS_SECRETS_KEY;
+    else process.env.POS_SECRETS_KEY = previousKey;
     await app?.close();
     await dropTestStore(store?.storeId);
     if (nickname) await pool.query(`DELETE FROM users WHERE tiktok_username = $1`, [nickname]);
@@ -250,5 +258,37 @@ describe.skipIf(!hasDb)('POS LIVE settings proxy', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe('telegram_token_not_set');
+  });
+
+  describe('the bot\'s token on the store (ЕФ9-Б)', () => {
+    it('keeps an encrypted copy on the store, and clears it with the field', async () => {
+      expect(await storeBotToken(store.storeId)).toBe(REAL_TOKEN);
+      const { rows } = await pool.query(`SELECT secrets_encrypted FROM pos_live_bot_tokens WHERE store_id = $1`, [store.storeId]);
+      expect(Buffer.from(rows[0].secrets_encrypted).toString('latin1')).not.toContain(REAL_TOKEN);
+      // The mask an older client echoes back changes nothing.
+      await app.inject({ method: 'PUT', url: URL, headers: auth(store.ownerToken), payload: { telegram_bot_token: '***' } });
+      expect(await storeBotToken(store.storeId)).toBe(REAL_TOKEN);
+      await app.inject({ method: 'PUT', url: URL, headers: auth(store.ownerToken), payload: { telegram_bot_token: '999:other' } });
+      expect(await storeBotToken(store.storeId)).toBe('999:other');
+      await app.inject({ method: 'PUT', url: URL, headers: auth(store.ownerToken), payload: { telegram_bot_token: null } });
+      expect(await storeBotToken(store.storeId)).toBeNull();
+    });
+
+    it('says how the bot runs, never the token', async () => {
+      const res = await app.inject({ method: 'GET', url: URL, headers: auth(store.ownerToken) });
+      // No bots poll under vitest: the page says so rather than «online».
+      expect(res.json().telegram_bot).toEqual({ state: 'off', username: null, error: null });
+      expect(res.payload).not.toContain(REAL_TOKEN);
+    });
+
+    it('moves the account\'s token onto its store once, never over one the store has', async () => {
+      await pool.query(`DELETE FROM pos_live_bot_tokens WHERE store_id = $1`, [store.storeId]);
+      expect(await copyLiveBotTokens([store.storeId])).toBe(1);
+      expect(await storeBotToken(store.storeId)).toBe(REAL_TOKEN);
+      await pool.query(`UPDATE user_settings SET telegram_bot_token = 'changed-later' WHERE user_id = $1`, [await liveUserId()]);
+      expect(await copyLiveBotTokens([store.storeId])).toBe(0);
+      expect(await storeBotToken(store.storeId)).toBe(REAL_TOKEN);
+      expect((await storedSettings()).telegram_bot_token).toBe('changed-later');
+    });
   });
 });

@@ -266,7 +266,7 @@ export async function novaPoshtaForStore(
 }
 
 /** The store a LIVE user broadcasts for — the one bridge, `live_tiktok_username`. */
-async function storesOfLiveUser(userId: number): Promise<number[]> {
+export async function storesOfLiveUser(userId: number): Promise<number[]> {
   if (!(await liveSchemaPresent())) return [];
   const { rows } = await pool.query(
     `SELECT s.id

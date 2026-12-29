@@ -32,7 +32,8 @@ import { useLiveSettings } from '../hooks/useLiveSettings';
 import { useLiveSession } from '../hooks/useLiveSession';
 import { SupportCode } from '../components/SupportCode';
 import { BroadcastSettings } from '../components/BroadcastSettings';
-import type { LiveSettingsPatch } from '../types';
+import type { LiveBotStatus, LiveSettingsPatch } from '../types';
+import { botStatusText } from '../lib/botStatus';
 import { AlertTriangle, Download, PageHeader, SectionHead, Video, type Glyph } from '@pos/platform/ui';
 
 const RESERVATION_CHOICES = [3, 5, 10, 15, 30];
@@ -188,9 +189,11 @@ export function LiveSettingsPage() {
         <SectionHead title="Telegram" />
         <div className="pt-2 space-y-4">
           <p className="text-[13px] text-sq-muted">
-            Бот магазину для покупців: дає код для чату ефіру, а потім сам надсилає посилання на кошик, нагадування
-            й «річ звільнилась». Відповідає, поки йде ефір. Вимкнути його як шлях до кошика можна вище.
+            Бот магазину для покупців: дає код для чату ефіру, а потім сам надсилає посилання на кошик, нагадування,
+            «річ звільнилась» і що замовлення прийнято й відправлено з ТТН. Працює постійно, не лише під час ефіру.
+            Вимкнути його як шлях до кошика можна вище.
           </p>
+          {settings.telegram_bot && <BotStatusLine status={settings.telegram_bot} />}
 
           <SecretField
             label="Токен бота"
@@ -408,5 +411,23 @@ function CenteredCard({
         {diagnostic && <SupportCode diagnostic={diagnostic} />}
       </div>
     </div>
+  );
+}
+
+function BotStatusLine({ status }: { status: LiveBotStatus }) {
+  const words = botStatusText(status);
+  if (!words) return null;
+  const tone =
+    words.tone === 'ok'
+      ? 'text-sq-success-ink'
+      : words.tone === 'bad'
+        ? 'text-red-600'
+        : words.tone === 'wait'
+          ? 'text-sq-warning'
+          : 'text-sq-secondary';
+  return (
+    <p role="status" className={`text-sm ${tone}`} data-testid="bot-status">
+      {words.text}
+    </p>
   );
 }

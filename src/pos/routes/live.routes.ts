@@ -53,6 +53,30 @@ import * as usersService from '../../users/users.service.js';
 import { toSettingsView } from '../../users/settings.controller.js';
 import { errorMessage } from './_shared.js';
 import { mirrorLiveNovaPoshta } from '../delivery/settings.service.js';
+import { mirrorLiveBotToken } from '../live-bot-token.js';
+import { liveBotToken } from '../live-bot.service.js';
+import { liveBotStatus } from '../../telegram/live-bots.js';
+import type { UserSettings } from '../../core/types.js';
+
+/**
+ * The broadcast's settings as the module reads them, plus its bot as this API
+ * runs it (ЕФ9-Б): the token lives on the store too, and the bot is online
+ * whether or not a broadcast runs.
+ */
+async function liveSettingsView(storeId: number, settings: UserSettings) {
+  const view = toSettingsView(settings);
+  let token: string | null = null;
+  try {
+    token = await liveBotToken(storeId);
+  } catch {
+    // unreadable now: say what user_settings says
+  }
+  return {
+    ...view,
+    telegram_bot_token_set: view.telegram_bot_token_set || Boolean(token),
+    telegram_bot: await liveBotStatus(storeId),
+  };
+}
 
 /** Mirrors `TOKEN_TTL_MS` in `src/core/auth.ts` — advisory, for the client's pre-emptive re-mint. */
 const LIVE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -126,7 +150,7 @@ export function registerLiveRoutes(fastify: FastifyInstance): void {
 
       const settings = await usersService.getUserSettings(userId);
       if (!settings) return reply.code(502).send({ error: 'live_settings_missing' });
-      return toSettingsView(settings);
+      return liveSettingsView(auth.storeId, settings);
     } catch (error) {
       return reply.code(502).send({ error: 'live_settings_failed', message: errorMessage(error) });
     }
@@ -145,7 +169,10 @@ export function registerLiveRoutes(fastify: FastifyInstance): void {
       // Until ДС2 moves these fields to «Доставка», an edit here is also the
       // store's own copy — the broadcast reads the store's key first.
       await mirrorLiveNovaPoshta(userId, auth.storeId, body ?? {});
-      return toSettingsView(saved);
+      // ЕФ9-Б: the bot's token is the store's own copy too; writing it wakes
+      // the always-online bot (live-bots.ts) at once.
+      await mirrorLiveBotToken(userId, auth.storeId, body ?? {});
+      return liveSettingsView(auth.storeId, saved);
     } catch (error) {
       const message = errorMessage(error);
       // Field-level validation from `saveUserSettings` is the caller's fault.
@@ -162,13 +189,14 @@ export function registerLiveRoutes(fastify: FastifyInstance): void {
       const userId = await resolveLiveUserId(auth.storeId);
       if (userId === null) return notConnected(reply);
 
-      const settings = await usersService.getUserSettings(userId);
-      if (!settings?.telegram_bot_token) {
+      // The store's own token first (ЕФ9-Б), the account's as before.
+      const token = await liveBotToken(auth.storeId);
+      if (!token) {
         return reply.code(400).send({ ok: false, error: 'telegram_token_not_set' });
       }
 
       const res = await fetch(
-        `https://api.telegram.org/bot${settings.telegram_bot_token}/getMe`,
+        `https://api.telegram.org/bot${token}/getMe`,
         { signal: AbortSignal.timeout(8000) }
       );
       if (!res.ok) {

@@ -23,21 +23,21 @@ import { randomUUID } from 'crypto';
 import { pool } from '../db.js';
 import { cancelClaim, endBroadcast, invalidateLiveCodes, openBroadcast, recordComment } from '../pos/live-desk.service.js';
 import {
-  dropSessionBot,
   holdLineText,
   noticeText,
   setLiveBotSenderForTests,
   setLiveBotTokenForTests,
   sweepLiveBot,
+  trackingUrl,
   untilText,
-  useSessionBot,
   type HoldLine,
 } from '../pos/live-bot.service.js';
 import { putAsideForBuyer } from '../pos/live-till-cart.service.js';
 import { resetLiveVerifyLimitsForTests, verifyFromComment } from '../pos/live-verify.service.js';
 import { replyTo } from '../telegram/live-bot.dialog.js';
 import { TelegramInstance } from '../telegram/telegram.instance.js';
-import type { UserSettings } from '../core/types.js';
+import { setStoreBotToken } from '../pos/live-bot-token.js';
+import { generateSecretsKey } from '../pos/core/secrets.js';
 import { applyPosMigrations, createTestStore, dropTestStore, hasDb, seedProduct, type TestStore } from './helpers/pos-fixtures.js';
 
 const line = (over: Partial<HoldLine> = {}): HoldLine => ({
@@ -111,7 +111,7 @@ describe('the bot\'s words (ЕФ7)', () => {
 
 describe('the bot\'s polling (ЕФ7)', () => {
   it('stops a bot whose «Стоп» came while it was still connecting', async () => {
-    const instance = new TelegramInstance(990001, { telegram_bot_token: '1:test' } as UserSettings);
+    const instance = new TelegramInstance('1:test', { current: async () => null, all: async () => [] });
     let polls = 0;
     let open = 0;
     // Telegram, as the bot sees it: getMe at once, deleteWebhook slowly, a long
@@ -171,7 +171,11 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(await verifyFromComment({ storeId: store.storeId, buyer, comment: code })).toBe(true);
   }
 
+  let previousKey: string | undefined;
+
   beforeAll(async () => {
+    previousKey = process.env.POS_SECRETS_KEY;
+    process.env.POS_SECRETS_KEY = generateSecretsKey();
     await applyPosMigrations();
     store = await createTestStore('efb');
     other = await createTestStore('efbo');
@@ -214,6 +218,8 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
   });
 
   afterAll(async () => {
+    if (previousKey === undefined) delete process.env.POS_SECRETS_KEY;
+    else process.env.POS_SECRETS_KEY = previousKey;
     setLiveBotSenderForTests(null);
     setLiveBotTokenForTests(null);
     for (const s of [store, other]) if (s) await dropTestStore(s.storeId);
@@ -541,20 +547,107 @@ describe.skipIf(!hasDb)('the broadcast\'s Telegram bot (ЕФ7)', () => {
     expect(sent[0]!.text).not.toContain('Пальто');
   });
 
-  it('sends with the running session\'s bot, not a token typed since', async () => {
+  it('sends with the store\'s own token before the account\'s (ЕФ9-Б)', async () => {
     const broadcast = await openBroadcast(store.storeId, null);
-    useSessionBot(store.storeId, '999:session');
+    setLiveBotTokenForTests(null);
+    await setStoreBotToken(store.storeId, '999:store');
     try {
       await tie();
       await sweepLiveBot();
-      expect(sent.map((m) => m.token)).toEqual(['999:session']);
+      expect(sent.map((m) => m.token)).toEqual(['999:store']);
+      // Cleared on the store: the account's own (none in this database) — nothing goes.
+      await setStoreBotToken(store.storeId, null);
+      await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+      await sweepLiveBot();
+      expect(sent.map((m) => m.token)).toEqual(['999:store']);
     } finally {
-      dropSessionBot(store.storeId, '999:session');
+      await setStoreBotToken(store.storeId, null);
+      setLiveBotTokenForTests(async () => (tokenOn ? '123:token' : null));
     }
-    // The session over, the account's bot writes.
+  });
+
+  it('says an order from the cart twice: accepted, then shipped with its waybill (ЕФ9-Б)', async () => {
+    const broadcast = await openBroadcast(store.storeId, null);
     await recordComment({ storeId: store.storeId, broadcastId: broadcast.id, buyer: MAMA, comment: 'A12' });
+    await tie();
+    await sweepLiveBot(); // «Готово»
+    sent.length = 0;
+    const buyerId = Number(
+      (await pool.query(`SELECT id FROM pos_live_buyers WHERE store_id = $1 AND tiktok_user_id = $2`, [store.storeId, MAMA.tiktok_user_id]))
+        .rows[0].id
+    );
+    const { rows } = await pool.query(
+      `INSERT INTO pos_online_orders (store_id, client_uuid, number, status, buyer_name, buyer_phone,
+                                      payment, total_cents, source, live_buyer_id)
+       VALUES ($1, $2, 9001, 'new', 'Іра', '380675554433', 'cod_np', 69000, 'live', $3)
+       RETURNING id`,
+      [store.storeId, randomUUID(), buyerId]
+    );
+    const orderId = Number(rows[0].id);
+    try {
+      // A new order is not said: the shop has not accepted it yet.
+      await sweepLiveBot();
+      expect(sent).toHaveLength(0);
+      await pool.query(`UPDATE pos_online_orders SET status = 'confirmed' WHERE id = $1`, [orderId]);
+      await pool.query(`INSERT INTO pos_online_order_events (store_id, order_id, kind) VALUES ($1, $2, 'confirmed')`, [
+        store.storeId,
+        orderId,
+      ]);
+      await sweepLiveBot();
+      await sweepLiveBot();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text).toMatch(/^Замовлення І-9001 прийнято — 690 ₴\. Напишу сюди, коли відправимо\./);
+      expect(sent[0]!.text).toContain('/order/');
+      // Shipped without a waybill: nothing yet; the waybill typed after — said once.
+      await pool.query(`UPDATE pos_online_orders SET status = 'shipped' WHERE id = $1`, [orderId]);
+      await pool.query(`INSERT INTO pos_online_order_events (store_id, order_id, kind) VALUES ($1, $2, 'shipped')`, [
+        store.storeId,
+        orderId,
+      ]);
+      await sweepLiveBot();
+      expect(sent).toHaveLength(1);
+      await pool.query(`UPDATE pos_online_orders SET ttn = '20450000123456' WHERE id = $1`, [orderId]);
+      await pool.query(`INSERT INTO pos_online_order_events (store_id, order_id, kind) VALUES ($1, $2, 'ttn')`, [store.storeId, orderId]);
+      await sweepLiveBot();
+      await sweepLiveBot();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.text).toBe(
+        `Замовлення І-9001 відправили Новою Поштою, ТТН 20450000123456.\n\nВідстежити: ${trackingUrl('20450000123456')}`
+      );
+      // Another store's buyer, or an untied chat, hears nothing of it.
+      expect(sent.every((m) => m.chatId === String(CHAT))).toBe(true);
+    } finally {
+      await pool.query(`DELETE FROM pos_online_orders WHERE id = $1`, [orderId]);
+    }
+  });
+
+  it('says nothing of an order whose step is more than a day old (ЕФ9-Б)', async () => {
+    await openBroadcast(store.storeId, null);
+    await tie();
     await sweepLiveBot();
-    expect(sent.map((m) => m.token)).toEqual(['999:session', '123:token']);
+    sent.length = 0;
+    const buyerId = Number(
+      (await pool.query(`SELECT id FROM pos_live_buyers WHERE store_id = $1 AND tiktok_user_id = $2`, [store.storeId, MAMA.tiktok_user_id]))
+        .rows[0].id
+    );
+    const { rows } = await pool.query(
+      `INSERT INTO pos_online_orders (store_id, client_uuid, number, status, buyer_name, buyer_phone,
+                                      payment, total_cents, source, live_buyer_id, ttn)
+       VALUES ($1, $2, 9002, 'shipped', 'Іра', '380675554433', 'cod_np', 69000, 'live', $3, '20450000999999')
+       RETURNING id`,
+      [store.storeId, randomUUID(), buyerId]
+    );
+    const orderId = Number(rows[0].id);
+    try {
+      await pool.query(
+        `INSERT INTO pos_online_order_events (store_id, order_id, kind, created_at) VALUES ($1, $2, 'shipped', NOW() - INTERVAL '2 days')`,
+        [store.storeId, orderId]
+      );
+      await sweepLiveBot();
+      expect(sent).toHaveLength(0);
+    } finally {
+      await pool.query(`DELETE FROM pos_online_orders WHERE id = $1`, [orderId]);
+    }
   });
 
   it('keeps a message to try again when the bot\'s token could not be read', async () => {

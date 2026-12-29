@@ -61,6 +61,15 @@ export interface LiveSettings {
   novaposhta_api_key_set: boolean;
   novaposhta_merchant_name: string | null;
   reservation_timeout_minutes: number;
+  /** The shop's bot as the API runs it (ЕФ9-Б); absent from an older API. */
+  telegram_bot?: LiveBotStatus;
+}
+
+/** `off` — this copy runs no bots (a developer's), `refused` — Telegram said no. */
+export interface LiveBotStatus {
+  state: 'polling' | 'starting' | 'refused' | 'none' | 'off';
+  username: string | null;
+  error: string | null;
 }
 
 /** Omit a field to keep it, send `null` to clear it, send a value to set it. */

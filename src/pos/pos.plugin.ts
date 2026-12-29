@@ -21,6 +21,7 @@ import {
 } from './uploads.service.js';
 import { logger } from '../logger.js';
 import { copyLiveNovaPoshtaKeys } from './delivery/settings.service.js';
+import { copyLiveBotTokens } from './live-bot-token.js';
 
 export async function registerPosPlugin(fastify: FastifyInstance): Promise<void> {
   await ensureUploadsDir();
@@ -44,6 +45,8 @@ export async function registerPosPlugin(fastify: FastifyInstance): Promise<void>
     void copyLiveNovaPoshtaKeys().catch((error) =>
       logger.error('Delivery: moving Nova Poshta keys onto stores failed', { error })
     );
+    // …and its Telegram bot's token (ЕФ9-Б).
+    void copyLiveBotTokens().catch((error) => logger.error('Live bot: moving bot tokens onto stores failed', { error }));
   }
 
   await fastify.register(multipart, {

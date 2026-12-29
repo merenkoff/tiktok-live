@@ -347,6 +347,9 @@ export const POS_MIGRATIONS = [
   // «Інтернет еквайринг» on the receipt of a card paid on the website (track
   // ОП, phase ОП3, TechDocs/POS_ONLINE_PAYMENT.md §16).
   '160_pos_payment_means.sql',
+  // The shop's Telegram bot on the store, encrypted (track ЕФ, phase ЕФ9-Б,
+  // TechDocs/POS_LIVE_DESK.md §20): the token's copy the always-online bot reads.
+  '161_pos_live_bot_token.sql',
 ] as const;
 
 export function readMigration(file: string): string {

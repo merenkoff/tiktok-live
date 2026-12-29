@@ -32,6 +32,7 @@ import { fiscalizeOnlineSale, fiscalizePaidSales, reconcilePayments } from './po
 import { expireLiveClaims } from './pos/live-desk.service.js';
 import { pruneLiveVerifications } from './pos/live-verify.service.js';
 import { pruneLiveBotNotices, startLiveBotKicks, sweepLiveBot } from './pos/live-bot.service.js';
+import { startLiveBots, stopLiveBots } from './telegram/live-bots.js';
 import { autoCancelEmptyBills } from './pos/bills.service.js';
 import { cleanupExpiredReservations } from './reservations.js';
 import { runPeopleExport } from './pos/people-share/export.js';
@@ -58,6 +59,7 @@ process.on('SIGINT', async () => {
     }
 
     logger.info('✅ All sessions stopped');
+    await stopLiveBots().catch((error) => logger.error('Error stopping the shops\' bots', { error }));
     process.exit(0);
   } catch (error) {
     logger.error('Error during shutdown', { error });
@@ -183,6 +185,8 @@ async function main(): Promise<void> {
     // cart, «тримаємо», «річ звільнилась», the end of the broadcast, the
     // reminder. A claim or a code read from the chat kicks one store sooner.
     startLiveBotKicks();
+    // ЕФ9-Б: the bot answers between broadcasts too — one per shop's token.
+    startLiveBots();
     cron.schedule('* * * * *', async () => {
       try {
         const done = await sweepLiveBot();
