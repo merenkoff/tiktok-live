@@ -181,8 +181,10 @@ export interface CardPayment {
   can_retry: boolean;
   expires_at: string | null;
   receipt: { fiscal_number: string | null; tax_url: string | null } | null;
-  /** What becomes of a paid order's receipt; null for one not paid. */
+  /** What becomes of a paid order's receipt; null for one not paid, and for a shop that registers none. */
   receipt_state?: 'registered' | 'registering' | 'handover' | 'none' | null;
+  /** The shop has sold the order — another way, when the card is not paid. Absent from an older API. */
+  sold?: boolean;
 }
 
 export interface BuyerOrder {

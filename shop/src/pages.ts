@@ -929,7 +929,7 @@ export function payGoPage(ctx: PageCtx, uuid: string, go: PaymentGo): Html {
 export function orderPage(ctx: PageCtx, order: BuyerOrder, visit?: OrderVisit): Html {
   // Card payment has a box of its own (ОП5); every other order reads as it always did.
   const card = order.payment === 'card_online' && visit ? (order.card_payment ?? null) : null;
-  const thanks = !card || card.state === 'paid';
+  const stage = card && visit ? stageOf(order, card, visit) : 'done';
   const where =
     order.delivery.method === 'pickup'
       ? html`Самовивіз${ctx.shop.address ? html`: ${ctx.shop.address}` : ''}`
@@ -938,9 +938,9 @@ export function orderPage(ctx: PageCtx, order: BuyerOrder, visit?: OrderVisit): 
     title: `Замовлення ${order.number} — ${ctx.shop.name}`,
     path: `/order/${order.client_uuid}`,
     noindex: true,
-    ...(card && visit ? { refresh: refreshOf(card, visit), payment: stageOf(card, visit) } : {}),
+    ...(card && visit ? { refresh: refreshOf(order, card, visit), payment: stage } : {}),
     body: html`<div class="thanks" data-order-done>
-<h1>${thanks ? 'Дякуємо! ' : ''}Замовлення ${order.number}</h1>${card && visit ? html`
+<h1>${stage === 'done' ? 'Дякуємо! ' : ''}Замовлення ${order.number}</h1>${card && visit ? html`
 ${paymentBox(ctx, order, card, visit)}` : ''}
 <p class="status">Стан: ${order.status_text}</p>
 ${order.hold_until && !card ? html`<p class="muted">Товар зарезервовано за вами до ${kyivWhen(order.hold_until)}.</p>` : ''}

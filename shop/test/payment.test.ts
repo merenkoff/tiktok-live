@@ -46,7 +46,9 @@ type Answers = Parameters<typeof fakeApi>[0];
 function app(answers: Answers = {}, templates: TemplateRegistry = NO_TEMPLATES) {
   const fake = fakeApi({ [S]: { status: 200, body: PAYS }, ...answers });
   const api = new StorefrontApi(CONFIG.apiBase, fake.fetchImpl);
-  return { server: buildServer({ config: CONFIG, api, templates }), calls: fake.calls };
+  // Ten minutes before the fixture's hold runs out, whatever day the tests run.
+  const now = () => Date.parse('2026-12-29T10:20:00Z');
+  return { server: buildServer({ config: CONFIG, api, templates, now }), calls: fake.calls };
 }
 
 const orderIs = (card: Partial<CardPayment>, over: Partial<BuyerOrder> = {}): Answers => ({
@@ -198,7 +200,7 @@ describe('the page of an order paid by card', () => {
 
   it('says why the card was refused, and lets the buyer try again', async () => {
     for (const state of ['failed', 'pending'] as const) {
-      const page = await read(orderIs({ state, decline: 'insufficient_funds' }), '?paid=1');
+      const page = await read(orderIs({ state, decline: 'insufficient_funds' }));
       expect(page).toContain('Оплата не пройшла');
       expect(page).toContain('На картці недостатньо коштів');
       expect(page).toContain('Перейти до оплати · ');
@@ -210,6 +212,63 @@ describe('the page of an order paid by card', () => {
     const odd = await read(orderIs({ state: 'failed', decline: 'brand_new' as CardPayment['decline'], can_retry: false }));
     expect(odd).toContain('Банк не назвав причини');
     expect(odd).toContain('<a href="tel:+380671234567">');
+  });
+
+  it('waits after the return over a refused card and a time run out: the money may be on its way', async () => {
+    // Refused once, paid with another card on the same page; the bank's word is not here yet.
+    for (const state of ['failed', 'pending'] as const) {
+      const back = await read(orderIs({ state, decline: 'insufficient_funds' }), '?paid=1');
+      expect(back).toContain('Перевіряємо оплату…');
+      expect(back).toContain('content="5;url=?paid=1&amp;n=1"');
+      expect(back).toContain('Попередню оплату банк не пропустив. На картці недостатньо коштів');
+      expect(back).toContain('Повернутися до оплати');
+      expect(back).not.toContain('Перейти до оплати · ');
+      const late = await read(orderIs({ state, decline: 'insufficient_funds' }), '?paid=1&n=12');
+      expect(late).not.toContain('http-equiv="refresh"');
+      expect(late).toContain('Оплата не пройшла');
+      expect(late).toContain('Якщо гроші вже списано, не платіть удруге');
+      expect(late).toContain('Перейти до оплати · ');
+    }
+    // Paid in the last seconds: the clock ran out before the notification.
+    const over = orderIs({ state: 'expired', can_retry: false }, { hold_until: null });
+    const back = await read(over, '?paid=1');
+    expect(back).toContain('Перевіряємо оплату…');
+    expect(back).toContain('http-equiv="refresh"');
+    expect(back).not.toContain('Оформіть замовлення ще раз');
+    const late = await read(over, '?paid=1&n=12');
+    expect(late).not.toContain('http-equiv="refresh"');
+    expect(late.indexOf('не платіть удруге')).toBeGreaterThan(0);
+    expect(late.indexOf('не платіть удруге')).toBeLessThan(late.indexOf('Оформіть замовлення ще раз'));
+  });
+
+  it('asks for no money for an order the shop sold another way', async () => {
+    const sold: Array<[Partial<CardPayment>, Partial<BuyerOrder>]> = [
+      [{ state: 'expired', sold: true }, { status: 'new', hold_until: null }],
+      [{ state: 'awaiting', sold: true }, { status: 'packed', status_text: 'зібране', hold_until: null }],
+      // An API older than `sold`: the parcel has left.
+      [{ state: 'failed', decline: 'other' }, { status: 'shipped', status_text: 'відправлене', hold_until: null, ttn: '20450000000001' }],
+    ];
+    for (const [card, over] of sold) {
+      for (const query of ['', '?paid=1']) {
+        const page = await read(orderIs({ can_retry: false, ...card }, over), query);
+        expect(page).toContain('<h1>Дякуємо! Замовлення І-12</h1>');
+        expect(page).not.toContain('data-pay-state');
+        expect(page).not.toContain('повернувся в продаж');
+        expect(page).not.toContain('http-equiv="refresh"');
+      }
+    }
+    // Confirmed, unsold and not payable here: it keeps its goods, and the page does not say otherwise.
+    const kept = await read(orderIs({ state: 'expired', can_retry: false, sold: false }, { status: 'confirmed', hold_until: null }));
+    expect(kept).toContain('Замовлення не оплачено');
+    expect(kept).not.toContain('повернувся в продаж');
+    // The bank is checking a payment of a sold order: money may still move.
+    expect(await read(orderIs({ state: 'pending', can_retry: false, sold: true }))).toContain('Перевіряємо оплату…');
+  });
+
+  it('names the day of a deadline that is not today', async () => {
+    expect(await read(orderIs({}, { hold_until: '2026-12-30T10:30:00Z' }))).toContain('Оплатіть до 12:30 30.12, потім');
+    // Kyiv's day, not UTC's: 22:30Z is already tomorrow.
+    expect(await read(orderIs({}, { hold_until: '2026-12-29T22:30:00Z' }))).toContain('Оплатіть до 00:30 30.12, потім');
   });
 
   it('is over when the time is, and closed when the shop no longer takes it', async () => {
@@ -251,6 +310,11 @@ describe('the page of an order paid by card', () => {
     expect(later).toContain('Чек отримаєте разом із замовленням');
     expect(later).not.toContain('http-equiv="refresh"');
     expect(await read(orderIs({ state: 'paid', can_retry: false, receipt_state: 'none' }))).toContain('гроші не списано, чека немає');
+    // A shop that registers no receipts: nothing is said and nothing is waited for.
+    const none = await read(orderIs({ state: 'paid', can_retry: false, receipt_state: null }));
+    expect(none).toContain('Сплачено карткою');
+    expect(none).not.toMatch(/чек/i);
+    expect(none).not.toContain('http-equiv="refresh"');
   });
 });
 
@@ -368,6 +432,9 @@ describe('«Книжка-казка» around an order paid by card', () => {
       expect(page).not.toContain('молодець');
       expect(page).not.toContain('Отримаєте посилку');
     }
+    const sold = await book({ state: 'expired', can_retry: false, sold: true });
+    expect(sold).toContain('От і казці кінець');
+    expect(sold).not.toContain('Якщо щось не так з оплатою');
     expect(refused).toContain('Якщо щось не так з оплатою, напишіть нам.');
     expect(refused).not.toContain('ev-signoff');
   });

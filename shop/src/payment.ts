@@ -8,7 +8,9 @@
 // - an address the API gives is followed only to an acquirer's own host
 //   (`ACQUIRER_ORIGINS`, `PAGE_HOSTS`), so a wrong answer never sends a buyer
 //   with a card in hand to a stranger's site;
-// - while money may be on its way the page says not to pay twice.
+// - while money may be on its way the page says not to pay twice — after a
+//   refused card and after the time ran out too, for whoever came back;
+// - an order the shop sold another way is asked for no money.
 
 import qrcode from 'qrcode-generator';
 import { html, raw, uah, type Html } from './html.js';
@@ -98,27 +100,48 @@ export const ASK_TIMES = 12;
 /** What a frame may say around the order: all is well, the bank is still thinking, or nothing is paid. */
 export type PaymentStage = 'done' | 'checking' | 'unpaid';
 
-/** Is the bank's word still awaited? */
-function checking(card: CardPayment, visit: OrderVisit): boolean {
-  if (card.state === 'pending') return card.decline == null;
-  return card.state === 'awaiting' && visit.returned && !visit.refused;
+/** The bank is looking at the payment right now: money may move whatever else the page knows. */
+const bankThinks = (card: CardPayment): boolean => card.state === 'pending' && card.decline == null;
+
+/** The shop sold the order another way (cash, a transfer): the site asks for no money and says nothing of its time. */
+function soldOtherwise(order: BuyerOrder, card: CardPayment): boolean {
+  if (card.state === 'paid' || card.state === 'reversed' || bankThinks(card)) return false;
+  return card.sold === true || order.status === 'shipped' || order.status === 'done';
 }
 
-export function stageOf(card: CardPayment, visit: OrderVisit): PaymentStage {
-  if (card.state === 'paid') return 'done';
-  return checking(card, visit) ? 'checking' : 'unpaid';
+/** Back from the acquirer's page, with nothing refused since: money may be on its way. */
+const cameBack = (visit: OrderVisit): boolean => visit.returned && !visit.refused;
+
+/**
+ * Is the bank's word still awaited? After the return a refused card and a time
+ * that ran out are waited over too: the buyer may have paid with another card on
+ * the same page, or in the last seconds, and the API's «paid» comes after both.
+ */
+function checking(order: BuyerOrder, card: CardPayment, visit: OrderVisit): boolean {
+  if (bankThinks(card)) return true;
+  if (!cameBack(visit) || soldOtherwise(order, card)) return false;
+  if (card.state === 'awaiting') return true;
+  return (card.state === 'pending' || card.state === 'failed' || card.state === 'expired') && visit.asked < ASK_TIMES;
+}
+
+export function stageOf(order: BuyerOrder, card: CardPayment, visit: OrderVisit): PaymentStage {
+  if (card.state === 'paid' || soldOtherwise(order, card)) return 'done';
+  return checking(order, card, visit) ? 'checking' : 'unpaid';
 }
 
 /** The page's own refresh, while there is something to wait for. */
-export function refreshOf(card: CardPayment, visit: OrderVisit): { seconds: number; url: string } | null {
-  const waits = checking(card, visit) || (card.state === 'paid' && card.receipt_state === 'registering');
+export function refreshOf(order: BuyerOrder, card: CardPayment, visit: OrderVisit): { seconds: number; url: string } | null {
+  const waits = checking(order, card, visit) || (card.state === 'paid' && card.receipt_state === 'registering');
   if (!waits || visit.asked >= ASK_TIMES) return null;
   return { seconds: ASK_EVERY_S, url: `?paid=1&n=${visit.asked + 1}` };
 }
 
-/** «18:40» in Kyiv. */
-function kyivTime(at: string): string {
-  return new Date(at).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+/** «18:40» in Kyiv, with the day when it is not today: a reserve the shop gave back runs for a day. */
+function kyivTill(at: string, now: number): string {
+  const day = (when: Date) => when.toLocaleDateString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit' });
+  const till = new Date(at);
+  const time = till.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+  return day(till) === day(new Date(now)) ? time : `${time} ${day(till)}`;
 }
 
 function contact(shop: Shop): Html {
@@ -164,7 +187,8 @@ function receiptBox(card: CardPayment): Html | string {
 }
 
 /** The payment's own box at the top of an order paid by card: what is so now, and the one thing to do about it. */
-export function paymentBox(ctx: PageCtx, order: BuyerOrder, card: CardPayment, visit: OrderVisit): Html {
+export function paymentBox(ctx: PageCtx, order: BuyerOrder, card: CardPayment, visit: OrderVisit): Html | string {
+  if (soldOtherwise(order, card)) return '';
   const box = (title: string, rest: Html | string, warn = false) => html`<section class="box pay" data-pay-state="${card.state}">
   <h2${warn ? raw(' class="warn"') : ''}>${title}</h2>
   ${visit.refused ? html`<p class="warn" role="alert">${visit.refused}</p>` : ''}
@@ -176,11 +200,16 @@ export function paymentBox(ctx: PageCtx, order: BuyerOrder, card: CardPayment, v
   if (card.state === 'reversed') {
     return box('Гроші повернуто на картку', html`<p class="muted">Банк зараховує їх на ту саму картку, з якої ви платили.</p>`);
   }
-  if (checking(card, visit)) {
+  const declined = card.state === 'failed' || (card.state === 'pending' && card.decline != null);
+  const why = DECLINE_WORDS[card.decline ?? 'other'] ?? DECLINE_WORDS.other;
+  if (checking(order, card, visit)) {
     if (visit.asked < ASK_TIMES) {
       return box(
         'Перевіряємо оплату…',
         html`<p role="status">Це кілька секунд. Сторінка оновиться сама.</p>${
+          declined ? html`
+  <p>Попередню оплату банк не пропустив. ${why}</p>` : ''
+        }${
           card.can_retry ? html`
   <p class="muted">Ще не оплатили?</p>
   ${payForm(ctx, order, visit, 'Повернутися до оплати')}` : ''
@@ -195,25 +224,30 @@ export function paymentBox(ctx: PageCtx, order: BuyerOrder, card: CardPayment, v
   ${payForm(ctx, order, visit, 'Повернутися до оплати')}` : ''}`
     );
   }
-  if (card.state === 'failed' || card.state === 'pending') {
-    return box('Оплата не пройшла', html`<p>${DECLINE_WORDS[card.decline ?? 'other'] ?? DECLINE_WORDS.other}</p>
-  ${pay}`, true);
+  // A minute after the return the bank has said nothing better, but it still may.
+  const late = cameBack(visit) ? html`<p>Якщо гроші вже списано, не платіть удруге: оплата зарахується сама. <a href="?paid=1">Перевірити ще раз</a></p>
+  ` : '';
+  if (declined) {
+    return box('Оплата не пройшла', html`<p>${why}</p>
+  ${late}${pay}`, true);
   }
-  if (card.state === 'expired' && !card.can_retry) {
+  // The goods are back on sale only when the order lost them: a confirmed one keeps its own.
+  const lost = order.status === 'expired' || (order.status === 'new' && !order.hold_until);
+  if (card.state === 'expired' && !card.can_retry && lost) {
     return box(
       'Час на оплату минув',
-      html`<p>Товар повернувся в продаж. <a href="${ctx.root}/">Оформіть замовлення ще раз</a>, якщо він ще потрібен.</p>`,
+      html`${late}<p>Товар повернувся в продаж. <a href="${ctx.root}/">Оформіть замовлення ще раз</a>, якщо він ще потрібен.</p>`,
       true
     );
   }
   if (card.can_retry) {
     return box(
       card.state === 'expired' ? 'Час на оплату минув' : 'Замовлення чекає на оплату',
-      html`${order.hold_until && card.state === 'awaiting' ? html`<p>Оплатіть до ${kyivTime(order.hold_until)}, потім товар повернеться в продаж.</p>` : ''}
+      html`${late}${order.hold_until && card.state === 'awaiting' ? html`<p>Оплатіть до ${kyivTill(order.hold_until, ctx.now ?? Date.now())}, потім товар повернеться в продаж.</p>` : ''}
   ${pay}`
     );
   }
-  return box('Замовлення не оплачено', html`<p>Оплатити його на сайті зараз не можна. ${contact(ctx.shop)}</p>`, true);
+  return box('Замовлення не оплачено', html`${late}<p>Оплатити його на сайті зараз не можна. ${contact(ctx.shop)}</p>`, true);
 }
 
 // ── around the shop ─────────────────────────────────────────────────
