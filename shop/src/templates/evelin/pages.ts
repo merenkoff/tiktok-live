@@ -36,7 +36,7 @@ import { DELIVERY_WORDS, goodsCount, paymentWords, plural } from '../../words.js
 import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
 import { BRAND, airOf, cardPay, type Air } from './frame.js';
 import { broadcastDetails, dispatch } from './content.js';
-import { choiceOf, sameColour, unsized } from './choice.js';
+import { choiceOf, sameColour, sizeValues, unsized } from './choice.js';
 import { DOT } from './parts.js';
 import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
@@ -92,7 +92,9 @@ const PRODUCT_SIZES = '(min-width: 1120px) 533px, (min-width: 900px) calc((100vw
 /** ` class="ev-wide"` for a photo wider than tall: shown whole in the 4:5 frame, not cut (ПШ-Д33). */
 const wideClass = (wide: boolean) => (wide ? raw(' class="ev-wide"') : '');
 
-function card(ctx: PageCtx, product: ShopProduct): Html {
+function card(ctx: PageCtx, product: ShopProduct, sizes: string[] = []): Html {
+  // Which of the sizes asked for this one has, in the shop's own words.
+  const fits = [...new Set(product.variants.filter((v) => v.available && sizeValues(v).some((s) => sizes.includes(s))).map((v) => v.size))];
   const thumb = imageUrl(ctx, product.thumb_url ?? product.image_url);
   // Copies only: with none, the thumbnail — never the 3–5 MB original (§16.3).
   const copies = pictureOf(ctx, product.image, 360, { copiesOnly: true });
@@ -110,7 +112,8 @@ function card(ctx: PageCtx, product: ShopProduct): Html {
         : ''
     }${product.available ? '' : html`<span class="ev-badge">немає</span>`}</span>
     <span class="ev-name">${product.name}</span>
-    <span class="ev-price">${listPriceLine(product)}</span>
+    <span class="ev-price">${listPriceLine(product)}</span>${fits.length ? html`
+    <small class="muted">Є розмір: ${fits.join(', ')}</small>` : ''}
   </a>
 </li>`;
 }
@@ -151,8 +154,8 @@ const SORT_WORDS: Array<[CatalogSort, string]> = [
   ['price_desc', 'Спочатку дорожчі'],
 ];
 
-function cards(ctx: PageCtx, products: ShopProduct[]): Html {
-  return html`<ul class="ev-grid">${products.map((p) => card(ctx, p))}</ul>`;
+function cards(ctx: PageCtx, products: ShopProduct[], sizes?: string[]): Html {
+  return html`<ul class="ev-grid">${products.map((p) => card(ctx, p, sizes))}</ul>`;
 }
 
 /** What the shop's own settings say about getting an order — nothing more. */
@@ -368,9 +371,16 @@ function deliveryBlock(ctx: PageCtx): Html {
   const { shop } = ctx;
   const delivery = shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).filter(Boolean);
   const payment = shop.payment_methods.map((m) => paymentWords(shop, m)).filter(Boolean);
+  // The shop's own terms open right here, word for word: the page adds no promise of its own.
+  const row = (name: string, ways: string, terms: string | undefined): Html | '' => {
+    const line = html`<strong>${name}${ways ? ':' : ''}</strong>${ways ? ` ${ways}` : ''}`;
+    if (terms?.trim()) return html`<details><summary>${line}</summary>${paragraphs(terms)}</details>`;
+    return ways ? html`<p>${line}</p>` : '';
+  };
   return html`<div class="ev-info">
-  ${delivery.length ? html`<p><strong>Доставка:</strong> ${delivery.join(', ')}</p>` : ''}${dispatch(shop)}
-  ${payment.length ? html`<p><strong>Оплата:</strong> ${payment.join('; ')}</p>` : ''}
+  ${row('Доставка', delivery.join(', '), shop.texts.delivery)}${dispatch(shop)}
+  ${row('Оплата', payment.join('; '), shop.texts.payment)}
+  ${row('Обмін і повернення', '', shop.texts.returns)}
   <p><a href="${ctx.root}/info">Доставка, оплата й повернення — докладно</a></p>
 </div>`;
 }
@@ -492,7 +502,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
     ${deliveryBlock(ctx)}
   </div>
 </article>
-${similar?.products.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar.products)}
+${similar?.products.length ? html`<section class="ev-section"><h2>Схожі речі</h2>${cards(ctx, similar.products, product.variants.flatMap(sizeValues))}
 ${type ? html`<p class="ev-shelf-all"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/c/${type.id}?available=1">Увесь розділ «${type.name}» — ${similar.total} →</a></p>` : ''}
 </section>` : ''}`,
   });

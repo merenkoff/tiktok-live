@@ -547,20 +547,21 @@ describe('Evelin product types', () => {
       { id: 8, parent_id: 5, name: '3' },
     ],
   };
-  function setup(count = 1, typed = true) {
-    const answer = (ids: number[]) => ({
+  function setup(count = 1, typed = true, sizes: string[] | undefined = ['104', '110', '98']) {
+    const answer = (ids: number[], size?: string[]) => ({
       status: 200,
       body: {
-        applied: { available: true }, total: 24,
+        applied: { available: true, size }, total: 24,
         products: ids.map((id) => ({ ...DRESS, id, available: id !== 99 })),
       },
     });
     const fake = fakeApi({
       [API]: { status: 200, body: shop },
       [`${API}/products/7`]: { status: 200, body: { ...DRESS, tag_ids: typed ? [2, 6, 4, 8] : [2, 6] } },
-      [`${API}/catalog?tag=4&tag=6&tag=8&sort=new&available=1`]: count < 0
+      // DRESS is «98-104» and a sold-out «110».
+      [`${API}/catalog?tag=4&sort=new&size=104&size=110&size=98&available=1`]: count < 0
         ? { status: 503, body: {} }
-        : answer([7, ...[11, 12, 13, 14].slice(0, count)]),
+        : answer([7, ...[11, 12, 13, 14].slice(0, count)], sizes),
       [`${API}/catalog?tag=4&sort=new&available=1`]: answer([7, 99, 10, 11, 15, 16, 17, 18, 19, 20, 21]),
       [`${API}/catalog?tag=2&sort=new&available=1`]: answer([10]),
     });
@@ -573,7 +574,7 @@ describe('Evelin product types', () => {
     expect(await page(app(false), '/evelin/')).not.toContain('ev-types');
   });
 
-  it('uses the type for navigation, structured data and age-first recommendations', async () => {
+  it('uses the type for navigation, structured data and same-size-first recommendations', async () => {
     const body = await page(setup(), '/evelin/p/7');
     expect(body).toContain('href="/evelin/c/3" aria-current="page"');
     expect(body).toMatch(/BreadcrumbList.*?\/c\/3.*?\/c\/4.*?\/p\/7/s);
@@ -583,6 +584,18 @@ describe('Evelin product types', () => {
       [11, 10, 15, 16, 17, 18, 19, 20].map((id) => `href="/evelin/p/${id}"`)
     );
     expect(related).toContain('href="/evelin/c/4?available=1">Увесь розділ «Боді» — 24 →');
+    // Which of this product's sizes the other one has in stock: its «110» is sold out.
+    expect(related).toContain('<small class="muted">Є розмір: 98-104</small>');
+    expect(related).not.toContain('98-104, 110');
+  });
+
+  it('says nothing of a size outside «Схожі речі»', async () => {
+    expect(await page(setup(), '/evelin/')).not.toContain('Є розмір');
+  });
+
+  it('takes the type’s goods as they come from an API that does not read a size', async () => {
+    const related = (await page(setup(4, true, []), '/evelin/p/7')).split('Схожі речі')[1]!;
+    expect(related.match(/\/p\/\d+/g)!.slice(0, 2)).toEqual(['/p/10', '/p/11']);
   });
 
   it('stops at four matches and drops a failed block without losing the product', async () => {

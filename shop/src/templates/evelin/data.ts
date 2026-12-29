@@ -1,19 +1,29 @@
 // What the «Evelin» pages read besides their own data (track ПШ3): the home
-// page's shelves and related goods for «Схожі
-// речі» — the storefront API's public reads. Whether a broadcast is on is the
+// page's shelves and the goods of «Схожі речі» — the storefront API's public
+// reads. Whether a broadcast is on is the
 // frame's own read, before every page (`template.ts`, `api.liveNow`).
 
 import type { StorefrontApi } from '../../api.js';
 import type { Shop, ShopPage, ShopProduct } from '../../types.js';
-import { AGE_FOLDER, children, leadTag } from './categories.js';
+import { MAX_VALUES, type CatalogRequest } from '../../catalogQuery.js';
+import { leadTag } from './categories.js';
+import { sizeValues } from './choice.js';
 
+/**
+ * Goods of the same kind in stock, the ones that have a size of this product
+ * first — a sold-out size counts too: whoever wears it needs something else.
+ * Fewer than four of those, and the kind's other goods follow.
+ */
 export async function similarOf(api: StorefrontApi, shop: Shop, product: ShopProduct): Promise<ShopPage | null> {
-  const { tag, type } = leadTag(shop, product);
+  const { tag } = leadTag(shop, product);
   if (!tag) return null;
-  const ages = type ? children(shop, AGE_FOLDER).filter((c) => product.tag_ids.includes(c.id)).map((c) => c.id) : [];
-  const read = (ids: number[]) => api.catalogKept(shop.code, { tag: ids, sort: 'new', available: true });
-  const [all, matched] = await Promise.all([read([tag.id]), ages.length ? read([tag.id, ...ages]) : null]);
-  if (!all?.applied?.available || (ages.length && !matched?.applied?.available)) return null;
+  const size = [...new Set(product.variants.flatMap(sizeValues))].sort().slice(0, MAX_VALUES);
+  const ask: CatalogRequest = { tag: [tag.id], sort: 'new', available: true };
+  const [all, matched] = await Promise.all([
+    api.catalogKept(shop.code, ask),
+    size.length ? api.catalogKept(shop.code, { ...ask, size }) : null,
+  ]);
+  if (!all?.applied?.available) return null;
 
   const picks = new Map<number, ShopProduct>();
   function add(items: ShopProduct[]) {
@@ -22,7 +32,8 @@ export async function similarOf(api: StorefrontApi, shop: Shop, product: ShopPro
       if (item.available && item.id !== product.id && !picks.has(item.id)) picks.set(item.id, item);
     }
   }
-  if (matched) add(matched.products);
+  // An API that did not read the size would call the whole kind «fitting».
+  if (matched?.applied?.size?.length) add(matched.products);
   if (picks.size < 4) add(all.products);
   return { ...all, products: [...picks.values()] };
 }

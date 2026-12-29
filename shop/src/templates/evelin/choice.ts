@@ -32,10 +32,33 @@ export function sameColour(a: string | null | undefined, b: string | null | unde
  * «3–6 міс» by the height its hint names. null — the size names no height.
  */
 export function reach(variant: ShopVariant): number | null {
-  const size = variant.size ?? '';
-  const heights = /^\d{2,3}([-–]\d{2,3})?$/.test(size) ? size : /см$/.test(variant.size_hint ?? '') ? variant.size_hint! : '';
-  const last = heights.match(/\d+/g)?.pop();
-  return last ? Number(last) + (/^\d+[-–]\d+$/.test(size) ? 0.5 : 0) : null;
+  const last = heightsOf(variant).pop();
+  return last ? last + (/^\d+[-–]\d+$/.test(variant.size ?? '') ? 0.5 : 0) : null;
+}
+
+/** The heights a size names, by itself or in its hint: «98-104» and «2–4 роки» with «≈ 98–104 см» are 98 and 104. */
+function heightsOf({ size, size_hint: hint }: ShopVariant): number[] {
+  const words = /^\d{2,3}([-–]\d{2,3})?$/.test(size ?? '') ? size! : /см$/.test(hint ?? '') ? hint! : '';
+  return (words.match(/\d+/g) ?? []).map(Number);
+}
+
+/**
+ * The sizes a variant answers to, as the API's size filter names them: the
+ * children's heights it covers, every 6 cm from 56 to 164, one between two of
+ * them the next one up; a size that is no child's height («M», a shoe's 38) is
+ * its own words, and no size is none.
+ */
+export function sizeValues(variant: ShopVariant): string[] {
+  const own = variant.size?.trim().toLowerCase();
+  if (!own) return [];
+  const heights = heightsOf(variant);
+  const [low, high] = [heights[0] ?? 0, heights[heights.length - 1] ?? 0];
+  if (low < 50 || high > 170 || low > high) return [own];
+  const covered: string[] = [];
+  for (let cm = 56; cm <= 164; cm += 6) if (cm >= low && cm <= high) covered.push(String(cm));
+  if (covered.length) return covered;
+  const next = Math.max(56, 56 + Math.ceil((high - 56) / 6) * 6);
+  return [next > 164 ? own : String(next)];
 }
 
 /** The sizes first, as the API orders them; a variant with no size is the last thing to offer. */
