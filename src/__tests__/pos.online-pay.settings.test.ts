@@ -506,6 +506,15 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     // Test keys: the buyer without the link sees no card payment at all.
     expect((await shopAs()).json().card_programs).toBeNull();
     expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: false });
+    // ОП5-А: the same for a newer storefront, with whose page it is, that it is a trial, and the hold in minutes.
+    expect((await shopAs(token)).json().card).toEqual({
+      provider: 'liqpay',
+      testing: true,
+      hold_minutes: 30,
+      child_cards: true,
+      old_packet: false,
+    });
+    expect((await shopAs()).json().card).toBeNull();
 
     await save({ programs: { ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' } });
     expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: true });

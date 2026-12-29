@@ -597,6 +597,10 @@ export async function storefrontOffersCard(
 
 /** What the storefront may say about card payment, when it offers it at all. */
 export interface StorefrontCard {
+  /** Whose page the buyer pays on. */
+  provider: AcquiringProviderId;
+  /** The owner's own trial: nothing is charged. */
+  testing: boolean;
   /** The state child payment cards: the owner's switch, on an MCC of appendix 1 (ОП-Д28). */
   child_cards: boolean;
   /** The old «пакунок малюка» cards: only beside `child_cards`. */
@@ -620,7 +624,12 @@ export async function storefrontCard(
   if (await acquiringBlock(storeId, row.receiptAt)) return null;
   if (decrypt(storeId, row) === null) return null;
   const childCards = row.programs.child_cards === true;
-  return { child_cards: childCards, old_packet: childCards && row.programs.old_packet === true };
+  return {
+    provider: row.provider,
+    testing: row.testing,
+    child_cards: childCards,
+    old_packet: childCards && row.programs.old_packet === true,
+  };
 }
 
 function encryptCreds(storeId: number, provider: AcquiringProviderId, creds: AcquiringCredentials): Buffer {

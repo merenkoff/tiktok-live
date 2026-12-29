@@ -480,7 +480,9 @@ async function checkoutInput(
     amountCents,
     description: `Замовлення І-${Number(order.number)}, ${store.name}`,
     serverUrl: notifyUrl(provider),
-    resultUrl: `${base}/order/${String(order.client_uuid)}`,
+    // `paid=1` only tells the storefront that the buyer comes from the payment
+    // page (ОП-Д31): it says «Перевіряємо оплату» meanwhile. It proves nothing.
+    resultUrl: `${base}/order/${String(order.client_uuid)}?paid=1`,
     expiresAt,
   };
 }

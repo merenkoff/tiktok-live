@@ -28,6 +28,8 @@ import { sizeHint } from '../verticals/sizeLadder.js';
 import { getStoreProfile, safeImageUrl } from '../public-menu/menu.service.js';
 import { primaryDomainOf } from '../store-domains.service.js';
 import { publicStorefront } from './storefront-content.js';
+import type { AcquiringProviderId } from '../acquiring/types.js';
+import { CARD_HOLD_MINUTES } from './orders.service.js';
 import type { ShopStore } from './settings.service.js';
 import { FREE_QTY_SQL, SHOP_NAME_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
@@ -128,9 +130,24 @@ export interface PublicShop {
   /**
    * With card payment offered (ОП4-А): may the storefront say the state child
    * payment cards are accepted, and the old «пакунок малюка» ones? null when
-   * card payment is not offered. ОП5 draws it; until then nobody reads it.
+   * card payment is not offered. Read by a `shop/` older than ОП5; the newer one
+   * reads `card` — drop this once no such `shop/` runs.
    */
   card_programs: { child_cards: boolean; old_packet: boolean } | null;
+  /**
+   * Card payment as offered to THIS request (ОП5-А), or null: whose page it is
+   * paid on, whether nothing is really charged there, for how many minutes an
+   * unpaid order holds its goods, and the two switches above. `testing` is what
+   * the «Тестова оплата» strip goes by — a kept test link says nothing once the
+   * owner has put the real keys in.
+   */
+  card: {
+    provider: AcquiringProviderId;
+    testing: boolean;
+    hold_minutes: number;
+    child_cards: boolean;
+    old_packet: boolean;
+  } | null;
   /** Who sells (migration 158), or null while the owner has not said. */
   seller: { name: string; tax_id: string | null; address: string | null } | null;
   /** The public offer's text, or null — then the storefront has no such page. */
@@ -238,6 +255,15 @@ export async function shopInfo(store: ShopStore): Promise<PublicShop> {
     payment_methods: store.settings.payment_methods,
     hold_hours: Math.round(store.settings.hold_minutes / 60),
     card_programs: store.card ? { child_cards: store.card.child_cards, old_packet: store.card.old_packet } : null,
+    card: store.card
+      ? {
+          provider: store.card.provider,
+          testing: store.card.testing,
+          hold_minutes: CARD_HOLD_MINUTES,
+          child_cards: store.card.child_cards,
+          old_packet: store.card.old_packet,
+        }
+      : null,
     seller: store.settings.seller.name
       ? {
           name: store.settings.seller.name,

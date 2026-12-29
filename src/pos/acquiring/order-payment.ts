@@ -125,6 +125,13 @@ export interface CardPaymentView {
   expires_at: string | null;
   /** The receipt, once the ПРРО registered it. */
   receipt: { fiscal_number: string | null; tax_url: string | null } | null;
+  /**
+   * What becomes of the receipt of a paid order (ОП5-А), null for one not paid:
+   * `registered`; `registering` — sold, the ПРРО has not answered yet; `handover`
+   * — the shop sells the order, with its receipt, when it hands it over; `none`
+   * — a test payment, which has none.
+   */
+  receipt_state: 'registered' | 'registering' | 'handover' | 'none' | null;
 }
 
 /**
@@ -137,7 +144,7 @@ export async function cardPaymentView(
   offered: boolean
 ): Promise<CardPaymentView> {
   const { rows } = await db.query(
-    `SELECT p.state, p.decline, p.expires_at, p.sale_id,
+    `SELECT p.state, p.decline, p.expires_at, p.sale_id, p.testing,
             (SELECT count(*)::int FROM pos_online_payment_events e
                JOIN pos_online_payments q ON q.id = e.payment_id
               WHERE q.order_id = $1 AND e.source = 'checkout') AS presses,
@@ -157,6 +164,7 @@ export async function cardPaymentView(
     else if (row.state === 'created') state = 'awaiting';
     else state = row.state as BuyerPaymentState;
   }
+  const decline = state === 'failed' || state === 'pending' ? ((row?.decline as DeclineKind | null) ?? null) : null;
   const live = LIVE_ORDER.includes(order.status) && order.sale_id == null;
   const lapsed = order.reserved_until != null && new Date(order.reserved_until as string).getTime() <= Date.now();
   const canRetry =
@@ -164,16 +172,28 @@ export async function cardPaymentView(
     live &&
     !(order.status === 'new' && lapsed) &&
     order.reserve_released_at == null &&
-    (state === 'awaiting' || state === 'failed' || state === 'expired') &&
+    // A card refused while its page is still open (LiqPay's `try_again`) may be
+    // tried again at once; an attempt the bank is still checking may not.
+    (state === 'awaiting' || state === 'failed' || state === 'expired' || (state === 'pending' && decline != null)) &&
     Number(row?.presses ?? 0) < MAX_PRESSES;
   return {
     state,
-    decline: state === 'failed' || state === 'pending' ? ((row?.decline as DeclineKind | null) ?? null) : null,
+    decline,
     can_retry: canRetry,
     // Only while the attempt is still open by the clock too: a past time is no deadline.
     expires_at: row && (state === 'awaiting' || state === 'pending') ? new Date(row.expires_at).toISOString() : null,
     receipt:
       row?.fiscal_doc === 'done' ? { fiscal_number: row.fiscal_code ?? null, tax_url: row.tax_url ?? null } : null,
+    receipt_state:
+      state !== 'paid'
+        ? null
+        : row.testing
+          ? 'none'
+          : row.fiscal_doc === 'done'
+            ? 'registered'
+            : row.sale_id != null
+              ? 'registering'
+              : 'handover',
   };
 }
 

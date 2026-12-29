@@ -179,7 +179,7 @@ describe.skipIf(!hasDb)('card payment on the website — plata by mono', () => {
     expect(attempt.public_key).toBe(monoProvider.keyId(mono.creds));
     expect(mono.invoices.get(attempt.provider_payment_id)).toMatchObject({ amount: PRICE, ccy: 980, reference: attempt.ref });
     expect(String(mono.created[0].webHookUrl)).toMatch(/\/api\/pos\/public\/acquiring\/mono\/notify$/);
-    expect(String(mono.created[0].redirectUrl)).toMatch(new RegExp(`/order/${uuid}$`));
+    expect(String(mono.created[0].redirectUrl)).toMatch(new RegExp(`/order/${uuid}\\?paid=1$`));
 
     // The same press, another press, three at once: the same page, the same deadline.
     expect((await pay(uuid, press)).json()).toEqual(first.json());
