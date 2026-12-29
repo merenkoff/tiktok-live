@@ -1224,7 +1224,16 @@ export async function expireOnlineOrders(): Promise<number> {
   }
   for (const row of orders) {
     const returned = back.get(Number(row.id));
-    await addEvent(pool, Number(row.store_id), Number(row.id), 'expired', null, returned ? { claims_back: returned.claims.length } : {});
+    // The claim ids are kept, so a sale of this order after all (a card paid
+    // late, a till's offline replay) can take those goods back off the cart.
+    await addEvent(
+      pool,
+      Number(row.store_id),
+      Number(row.id),
+      'expired',
+      null,
+      returned ? { claims_back: returned.claims.length, claim_ids: returned.claims } : {}
+    );
   }
   for (const [orderId, { storeId, claims }] of back) {
     logger.info('Live card order lapsed, goods back in the cart', { storeId, orderId, claims: claims.length });
@@ -1309,10 +1318,43 @@ export async function markOrderSoldTx(
      RETURNING status`,
     [orderId, storeId, saleId, afterClose]
   );
+  const takenBack = afterClose ? await takeBackLiveClaimsTx(client, storeId, orderId) : 0;
   await addEvent(client, storeId, orderId, afterClose ? 'sold_after_close' : 'paid', staffId, {
     sale_id: saleId,
     ...(afterClose ? { status: updated.rows[0]?.status } : {}),
+    ...(takenBack > 0 ? { claims_taken_back: takenBack } : {}),
   });
+}
+
+/**
+ * ЕФ10-Г: an order whose lapse gave its goods back to a broadcast cart is sold
+ * after all — a card paid late, a till's offline replay. The sale has taken
+ * the goods off the shelf, so the claims it gave back stop holding them, in
+ * the sale's own transaction; otherwise the goods would be sold and held at
+ * once, and the buyer could order and pay for them again. A claim the buyer
+ * is ordering right now (locked) is passed by rather than waited for — that
+ * order holds it, and the owner sees the sale after close in «Потребують уваги».
+ */
+async function takeBackLiveClaimsTx(client: DbClient, storeId: number, orderId: number): Promise<number> {
+  const { rows } = await client.query(
+    `WITH back AS (
+       SELECT (jsonb_array_elements_text(e.details->'claim_ids'))::bigint AS id
+         FROM pos_online_order_events e
+        WHERE e.store_id = $1 AND e.order_id = $2 AND e.kind = 'expired' AND e.details ? 'claim_ids'
+     ),
+     mine AS (
+       SELECT c.id FROM pos_live_claims c JOIN back ON back.id = c.id
+        WHERE c.store_id = $1 AND c.status = 'held'
+        FOR UPDATE OF c SKIP LOCKED
+     )
+     UPDATE pos_live_claims c
+        SET status = 'ordered', online_order_id = $2, closed_at = NOW(), updated_at = NOW()
+       FROM mine WHERE c.id = mine.id
+     RETURNING c.id`,
+    [storeId, orderId]
+  );
+  if (rows.length > 0) logger.info('Live order sold after its lapse, claims taken back', { storeId, orderId, claims: rows.length });
+  return rows.length;
 }
 
 /**

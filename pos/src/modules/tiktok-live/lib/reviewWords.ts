@@ -155,6 +155,10 @@ export function orderText(o: LiveDeskOrder): { tone: 'paid' | 'wait' | 'bad' | '
   if (o.card != null) {
     if (o.card === 'paid') return { tone: 'paid', text: `${o.number} · оплачено карткою` };
     if (o.card === 'reversed') return { tone: 'plain', text: `${o.number} · гроші повернуто на картку` };
+    // Sold another way (cash at the counter): the sale is what happened, not the card.
+    if (o.sold || o.status === 'done') {
+      return o.paid === true ? { tone: 'paid', text: `${o.number} · оплачено` } : { tone: 'plain', text: `${o.number} · ${o.status_text}` };
+    }
     if (o.status === 'expired' || o.status === 'cancelled') {
       return { tone: 'bad', text: `${o.number} · карткою не оплачено — замовлення ${o.status_text}` };
     }

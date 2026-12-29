@@ -194,11 +194,53 @@ describe.skipIf(!hasDb)('card payment of a cart put aside at the till (ЕФ10-Г
           AND order_id = (SELECT id FROM pos_online_orders WHERE client_uuid = $1)`,
       [order.client_uuid]
     );
-    expect(events[0].details).toEqual({ claims_back: 1 });
+    expect(events[0].details).toEqual({ claims_back: 1, claim_ids: [held[0].id] });
 
     // And the buyer can order again from the same link.
     const page = (await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/live/${token}` })).json();
     expect(page.total_cents).toBe(80000);
+  });
+
+  // Review of #693: a sale of the lapsed order after all — a card paid late, a
+  // till's offline replay — must not leave the goods held in the cart too.
+  it('takes the goods back off the cart when the lapsed order is sold after all', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const done = (await putAside({ buyer: { phone: '067 111 22 33' }, lines: [{ variant_id: dress, quantity: 2, total_cents: 80000 }] })).json();
+    const order = await orderFromCart(tokenOf(done.link.url), 'card_online');
+    await lapse(order.client_uuid);
+    await expireOnlineOrders();
+    const { rows: back } = await pool.query(`SELECT status FROM pos_live_claims WHERE buyer_id = $1`, [done.buyer.id]);
+    expect(back.map((r) => r.status)).toEqual(['held']);
+
+    // The desktop till rang it while offline (Д27): accepted, and the cart lets go.
+    const { rows } = await pool.query(`SELECT id FROM pos_online_orders WHERE client_uuid = $1`, [order.client_uuid]);
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: { ...seller(), 'x-pos-device-id': 'till-ef10g-card-0001' },
+      payload: {
+        online_order_id: Number(rows[0].id),
+        client_uuid: randomUUID(),
+        payments: [{ method: 'cash', amount_cents: 80000 }],
+        offline_replay: true,
+      },
+    });
+    expect(sold.statusCode, sold.body).toBe(201);
+    const { rows: after } = await pool.query(`SELECT status, online_order_id FROM pos_live_claims WHERE buyer_id = $1`, [done.buyer.id]);
+    expect(after).toEqual([{ status: 'ordered', online_order_id: rows[0].id }]);
+    // Sold: off the shelf, and held by nobody.
+    expect(await freeOf(dress)).toBe(0);
+    const { rows: stock } = await pool.query(`SELECT quantity FROM pos_stock WHERE variant_id = $1`, [dress]);
+    expect(stock[0].quantity).toBe(0);
+    const { rows: events } = await pool.query(
+      `SELECT details FROM pos_online_order_events WHERE order_id = $1 AND kind = 'sold_after_close'`,
+      [rows[0].id]
+    );
+    expect(events[0].details).toMatchObject({ claims_taken_back: 1 });
+
+    // On «Кошики» the order reads as sold, never «чекає оплати карткою».
+    const cart = (await carts()).carts.find((c: { buyer: { id: number } }) => c.buyer.id === done.buyer.id);
+    expect(cart.orders[0]).toMatchObject({ card: 'awaiting', sold: true, paid: true });
   });
 
   it('gives nothing back for cash on delivery, nor a hold whose own end has passed', async () => {

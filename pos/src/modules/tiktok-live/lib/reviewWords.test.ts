@@ -57,6 +57,9 @@ describe('card payment in the message and on the desk (ЕФ10-Г)', () => {
     );
     expect(orderText(o({ card: 'paid', paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено карткою' });
     expect(orderText(o({ card: 'reversed' })).text).toBe('І-9 · гроші повернуто на картку');
+    // Sold another way — the buyer paid cash at the counter: the sale says it.
+    expect(orderText(o({ sold: true, paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено' });
+    expect(orderText(o({ card: 'failed', status: 'done', status_text: 'виконане', sold: true, paid: true })).text).toBe('І-9 · оплачено');
     // Another way to pay, or an older server: as before.
     expect(orderText(o({ payment: 'cod_np', card: null }))).toEqual({ tone: 'plain', text: 'І-9 · нове' });
     expect(orderText(o({ payment: undefined, card: undefined, paid: true })).text).toBe('І-9 · оплачено');

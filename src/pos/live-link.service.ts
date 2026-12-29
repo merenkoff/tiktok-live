@@ -245,8 +245,12 @@ export function deskOrderOf(row: Record<string, unknown>): LiveDeskOrder {
     status_text: STATUS_WORDS[status],
     sold,
     // ЕФ10-Г: a card payment is the money in, rung or not (a receipt at
-    // handover comes later); a returned one is not.
-    paid: card != null ? card === 'paid' : sold && (row.payment !== 'cod_np' || status === 'done'),
+    // handover comes later); a returned one is not. A card order the shop
+    // sold another way (the buyer paid cash at the counter) is paid by that sale.
+    paid:
+      card === 'reversed'
+        ? false
+        : card === 'paid' || (sold && (row.payment !== 'cod_np' || status === 'done')),
     total_cents: Number(row.total_cents),
     payment: String(row.payment),
     card,
