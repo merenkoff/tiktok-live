@@ -18,8 +18,10 @@
 // page stays one for everybody, with no cookie and no word from the server.
 
 import { html, jsonForScript, raw, type Html } from '../../html.js';
-import { canonical, preloadPicture, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
+import { canonical, preloadPicture, refreshTag, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
+import { payTestBar, type PaymentStage } from '../../payment.js';
 import type { LiveVerifyInfo } from '../../types.js';
+import { paymentWords } from '../../words.js';
 import { channels, roomOf, type Channel } from './channels.js';
 import { airRibbon, contents, lastPage, news, pageEnd } from './parts.js';
 
@@ -35,7 +37,8 @@ export const BRAND = 't/evelin/brand';
  */
 export function cardPay(ctx: PageCtx): Html | undefined {
   if (!ctx.shop.offer) return undefined;
-  const on = (ctx.shop.payment_methods as string[]).includes('card_online');
+  if (ctx.shop.card?.provider === 'liqpay') return html`<p class="ev-cardpay">${paymentWords(ctx.shop, 'card_online')}</p>`;
+  const on = ctx.shop.payment_methods.includes('card_online');
   return html`<p class="ev-cardpay">${on ? '' : 'Підключаємо '}<strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)</p>`;
 }
 
@@ -87,6 +90,8 @@ export interface FrameInfo {
   kind: PageKind;
   air: Air;
   links: Channel[];
+  /** An order paid by card: how it stands (ОП5). */
+  payment?: PaymentStage;
 }
 
 export const ICON = {
@@ -124,7 +129,7 @@ export function evelinLayout(ctx: PageCtx, opts: LayoutOpts): Html {
   const share = opts.image ?? `${new URL(ctx.canonicalBase).origin}${ctx.asset(`${BRAND}/og-evelin.png`)}`;
   const tops = topCategories(shop);
   const phoneDigits = shop.phone?.replace(/[^\d+]/g, '') ?? '';
-  const info: FrameInfo = { kind: kindOf(opts), air: airOf(ctx), links: channels(shop) };
+  const info: FrameInfo = { kind: kindOf(opts), air: airOf(ctx), links: channels(shop), payment: opts.payment };
   // The look («Казкова шафа») and its variant («Книжка-казка») are the stylesheets' own names for themselves.
   // The wordmark for a dark sky stands before the day one; the stylesheet shows one of the two. Both are lazy, in the
   // header too, so the hidden one is never fetched — the night one by day, the day one at night.
@@ -140,7 +145,7 @@ export function evelinLayout(ctx: PageCtx, opts: LayoutOpts): Html {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${opts.title}</title>
 <meta name="description" content="${description}">
-${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}
+${opts.noindex || ctx.look || ctx.payTest ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}${refreshTag(opts)}
 <meta property="og:site_name" content="${shop.name}">
 <meta property="og:title" content="${opts.title}">
 <meta property="og:description" content="${description}">
@@ -160,7 +165,7 @@ ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${json
 ${ctx.template.scripts.map((script) => html`<script src="${ctx.asset(script)}" defer></script>`)}
 </head>
 <body class="${classes}" data-store="${shop.code}" data-root="${root}">
-${previewBar(ctx)}<header class="ev-top">
+${previewBar(ctx)}${payTestBar(ctx)}<header class="ev-top">
   <div class="ev-wrap ev-top-row">
     <div class="ev-lead">
     <details class="ev-menu">
