@@ -111,12 +111,15 @@ export function VariantMatrix({
   const [qty, setQty] = useState('0');
   /** The first article; the rows count on from it. Empty numbers nothing. */
   const [sku, setSku] = useState('');
+  /** Numbers the archive holds further along the series picked with «Наступний». */
+  const [taken, setTaken] = useState<readonly string[]>([]);
   const [edits, setEdits] = useState<Record<string, RowEdit>>({});
 
   useEffect(() => {
     if (resetKey === 0) return;
     setEdits({});
     setSku('');
+    setTaken([]);
   }, [resetKey]);
 
   const have = useMemo(() => existingKeys(existing ?? []), [existing]);
@@ -142,9 +145,9 @@ export function VariantMatrix({
   // row's field shows as its placeholder and what is sent.
   const articles = useMemo(() => {
     const live = rows.filter((r) => !r.exists && !r.edit.removed);
-    const plan = planArticles(sku, live.map((r) => r.edit.sku));
+    const plan = planArticles(sku, live.map((r) => r.edit.sku), taken);
     return { byKey: new Map(live.map((r, i) => [r.key, plan.skus[i] ?? ''])), problem: plan.problem };
-  }, [rows, sku]);
+  }, [rows, sku, taken]);
 
   const result = useMemo<MatrixResult>(() => {
     const live = rows.filter((r) => !r.exists && !r.edit.removed);
@@ -272,6 +275,7 @@ export function VariantMatrix({
           <SkuField
             value={sku}
             onChange={setSku}
+            onSeries={(series) => setTaken(series.taken ?? [])}
             tagIds={tagIds ?? []}
             caption="Артикул першого варіанта"
             captionClass={caption}

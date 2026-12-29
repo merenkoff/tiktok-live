@@ -914,9 +914,13 @@ export interface SkuSeries {
   /** Everything before the digits — `''` for «0001», `'т'` for «т001». */
   prefix: string;
   width: number;
+  /** The highest article on live goods. */
   last: string;
+  /** The first free number after it: the archive's are stepped over. */
   next: string;
-  /** Articles in this series across the store, archived ones included. */
+  /** Archived articles past `next`, for a matrix that numbers on from it. Absent from an older API. */
+  taken?: string[];
+  /** Articles on live goods in this series (all of them when the whole series is archived). */
   count: number;
   /** How many of them share a tag with the card being edited. */
   inTag: number;

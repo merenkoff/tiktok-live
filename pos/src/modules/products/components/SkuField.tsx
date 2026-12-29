@@ -42,6 +42,7 @@ const SKU_WORDS: SeriesWords = {
 export function SkuField({
   value,
   onChange,
+  onSeries,
   tagIds,
   caption,
   captionClass,
@@ -50,6 +51,8 @@ export function SkuField({
 }: {
   value: string;
   onChange: (sku: string) => void;
+  /** The series the number was taken from — a matrix counts on from it, past what the archive holds. */
+  onSeries?: (series: SkuSeries) => void;
   /** The card's tags, so the series its kind of goods uses can lead the list. */
   tagIds: number[];
   caption: string;
@@ -81,8 +84,7 @@ export function SkuField({
       if (!openRef.current) return;
       if (rows.length === 1) {
         // Nothing to choose — the shop numbers one way.
-        onChange(rows[0]!.next);
-        openRef.current = false;
+        pick(rows[0]!);
         return;
       }
       setSeries(rows);
@@ -95,8 +97,9 @@ export function SkuField({
     }
   }
 
-  function pick(next: string) {
-    onChange(next);
+  function pick(chosen: SkuSeries) {
+    onSeries?.(chosen);
+    onChange(chosen.next);
     setSeries(null);
     openRef.current = false;
   }
@@ -142,7 +145,7 @@ export function SkuField({
               <button
                 key={s.prefix || '(digits)'}
                 type="button"
-                onClick={() => pick(s.next)}
+                onClick={() => pick(s)}
                 className="flex w-full flex-col gap-0.5 rounded-sq px-2 py-1.5 text-left hover:bg-sq-surface"
               >
                 <span className="flex items-baseline gap-2">

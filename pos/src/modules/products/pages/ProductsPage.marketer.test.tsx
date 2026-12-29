@@ -68,7 +68,7 @@ beforeEach(() => {
 });
 
 function open(route = '/admin/products') {
-  renderWithProviders(
+  return renderWithProviders(
     <Routes>
       <Route path="/admin/products" element={<ProductsPage />} />
     </Routes>,
@@ -151,6 +151,25 @@ describe('the product list for the marketer', () => {
     await user.clear(screen.getByLabelText('Пошук товарів'));
     await user.type(screen.getByLabelText('Пошук товарів'), 'B-900');
     expect(screen.getByText('Нічого не знайдено за «B-900»')).toBeInTheDocument();
+  });
+
+  it('shows the marketer no article on the row, and the owner sees it', async () => {
+    getProducts.mockResolvedValue([
+      card(1, 'Борщ', {
+        variants: [
+          { id: 10, product_id: 1, attributes: {}, label: '', unit: 'шт', sku: 'B-900', barcode: null, price_cents: 10000, is_active: true },
+        ],
+      } as Partial<Product>),
+    ]);
+    const { unmount } = open();
+    await screen.findByText('Борщ');
+    expect(screen.queryByText(/B-900/)).toBeNull();
+    unmount();
+
+    role = 'owner';
+    open();
+    await screen.findByText('Борщ');
+    expect(screen.getByTestId('product-articles')).toHaveTextContent('арт. B-900');
   });
 
   it('is called «Меню» for the marketer', async () => {

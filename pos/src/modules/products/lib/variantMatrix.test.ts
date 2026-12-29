@@ -315,6 +315,18 @@ describe('planArticles — an article of its own for every row of the matrix', (
     expect(planArticles('0043', [undefined, '0044', undefined, '0043']).skus).toEqual(['0045', '0044', '0046', '0043']);
   });
 
+  it('steps over the numbers the archive holds, or the whole batch would be refused', () => {
+    expect(planArticles('0043', [undefined, undefined, undefined], ['0044', '0045', '0047']).skus).toEqual([
+      '0043',
+      '0046',
+      '0048',
+    ]);
+  });
+
+  it('leaves a taken first article as typed — the server says it is taken', () => {
+    expect(planArticles('0044', [undefined, undefined], ['0044', '0045']).skus).toEqual(['0044', '0046']);
+  });
+
   it('keeps the articles typed in the rows when there is no first one', () => {
     expect(planArticles('', ['a-1', undefined])).toEqual({ skus: ['a-1', ''], problem: null });
   });

@@ -48,6 +48,12 @@ describe('skuSeries', () => {
     expect(skuSeries(rows('0017', '0002', '0009'))[0]!.next).toBe('0018');
   });
 
+  it('keeps the usual width when the highest number is written twice, once with a zero too many', () => {
+    for (const twins of [['00000380', '0000380'], ['0000380', '00000380']]) {
+      expect(skuSeries(rows('0000379', ...twins))[0]).toMatchObject({ last: '0000380', next: '0000381' });
+    }
+  });
+
   it('counts in whole numbers no matter how long the article is', () => {
     // `sku` is VARCHAR(64); through Number the last digits would be lost and
     // the suggestion would land on an article that already exists.
@@ -98,6 +104,81 @@ describe('skuSeries', () => {
     const series = skuSeries(rows('0001', '0002', '0003', 'т001'));
     expect(series.map((s) => s.prefix)).toEqual(['', 'т']);
     expect(series[0]!.count).toBe(3);
+  });
+
+  describe('the archive takes numbers but does not lead', () => {
+    const archived = (sku: string, productName = 'Архівний'): SkuSeriesRow => ({
+      sku,
+      productName,
+      archived: true,
+    });
+
+    it('continues the live goods, not a slip that was archived', () => {
+      // The real shop: 0000109 and 110 run together once, the button's own
+      // answer to it, and older articles of other widths — all archived.
+      const [digits] = skuSeries([
+        ...rows('0000375', '0000376', ['0000379', 'Штанці']),
+        archived('0000109110', 'Костюмчик'),
+        archived('0000109111', 'Носочки'),
+        archived('100001', 'Тест'),
+        archived('001260'),
+        archived('00500'),
+      ]);
+      expect(digits).toMatchObject({ last: '0000379', next: '0000380', width: 7, count: 3 });
+      // What stands under the number describes the same goods it continues.
+      expect(digits!.samples).toEqual(['Штанці', 'Товар']);
+    });
+
+    it('steps over one archived number, and over a run of them', () => {
+      expect(skuSeries([...rows('0017'), archived('0018')])[0]!.next).toBe('0019');
+      expect(
+        skuSeries([...rows('0017'), archived('0018'), archived('0019'), archived('0020')])[0]!.next
+      ).toBe('0021');
+    });
+
+    it('takes a number as taken whatever width it was written with', () => {
+      expect(skuSeries([...rows('0017'), archived('018')])[0]!.next).toBe('0019');
+    });
+
+    it('names the taken numbers further on, as the series would write them', () => {
+      const [digits] = skuSeries([
+        ...rows('0017'),
+        archived('0018'),
+        archived('025'),
+        archived('0021'),
+        archived('0003'),
+      ]);
+      expect(digits).toMatchObject({ next: '0019', taken: ['0021', '0025'] });
+      expect(skuSeries(rows('0017'))[0]!.taken).toEqual([]);
+    });
+
+    it('still continues a series that is archived whole', () => {
+      const [digits] = skuSeries([archived('0041', 'Пальто'), archived('0042', 'Шуба')]);
+      expect(digits).toMatchObject({
+        last: '0042',
+        next: '0043',
+        count: 2,
+        samples: ['Шуба', 'Пальто'],
+      });
+    });
+
+    it('keeps an archived Cyrillic «т» out of the Latin series', () => {
+      const series = skuSeries([...rows('t014'), archived('т015')]);
+      expect(series.find((s) => s.prefix === 't')!.next).toBe('t015');
+    });
+
+    it('leads with the category by its live goods', () => {
+      const series = skuSeries([
+        { sku: '0001', productName: 'Сукня', inTag: true },
+        { sku: 'т001', productName: 'Футболка' },
+        { sku: 'т002', productName: 'Футболка', inTag: true, archived: true },
+        { sku: 'т003', productName: 'Футболка', inTag: true, archived: true },
+      ]);
+      expect(series.map((s) => [s.prefix, s.inTag])).toEqual([
+        ['', 1],
+        ['т', 0],
+      ]);
+    });
   });
 
   it('has nothing to say about an empty catalogue', () => {

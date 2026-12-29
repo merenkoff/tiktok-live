@@ -111,6 +111,17 @@ describe('the rows', () => {
     expect(row('Букет «Ніжність»').getByText('Складений · при продажу')).toBeInTheDocument();
   });
 
+  it('name the articles without unfolding anything, and nothing where there are none', async () => {
+    getProducts.mockResolvedValue([
+      ZAICHYK,
+      { ...BOUQUET, variants: BOUQUET.variants.map((v) => ({ ...v, sku: null })) } as Product,
+    ]);
+    await openList();
+    expect(row('Костюмчик Зайчик').getByTestId('product-articles')).toHaveTextContent('арт. SKU-70–SKU-71');
+    expect(row('Букет «Ніжність»').queryByTestId('product-articles')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
   it('link the name to the card', async () => {
     await openList();
     expect(screen.getByRole('link', { name: 'Костюмчик Зайчик' })).toHaveAttribute('href', '/admin/products/7');

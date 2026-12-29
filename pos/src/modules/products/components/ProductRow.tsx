@@ -10,6 +10,7 @@ import { TagDot } from './TagDot';
 import { VariantsTable } from './VariantsTable';
 import { checkboxClass, chipClass } from './formStyles';
 import { productSummary, rowVariants } from '../lib/productSummary';
+import { rowArticles } from '../lib/rowArticles';
 import { GAP_WORDS, menuGaps } from '../lib/menuGaps';
 import { useMenuOnly } from '../lib/menuOnly';
 
@@ -34,6 +35,7 @@ export function ProductRow({
   cardState,
   registerLabel = null,
   variantArchived = false,
+  query = '',
 }: {
   product: Product;
   flatTags: PosTag[];
@@ -51,6 +53,8 @@ export function ProductRow({
   registerLabel?: string | null;
   /** The search found this live card by the code of a variant in its archive. */
   variantArchived?: boolean;
+  /** The search words: an article they found is named on the row before others. */
+  query?: string;
 }) {
   const archived = product.is_active === false;
   const active = rowVariants(product);
@@ -60,6 +64,8 @@ export function ProductRow({
   // it, never how the kitchen assembles the dish or whether the till sells it.
   const menuOnly = useMenuOnly();
   const gaps = menuOnly && !archived ? menuGaps(product) : [];
+  // The till's codes are shown to her nowhere (see `VariantsTable`).
+  const articles = menuOnly ? null : rowArticles(active, query);
 
   return (
     <article role="listitem" className="sq-row">
@@ -146,7 +152,15 @@ export function ProductRow({
               На сайті: {product.online_name}
             </p>
           )}
-          <p className="text-[13px] text-sq-secondary tabular-nums mt-0.5">{productSummary(product)}</p>
+          {/* One line on a laptop; on a phone the articles wrap under the figures. */}
+          <p className="flex flex-wrap gap-x-3 text-[13px] text-sq-secondary tabular-nums mt-0.5">
+            <span>{productSummary(product)}</span>{' '}
+            {articles && (
+              <span className="min-w-0 break-words" data-testid="product-articles">
+                {articles}
+              </span>
+            )}
+          </p>
         </div>
         <button
           type="button"

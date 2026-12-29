@@ -1446,9 +1446,10 @@ export async function generateInternalBarcode(
  * counts — a card usually carries several (a type and an age), and only one of
  * them is the one the numbering follows.
  *
- * Archived variants are deliberately counted. Their articles are still taken —
- * `idx_pos_variants_store_sku` does not look at `is_active` — so continuing
- * past the highest ACTIVE one would suggest a number that cannot be saved.
+ * Archived variants are read too, marked as such. Their articles are still
+ * taken — `idx_pos_variants_store_sku` does not look at `is_active` — so the
+ * suggestion steps over them; but the numbering itself is what the live goods
+ * carry. A variant is out of it when either it or its card is archived.
  */
 export async function listSkuSeries(
   storeId: number,
@@ -1460,8 +1461,9 @@ export async function listSkuSeries(
       ? 'FALSE'
       : 'EXISTS (SELECT 1 FROM pos_product_tags pt ' +
         'WHERE pt.product_id = p.id AND pt.tag_id = ANY($2))';
-  const result = await db.query<{ sku: string; name: string; in_tag: boolean }>(
-    `SELECT v.sku, p.name, ${inTag} AS in_tag
+  const result = await db.query<{ sku: string; name: string; in_tag: boolean; archived: boolean }>(
+    `SELECT v.sku, p.name, ${inTag} AS in_tag,
+            NOT (v.is_active AND p.is_active) AS archived
        FROM pos_variants v
        JOIN pos_products p ON p.id = v.product_id
       WHERE v.store_id = $1
@@ -1471,7 +1473,12 @@ export async function listSkuSeries(
     tagIds.length === 0 ? [storeId] : [storeId, tagIds]
   );
   return skuSeries(
-    result.rows.map((row) => ({ sku: row.sku, productName: row.name, inTag: row.in_tag }))
+    result.rows.map((row) => ({
+      sku: row.sku,
+      productName: row.name,
+      inTag: row.in_tag,
+      archived: row.archived,
+    }))
   );
 }
 
