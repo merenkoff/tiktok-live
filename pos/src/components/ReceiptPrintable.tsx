@@ -157,7 +157,7 @@ export function ReceiptPrintable({ receipt }: { receipt: ReceiptData | null }) {
       {/* Рядок 18 — the form, its sum and the currency; рядок 19 — the means,
           on its own line under it (Положення № 13 after наказ № 601). */}
       {receipt.payments.map((p, i) => {
-        const words = paymentWords(p.method);
+        const words = paymentWords(p.method, p.means);
         return (
           <div key={i} className="receipt-print-payment">
             <div className="receipt-print-row">

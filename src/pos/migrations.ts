@@ -344,6 +344,9 @@ export const POS_MIGRATIONS = [
   // plata by mono beside LiqPay (track ОП, TechDocs/POS_ONLINE_PAYMENT_MONO.md):
   // the page an acquirer opened for an attempt; one store's offer names it.
   '159_pos_online_payment_page.sql',
+  // «Інтернет еквайринг» on the receipt of a card paid on the website (track
+  // ОП, phase ОП3, TechDocs/POS_ONLINE_PAYMENT.md §16).
+  '160_pos_payment_means.sql',
 ] as const;
 
 export function readMigration(file: string): string {

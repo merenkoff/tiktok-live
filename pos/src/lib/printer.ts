@@ -77,6 +77,12 @@ export interface ReceiptVatLine {
 export interface ReceiptPayment {
   method: string;
   amount_cents: number;
+  /**
+   * Рядок 19 where `method` does not say it: `internet_acquiring`, a card paid
+   * on the store's website. Absent otherwise; a desktop built before it prints
+   * «Картка».
+   */
+  means?: string;
 }
 
 /** A refund prints as its own document referencing the sale it undoes. */

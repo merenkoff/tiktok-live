@@ -15,7 +15,9 @@
 // Row 18's three words are the regulation's own; row 19 names no words, so we
 // print what Cashalot prints in its own examples (blog, 28.02.2025): «Готівкові
 // кошти» under «ГОТІВКА», «Картка» under «БЕЗГОТІВКОВА». A bank transfer by QR
-// reads as we tell the tax office in `PAYFORMNM` (src/pos/fiscal/dps/payments.ts).
+// reads as we tell the tax office in `PAYFORMNM` (src/pos/fiscal/dps/payments.ts),
+// and so does a card the buyer paid with on the store's website: «Інтернет
+// еквайринг», in the same blog post (TechDocs/POS_ONLINE_PAYMENT.md §16).
 
 /** The currency printed after a sum in rows 18, 24 and 25. */
 export const RECEIPT_CURRENCY = 'ГРН';
@@ -27,7 +29,14 @@ export interface PaymentWords {
   means: string;
 }
 
-export function paymentWords(method: string): PaymentWords {
+/**
+ * `means` is the server's word on the payment where `method` does not say it
+ * (`pos_payments.means`); one this build does not know prints as its method does.
+ */
+export function paymentWords(method: string, means?: string | null): PaymentWords {
+  if (method === 'card' && means === 'internet_acquiring') {
+    return { form: 'БЕЗГОТІВКОВА', means: 'Інтернет еквайринг' };
+  }
   switch (method) {
     case 'cash':
       return { form: 'ГОТІВКА', means: 'Готівкові кошти' };

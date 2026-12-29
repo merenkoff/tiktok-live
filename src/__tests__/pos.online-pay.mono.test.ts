@@ -210,9 +210,9 @@ describe.skipIf(!hasDb)('card payment on the website — plata by mono', () => {
     const [attempt] = await attempts(uuid);
     expect(attempt).toMatchObject({ state: 'paid', card_mask: '444403******1902', rrn: '060189181768', pay_type: 'pan', attention: null });
     const order = await orderRow(uuid);
-    const { rows: payments } = await pool.query(`SELECT method, amount_cents, provider_ref FROM pos_payments WHERE sale_id = $1`, [order.sale_id]);
+    const { rows: payments } = await pool.query(`SELECT method, amount_cents, provider_ref, means FROM pos_payments WHERE sale_id = $1`, [order.sale_id]);
     expect(payments.map((p) => ({ ...p, amount_cents: Number(p.amount_cents) }))).toEqual([
-      { method: 'card', amount_cents: PRICE, provider_ref: id },
+      { method: 'card', amount_cents: PRICE, provider_ref: id, means: 'internet_acquiring' },
     ]);
     expect((await buyerOrder(uuid)).card_payment.state).toBe('paid');
     expect((await pay(uuid)).json().code).toBe('already_paid');

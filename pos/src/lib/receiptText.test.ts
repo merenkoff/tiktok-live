@@ -92,6 +92,22 @@ describe('receiptLines', () => {
     expect(lines[qr + 1]).toBe('Переказ за QR-кодом');
   });
 
+  it('names a card paid on the website «Інтернет еквайринг» (ОП3)', () => {
+    const lines = text(
+      receiptLines(
+        receipt({
+          payments: [{ method: 'card', amount_cents: 90000, means: 'internet_acquiring' }],
+          change_cents: null,
+        }),
+        32
+      )
+    );
+    const form = lines.findIndex((l) => l.startsWith('БЕЗГОТІВКОВА') && l.endsWith('900.00 ГРН'));
+    expect(form).toBeGreaterThan(-1);
+    expect(lines[form + 1]).toBe('Інтернет еквайринг');
+    expect(lines).not.toContain('Картка');
+  });
+
   it('carries the fiscal block of a registered receipt', () => {
     const lines = text(
       receiptLines(

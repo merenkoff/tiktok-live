@@ -340,8 +340,13 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(sales[0].service).toBe('website');
     expect(Number(sales[0].total_cents)).toBe(PRICE);
     expect(Number(sales[0].rounding_cents)).toBe(0);
-    const payments = (await pool.query(`SELECT method, amount_cents, provider_ref FROM pos_payments WHERE sale_id = $1`, [sales[0].id])).rows;
-    expect(payments).toEqual([{ method: 'card', amount_cents: PRICE, provider_ref: '555111' }]);
+    const payments = (await pool.query(`SELECT method, amount_cents, provider_ref, means FROM pos_payments WHERE sale_id = $1`, [sales[0].id])).rows;
+    expect(payments).toEqual([
+      { method: 'card', amount_cents: PRICE, provider_ref: '555111', means: 'internet_acquiring' },
+    ]);
+    // …and the ПРРО was told so (ОП3): its document names the means.
+    const sent = (await pool.query(`SELECT request_payload FROM pos_fiscal_receipts WHERE sale_id = $1 AND doc_type = 'sale'`, [sales[0].id])).rows[0];
+    expect(sent.request_payload.payments).toEqual([expect.objectContaining({ method: 'card', means: 'internet_acquiring' })]);
 
     const [attempt] = await attempts(order.id);
     expect(attempt.state).toBe('paid');
@@ -446,8 +451,14 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     });
     expect(sold.statusCode, sold.body).toBe(201);
     const saleId = Number(sold.json().id);
-    const payments = (await pool.query(`SELECT method, amount_cents, provider_ref FROM pos_payments WHERE sale_id = $1`, [saleId])).rows;
-    expect(payments).toEqual([{ method: 'card', amount_cents: PRICE, provider_ref: '999001' }]);
+    const payments = (await pool.query(`SELECT method, amount_cents, provider_ref, means FROM pos_payments WHERE sale_id = $1`, [saleId])).rows;
+    expect(payments).toEqual([
+      { method: 'card', amount_cents: PRICE, provider_ref: '999001', means: 'internet_acquiring' },
+    ]);
+    // The till prints from this answer (ОП3).
+    expect(sold.json().payments).toEqual([
+      expect.objectContaining({ method: 'card', amount_cents: PRICE, means: 'internet_acquiring' }),
+    ]);
     expect(Number((await pool.query(`SELECT rounding_cents FROM pos_sales WHERE id = $1`, [saleId])).rows[0].rounding_cents)).toBe(0);
     expect(Number((await attempts(order.id))[0].sale_id)).toBe(saleId);
     // A till with nothing to send may sell it too.
@@ -590,11 +601,27 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     });
     expect(sold.statusCode, sold.body).toBe(201);
     const saleId = Number(sold.json().id);
-    const payments = (await pool.query(`SELECT method, amount_cents FROM pos_payments WHERE sale_id = $1`, [saleId])).rows;
-    expect(payments).toEqual([{ method: 'cash', amount_cents: PRICE }]);
+    const payments = (await pool.query(`SELECT method, amount_cents, means FROM pos_payments WHERE sale_id = $1`, [saleId])).rows;
+    expect(payments).toEqual([{ method: 'cash', amount_cents: PRICE, means: null }]);
     const [attempt] = await attempts(order.id);
     expect(Number(attempt.sale_id)).toBe(saleId);
     expect(attempt.attention).toBe('offline_sale_payment');
+  });
+
+  it('a card taken at the till is never «Інтернет еквайринг», whatever the till says (ОП3)', async () => {
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: {
+        items: [{ variant_id: product.variantId, quantity: 1 }],
+        payments: [{ method: 'card', amount_cents: PRICE, provider_ref: 'terminal-1', means: 'internet_acquiring' }],
+      },
+    });
+    expect(sold.statusCode, sold.body).toBe(201);
+    expect(sold.json().payments[0]).not.toHaveProperty('means');
+    const { rows } = await pool.query(`SELECT means FROM pos_payments WHERE sale_id = $1`, [sold.json().id]);
+    expect(rows).toEqual([{ means: null }]);
   });
 
   it('a retried press of an order sold meanwhile gives no form', async () => {
@@ -1030,6 +1057,7 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
       },
     });
     expect(sold.statusCode, sold.body).toBe(201);
+    expect(sold.json().payments[0]).not.toHaveProperty('means');
     expect((await attempts(order.id))[0].attention).toBe('offline_sale_payment');
     const voided = await app.inject({ method: 'POST', url: `/api/pos/sales/${sold.json().id}/void`, headers: auth(store.sellerToken) });
     expect(voided.json().code).not.toBe('online_payment');
