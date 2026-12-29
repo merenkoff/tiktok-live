@@ -261,7 +261,7 @@ export async function updateOnlineStoreSettings(
     throw new OnlineStoreInputError('«Оплата в магазині» — лише разом із самовивозом: увімкніть і його.');
   }
   // Card payment can leave the storefront without the owner touching this
-  // page — LiqPay turns the keys down, the ПРРО goes into its offline mode, the
+  // page — the acquirer turns the keys down, the ПРРО goes into its offline mode, the
   // test keys are offered only to the test link — so it never counts as the
   // way a buyer pays: every delivery needs a way to pay that does not hang on
   // the acquirer, or one day the storefront offers none (review of #630).
@@ -269,7 +269,7 @@ export async function updateOnlineStoreSettings(
   const cardChosen = steady.length < next.payment_methods.length;
   if (cardChosen && steady.length === 0) {
     throw new OnlineStoreInputError(
-      'Залиште ще один спосіб оплати, крім картки на сайті: оплата карткою може тимчасово зникнути (LiqPay не прийняв ключі, ПРРО в офлайн-режимі), і тоді покупцю не буде чим платити.'
+      'Залиште ще один спосіб оплати, крім картки на сайті: оплата карткою може тимчасово зникнути (еквайр не прийняв ключі, ПРРО в офлайн-режимі), і тоді покупцю не буде чим платити.'
     );
   }
   // The other half: a buyer who chose Nova Poshta must have a way to pay that
@@ -291,7 +291,7 @@ export async function updateOnlineStoreSettings(
     if (!acquiring.ready) {
       throw new OnlineStoreInputError(
         acquiring.blocked?.text ??
-          'Оплата карткою на сайті ще не підключена: введіть і перевірте ключі LiqPay та ввімкніть оплату.'
+          `Оплата карткою на сайті ще не підключена: введіть і перевірте ключі ${acquiring.title} та ввімкніть оплату.`
       );
     }
   }

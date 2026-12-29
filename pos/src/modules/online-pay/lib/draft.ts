@@ -7,7 +7,8 @@
 // — the server decides; what is checked here only hints (its refusal is said
 // as it comes).
 
-import type { AcquiringPatch, AcquiringPrograms, AcquiringView, ChildCardList, ReceiptAt } from './types';
+import type { AcquirerChoice, AcquiringPatch, AcquiringPrograms, AcquiringView, ChildCardList, ReceiptAt } from './types';
+import { wordsOf } from './acquirers';
 
 export type Block = 'keys' | 'enabled' | 'receipt' | 'programs';
 
@@ -21,9 +22,15 @@ export interface ProgramsDraft {
 }
 
 export interface Draft {
+  /** The acquirer chosen; another than the stored one is saved together with its keys. */
+  provider: string;
   /** Typed only: the stored keys never come back, an empty field keeps them. */
   publicKey: string;
   privateKey: string;
+  /** plata by mono's one key… */
+  token: string;
+  /** …and what the owner says it is; null — not said yet, and the server refuses to guess. */
+  tokenTesting: boolean | null;
   enabled: boolean;
   receiptAt: ReceiptAt;
   programs: ProgramsDraft;
@@ -42,8 +49,11 @@ export function programsDraftOf(p: AcquiringPrograms): ProgramsDraft {
 
 export function draftOf(view: AcquiringView): Draft {
   return {
+    provider: view.provider,
     publicKey: '',
     privateKey: '',
+    token: '',
+    tokenTesting: null,
     enabled: view.enabled,
     receiptAt: view.receipt_at,
     programs: programsDraftOf(view.programs),
@@ -66,28 +76,48 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+const LIQPAY_ONLY: AcquirerChoice[] = [{ id: 'liqpay', title: 'LiqPay', keys: [], asks_testing: false }];
+
+/** The acquirers to choose from: the server's list, or LiqPay on a server that knows no other. */
+export function acquirersOf(view: AcquiringView): AcquirerChoice[] {
+  return view.acquirers?.length ? view.acquirers : LIQPAY_ONLY;
+}
+
+/** Is a key of the chosen acquirer typed? What was typed for the other one does not count. */
+function keysTyped(d: Draft): boolean {
+  return d.provider === 'mono' ? Boolean(d.token.trim()) : Boolean(d.publicKey.trim() || d.privateKey.trim());
+}
+
 /** Which blocks hold something the server does not have. */
 export function dirtyBlocks(view: AcquiringView, d: Draft): Block[] {
   const out: Block[] = [];
-  if (d.publicKey.trim() || d.privateKey.trim()) out.push('keys');
+  if (keysTyped(d) || d.provider !== view.provider) out.push('keys');
   if (d.enabled !== view.enabled) out.push('enabled');
   if (d.receiptAt !== view.receipt_at) out.push('receipt');
   if (!sameJson(programsOf(d.programs), programsOf(programsDraftOf(view.programs)))) out.push('programs');
   return out;
 }
 
-export const BLOCK_WORDS: Readonly<Record<Block, string>> = {
-  keys: 'ключі LiqPay',
+const BLOCK_WORDS: Readonly<Record<Exclude<Block, 'keys'>, string>> = {
   enabled: 'перемикач оплати',
   receipt: 'коли пробивається чек',
   programs: 'картки дитячих виплат',
 };
 
-/** What one block's «Зберегти» sends — that block's field and nothing else. */
-export function patchOf(block: Block, d: Draft): AcquiringPatch {
+/** The unsaved blocks in words. */
+export function blockWords(blocks: Block[], d: Draft): string {
+  return blocks.map((b) => (b === 'keys' ? wordsOf(d.provider).keys : BLOCK_WORDS[b])).join(', ');
+}
+
+/** What one block's «Зберегти» sends — that block's field and nothing else; the acquirer only when it changes. */
+export function patchOf(block: Block, d: Draft, stored: string = d.provider): AcquiringPatch {
   switch (block) {
-    case 'keys':
-      return { public_key: d.publicKey.trim(), private_key: d.privateKey.trim() };
+    case 'keys': {
+      const chosen = d.provider === stored ? {} : { provider: d.provider };
+      return d.provider === 'mono'
+        ? { ...chosen, token: d.token.trim(), testing: d.tokenTesting ?? undefined }
+        : { ...chosen, public_key: d.publicKey.trim(), private_key: d.privateKey.trim() };
+    }
     case 'enabled':
       return { enabled: d.enabled };
     case 'receipt':
@@ -97,8 +127,17 @@ export function patchOf(block: Block, d: Draft): AcquiringPatch {
   }
 }
 
-/** A hint before the keys are sent: they are a pair (the server says the same in words). */
+/** «Прибрати ключі» of the stored acquirer. */
+export function clearPatch(view: AcquiringView): AcquiringPatch {
+  return view.provider === 'mono' ? { token: null } : { public_key: null, private_key: null };
+}
+
+/** A hint before the keys are sent (the server says the same in words): a pair for LiqPay, a named token for mono. */
 export function keysHint(d: Draft): string | null {
+  if (d.provider === 'mono') {
+    if (d.token.trim() && d.tokenTesting === null) return 'Позначте, який це токен: справжній чи тестовий. Сам токен цього не каже.';
+    return null;
+  }
   const pub = d.publicKey.trim();
   const priv = d.privateKey.trim();
   if (!pub && !priv) return null;
@@ -123,12 +162,18 @@ export function when(iso: string): string {
   return Number.isNaN(time) ? iso : DATE_TIME.format(new Date(time));
 }
 
-/** What the keys block says about the stored pair. */
+/** Can the keys block be saved as it stands? */
+export function canSaveKeys(d: Draft): boolean {
+  return keysTyped(d) && (d.provider !== 'mono' || d.tokenTesting !== null);
+}
+
+/** What the keys block says about the stored keys. */
 export function keysState(view: AcquiringView): string {
-  if (!view.secrets_set) return 'Ключів ще немає. Візьміть їх у кабінеті LiqPay, у налаштуваннях магазину → API.';
-  const which = view.testing ? 'Тестові ключі — без грошей і без чека.' : 'Справжні ключі.';
+  const words = wordsOf(view.provider);
+  if (!view.secrets_set) return words.none;
+  const which = view.testing ? words.test : words.real;
   const proof = view.checked_at
-    ? `LiqPay прийняв їх ${when(view.checked_at)}.`
+    ? `${words.accepted} ${when(view.checked_at)}.`
     : 'Ще не перевірено: натисніть «Перевірити ключі».';
   return `${which} ${proof}`;
 }
@@ -141,7 +186,7 @@ export function summaryText(view: AcquiringView): string {
       : 'Покупці бачать оплату карткою на сайті.';
   }
   const why = !view.secrets_set
-    ? 'немає ключів LiqPay'
+    ? `немає ${wordsOf(view.provider).missing}`
     : !view.checked_at
       ? 'ключі не перевірено'
       : !view.enabled
@@ -160,7 +205,7 @@ export function canSwitchOn(view: AcquiringView): boolean {
 export const RECEIPT_WORDS: Readonly<Record<ReceiptAt, { title: string; text: string }>> = {
   payment: {
     title: 'Одразу після оплати',
-    text: 'Чек пробиває сервер, щойно LiqPay скаже, що гроші ваші. Касі нічого робити не треба.',
+    text: 'Чек пробиває сервер, щойно еквайр скаже, що гроші ваші. Касі нічого робити не треба.',
   },
   handover: {
     title: 'Під час видачі на касі',

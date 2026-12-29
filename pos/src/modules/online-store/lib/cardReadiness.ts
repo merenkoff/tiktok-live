@@ -15,16 +15,18 @@ export type CardReadiness =
   | {
       connected: true;
       ready: boolean;
-      /** `sandbox_` keys: only the test link offers it, never a buyer. */
+      /** Test keys: only the test link offers it, never a buyer. */
       testing: boolean;
       reason: string | null;
     };
 
-const NOT_READY = 'введіть і перевірте ключі LiqPay та ввімкніть оплату.';
+const notReady = (title: string) => `введіть і перевірте ключі ${title} та ввімкніть оплату.`;
 
-const TESTING = 'ключі LiqPay тестові — оплату бачить лише той, хто відкрив тестове посилання.';
+const testingWords = (title: string) =>
+  `ключі ${title} тестові — оплату бачить лише той, хто відкрив тестове посилання.`;
 
 interface AcquiringAnswer {
+  title?: unknown;
   ready?: unknown;
   testing?: unknown;
   blocked?: { text?: unknown } | null;
@@ -35,8 +37,9 @@ export async function readCardReadiness(): Promise<CardReadiness | null> {
   try {
     const view = await posRequest<AcquiringAnswer>('get', '/online-pay/settings');
     const testing = view.testing === true;
-    if (view.ready === true) return { connected: true, ready: true, testing, reason: testing ? TESTING : null };
-    const text = typeof view.blocked?.text === 'string' && view.blocked.text.trim() ? view.blocked.text : NOT_READY;
+    const title = typeof view.title === 'string' && view.title ? view.title : 'LiqPay';
+    if (view.ready === true) return { connected: true, ready: true, testing, reason: testing ? testingWords(title) : null };
+    const text = typeof view.blocked?.text === 'string' && view.blocked.text.trim() ? view.blocked.text : notReady(title);
     return { connected: true, ready: false, testing, reason: text };
   } catch (e) {
     return statusOf(e) === 404 ? { connected: false } : null;

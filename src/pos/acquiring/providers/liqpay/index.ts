@@ -25,9 +25,10 @@ import type {
   AcquiringCallCtx,
   AcquiringCheckout,
   AcquiringCheckoutInput,
+  AcquiringClaim,
   AcquiringCredentials,
   AcquiringEvent,
-  AcquiringProvider,
+  FormAcquiringProvider,
   AcquiringRefund,
   AcquiringState,
 } from '../../types.js';
@@ -208,13 +209,34 @@ async function call(
   }
 }
 
-export const liqpayProvider: AcquiringProvider = {
+// `satisfies`, not an annotation: LiqPay's own checkout and signature check are
+// synchronous, and whoever calls this adapter by name keeps knowing it.
+export const liqpayProvider = {
   id: 'liqpay',
+  by: 'form',
   title: 'LiqPay',
+  words: { keys: 'ключі LiqPay', told: 'LiqPay повідомив', asked: 'в LiqPay', cabinet: 'у кабінеті LiqPay' },
+  asksTesting: false,
   secretKeys: [
     { key: 'public_key', label: 'Публічний ключ (public_key)', kind: 'text' },
     { key: 'private_key', label: 'Приватний ключ (private_key)', kind: 'password' },
   ],
+
+  keyId(creds: AcquiringCredentials): string {
+    return keysOf(creds).publicKey;
+  },
+
+  claim(message: unknown): AcquiringClaim | null {
+    const data = message && typeof message === 'object' ? (message as Record<string, unknown>).data : undefined;
+    const json = typeof data === 'string' && data ? decodeData(data) : null;
+    if (!json || typeof json.order_id !== 'string' || !json.order_id) return null;
+    return {
+      ref: json.order_id,
+      providerStatus: typeof json.status === 'string' ? json.status : null,
+      keyId: str(json.public_key),
+      raw: json,
+    };
+  },
 
   checkout(creds: AcquiringCredentials, input: AcquiringCheckoutInput): AcquiringCheckout {
     const { publicKey, privateKey } = keysOf(creds);
@@ -305,4 +327,4 @@ export const liqpayProvider: AcquiringProvider = {
     if (error) throw new AcquiringError(error.message, 'unknown', error.providerCode, json);
     // A payment with this made-up ref answered: the keys work.
   },
-};
+} satisfies FormAcquiringProvider;

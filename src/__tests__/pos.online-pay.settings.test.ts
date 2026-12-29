@@ -26,6 +26,7 @@ import { localDateString } from '../pos/core/localDate.js';
 import { generateSecretsKey } from '../pos/core/secrets.js';
 import { AcquiringError } from '../pos/acquiring/errors.js';
 import { liqpayProvider } from '../pos/acquiring/providers/liqpay/index.js';
+import { monoProvider } from '../pos/acquiring/providers/mono/index.js';
 import { stripPersonal } from '../pos/acquiring/personal.js';
 import { CHILD_CARD_EDITION, CHILD_CARD_MCC, childCardList, isChildCardMcc } from '../pos/acquiring/child-cards.js';
 import {
@@ -269,6 +270,10 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     expect(await view()).toEqual({
       provider: 'liqpay',
       title: expect.any(String),
+      acquirers: [
+        expect.objectContaining({ id: 'liqpay', title: 'LiqPay', asks_testing: false }),
+        expect.objectContaining({ id: 'mono', title: 'plata by mono', asks_testing: true }),
+      ],
       enabled: false,
       secrets_set: false,
       public_key: null,
@@ -501,6 +506,15 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     // Test keys: the buyer without the link sees no card payment at all.
     expect((await shopAs()).json().card_programs).toBeNull();
     expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: false });
+    // ОП5-А: the same for a newer storefront, with whose page it is, that it is a trial, and the hold in minutes.
+    expect((await shopAs(token)).json().card).toEqual({
+      provider: 'liqpay',
+      testing: true,
+      hold_minutes: 30,
+      child_cards: true,
+      old_packet: false,
+    });
+    expect((await shopAs()).json().card).toBeNull();
 
     await save({ programs: { ...CHILD, old_packet: true, old_packet_listed_on: '2026-12-21' } });
     expect((await shopAs(token)).json().card_programs).toEqual({ child_cards: true, old_packet: true });
@@ -677,5 +691,78 @@ describe.skipIf(!hasDb)('card payment on the website — settings (ОП2-А)', (
     // Pickup alone, paid in the shop or by card: the shop's own way stays.
     expect((await patch(['card_online', 'pay_on_pickup'], ['pickup'])).statusCode).toBe(200);
     expect((await patch(['cod_np', 'card_online'], ['np_warehouse'])).statusCode).toBe(200);
+  });
+
+  // ── plata by mono (TechDocs/POS_ONLINE_PAYMENT_MONO.md) ─────────────
+
+  const TOKEN = 'uTokenForTests000000000000000000000000000Zk';
+
+  it('takes mono only with its token, and never guesses whether the token is a test one', async () => {
+    const bare = await save({ provider: 'mono' });
+    expect(bare.statusCode).toBe(400);
+    expect(bare.json().error).toMatch(/токен plata by mono/);
+    const unsaid = await save({ provider: 'mono', token: TOKEN });
+    expect(unsaid.statusCode).toBe(400);
+    expect(unsaid.json().error).toMatch(/справжній .* чи тестовий/);
+    expect((await save({ provider: 'wayforpay', token: TOKEN, testing: true })).statusCode).toBe(400);
+    expect((await view()).provider).toBe('liqpay');
+
+    const test = await save({ provider: 'mono', token: ` ${TOKEN} `, testing: true });
+    expect(test.statusCode, test.body).toBe(200);
+    expect(test.body).not.toContain(TOKEN);
+    expect(test.json()).toMatchObject({
+      provider: 'mono', title: 'plata by mono', secrets_set: true, public_key: 'uT…Zk', testing: true, enabled: false, checked_at: null,
+    });
+    expect(test.json().test_token).toMatch(/^[A-Za-z0-9_-]{24}$/);
+
+    // The same token called a real one is other keys: unproved, and no test link.
+    vi.spyOn(monoProvider, 'probe').mockResolvedValue();
+    await app.inject({ method: 'POST', url: CHECK, headers: owner(), payload: {} });
+    expect((await view()).checked_at).not.toBeNull();
+    const real = await save({ token: TOKEN, testing: false });
+    expect(real.json()).toMatchObject({ testing: false, test_token: null, checked_at: null });
+    // …and saved again as it is, it changes nothing.
+    await app.inject({ method: 'POST', url: CHECK, headers: owner(), payload: {} });
+    expect((await save({ token: TOKEN, testing: false })).json().checked_at).not.toBeNull();
+  });
+
+  it('refuses one acquirer\'s keys while the other is chosen', async () => {
+    const token = await save({ token: TOKEN, testing: false });
+    expect(token.statusCode).toBe(400);
+    expect(token.json().error).toMatch(/LiqPay/);
+    await save({ provider: 'mono', token: TOKEN, testing: false });
+    expect((await save({ public_key: REAL_PUB, private_key: REAL_PRIV })).statusCode).toBe(400);
+    expect((await view()).public_key).toBe('uT…Zk');
+    expect((await save({ token: null })).json()).toMatchObject({ provider: 'mono', secrets_set: false });
+  });
+
+  it('a change of acquirer switches payment off and drops the old bank\'s MCC note; new keys of the same one keep it', async () => {
+    vi.spyOn(liqpayProvider, 'probe').mockResolvedValue();
+    vi.spyOn(monoProvider, 'probe').mockResolvedValue();
+    await save({ public_key: REAL_PUB, private_key: REAL_PRIV });
+    await app.inject({ method: 'POST', url: CHECK, headers: owner(), payload: {} });
+    await save({ programs: { mcc: '5641', mcc_checked_on: '2026-12-20', child_cards: true } });
+    expect((await save({ enabled: true })).json().enabled).toBe(true);
+
+    const moved = (await save({ provider: 'mono', token: TOKEN, testing: false })).json();
+    expect(moved).toMatchObject({ provider: 'mono', enabled: false, checked_at: null, programs: {} });
+    expect(moved.notice).toMatch(/MCC/);
+
+    await save({ programs: { mcc: '5641', mcc_checked_on: '2026-12-20', child_cards: true } });
+    const renewed = (await save({ token: `${TOKEN}2`, testing: false })).json();
+    expect(renewed.programs).toMatchObject({ mcc: '5641', child_cards: true });
+    expect(renewed.notice).toBeUndefined();
+  });
+
+  it('a token mono refused switches off in mono\'s words', async () => {
+    await save({ provider: 'mono', token: TOKEN, testing: false });
+    vi.spyOn(monoProvider, 'probe').mockRejectedValueOnce(new AcquiringError('bad', 'auth_rejected'));
+    const res = await app.inject({ method: 'POST', url: CHECK, headers: owner(), payload: {} });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/^monobank не прийняв/);
+    vi.spyOn(monoProvider, 'probe').mockRejectedValueOnce(new AcquiringError('down', 'unavailable'));
+    const away = await app.inject({ method: 'POST', url: CHECK, headers: owner(), payload: {} });
+    expect(away.statusCode).toBe(502);
+    expect(away.json().error).toMatch(/^plata by mono/);
   });
 });
