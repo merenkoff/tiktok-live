@@ -26,17 +26,19 @@ import { airRibbon, contents, lastPage, news, pageEnd } from './parts.js';
 export const BRAND = 't/evelin/brand';
 
 /**
- * Card payment on the site goes through LiqPay, whose rules ask for its logo —
- * the file of its brand book as it is, on white. Until the storefront may offer
- * it (`card_online`) the words say it is being connected, never that it works.
+ * Card payment on the site goes through plata by mono, monobank's internet
+ * acquiring. The words are the ones its brand book gives for the name without a
+ * logo: the name never alone, the ways to pay beside it, and never «monobank» —
+ * a card of any bank pays (monobank.ua/knowledge-base/acquiring/online/brandbook,
+ * read 2026-12-29). Until the storefront may offer it (`card_online`) they say it
+ * is being connected, never that it works.
  */
 export function cardPay(ctx: PageCtx): Html | undefined {
   if (!ctx.shop.offer) return undefined;
   const on = (ctx.shop.payment_methods as string[]).includes('card_online');
-  return html`<div class="ev-cardpay"><img src="${ctx.asset(`${BRAND}/liqpay.svg`)}" alt="LiqPay" width="96" height="20" loading="lazy"><p>${
-    on ? 'Оплата карткою на сайті — через LiqPay' : 'Оплату карткою на сайті підключаємо'
-  }</p></div>`;
+  return html`<p class="ev-cardpay">${on ? '' : 'Підключаємо '}<strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)</p>`;
 }
+
 /** Day or night: decided on the device, before the page is painted (loaded in the head, never deferred). */
 export const THEME_SCRIPT = 't/evelin/theme.js';
 

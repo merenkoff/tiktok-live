@@ -64,7 +64,7 @@ for (const [who, templates] of [['the base pages', NO_TEMPLATES], ['«Evelin»',
       expect((await page('/evelin/offer', SHOP, templates)).statusCode).toBe(404);
       for (const path of ['/evelin/info', '/evelin/checkout']) {
         const { body } = await page(path, SHOP, templates);
-        expect(body).not.toMatch(/оферт|Продавець|LiqPay/i);
+        expect(body).not.toMatch(/оферт|Продавець|LiqPay|plata by mono/i);
       }
     });
   });
@@ -73,11 +73,13 @@ for (const [who, templates] of [['the base pages', NO_TEMPLATES], ['«Evelin»',
 describe('card payment on «Evelin»', () => {
   it('says the card is being connected until the storefront may offer it', async () => {
     const soon = (await page('/evelin/info')).body;
-    expect(soon).toMatch(/liqpay\.[0-9a-f]+\.svg/);
-    expect(soon).toContain('Оплату карткою на сайті підключаємо');
+    expect(soon).toContain('Підключаємо <strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)');
     const on = (await page('/evelin/info', { ...WITH, payment_methods: ['cod_np', 'card_online'] as unknown as Shop['payment_methods'] })).body;
-    expect(on).toContain('Оплата карткою на сайті — через LiqPay');
-    expect(on).not.toContain('підключаємо');
+    expect(on).toContain('<strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)');
+    expect(on).not.toMatch(/підключаємо/i);
+    // The acquirer that refused the shop is named nowhere, and the brand book's «don'ts» are kept:
+    // «monobank» would read as «only their cards».
+    for (const body of [soon, on]) expect(body).not.toMatch(/liqpay|monobank/i);
   });
 });
 

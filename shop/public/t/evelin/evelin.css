@@ -130,9 +130,7 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-foot-brand p{margin:8px 0 0;color:var(--ev-sub);font-size:14px}
 .ev-foot-col{display:flex;flex-direction:column;gap:8px}
 .ev-foot-col a,.ev-foot-col span{color:var(--ev-text);text-decoration:none}
-.ev-cardpay{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.ev-cardpay img{box-sizing:content-box;height:20px;width:auto;padding:10px 12px;border-radius:8px;background:#fff}
-.ev-cardpay p{margin:0;font-size:14px;color:var(--ev-sub)}
+.ev-cardpay{margin:0;font-size:14px;color:var(--ev-sub)}
 .ev-credit{margin-top:24px;font-size:13px;color:var(--ev-sub)}
 .ev-credit a{color:var(--ev-sub)}
 /* ── a broadcast is on: the strip under the header's row, on every page ── */
