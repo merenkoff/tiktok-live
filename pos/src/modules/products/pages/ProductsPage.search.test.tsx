@@ -201,6 +201,31 @@ describe('the product list — the search looks in the archive too', () => {
     expect(await screen.findByText('Туніка Зайчик')).toBeInTheDocument();
   });
 
+  it('names the article on an archived row without unfolding it', async () => {
+    renderWithProviders(<ProductsPage />, { route: '/admin/products?tag=archived' });
+    expect(await screen.findByText('Туніка Зайчик')).toBeInTheDocument();
+    expect(within(rows()[0]).getByTestId('product-articles')).toHaveTextContent('арт. т00051');
+  });
+
+  it('names the article it was found by, however many the card has', async () => {
+    const user = userEvent.setup();
+    getProducts.mockResolvedValue([
+      card(11, 'Боді Мікс', [
+        variant(110, 11, 'біле', '56', { sku: '0000300' }),
+        variant(111, 11, 'біле', '62', { sku: '0000310' }),
+        variant(112, 11, 'біле', '68', { sku: '0000320' }),
+        variant(113, 11, 'біле', '74', { sku: '0000109110' }),
+        variant(114, 11, 'біле', '80', { sku: '0000330', is_active: false }),
+      ]),
+    ]);
+    renderWithProviders(<ProductsPage />, { route: '/admin/products' });
+    await screen.findByText('Боді Мікс');
+    expect(within(rows()[0]).getByTestId('product-articles')).toHaveTextContent('арт. 0000300, 0000310, 0000109110, ще 1');
+
+    await user.type(box(), '0000320');
+    expect(within(rows()[0]).getByTestId('product-articles')).toHaveTextContent('арт. 0000300, 0000320, 0000109110, ще 1');
+  });
+
   it('leads to a live card by the article of its archived variant, and says which it is', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ProductsPage />, { route: '/admin/products' });

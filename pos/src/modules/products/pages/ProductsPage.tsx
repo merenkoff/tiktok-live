@@ -784,6 +784,7 @@ export function ProductsPage() {
                   restoring={restoringId === product.id}
                   cardState={cardState}
                   variantArchived={codeHitIds.has(product.id)}
+                  query={query}
                   registerLabel={
                     (product.fiscal_register ?? 1) > 1
                       ? (registers.find((r) => r.registerNo === product.fiscal_register)?.label ?? null)
