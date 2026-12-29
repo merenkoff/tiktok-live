@@ -20,8 +20,9 @@ import type { Product } from '../types';
  * for — one dish, its recipe, one ingredient — was then a second search on
  * that page. Here the name is typed once: the hit opens the card, and a dish
  * with a recipe opens straight on its tech card. Sections are found by their
- * menu label too, and an archived card is offered last, as «в архіві». The catalogue is read on the first focus and kept a minute;
- * a failed read leaves the sections searchable and says nothing.
+ * menu label too, a card by its article or barcode as well, and an archived
+ * one says «в архіві». The catalogue is read on the first focus and kept a
+ * minute; a failed read leaves the sections searchable and says nothing.
  */
 export function SidebarSearch() {
   const navigate = useNavigate();
@@ -49,8 +50,8 @@ export function SidebarSearch() {
     [products, role]
   );
   const hits = useMemo(
-    () => searchSidebar(query, pages, searched, { recipes: hasRecipes }),
-    [query, pages, searched, hasRecipes]
+    () => searchSidebar(query, pages, searched, { recipes: hasRecipes, codes: role !== 'marketer' }),
+    [query, pages, searched, hasRecipes, role]
   );
 
   function load() {

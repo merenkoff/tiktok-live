@@ -61,6 +61,41 @@ describe('searchSidebar', () => {
     expect(searchSidebar('латте', PAGES, PRODUCTS, { limit: 2 }).map((h) => h.title)).toEqual(['Латте', 'Айс-латте']);
   });
 
+  describe('by an article or a barcode', () => {
+    const v = (id: number, sku: string | null, barcode: string | null, is_active = true) =>
+      ({ id, product_id: 0, attributes: {}, label: '', unit: 'шт', sku, barcode, price_cents: 0, is_active }) as unknown as Product['variants'][number];
+    const GOODS = [
+      product(20, 'Ромпер', { variants: [v(201, '000025', '2900000001022')] }),
+      product(21, 'Костюм', { is_active: false, variants: [v(211, '0000102', '2900000000070', false)] }),
+      product(22, 'Худі', { variants: [v(221, 'т00060', null), v(222, 'т00061', null, false)] }),
+      product(23, 'Боді 0000102-х', { variants: [v(231, '00001020', null)] }),
+    ];
+
+    it('puts the card whose whole article was typed first, though it is in the archive, and says so', () => {
+      const hits = searchSidebar('0000102', PAGES, GOODS);
+      // «Ромпер» only has the digits inside its barcode — that is not a hit.
+      expect(hits.map((h) => h.title)).toEqual(['Костюм', 'Боді 0000102-х']);
+      expect(hits[0].hint).toBe('арт. 0000102 · в архіві');
+      expect(new URL(hits[0].to, 'https://x').searchParams.get('q')).toBe('0000102');
+      expect(hits[1]).toMatchObject({ hint: 'арт. 00001020', to: '/admin/products/23' });
+    });
+
+    it('finds a live card in any case, by a piece of the article and by a whole barcode', () => {
+      expect(searchSidebar('Т00060', PAGES, GOODS)[0]).toMatchObject({ title: 'Худі', hint: 'арт. т00060', to: '/admin/products/22' });
+      expect(searchSidebar('0006', PAGES, GOODS).map((h) => h.hint)).toEqual(['арт. т00060']);
+      expect(searchSidebar('2900000001022', PAGES, GOODS)[0]).toMatchObject({ title: 'Ромпер', hint: 'арт. 000025' });
+      expect(searchSidebar('102', PAGES, GOODS).map((h) => h.title)).toEqual(['Боді 0000102-х']); // by its name
+    });
+
+    it('leads to a live card by the article of its archived variant, and says which it is', () => {
+      expect(searchSidebar('т00061', PAGES, GOODS)[0]).toMatchObject({ hint: 'арт. т00061 · варіант в архіві', to: '/admin/products/22' });
+    });
+
+    it('is off for someone who is shown no articles', () => {
+      expect(searchSidebar('т00060', PAGES, GOODS, { codes: false })).toEqual([]);
+    });
+  });
+
   it('needs every word, and offers no tech card to someone who may not open them', () => {
     expect(searchSidebar('латте айс', PAGES, PRODUCTS).map((h) => h.title)).toEqual(['Айс-латте']);
     expect(searchSidebar('латте', PAGES, PRODUCTS, { recipes: false })[0].recipeTo).toBeUndefined();
