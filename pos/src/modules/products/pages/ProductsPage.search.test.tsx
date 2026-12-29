@@ -241,4 +241,30 @@ describe('the product list — the search looks in the archive too', () => {
     expect(rows()).toHaveLength(1);
     expect(screen.queryByText('Варіант в архіві')).toBeNull();
   });
+
+  it('counts a card found by its archived variant in «Обрати всі показані» and lets it be unticked', async () => {
+    getProducts.mockResolvedValue([
+      TUNIC,
+      HOODIE,
+      card(11, 'Штани Хмара', [variant(110, 11, 'сірі', '116', { sku: 'т000610' })]),
+    ]);
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />, { route: '/admin/products' });
+    await screen.findByText('Худі Хмара');
+
+    // «Штани» live, «Худі» only through the size put away.
+    await user.type(box(), 'т00061');
+    expect(rows()).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Обрати всі показані (2)' }));
+    expect(screen.getByText('Обрано: 2')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Обрати «Худі Хмара»' })).toBeChecked();
+
+    // The only hit is a code hit: ticked by hand, it can be let go of too.
+    await user.click(screen.getByRole('button', { name: 'Зняти вибір' }));
+    await user.type(box(), ' худі');
+    expect(rows()).toHaveLength(1);
+    await user.click(screen.getByRole('checkbox', { name: 'Обрати «Худі Хмара»' }));
+    await user.click(screen.getByRole('button', { name: 'Зняти вибір' }));
+    expect(screen.queryByText(/^Обрано:/)).toBeNull();
+  });
 });

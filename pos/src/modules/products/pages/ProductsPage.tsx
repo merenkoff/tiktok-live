@@ -208,7 +208,10 @@ export function ProductsPage() {
   // shown no codes.
   const codeHits = searchesArchive && !menuOnly ? listed.filter((p) => matchesArchivedCode(p, query)) : [];
   const codeHitIds = new Set(codeHits.map((p) => p.id));
-  const rows = [...visible, ...codeHits, ...archivedHits];
+  // What «Обрати всі показані» takes: every live row on the screen, a code hit
+  // included — it has a checkbox like any other.
+  const selectable = [...visible, ...codeHits];
+  const rows = [...selectable, ...archivedHits];
 
   // How many variants the «Відбір» keeps among the cards shown — the number of
   // price tags' worth of goods it found.
@@ -617,15 +620,15 @@ export function ProductsPage() {
               </button>
             </p>
           )}
-          {visible.length > 0 && !inArchive && (
+          {selectable.length > 0 && !inArchive && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[13px]">
-              {selected.size < visible.length && (
+              {selected.size < selectable.length && (
                 <button
                   type="button"
                   className="font-semibold text-sq-blue"
-                  onClick={() => setSelected(new Set(visible.map((p) => p.id)))}
+                  onClick={() => setSelected(new Set(selectable.map((p) => p.id)))}
                 >
-                  Обрати всі показані ({visible.length})
+                  Обрати всі показані ({selectable.length})
                 </button>
               )}
               {selected.size > 0 && (
