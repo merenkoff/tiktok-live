@@ -19,7 +19,7 @@ export const DOT = raw('<span class="ev-dot" aria-hidden="true"></span>');
  * The bookmark of a broadcast that is on, under the header's row on every page
  * (so it stays on top of the screen with it): the statement itself is the way
  * in («Зараз ефір у TikTok ›» opens the broadcast's room), and beside it the
- * buyer's own holds. Nothing at all when no broadcast is on, so it never
+ * buyer's own holds, when this broadcast has a way to them. Nothing at all when no broadcast is on, so it never
  * becomes wallpaper. On the checkout the room opens in another tab — a form
  * half filled in is not lost to a tap.
  */
@@ -31,7 +31,7 @@ export function airRibbon(ctx: PageCtx, air: Air, kind: PageKind): Html | string
     ${air.room
       ? html`<a class="ev-air-go" href="${air.room}" rel="noopener"${kind === 'checkout' ? raw(' target="_blank"') : ''}>${words}<span aria-hidden="true">›</span></a>`
       : html`<strong class="ev-air-go">${words}</strong>`}
-    ${air.reserves && kind !== 'live' && kind !== 'checkout'
+    ${air.finds && kind !== 'live' && kind !== 'checkout'
       ? html`<a class="ev-air-mine" href="${ctx.root}/live"><span>Мої резерви<span class="ev-air-more"> з ефіру</span></span></a>`
       : ''}
   </div>
@@ -115,7 +115,8 @@ export function pageEnd(ctx: PageCtx, info: FrameInfo): Html | string {
   <p class="ev-note-actions"><a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви з ефіру</a></p>
 </aside>`;
   }
-  if (info.kind === 'live') {
+  // A broadcast without codes has no four digits to write: the page itself says how to order.
+  if (info.kind === 'live' && !(air.on && !air.codes)) {
     return html`<section class="ev-section ev-steps">
   <h2>${air.on ? 'Як це працює' : 'Як це працює під час ефіру'}</h2>
   <ol>

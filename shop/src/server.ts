@@ -37,6 +37,7 @@ import {
   cartPage,
   categoryPage,
   checkoutPage,
+  hasReservePage,
   homePage,
   infoPage,
   liveCartPage,
@@ -716,7 +717,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx) return;
       try {
         const info = await api.liveVerifyInfo(ctx.shop.code);
-        if (!info) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
+        if (!info || !hasReservePage(info)) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404, 'no-store');
         return send(reply, pagesOf(ctx).liveReservePage(ctx, info), 200, 'no-store');
       } catch (error) {
         return failed(reply, error);

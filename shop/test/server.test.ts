@@ -717,6 +717,29 @@ describe('broadcast reservations by code', () => {
     expect(none.body).toContain('Сторінку не знайдено');
   });
 
+  it('neither denies a broadcast without codes nor offers a code nobody would read in it', async () => {
+    const answer = (body: object) => ({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body } });
+    const page = (await app(answer({ live: false, on_air: true, codes: true, nick_cart: false })).server.inject({ url: '/evelin/live' })).body;
+    expect(page).toContain('data-reserve-no-codes');
+    expect(page).toContain('Зараз іде ефір без кодів');
+    for (const gone of ['data-reserve-form', 'data-reserve-off', 'Зараз ефіру немає', 'Пишете в чаті ефіру код речі']) expect(page, gone).not.toContain(gone);
+    // «Кошик за ніком» needs neither a code nor a broadcast: it stays.
+    const nick = (await app(answer({ live: false, on_air: true, codes: true, nick_cart: true })).server.inject({ url: '/evelin/live' })).body;
+    expect(nick).toContain('data-nick-form');
+    expect(nick).toContain('data-reserve-no-codes');
+    expect(nick).not.toContain('Або кодом у чаті ефіру');
+    // With codes, the page is what it was.
+    const codes = (await app(answer({ live: true, on_air: true, codes: true, nick_cart: false })).server.inject({ url: '/evelin/live' })).body;
+    expect(codes).toBe((await app(info(true)).server.inject({ url: '/evelin/live' })).body);
+  });
+
+  it('has no reserve page where every way to the cart is off, broadcast or not', async () => {
+    for (const on_air of [true, false]) {
+      const { server } = app({ '/api/pos/public/shop/evelin/live-verify': { status: 200, body: { live: on_air, on_air, codes: false, nick_cart: false } } });
+      expect((await server.inject({ url: '/evelin/live' })).statusCode).toBe(404);
+    }
+  });
+
   it('passes the form and the poll on to the API, and checks the secret before asking', async () => {
     const { server, calls } = app({
       ...info(true),
