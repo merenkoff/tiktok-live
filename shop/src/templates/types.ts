@@ -27,6 +27,7 @@ export type PageSet = Pick<
   | 'liveCartPage'
   | 'liveReservePage'
   | 'orderPage'
+  | 'payGoPage'
   | 'infoPage'
   | 'offerPage'
   | 'missingPage'

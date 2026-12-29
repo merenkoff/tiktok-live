@@ -7,7 +7,7 @@ import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
 import type { TemplateRegistry } from '../src/templates/types.js';
 import type { Shop } from '../src/types.js';
-import { NO_TEMPLATES, SHOP, fakeApi } from './fixtures.js';
+import { CARD, NO_TEMPLATES, SHOP, fakeApi } from './fixtures.js';
 
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
 const API = '/api/pos/public/shop/evelin';
@@ -74,7 +74,7 @@ describe('card payment on «Evelin»', () => {
   it('says the card is being connected until the storefront may offer it', async () => {
     const soon = (await page('/evelin/info')).body;
     expect(soon).toContain('Підключаємо <strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)');
-    const on = (await page('/evelin/info', { ...WITH, payment_methods: ['cod_np', 'card_online'] as unknown as Shop['payment_methods'] })).body;
+    const on = (await page('/evelin/info', { ...WITH, payment_methods: ['cod_np', 'card_online'], card: CARD })).body;
     expect(on).toContain('<strong>plata by mono</strong> (оплата карткою, Apple Pay, Google Pay)');
     expect(on).not.toMatch(/підключаємо/i);
     // The acquirer that refused the shop is named nowhere, and the brand book's «don'ts» are kept:

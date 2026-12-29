@@ -11,7 +11,20 @@ import { html, jsonForScript, paragraphs, raw, sections, uah, type Html } from '
 import type { ListFilters } from './catalogQuery.js';
 import type { StoreTemplate } from './templates/types.js';
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopCategory, ShopImage, ShopPage, ShopProduct, ShopVariant } from './types.js';
-import { COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, PAYMENT_WORDS } from './words.js';
+import {
+  cartCardLine,
+  childCards,
+  goBody,
+  paymentBox,
+  payTestBar,
+  refreshOf,
+  stageOf,
+  type OrderVisit,
+  type PaymentGo,
+  type PaymentStage,
+  type PayTest,
+} from './payment.js';
+import { CARD_WORDS, COD_AT_PICKUP, DELIVERY_WORDS, goodsCount, paymentWords } from './words.js';
 
 export interface PageCtx {
   now?: number;
@@ -39,6 +52,8 @@ export interface PageCtx {
    * both states without waiting for one. Always null outside a preview.
    */
   demo?: string | null;
+  /** The owner's test link for card payment (ОП-Д32), or null for everybody else. */
+  payTest?: PayTest | null;
   /** The fingerprinted address of a file under `public/` (`../assets.ts`). */
   asset: (path: string) => string;
   /** What the template's `data` read for this page (track ПШ3), by block; a failed block is absent. */
@@ -63,6 +78,16 @@ export interface LayoutOpts {
   kind?: string;
   /** The page's main photo, fetched before the stylesheets ask for it (ПШ1-В). */
   preload?: { picture: Picture; sizes: string } | null;
+  /** The page opens this address by itself: an order asking again, the way to the acquirer's page. */
+  refresh?: { seconds: number; url: string } | null;
+  /** On an order paid by card: how it stands, for what a frame says around it. */
+  payment?: PaymentStage;
+}
+
+/** `<meta http-equiv="refresh">` of a page that asks for one. */
+export function refreshTag(opts: Pick<LayoutOpts, 'refresh'>): Html | string {
+  return opts.refresh ? html`
+<meta http-equiv="refresh" content="${opts.refresh.seconds};url=${opts.refresh.url}">` : '';
 }
 
 /** A picture the API serves, as an absolute address; anything not ours or https is dropped. */
@@ -171,7 +196,7 @@ export function layout(ctx: PageCtx, opts: LayoutOpts): Html {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${opts.title}</title>
 <meta name="description" content="${description}">
-${opts.noindex || ctx.look ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}
+${opts.noindex || ctx.look || ctx.payTest ? raw('<meta name="robots" content="noindex">') : html`<link rel="canonical" href="${url}">`}${refreshTag(opts)}
 <meta property="og:site_name" content="${shop.name}">
 <meta property="og:title" content="${opts.title}">
 <meta property="og:description" content="${description}">
@@ -194,7 +219,7 @@ ${(opts.jsonLd ?? []).map((ld) => html`<script type="application/ld+json">${json
 )}
 </head>
 <body data-store="${shop.code}" data-root="${root}">
-${lookBar(ctx)}<header class="top">
+${lookBar(ctx)}${payTestBar(ctx)}<header class="top">
   <div class="wrap top-row">
     <a class="brand" href="${root}/">${logo ? html`<img src="${logo}" alt="" width="40" height="40">` : ''}<span>${shop.name}</span></a>
     <form class="search" action="${root}/search" method="get" role="search">
@@ -260,7 +285,8 @@ function footer(ctx: PageCtx): Html {
     </div>
     <div class="foot-links">
       <a href="${root}/info">Доставка, оплата й повернення</a>${shop.offer ? html`
-      <a href="${root}/offer">Публічна оферта</a>` : ''}
+      <a href="${root}/offer">Публічна оферта</a>` : ''}${shop.card ? html`
+      <span>${paymentWords(shop, 'card_online')}</span>` : ''}
       ${socials
         .filter(([, href]) => href)
         .map(([name, href]) => html`<a href="${href!}" rel="noopener">${name}</a>`)}
@@ -552,7 +578,7 @@ export function cartPage(ctx: PageCtx): Html {
   <p class="empty" data-cart-empty>Кошик порожній. <a href="${ctx.root}/">До каталогу</a></p>
   <ul class="lines" data-cart-lines></ul>
   <div class="total" data-cart-total hidden></div>
-  <p class="warn" data-cart-warn hidden></p>
+  <p class="warn" data-cart-warn hidden></p>${cartCardLine(ctx.shop)}
   <a class="btn big" href="${ctx.root}/checkout" data-cart-next hidden>Оформити замовлення</a>
 </div>
 <noscript><p class="warn">Для кошика потрібен JavaScript.</p></noscript>`,
@@ -613,16 +639,17 @@ function checkoutForm(ctx: PageCtx, summary: Html, live?: { token: string; claim
       const reword = p === 'cod_np' && !only;
       return html`<label class="radio"${only ? html` data-only="${only}"` : ''}><input type="radio" name="payment" value="${p}"${
         i === 0 ? raw(' checked') : ''
-      }> <span${reword ? html` data-pickup-words="${COD_AT_PICKUP}" data-post-words="${PAYMENT_WORDS[p]}"` : ''}>${
-        PAYMENT_WORDS[p]
-      }</span></label>`;
-    })}
+      }> <span${reword ? html` data-pickup-words="${COD_AT_PICKUP}" data-post-words="${paymentWords(shop, p)}"` : ''}>${paymentWords(
+        shop,
+        p
+      )}</span></label>`;
+    })}${childCards(shop)}
   </section>
   <section class="box">
     <label>Коментар (необов’язково)<textarea name="comment" maxlength="500" rows="3"></textarea></label>
     <label class="hp" aria-hidden="true">Сайт<input name="website" tabindex="-1" autocomplete="off"></label>
   </section>
-  <p class="muted">Неоплачене замовлення тримаємо за вами ${shop.hold_hours} год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>${shop.offer ? html`
+  <p class="muted"${shop.card ? html` data-hold data-card-words="Після підтвердження відкриється сторінка оплати ${CARD_WORDS[shop.card.provider].page}. Оплатіть протягом ${shop.card.hold_minutes} хв, інакше товар повернеться в продаж."` : ''}>Неоплачене замовлення тримаємо за вами ${shop.hold_hours} год. Після оформлення ми зателефонуємо або напишемо, щоб підтвердити.</p>${shop.offer ? html`
   <p class="muted">Підтверджуючи замовлення, ви приймаєте умови <a href="${ctx.root}/offer" target="_blank" rel="noopener">публічної оферти</a>.</p>` : ''}
   <p class="warn" data-checkout-error role="alert" hidden></p>
   <button type="submit" class="btn big" data-submit>Підтвердити замовлення</button>
@@ -887,7 +914,22 @@ ${form}
   });
 }
 
-export function orderPage(ctx: PageCtx, order: BuyerOrder): Html {
+/** «Переходимо до оплати…» (ОП5): drawn as a checkout page, so a frame keeps out of its way. */
+export function payGoPage(ctx: PageCtx, uuid: string, go: PaymentGo): Html {
+  return frameOf(ctx)(ctx, {
+    title: `Оплата замовлення — ${ctx.shop.name}`,
+    path: `/order/${uuid}`,
+    kind: 'checkout',
+    noindex: true,
+    refresh: go.kind === 'page' ? { seconds: 0, url: go.url } : null,
+    body: goBody(ctx, uuid, go),
+  });
+}
+
+export function orderPage(ctx: PageCtx, order: BuyerOrder, visit?: OrderVisit): Html {
+  // Card payment has a box of its own (ОП5); every other order reads as it always did.
+  const card = order.payment === 'card_online' && visit ? (order.card_payment ?? null) : null;
+  const stage = card && visit ? stageOf(order, card, visit) : 'done';
   const where =
     order.delivery.method === 'pickup'
       ? html`Самовивіз${ctx.shop.address ? html`: ${ctx.shop.address}` : ''}`
@@ -896,10 +938,12 @@ export function orderPage(ctx: PageCtx, order: BuyerOrder): Html {
     title: `Замовлення ${order.number} — ${ctx.shop.name}`,
     path: `/order/${order.client_uuid}`,
     noindex: true,
+    ...(card && visit ? { refresh: refreshOf(order, card, visit), payment: stage } : {}),
     body: html`<div class="thanks" data-order-done>
-<h1>Дякуємо! Замовлення ${order.number}</h1>
+<h1>${stage === 'done' ? 'Дякуємо! ' : ''}Замовлення ${order.number}</h1>${card && visit ? html`
+${paymentBox(ctx, order, card, visit)}` : ''}
 <p class="status">Стан: ${order.status_text}</p>
-${order.hold_until ? html`<p class="muted">Товар зарезервовано за вами до ${kyivWhen(order.hold_until)}.</p>` : ''}
+${order.hold_until && !card ? html`<p class="muted">Товар зарезервовано за вами до ${kyivWhen(order.hold_until)}.</p>` : ''}
 <section class="box">
   <ul class="lines">${order.items.map(
     (item) => html`<li><span>${item.name}${item.label ? html` <span class="muted">· ${item.label}</span>` : ''} × ${item.quantity}</span><span>${uah(item.unit_price_cents * item.quantity)}</span></li>`
@@ -908,7 +952,7 @@ ${order.hold_until ? html`<p class="muted">Товар зарезервовано
 </section>
 <section class="box">
   <p>${where}</p>
-  <p>${order.delivery.method === 'pickup' && order.payment === 'cod_np' ? COD_AT_PICKUP : PAYMENT_WORDS[order.payment] ?? ''}</p>
+  <p>${order.delivery.method === 'pickup' && order.payment === 'cod_np' ? COD_AT_PICKUP : paymentWords(ctx.shop, order.payment)}</p>
   ${order.prepay_details ? html`<div class="prepay"><h2>Реквізити для оплати</h2>${paragraphs(order.prepay_details)}<p class="muted">У призначенні платежу вкажіть номер замовлення ${order.number}.</p></div>` : ''}
   ${order.ttn ? html`<p>ТТН Нової Пошти: <strong>${order.ttn}</strong></p>` : ''}
 </section>
@@ -953,9 +997,9 @@ export function infoPage(ctx: PageCtx, dispatch?: Html, card?: Html): Html {
     path: '/info',
     body: html`<h1>Доставка, оплата й повернення</h1>
 ${block('Доставка', texts.delivery, dispatch)}
-${block('Оплата', texts.payment, card)}
+${block('Оплата', texts.payment, ctx.shop.card?.child_cards ? html`${card ?? ''}${childCards(ctx.shop)}` : card)}
 ${block('Обмін і повернення', texts.returns)}
-${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => PAYMENT_WORDS[p]).join('; ')}.</p>`}${sellerBox(ctx.shop)}${
+${any ? '' : html`<p class="muted">Доставка: ${ctx.shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).join(', ')}. Оплата: ${ctx.shop.payment_methods.map((p) => paymentWords(ctx.shop, p)).join('; ')}.</p>`}${sellerBox(ctx.shop)}${
       ctx.shop.offer ? html`<p><a href="${ctx.root}/offer">Публічна оферта</a></p>` : ''
     }`,
   });
