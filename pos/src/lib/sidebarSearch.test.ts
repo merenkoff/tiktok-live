@@ -29,7 +29,7 @@ afterEach(() => forgetCatalogue());
 describe('searchSidebar', () => {
   it('finds a dish by name — a name that starts with the query first — and offers its tech card', () => {
     const hits = searchSidebar('лат', PAGES, PRODUCTS, { recipes: true });
-    expect(hits.map((h) => h.title)).toEqual(['Латте', 'Айс-латте']);
+    expect(hits.map((h) => h.title)).toEqual(['Латте', 'Айс-латте', 'Латте старий']);
     expect(hits[0]).toMatchObject({ to: '/admin/products/1', hint: 'є рецепт', recipeTo: '/admin/tech-cards?open=1' });
     expect(hits[1].recipeTo).toBeUndefined();
   });
@@ -47,9 +47,22 @@ describe('searchSidebar', () => {
     ]);
   });
 
-  it('needs every word, ignores archived cards, and offers no tech card to someone who may not open them', () => {
+  it('offers an archived card after every live one, says so, and opens the archive on it', () => {
+    const hits = searchSidebar('латте', PAGES, PRODUCTS, { recipes: true });
+    // «Латте старий» starts with the word and «Айс-латте» does not — live goes first all the same.
+    expect(hits.map((h) => h.title)).toEqual(['Латте', 'Айс-латте', 'Латте старий']);
+    expect(hits[2].hint).toBe('в архіві');
+    expect(hits[2].recipeTo).toBeUndefined();
+    const to = new URL(hits[2].to, 'https://x');
+    expect(to.pathname).toBe('/admin/products');
+    expect(to.searchParams.get('tag')).toBe('archived');
+    expect(to.searchParams.get('q')).toBe('Латте старий');
+    // The live ones fill the list first.
+    expect(searchSidebar('латте', PAGES, PRODUCTS, { limit: 2 }).map((h) => h.title)).toEqual(['Латте', 'Айс-латте']);
+  });
+
+  it('needs every word, and offers no tech card to someone who may not open them', () => {
     expect(searchSidebar('латте айс', PAGES, PRODUCTS).map((h) => h.title)).toEqual(['Айс-латте']);
-    expect(searchSidebar('старий', PAGES, PRODUCTS)).toEqual([]);
     expect(searchSidebar('латте', PAGES, PRODUCTS, { recipes: false })[0].recipeTo).toBeUndefined();
     expect(searchSidebar('  ', PAGES, PRODUCTS)).toEqual([]);
   });

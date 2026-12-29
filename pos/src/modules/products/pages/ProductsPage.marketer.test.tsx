@@ -129,6 +129,30 @@ describe('the product list for the marketer', () => {
     expect(screen.queryByTestId('missing-composition')).toBeNull();
   });
 
+  it('finds an archived dish by name, and never an archived ingredient or a code of a variant put away', async () => {
+    const user = userEvent.setup();
+    getProducts.mockResolvedValue([
+      card(1, 'Борщ', {
+        variants: [
+          { id: 10, product_id: 1, attributes: {}, label: '', unit: 'шт', sku: null, barcode: null, price_cents: 10000, is_active: true },
+          { id: 11, product_id: 1, attributes: {}, label: 'велика', unit: 'шт', sku: 'B-900', barcode: null, price_cents: 15000, is_active: false },
+        ],
+      } as Partial<Product>),
+      card(5, 'Сирний суп', { is_active: false }),
+      card(6, 'Сирний соус', { is_active: false, sellable: false }),
+    ]);
+    open();
+    await screen.findByText('Борщ');
+    await user.type(screen.getByLabelText('Пошук товарів'), 'сирний');
+    expect(screen.getByText('Сирний суп')).toBeInTheDocument();
+    expect(screen.getByText('В архіві')).toBeInTheDocument();
+    expect(screen.queryByText('Сирний соус')).toBeNull();
+
+    await user.clear(screen.getByLabelText('Пошук товарів'));
+    await user.type(screen.getByLabelText('Пошук товарів'), 'B-900');
+    expect(screen.getByText('Нічого не знайдено за «B-900»')).toBeInTheDocument();
+  });
+
   it('is called «Меню» for the marketer', async () => {
     open();
     await screen.findByText('Борщ');

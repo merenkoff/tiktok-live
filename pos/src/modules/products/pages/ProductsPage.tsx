@@ -42,7 +42,7 @@ import { ProductRow } from '../components/ProductRow';
 import { TagColorSwatches } from '../components/TagColorSwatches';
 import { FilterRow, MAX_TAG_DEPTH, TagTreeNode } from '../components/TagTree';
 import { captionClass, checkboxClass, panelFieldClass } from '../components/formStyles';
-import { productMatchesQuery } from '../components/productSearch';
+import { matchesArchivedCode, productMatchesQuery } from '../components/productSearch';
 import { flattenTags, tagPathLabel } from '../components/tagLabels';
 import { readListParams, writeListParams, type TagFilter } from '../lib/listParams';
 import {
@@ -59,6 +59,7 @@ import { assignRegister, registerChoices } from '../lib/registerChoices';
 import { useMenuOnly } from '../lib/menuOnly';
 import { hasGap, menuProducts, pruneTags } from '../lib/menuGaps';
 import { ukPlural } from '../../../lib/plural';
+import { forgetCatalogue } from '../../../lib/sidebarSearch';
 
 /** Whether a card carries a label — a guest menu's or a website's (an older payload has none). */
 function hasLabel(p: Product, code: string): boolean {
@@ -167,8 +168,8 @@ export function ProductsPage() {
   const siteShop = sellsOnline && !kitchen;
   const labelled = (p: Product, code: string) => hasLabel(p, code) && (!siteShop || onSite(p));
 
-  // The archive is the one view that shows archived cards; every other view
-  // hides them, exactly as before.
+  // The archive is the one view that LISTS archived cards; the search over
+  // «Усі товари» finds them too (`archivedHits` below), and no other view does.
   const inArchive = filterTag === 'archived';
   // Offered only where the shop's goods carry articles — a café's list of
   // dishes has none and gains no button — and never to the marketer, whose
@@ -196,6 +197,18 @@ export function ProductsPage() {
     if (filterTag === 'all') return true;
     return p.tag_ids?.includes(filterTag);
   });
+
+  // Words typed over «Усі товари» look in the archive as well: a card someone
+  // archived used to read as «Нічого не знайдено», as if it never existed. The
+  // hits stand after the live ones, say «В архіві», and stay out of `visible` —
+  // so out of «Обрати всі показані» and everything done to the ticked cards.
+  const searchesArchive = query.trim() !== '' && filterTag === 'all' && !narrowed;
+  const archivedHits = searchesArchive ? listed.filter((p) => !p.is_active && productMatchesQuery(p, query)) : [];
+  // A live card whose archived variant holds the typed code; the marketer is
+  // shown no codes.
+  const codeHits = searchesArchive && !menuOnly ? listed.filter((p) => matchesArchivedCode(p, query)) : [];
+  const codeHitIds = new Set(codeHits.map((p) => p.id));
+  const rows = [...visible, ...codeHits, ...archivedHits];
 
   // How many variants the «Відбір» keeps among the cards shown — the number of
   // price tags' worth of goods it found.
@@ -315,6 +328,7 @@ export function ProductsPage() {
     setError(null);
     try {
       await api.archiveProduct(p.id);
+      forgetCatalogue(); // the sidebar's search must not offer the card as a live one
       setSelected((prev) => {
         const next = new Set(prev);
         next.delete(p.id);
@@ -331,6 +345,7 @@ export function ProductsPage() {
     setError(null);
     try {
       await restoreProduct(p.id);
+      forgetCatalogue();
       setFlash(`«${p.name}» повернуто з архіву`);
       await reload();
     } catch {
@@ -749,13 +764,13 @@ export function ProductsPage() {
             </p>
           )}
 
-          {query.trim() !== '' && visible.length === 0 && (
+          {query.trim() !== '' && rows.length === 0 && (
             <p className="text-[15px] text-sq-muted px-1">Нічого не знайдено за «{query.trim()}»</p>
           )}
 
-          {visible.length > 0 ? (
+          {rows.length > 0 ? (
             <div role="list" aria-label="Товари" className="rounded-card bg-sq-surface shadow-card px-4">
-              {visible.map((product) => (
+              {rows.map((product) => (
                 <ProductRow
                   key={product.id}
                   product={product}
@@ -768,6 +783,7 @@ export function ProductsPage() {
                   onRestore={() => void restore(product)}
                   restoring={restoringId === product.id}
                   cardState={cardState}
+                  variantArchived={codeHitIds.has(product.id)}
                   registerLabel={
                     (product.fiscal_register ?? 1) > 1
                       ? (registers.find((r) => r.registerNo === product.fiscal_register)?.label ?? null)

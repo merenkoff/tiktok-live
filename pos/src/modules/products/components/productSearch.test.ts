@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 import { describe, expect, it } from 'vitest';
-import { productMatchesQuery } from './productSearch';
+import { matchesArchivedCode, productMatchesQuery } from './productSearch';
 
 const zaichyk = {
   name: 'Костюмчик Зайчик',
@@ -46,6 +46,21 @@ describe('productMatchesQuery', () => {
     expect(productMatchesQuery(zaichyk, 'рожевий')).toBe(false);
   });
 
+  // Archiving a card archives every variant on it (`archiveProduct` on the server).
+  it('reads an archived card by all its variants: the article still finds it', () => {
+    const gone = {
+      name: 'Туніка бавовняна',
+      is_active: false,
+      variants: [{ label: 'молочна / 104', sku: 'т00051', barcode: '2900000000516', attributes: { color: 'молочна', size: '104' }, is_active: false }],
+    };
+    expect(productMatchesQuery(gone, 'т00051')).toBe(true);
+    expect(productMatchesQuery(gone, 'Т00051')).toBe(true);
+    expect(productMatchesQuery(gone, '2900000000516')).toBe(true);
+    expect(productMatchesQuery(gone, 'туніка 104')).toBe(true);
+    expect(productMatchesQuery(gone, 'т00052')).toBe(false);
+    expect(matchesArchivedCode(gone, 'т00051')).toBe(false); // the whole card is in the archive, not a variant of it
+  });
+
   it('treats a short number as a size, not a fragment of a barcode', () => {
     // «86» is inside the dress's barcode 4820086123456 and in no label of it.
     expect(productMatchesQuery(dress, '86')).toBe(false);
@@ -67,5 +82,20 @@ describe('productMatchesQuery', () => {
 
   it('needs every word: one that matches nothing removes the card', () => {
     expect(productMatchesQuery(zaichyk, 'зайчик сукня')).toBe(false);
+  });
+});
+
+describe('matchesArchivedCode', () => {
+  it('reaches a live card by the article or the barcode of its archived variant', () => {
+    expect(productMatchesQuery(zaichyk, 'KZ-R86')).toBe(false);
+    expect(matchesArchivedCode(zaichyk, 'kz-r86')).toBe(true);
+    expect(matchesArchivedCode(zaichyk, 'зайчик 2900000008606')).toBe(true);
+  });
+
+  it('is silent for a colour only that variant has, for a live hit and for an empty box', () => {
+    expect(matchesArchivedCode(zaichyk, 'рожевий')).toBe(false);
+    expect(matchesArchivedCode(zaichyk, 'KZ-98')).toBe(false);
+    expect(matchesArchivedCode(zaichyk, 'зайчик')).toBe(false);
+    expect(matchesArchivedCode(zaichyk, '')).toBe(false);
   });
 });

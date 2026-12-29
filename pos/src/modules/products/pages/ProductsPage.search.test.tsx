@@ -7,7 +7,7 @@
 // lives on its own page now — `ProductPage.create.test.tsx` and
 // `ProductPage.variants.test.tsx` (C1e).
 
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../../test/utils';
@@ -43,10 +43,12 @@ vi.mock('@pos/platform', async () => {
       getProducts: () => getProducts(),
       getTags: () => Promise.resolve([]),
       listModifierGroups: () => Promise.resolve([]),
-      posRequest: () => Promise.resolve([]),
+      posRequest: (...a: unknown[]) => posRequest(...a),
     },
   };
 });
+
+const posRequest = vi.fn();
 
 const { ProductsPage } = await import('./ProductsPage');
 
@@ -91,6 +93,7 @@ const DRESS = card(8, 'Сукня Свято', [variant(80, 8, 'біла', '92-9
 beforeEach(() => {
   vi.clearAllMocks();
   setVertical('clothing');
+  posRequest.mockResolvedValue([]);
   getProducts.mockResolvedValue([ZAICHYK, DRESS]);
   try {
     window.localStorage.clear();
@@ -136,5 +139,81 @@ describe('the product list — search', () => {
 
     expect(screen.getByText('Костюмчик Зайчик')).toBeInTheDocument();
     expect(screen.getByText('Сукня Свято')).toBeInTheDocument();
+  });
+});
+
+// A card someone archived used to read as «Нічого не знайдено», by its article even in «Архів».
+describe('the product list — the search looks in the archive too', () => {
+  const TUNIC = {
+    ...card(9, 'Туніка Зайчик', [variant(90, 9, 'молочна', '104', { sku: 'т00051', is_active: false })]),
+    is_active: false,
+  } as Product;
+  // A live card with one size put away: its article is still taken.
+  const HOODIE = card(10, 'Худі Хмара', [
+    variant(100, 10, 'сіре', '110', { sku: 'т00060' }),
+    variant(101, 10, 'сіре', '116', { sku: 'т00061', is_active: false }),
+  ]);
+  const rows = () => within(screen.getByRole('list', { name: 'Товари' })).getAllByRole('listitem');
+  const box = () => screen.getByLabelText('Пошук товарів');
+
+  beforeEach(() => {
+    getProducts.mockResolvedValue([TUNIC, ZAICHYK, DRESS, HOODIE]);
+  });
+
+  it('finds an archived card by its article, says «В архіві» and offers it back', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />, { route: '/admin/products' });
+    await screen.findByText('Костюмчик Зайчик');
+    expect(screen.queryByText('Туніка Зайчик')).toBeNull(); // no words — no archive
+
+    await user.type(box(), 'т00051');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Туніка Зайчик');
+    expect(within(rows()[0]).getByText('В архіві')).toBeInTheDocument();
+    expect(screen.queryByText(/Нічого не знайдено/)).toBeNull();
+    // Nothing to tick: a tag, a price tag or a markdown is for goods on sale.
+    expect(screen.queryByRole('checkbox', { name: /Обрати/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Обрати всі показані/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Повернути «Туніка Зайчик» з архіву' }));
+    await waitFor(() => expect(posRequest).toHaveBeenCalledWith('post', '/products/9/restore'));
+  });
+
+  it('puts live cards first and keeps the archived ones out of «Обрати всі показані»', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />, { route: '/admin/products' });
+    await screen.findByText('Костюмчик Зайчик');
+
+    await user.type(box(), 'зайчик');
+    expect(rows().map((r) => within(r).getByText(/Зайчик/).textContent)).toEqual(['Костюмчик Зайчик', 'Туніка Зайчик']);
+    await user.click(screen.getByRole('button', { name: 'Обрати всі показані (1)' }));
+    expect(screen.getByText('Обрано: 1')).toBeInTheDocument();
+  });
+
+  it('leaves the archive out of a view the owner narrowed on the left', async () => {
+    renderWithProviders(<ProductsPage />, { route: '/admin/products?tag=no-photo&q=зайчик' });
+    expect(await screen.findByText('Костюмчик Зайчик')).toBeInTheDocument();
+    expect(screen.queryByText('Туніка Зайчик')).toBeNull();
+  });
+
+  it('finds by the article in «Архів» itself', async () => {
+    renderWithProviders(<ProductsPage />, { route: '/admin/products?tag=archived&q=т00051' });
+    expect(await screen.findByText('Туніка Зайчик')).toBeInTheDocument();
+  });
+
+  it('leads to a live card by the article of its archived variant, and says which it is', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ProductsPage />, { route: '/admin/products' });
+    await screen.findByText('Худі Хмара');
+
+    await user.type(box(), 'т00061');
+    expect(rows()).toHaveLength(1);
+    expect(within(rows()[0]).getByText('Варіант в архіві')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Худі Хмара' })).toBeInTheDocument();
+
+    await user.clear(box());
+    await user.type(box(), 'т00060');
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByText('Варіант в архіві')).toBeNull();
   });
 });

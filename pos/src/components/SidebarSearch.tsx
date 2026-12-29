@@ -20,7 +20,7 @@ import type { Product } from '../types';
  * for — one dish, its recipe, one ingredient — was then a second search on
  * that page. Here the name is typed once: the hit opens the card, and a dish
  * with a recipe opens straight on its tech card. Sections are found by their
- * menu label too. The catalogue is read on the first focus and kept a minute;
+ * menu label too, and an archived card is offered last, as «в архіві». The catalogue is read on the first focus and kept a minute;
  * a failed read leaves the sections searchable and says nothing.
  */
 export function SidebarSearch() {

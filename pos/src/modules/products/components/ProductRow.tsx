@@ -33,6 +33,7 @@ export function ProductRow({
   restoring = false,
   cardState,
   registerLabel = null,
+  variantArchived = false,
 }: {
   product: Product;
   flatTags: PosTag[];
@@ -48,6 +49,8 @@ export function ProductRow({
   cardState: { list: string };
   /** «Каса 2 · Бар» for a product on a further register (track ДК); null on register 1. */
   registerLabel?: string | null;
+  /** The search found this live card by the code of a variant in its archive. */
+  variantArchived?: boolean;
 }) {
   const archived = product.is_active === false;
   const active = rowVariants(product);
@@ -89,6 +92,11 @@ export function ProductRow({
             )}
             {archived && (
               <span className={`${chipClass} ring-1 ring-inset ring-sq-divider text-sq-secondary`}>В архіві</span>
+            )}
+            {variantArchived && (
+              <span className={`${chipClass} ring-1 ring-inset ring-sq-divider text-sq-secondary`}>
+                Варіант в архіві
+              </span>
             )}
             {product.needs_review && (
               <span className={`${chipClass} bg-amber-50 text-amber-800`}>
