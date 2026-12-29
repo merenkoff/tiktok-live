@@ -1978,6 +1978,11 @@ export interface StockDocumentLine {
   sku?: string | null;
   barcode?: string | null;
   is_active?: boolean | null;
+  /**
+   * What the document did to this variant's shelf, and the shelf today. Null on
+   * a draft and on a line that changed nothing; absent from an older server.
+   */
+  movement?: { delta: number; before: number; after: number; now: number } | null;
 }
 
 export interface StockDocument {
