@@ -172,7 +172,7 @@ function payRows(payments: readonly FiscalDocPayment[], dueCents: number): DpsPa
     throw new FiscalError('Готівка в чеку, сума якого вже сплачена безготівково', 'rejected');
   }
 
-  const rows: DpsPayRow[] = cashless.map((p) => ({ ...payForm(p.method), SUM: toUah(p.amountCents) }));
+  const rows: DpsPayRow[] = cashless.map((p) => ({ ...payForm(p.method, p.means), SUM: toUah(p.amountCents) }));
   if (cashDue > 0) {
     rows.unshift({
       ...payForm('cash'),

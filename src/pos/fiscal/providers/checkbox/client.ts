@@ -161,6 +161,11 @@ export interface CheckboxCashPayment {
 export interface CheckboxCardPayment {
   type: 'CASHLESS';
   value: number;
+  /**
+   * The means of payment, from the closed list in `CardPaymentPayload.label`
+   * (OpenAPI 2.106.4). Absent, Checkbox writes «Картка».
+   */
+  label?: 'Інтернет еквайринг';
 }
 
 export type CheckboxPayment = CheckboxCashPayment | CheckboxCardPayment;

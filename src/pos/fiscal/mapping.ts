@@ -53,6 +53,8 @@ export interface SalePaymentInput {
   method: string;
   amount_cents: number;
   provider_ref?: string | null;
+  /** `pos_payments.means` (160): `internet_acquiring` for a card paid on the website. */
+  means?: string | null;
 }
 
 export interface SaleInput {
@@ -173,6 +175,7 @@ function mapPayments(payments: SalePaymentInput[]): FiscalDocPayment[] {
       method: p.method,
       amountCents: p.amount_cents,
       providerRef: p.provider_ref ?? null,
+      ...(p.method === 'card' && p.means === 'internet_acquiring' ? { means: p.means } : {}),
     };
   });
 }

@@ -9,6 +9,7 @@ import { parseOrder, validateOrder } from '../parser.js';
 import { createReservation } from '../reservations.js';
 import { logger } from '../logger.js';
 import { endBroadcast, recordComment } from '../pos/live-desk.service.js';
+import { goOffAir } from '../pos/live-air.js';
 import { verifyCodeOf, verifyFromComment } from '../pos/live-verify.service.js';
 import { kickLiveBot } from '../pos/live-bot.service.js';
 import { sessionManager } from '../sessions/sessions.manager.js';
@@ -98,8 +99,10 @@ export class TikTokInstance extends EventEmitter {
      
       */
 
-      // TikTok says the broadcast is over: the desk's holds start their term.
+      // TikTok says the broadcast is over: the site stops saying it is on, and
+      // the desk's holds start their term.
       this.connection.on(WebcastEvent.STREAM_END, async () => {
+        goOffAir(this.sessionId);
         if (!this.desk) return;
         try {
           await endBroadcast(this.desk.storeId, 'stream_end');

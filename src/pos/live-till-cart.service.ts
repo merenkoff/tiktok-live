@@ -39,7 +39,20 @@ import {
   waitlistLength,
   type LiveClaimView,
 } from './live-desk.service.js';
-import { buyerByToken, buyerLinks, newLinkToken, readBuyerCart, readLiveCart, shopLinkBase, type LiveCartView } from './live-link.service.js';
+import {
+  buyerByToken,
+  buyerLinks,
+  CARD_STATE_SQL,
+  cardOffer,
+  deskOrderOf,
+  newLinkToken,
+  readBuyerCart,
+  readLiveCart,
+  shopLinkBase,
+  type CardOffer,
+  type LiveCartView,
+  type LiveDeskOrder,
+} from './live-link.service.js';
 import { runsOf, unitPrices } from './live-till-price.js';
 import { foldHandle, takeSlots } from './live-verify.service.js';
 import { normalizeBuyerPhone, OnlineOrderError } from './online-store/orders.service.js';
@@ -341,6 +354,8 @@ export interface TillCartResult {
   link: { url: string } | null;
   link_error: string | null;
   replay: boolean;
+  /** ЕФ10-Г: card payment the buyer's cart offers — the message says so. */
+  card_payment: CardOffer | null;
 }
 
 export interface TillCartBuyer {
@@ -533,6 +548,7 @@ export async function putAsideForBuyer(
     short: done.short,
     ...(await linkFor(storeId, buyerRowNow.id)),
     replay: done.replay,
+    card_payment: await cardOffer(storeId),
   };
 }
 
@@ -560,18 +576,36 @@ export interface TillCartSummary {
    * typed is the other's nick, or one phone. The shop joins them, or not.
    */
   same_as: Array<{ id: number; name: string; source: string }>;
+  /**
+   * ЕФ10-Г: the buyer's site orders of the last `CART_ORDER_DAYS` days, newest
+   * first, with how a card payment stands — so a cart that became an order
+   * (and one whose card did not go through) stays on «Кошики» a while.
+   */
+  orders: LiveDeskOrder[];
 }
 
-/** Every buyer with something held or queued, the most recently touched first. */
+/** How long a buyer's order keeps them on «Кошики» with nothing held. */
+export const CART_ORDER_DAYS = 3;
+
+/**
+ * Every buyer with something held or queued, or a site order of the last
+ * `CART_ORDER_DAYS` days, the most recently touched first.
+ */
 export async function listTillCarts(storeId: number): Promise<TillCartSummary[]> {
   const { rows: buyers } = await pool.query(
     `SELECT b.id, b.source, b.display_name, b.handle, b.nickname, b.claimed_handle, b.phone, b.first_paid,
-            b.link_token, b.link_given_at, b.link_opened_at, MAX(c.updated_at) AS touched
+            b.link_token, b.link_given_at, b.link_opened_at, t.touched
        FROM pos_live_buyers b
-       JOIN pos_live_claims c ON c.buyer_id = b.id AND c.status IN ('held', 'waitlist')
+       JOIN (SELECT buyer_id, MAX(at) AS touched FROM (
+               SELECT c.buyer_id, c.updated_at AS at FROM pos_live_claims c
+                WHERE c.store_id = $1 AND c.status IN ('held', 'waitlist')
+               UNION ALL
+               SELECT o.live_buyer_id, o.updated_at FROM pos_online_orders o
+                WHERE o.store_id = $1 AND o.live_buyer_id IS NOT NULL
+                  AND o.created_at > NOW() - make_interval(days => ${CART_ORDER_DAYS})
+             ) x GROUP BY buyer_id) t ON t.buyer_id = b.id
       WHERE b.store_id = $1 AND b.merged_into_id IS NULL
-      GROUP BY b.id
-      ORDER BY MAX(c.updated_at) DESC, b.id DESC
+      ORDER BY t.touched DESC, b.id DESC
       LIMIT 200`,
     [storeId]
   );
@@ -593,6 +627,14 @@ export async function listTillCarts(storeId: number): Promise<TillCartSummary[]>
         )
       WHERE a.store_id = $1 AND a.id = ANY($2::bigint[])
       ORDER BY o.id`,
+    [storeId, ids]
+  );
+  const { rows: orderRows } = await pool.query(
+    `SELECT o.id, o.live_buyer_id, o.number, o.status, o.sale_id, o.payment, o.total_cents, ${CARD_STATE_SQL} AS card
+       FROM pos_online_orders o
+      WHERE o.store_id = $1 AND o.live_buyer_id = ANY($2::bigint[])
+        AND o.created_at > NOW() - make_interval(days => ${CART_ORDER_DAYS})
+      ORDER BY o.created_at DESC, o.id DESC`,
     [storeId, ids]
   );
   const base = await shopLinkBase(storeId);
@@ -624,6 +666,7 @@ export async function listTillCarts(storeId: number): Promise<TillCartSummary[]>
       same_as: twins
         .filter((t) => Number(t.buyer_id) === id)
         .map((t) => ({ id: Number(t.id), name: buyerWords(buyerRow(t)), source: String(t.source) })),
+      orders: orderRows.filter((o) => Number(o.live_buyer_id) === id).map(deskOrderOf),
     };
   });
 }

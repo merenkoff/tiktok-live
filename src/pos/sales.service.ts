@@ -1427,11 +1427,15 @@ export async function completeSaleTx(
     );
   }
 
+  // Row 19 of the receipt (160): «Інтернет еквайринг» where the payment above is
+  // the attempt's, put there by this function — never on the caller's word, and
+  // never on an offline sale, whose paper already says what it says.
+  const means = onlinePaid && params.offline_replay !== true ? orderPayment.ONLINE_PAYMENT_MEANS : null;
   for (const payment of params.payments) {
     await client.query(
-      `INSERT INTO pos_payments (sale_id, store_id, method, amount_cents, provider_ref)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [saleId, params.storeId, payment.method, payment.amount_cents, payment.provider_ref ?? null]
+      `INSERT INTO pos_payments (sale_id, store_id, method, amount_cents, provider_ref, means)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [saleId, params.storeId, payment.method, payment.amount_cents, payment.provider_ref ?? null, means]
     );
   }
 
@@ -1802,6 +1806,8 @@ export async function getSale(storeId: number, saleId: number) {
       method: row.method,
       amount_cents: Number(row.amount_cents),
       confirmed_at: row.confirmed_at ? new Date(row.confirmed_at).toISOString() : null,
+      // Only where the method does not say it (160): the ПРРО document and the paper read it.
+      ...(row.means ? { means: row.means as string } : {}),
     })),
     refunds: refunds.rows.map((row) => ({
       id: Number(row.id),

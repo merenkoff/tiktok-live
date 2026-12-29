@@ -122,6 +122,41 @@ describe('StockDocumentDetailPage — «Друк цінників»', () => {
   });
 });
 
+describe('StockDocumentDetailPage — what the document did to the shelf', () => {
+  it('says what it was, what it became and what it is now, and links to the card', async () => {
+    getStockDocument.mockResolvedValue(
+      document({ type: 'adjustment', lines: [line({ quantity: 10, movement: { delta: 10, before: 0, after: 10, now: 8 } })] })
+    );
+    renderPage();
+    expect(await screen.findByTestId('stock-line-movement')).toHaveTextContent('Було 0 → стало 10 · зараз 8');
+    expect(screen.getByRole('link', { name: 'Піжама Рожевий · 98/104' })).toHaveAttribute('href', '/admin/products/1');
+  });
+
+  it.each([
+    ['a draft', null],
+    ['an answer of an older server', undefined],
+  ])('says nothing about the shelf on %s', async (_what, movement) => {
+    getStockDocument.mockResolvedValue(document({ lines: [line({ movement })] }));
+    renderPage();
+    await screen.findByText('ПР-000012');
+    expect(screen.queryByTestId('stock-line-movement')).toBeNull();
+  });
+
+  it('does not link an archived variant or a stub', async () => {
+    getStockDocument.mockResolvedValue(
+      document({
+        lines: [
+          line({ is_active: false }),
+          line({ id: 2, variant_id: null, product_id: undefined, is_placeholder: true, product_name: 'Нова', label: '', is_active: null }),
+        ],
+      })
+    );
+    renderPage();
+    expect(await screen.findByText(/Піжама/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Піжама|Нова/ })).toBeNull();
+  });
+});
+
 // Groceries (migration 075): a weighed line is grams on the server and
 // kilograms on the screen, its cost per gram read back per kilogram.
 describe('StockDocumentDetailPage — goods sold by weight', () => {

@@ -310,6 +310,13 @@ export interface FiscalDocPayment {
   method: 'cash' | 'card' | 'qr';
   amountCents: number;
   providerRef?: string | null;
+  /**
+   * The means of payment (рядок 19) where `method` does not say it: a card the
+   * buyer paid with on the store's website (track ОП, §16). Absent on every
+   * other payment and every older stored payload — such a document is exactly
+   * what it was.
+   */
+  means?: 'internet_acquiring';
 }
 
 /**

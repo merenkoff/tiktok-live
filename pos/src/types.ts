@@ -1585,6 +1585,8 @@ export interface SaleDetail {
     amount_cents: number;
     /** Set once a QR payment is confirmed paid by the provider; null while pending. */
     confirmed_at?: string | null;
+    /** `internet_acquiring` — a card paid on the store's website; absent on any other payment. */
+    means?: string;
   }>;
   refunds: Array<{
     id: number;
@@ -1976,6 +1978,11 @@ export interface StockDocumentLine {
   sku?: string | null;
   barcode?: string | null;
   is_active?: boolean | null;
+  /**
+   * What the document did to this variant's shelf, and the shelf today. Null on
+   * a draft and on a line that changed nothing; absent from an older server.
+   */
+  movement?: { delta: number; before: number; after: number; now: number } | null;
 }
 
 export interface StockDocument {

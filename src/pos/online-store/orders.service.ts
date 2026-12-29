@@ -30,6 +30,7 @@
 import { pool } from '../../db.js';
 import { logger } from '../../logger.js';
 import { nextCounterValue } from '../core/counters.js';
+import { emitClaims } from '../live-desk.service.js';
 import { FREE_QTY_SQL, SHOP_VISIBLE_SQL } from './sql.js';
 import {
   cardPaymentView,
@@ -1174,27 +1175,71 @@ export async function updateOnlineOrder(
 
 /** The cron: new orders whose hold lapsed become `expired` (the reserve is already gone). */
 export async function expireOnlineOrders(): Promise<number> {
-  const rows = await pool.query(
-    `UPDATE pos_online_orders
-     SET status = 'expired', updated_at = NOW()
-     WHERE status = 'new' AND sale_id IS NULL AND reserve_released_at IS NULL
-       AND reserved_until IS NOT NULL AND reserved_until <= NOW()
-       -- ОП2-В: an order whose card attempt is still open waits for the
-       -- reconcile to close it — a payment on the 29th minute whose word
-       -- comes on the 31st must find the order still new.
-       -- So does one whose attempt was declined a moment ago: LiqPay's page
-       -- still takes the card for FAILED_WATCH_MINUTES (§13.7, step 7).
-       AND NOT EXISTS (SELECT 1 FROM pos_online_payments p
-                        WHERE p.order_id = pos_online_orders.id
-                          AND (p.state IN ('created', 'pending')
-                               OR (p.state = 'failed'
-                                   AND p.expires_at > NOW() - make_interval(mins => ${FAILED_WATCH_MINUTES}))))
-     RETURNING id, store_id`
+  // ЕФ10-Г: a broadcast cart's order the buyer chose to pay by card and did
+  // not pay gives its goods back to the cart in the same statement — the
+  // order's reserve ends where the claims hold again, so nothing reads them
+  // free in between, and the cart the shop put aside for days is not lost to
+  // half an hour at a payment page. Only a claim that would still be holding:
+  // its own end still ahead, or no end while its broadcast is on.
+  const { rows } = await pool.query(
+    `WITH expired AS (
+       UPDATE pos_online_orders
+       SET status = 'expired', updated_at = NOW()
+       WHERE status = 'new' AND sale_id IS NULL AND reserve_released_at IS NULL
+         AND reserved_until IS NOT NULL AND reserved_until <= NOW()
+         -- ОП2-В: an order whose card attempt is still open waits for the
+         -- reconcile to close it — a payment on the 29th minute whose word
+         -- comes on the 31st must find the order still new.
+         -- So does one whose attempt was declined a moment ago: LiqPay's page
+         -- still takes the card for FAILED_WATCH_MINUTES (§13.7, step 7).
+         AND NOT EXISTS (SELECT 1 FROM pos_online_payments p
+                          WHERE p.order_id = pos_online_orders.id
+                            AND (p.state IN ('created', 'pending')
+                                 OR (p.state = 'failed'
+                                     AND p.expires_at > NOW() - make_interval(mins => ${FAILED_WATCH_MINUTES}))))
+       RETURNING id, store_id, source, payment
+     ),
+     back AS (
+       UPDATE pos_live_claims c
+          SET status = 'held', online_order_id = NULL, closed_at = NULL, updated_at = NOW()
+         FROM expired e
+        WHERE e.source = 'live' AND e.payment = 'card_online'
+          AND c.store_id = e.store_id AND c.online_order_id = e.id AND c.status = 'ordered'
+          AND (c.expires_at > NOW()
+               OR (c.expires_at IS NULL AND EXISTS (
+                     SELECT 1 FROM pos_live_broadcasts b WHERE b.id = c.broadcast_id AND b.ended_at IS NULL)))
+       RETURNING c.id, c.store_id, e.id AS order_id
+     )
+     SELECT e.id, e.store_id, NULL::bigint AS claim_id FROM expired e
+     UNION ALL
+     SELECT b.order_id, b.store_id, b.id FROM back b`
   );
-  for (const row of rows.rows) {
-    await addEvent(pool, Number(row.store_id), Number(row.id), 'expired', null);
+  const orders = rows.filter((row) => row.claim_id == null);
+  const back = new Map<number, { storeId: number; claims: number[] }>();
+  for (const row of rows) {
+    if (row.claim_id == null) continue;
+    const at = back.get(Number(row.id)) ?? { storeId: Number(row.store_id), claims: [] };
+    at.claims.push(Number(row.claim_id));
+    back.set(Number(row.id), at);
   }
-  return rows.rows.length;
+  for (const row of orders) {
+    const returned = back.get(Number(row.id));
+    // The claim ids are kept, so a sale of this order after all (a card paid
+    // late, a till's offline replay) can take those goods back off the cart.
+    await addEvent(
+      pool,
+      Number(row.store_id),
+      Number(row.id),
+      'expired',
+      null,
+      returned ? { claims_back: returned.claims.length, claim_ids: returned.claims } : {}
+    );
+  }
+  for (const [orderId, { storeId, claims }] of back) {
+    logger.info('Live card order lapsed, goods back in the cart', { storeId, orderId, claims: claims.length });
+    await emitClaims(storeId, claims);
+  }
+  return orders.length;
 }
 
 // ── the sale ────────────────────────────────────────────────────────
@@ -1273,10 +1318,43 @@ export async function markOrderSoldTx(
      RETURNING status`,
     [orderId, storeId, saleId, afterClose]
   );
+  const takenBack = afterClose ? await takeBackLiveClaimsTx(client, storeId, orderId) : 0;
   await addEvent(client, storeId, orderId, afterClose ? 'sold_after_close' : 'paid', staffId, {
     sale_id: saleId,
     ...(afterClose ? { status: updated.rows[0]?.status } : {}),
+    ...(takenBack > 0 ? { claims_taken_back: takenBack } : {}),
   });
+}
+
+/**
+ * ЕФ10-Г: an order whose lapse gave its goods back to a broadcast cart is sold
+ * after all — a card paid late, a till's offline replay. The sale has taken
+ * the goods off the shelf, so the claims it gave back stop holding them, in
+ * the sale's own transaction; otherwise the goods would be sold and held at
+ * once, and the buyer could order and pay for them again. A claim the buyer
+ * is ordering right now (locked) is passed by rather than waited for — that
+ * order holds it, and the owner sees the sale after close in «Потребують уваги».
+ */
+async function takeBackLiveClaimsTx(client: DbClient, storeId: number, orderId: number): Promise<number> {
+  const { rows } = await client.query(
+    `WITH back AS (
+       SELECT (jsonb_array_elements_text(e.details->'claim_ids'))::bigint AS id
+         FROM pos_online_order_events e
+        WHERE e.store_id = $1 AND e.order_id = $2 AND e.kind = 'expired' AND e.details ? 'claim_ids'
+     ),
+     mine AS (
+       SELECT c.id FROM pos_live_claims c JOIN back ON back.id = c.id
+        WHERE c.store_id = $1 AND c.status = 'held'
+        FOR UPDATE OF c SKIP LOCKED
+     )
+     UPDATE pos_live_claims c
+        SET status = 'ordered', online_order_id = $2, closed_at = NOW(), updated_at = NOW()
+       FROM mine WHERE c.id = mine.id
+     RETURNING c.id`,
+    [storeId, orderId]
+  );
+  if (rows.length > 0) logger.info('Live order sold after its lapse, claims taken back', { storeId, orderId, claims: rows.length });
+  return rows.length;
 }
 
 /**

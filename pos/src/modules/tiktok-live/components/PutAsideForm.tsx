@@ -20,15 +20,17 @@
 //
 // After the tap: what was held and until when, what was short with «У чергу»
 // (Е23 — the queue only on the shop's word), and the buyer's link in the
-// message, sent by Viber, Telegram, the share sheet or a copy. «Надіслано» is
-// stamped when the text leaves: a copy or a share that went through, or a tap
-// that opens the messenger with the text in it.
+// message, sent by Viber, Telegram, the share sheet or a copy — or the link
+// alone, copied. Viber takes 200 characters, so its text is its own
+// (`viberMessage`), the link always whole in it. «Надіслано» is stamped when
+// the LINK leaves: a copy or a share that went through, or a tap that opens the
+// messenger with the link in it.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { deskApi, deskError, deskStatus } from '../lib/deskApi';
 import { usePosShell } from '../lib/hostPlatform';
 import { money } from '../lib/deskWords';
-import { buyerMessage, groupByBuyer } from '../lib/reviewWords';
+import { buyerMessage, groupByBuyer, viberMessage } from '../lib/reviewWords';
 import { asideScope, rememberUnanswered, settle, unansweredKey } from '../lib/asideKeys';
 import {
   buyerFormError,
@@ -45,7 +47,7 @@ import {
   viberHref,
   type BuyerForm,
 } from '../lib/tillCart';
-import type { TillBuyerSpec, TillCartLine, TillCartResult, TillCartSummary } from '../types';
+import type { LiveCardOffer, TillBuyerSpec, TillCartLine, TillCartResult, TillCartSummary } from '../types';
 
 const NO_ANSWER =
   'Немає відповіді від сервера — товар міг відкластися. «Перевірити ще раз» не відкладе його вдруге.';
@@ -322,7 +324,13 @@ function AsideDone({ result: first, onClose }: { result: TillCartResult; onClose
           {queued}
         </p>
       )}
-      <SendToBuyer buyerId={result.buyer.id} claims={claims} link={result.link?.url ?? null} linkError={result.link_error} />
+      <SendToBuyer
+        buyerId={result.buyer.id}
+        claims={claims}
+        link={result.link?.url ?? null}
+        linkError={result.link_error}
+        card={result.card_payment ?? null}
+      />
       <button type="button" className="pos-btn-primary min-h-[52px] w-full rounded-xl text-[17px]" onClick={onClose}>
         Готово
       </button>
@@ -342,48 +350,60 @@ export function SendToBuyer({
   link,
   linkError,
   reminder = false,
+  card = null,
 }: {
   buyerId: number;
   claims: TillCartResult['claims'];
   link: string | null;
   linkError?: string | null;
   reminder?: boolean;
+  /** ЕФ10-Г: the cart offers card payment — the message says so. */
+  card?: LiveCardOffer | null;
 }) {
   const group = useMemo(() => groupByBuyer(claims).find((g) => g.buyerId === buyerId) ?? null, [claims, buyerId]);
-  const text = group ? buyerMessage(group, Date.now(), { link, reminder, till: true }) : null;
+  const words = { link, reminder, till: true, card };
+  const text = group ? buyerMessage(group, Date.now(), words) : null;
+  const viberText = group ? viberMessage(group, Date.now(), words) : null;
+  const telegramText = group ? buyerMessage(group, Date.now(), { ...words, linkApart: true }) : null;
   // The desktop till's webview opens neither `viber://` nor a new window, and
   // the host's opener is allowed only its own sites: a chip there would open
   // nothing and still stamp the link «надіслано». The copy is what works there.
   const desktop = usePosShell() === 'cashier';
   const [done, setDone] = useState<string | null>(null);
-  const [manual, setManual] = useState(false);
+  /** What the clipboard refused, shown to copy by hand: the message or the link. */
+  const [manual, setManual] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  function stamp() {
-    if (!link) return;
+  /** «Надіслано» — only when what left has the link in it (a queue alone has none). */
+  function stamp(left: string) {
+    if (!link || !left.includes(link)) return;
     deskApi.links([buyerId], true).catch((e) => setError(deskError(e, 'Не вдалося позначити надісланим.')));
   }
 
-  async function copy() {
-    if (!text) return;
-    setManual(false);
+  const copied = (what: string) => (what === link ? 'Посилання скопійовано' : 'Повідомлення скопійовано');
+
+  async function copy(what: string) {
+    setManual(null);
+    setDone(null);
     try {
-      await navigator.clipboard.writeText(text);
-      setDone('Скопійовано');
-      stamp();
+      await navigator.clipboard.writeText(what);
+      setDone(copied(what));
+      stamp(what);
     } catch {
-      setManual(true);
+      setManual(what);
     }
   }
 
   async function share() {
     if (!text) return;
+    setManual(null);
+    setDone(null);
     try {
       await navigator.share({ text });
       setDone('Надіслано');
-      stamp();
+      stamp(text);
     } catch (e) {
-      if ((e as { name?: string })?.name !== 'AbortError') setManual(true);
+      if ((e as { name?: string })?.name !== 'AbortError') setManual(text);
     }
   }
 
@@ -403,12 +423,12 @@ export function SendToBuyer({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {!desktop && (
+        {viberText && !desktop && (
           <a
-            href={viberHref(text)}
+            href={viberHref(viberText)}
             onClick={() => {
               setDone('Відкрито Viber');
-              stamp();
+              stamp(viberText);
             }}
             className={`${chip} bg-[#7360f2] text-white`}
             data-testid="aside-viber"
@@ -418,12 +438,12 @@ export function SendToBuyer({
         )}
         {link && !desktop && (
           <a
-            href={telegramHref(link, text)}
+            href={telegramHref(link, telegramText ?? '')}
             target="_blank"
             rel="noreferrer"
             onClick={() => {
               setDone('Відкрито Telegram');
-              stamp();
+              stamp(link);
             }}
             className={`${chip} bg-sq-blue/10 text-sq-blue`}
             data-testid="aside-telegram"
@@ -436,27 +456,40 @@ export function SendToBuyer({
             Надіслати…
           </button>
         )}
-        <button type="button" onClick={() => void copy()} className={`${chip} bg-sq-blue/10 text-sq-blue`} data-testid="aside-copy">
+        <button type="button" onClick={() => void copy(text)} className={`${chip} bg-sq-blue/10 text-sq-blue`} data-testid="aside-copy">
           Скопіювати повідомлення
         </button>
+        {link && (
+          <button
+            type="button"
+            onClick={() => void copy(link)}
+            className={`${chip} bg-sq-blue/10 text-sq-blue`}
+            data-testid="aside-copy-link"
+          >
+            Скопіювати посилання
+          </button>
+        )}
       </div>
       {desktop && (
         <p className="text-sm text-sq-secondary" data-testid="aside-desktop-hint">
-          Скопіюйте повідомлення й вставте його у Viber чи Telegram покупця.
+          {link
+            ? 'Скопіюйте повідомлення або лише посилання й вставте у Viber чи Telegram покупця.'
+            : 'Скопіюйте повідомлення й вставте його у Viber чи Telegram покупця.'}
         </p>
       )}
       {done && <p className="text-sm text-sq-success-ink">{done}</p>}
       {error && <p className="text-sm text-sq-danger">{error}</p>}
       {manual && (
         <textarea
+          key={manual}
           readOnly
-          value={text}
+          value={manual}
           onCopy={() => {
-            setManual(false);
-            setDone('Скопійовано');
-            stamp();
+            setManual(null);
+            setDone(copied(manual));
+            stamp(manual);
           }}
-          rows={Math.min(10, text.split('\n').length + 1)}
+          rows={Math.min(10, manual.split('\n').length + 1)}
           onFocus={(e) => e.currentTarget.select()}
           autoFocus
           className="w-full rounded-sq bg-sq-sidebar p-3 text-[15px] text-sq-text outline-none"

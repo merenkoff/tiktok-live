@@ -148,7 +148,6 @@ export function StockDocumentDetailPage() {
         <ul>
           {lines.map((line) => {
             const isStub = Boolean(line.is_placeholder);
-            const fromStub = Boolean(line.placeholder_name) && !isStub;
             const units = unitsOf(line);
             // Prices per kilogram for a weighed line.
             const price = (cents: number) => unitPriceLabel(cents, units.unit ?? '', units.price_per ?? 1);
@@ -166,7 +165,19 @@ export function StockDocumentDetailPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-base">
-                      {line.product_name} {line.label}
+                      {/* The card page opens live cards only, so an archived line stays text. */}
+                      {line.product_id != null && line.is_active !== false ? (
+                        <Link
+                          to={`/admin/products/${line.product_id}`}
+                          className="font-semibold text-sq-blue hover:underline"
+                        >
+                          {line.product_name} {line.label}
+                        </Link>
+                      ) : (
+                        <>
+                          {line.product_name} {line.label}
+                        </>
+                      )}
                     </p>
                     {isStub && (
                       <span className="h-[22px] px-2 rounded-md inline-flex items-center bg-amber-50 text-amber-800 text-xs font-medium">
@@ -177,15 +188,19 @@ export function StockDocumentDetailPage() {
                   {isStub && (
                     <p className="text-[13px] text-sq-muted">Створиться при проведенні</p>
                   )}
-                  {fromStub && line.product_id != null && (
-                    <Link to="/admin/products" className="text-[13px] font-semibold text-sq-blue">
-                      Відкрити в каталозі
-                    </Link>
-                  )}
                   {doc.type === 'inventory' && (
                     <p className="text-[13px] text-sq-muted tabular-nums">
                       Облік {line.system_qty == null ? '—' : stockCell(line.system_qty, units)} → пораховано{' '}
                       {line.counted_qty == null ? '—' : stockCell(line.counted_qty, units)}
+                    </p>
+                  )}
+                  {line.movement && (
+                    <p
+                      className="text-[13px] text-sq-secondary tabular-nums"
+                      data-testid="stock-line-movement"
+                    >
+                      Було {stockCell(line.movement.before, units)} → стало{' '}
+                      {stockCell(line.movement.after, units)} · зараз {stockCell(line.movement.now, units)}
                     </p>
                   )}
                   {costText != null && (

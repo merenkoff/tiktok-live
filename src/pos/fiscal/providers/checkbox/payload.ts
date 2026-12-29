@@ -95,9 +95,14 @@ function mapLine(line: FiscalDocLine, isReturn: boolean): CheckboxGoodItemPayloa
 }
 
 function mapPayment(payment: FiscalDocPayment): CheckboxPayment {
-  return payment.method === 'cash'
-    ? { type: 'CASH', value: payment.amountCents }
-    : { type: 'CASHLESS', value: payment.amountCents };
+  if (payment.method === 'cash') return { type: 'CASH', value: payment.amountCents };
+  return {
+    type: 'CASHLESS',
+    value: payment.amountCents,
+    // A card paid on the store's website (TechDocs/POS_ONLINE_PAYMENT.md §16);
+    // any other payment is the payload it always was.
+    ...(payment.means === 'internet_acquiring' ? { label: 'Інтернет еквайринг' as const } : {}),
+  };
 }
 
 /**

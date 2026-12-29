@@ -306,6 +306,34 @@ describe('a broadcast and the channels, on every page', () => {
     }
   });
 
+  it('says a broadcast without codes just the same, and sends nobody to write a code in it', async () => {
+    const at = (body: object) =>
+      buildServer({
+        config: CONFIG,
+        api: new StorefrontApi(CONFIG.apiBase, fakeApi({ [API]: { status: 200, body: WITH_CHANNELS }, [`${API}/live-verify`]: { status: 200, body } }).fetchImpl),
+      });
+    const server = at({ live: false, on_air: true, codes: true, nick_cart: false });
+    for (const url of ['/evelin/', '/evelin/cart', '/evelin/checkout', '/evelin/live']) {
+      const body = await page(server, url);
+      expect(body, url).toMatch(/<body class="ev [^"]*\bev-on-air\b/);
+      expect(body, url).toContain('Зараз ефір у TikTok');
+      expect(body, url).toContain(`href="${ROOM}"`);
+      expect(body, url).not.toContain('class="ev-air-mine"');
+      for (const said of ['Зараз ефіру немає', 'код речі', 'пишете в чаті код', 'код із чотирьох цифр']) expect(body, `${url} ${said}`).not.toContain(said);
+    }
+    const home = await page(server, '/evelin/');
+    expect(home).toContain('Дивитися ефір');
+    expect(home).toContain('Показуємо речі наживо.');
+    // «Кошик за ніком» opens a cart in any broadcast, so its page is offered.
+    expect(await page(at({ live: false, on_air: true, codes: true, nick_cart: true }), '/evelin/')).toContain('class="ev-air-mine"');
+    // Every way to the cart off: the broadcast is said, the page that is not there is not offered.
+    const closed = at({ live: true, on_air: true, codes: false, nick_cart: false });
+    expect(await page(closed, '/evelin/')).toContain('Зараз ефір у TikTok');
+    expect(await page(closed, '/evelin/')).not.toContain('href="/evelin/live"');
+    // With codes nothing changed, whichever API answers.
+    expect(await page(at({ live: true, on_air: true, codes: true, nick_cart: false }), '/evelin/')).toBe(await page(app(true), '/evelin/'));
+  });
+
   it('says nothing is on, and leads into no room, when none is', async () => {
     const server = app(false);
     for (const url of PAGES) {

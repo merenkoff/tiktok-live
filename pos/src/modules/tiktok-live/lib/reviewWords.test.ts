@@ -12,11 +12,65 @@ import {
   isOpenGroup,
   itemText,
   linkState,
+  orderText,
+  VIBER_TEXT_MAX,
+  viberMessage,
   waitlistGroups,
   whenText,
 } from './reviewWords';
 import { money } from './deskWords';
 import type { LiveClaim } from '../types';
+
+
+describe('card payment in the message and on the desk (ЕФ10-Г)', () => {
+  const now = Date.parse('2026-12-02T18:30:00.000Z');
+  const link = 'https://shop.the-live.shop/evelin/l/abc';
+
+  it('says the cart can be paid by card only beside the link, and names the child cards on the owner’s switch only', () => {
+    const [g] = groupByBuyer([claim(1, { expires_at: '2026-12-02T19:30:00.000Z' })]);
+    const plain = buyerMessage(g!, now, { link, card: { child_cards: false } })!.split('\n');
+    expect(plain.at(-2)).toBe('Оплатити можна карткою на сайті.');
+    expect(plain.at(-1)).toContain(link);
+    const child = buyerMessage(g!, now, { link, card: { child_cards: true } })!;
+    expect(child).toContain('Дія.Карткою «Турбота про дитину» та іншими картками дитячих виплат');
+    // No link — nowhere to pay by card from the message.
+    expect(buyerMessage(g!, now, { card: { child_cards: true } })).not.toContain('карткою');
+    expect(buyerMessage(g!, now, { link, card: null })).not.toContain('карткою');
+  });
+
+  it('words an order by how its card stands', () => {
+    const o = (over: object) => ({
+      id: 1,
+      number: 'І-9',
+      status: 'new',
+      status_text: 'нове',
+      sold: false,
+      paid: false,
+      total_cents: 1,
+      payment: 'card_online',
+      card: 'awaiting' as const,
+      ...over,
+    });
+    expect(orderText(o({}))).toEqual({ tone: 'wait', text: 'І-9 · чекає оплати карткою' });
+    expect(orderText(o({ card: 'pending' })).text).toBe('І-9 · банк перевіряє оплату');
+    expect(orderText(o({ card: 'failed' })).tone).toBe('bad');
+    expect(orderText(o({ status: 'expired', status_text: 'протерміноване' })).text).toBe(
+      'І-9 · карткою не оплачено — замовлення протерміноване'
+    );
+    expect(orderText(o({ card: 'paid', paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено карткою' });
+    expect(orderText(o({ card: 'reversed' })).text).toBe('І-9 · гроші повернуто на картку');
+    // Sold another way — the buyer paid cash at the counter: the sale says it.
+    expect(orderText(o({ sold: true, paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено' });
+    expect(orderText(o({ card: 'failed', status: 'done', status_text: 'виконане', sold: true, paid: true })).text).toBe('І-9 · оплачено');
+    // Another way to pay, or an older server: as before.
+    expect(orderText(o({ payment: 'cod_np', card: null }))).toEqual({ tone: 'plain', text: 'І-9 · нове' });
+    expect(orderText(o({ payment: undefined, card: undefined, paid: true })).text).toBe('І-9 · оплачено');
+
+    const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 1 })]);
+    expect(linkState(ordered!, undefined, [o({ card: 'paid', paid: true })], now)).toEqual({ tone: 'paid', text: 'Оплачено карткою · І-9' });
+    expect(linkState(ordered!, undefined, [o({})], now).text).toBe('Замовлення І-9 · чекає оплати карткою');
+  });
+});
 
 function claim(id: number, overrides: Partial<LiveClaim> = {}): LiveClaim {
   return {
@@ -265,5 +319,100 @@ describe('linkState', () => {
     expect(linkState(g!, sent, [order(9, false)], now).text).toBe(
       `Замовлення І-9 · ще не все: Посилання надіслано ${whenText(at('17:20'), now)}`
     );
+  });
+});
+
+describe('viberMessage — Viber takes 200 characters and cuts the rest', () => {
+  const now = Date.parse('2026-12-29T14:00:00.000Z');
+  // The length of a real shop's link: its own domain and a token of 24.
+  const link = 'https://evelinkids.com.ua/l/AAAAAAAAAAAAAAAAAAAAAAAA';
+  const longLink = `https://kazkova-shafa-dytiachoho-odiahu.the-live.shop/l/${'A'.repeat(24)}`;
+  const card = { child_cards: true };
+  const buyer = (handle: string) => ({ ...claim(1).buyer!, handle });
+  const thing = (id: number, over: Partial<LiveClaim> = {}) =>
+    claim(id, {
+      quantity: 2,
+      price_cents: 4500,
+      created_at: '2026-12-29T13:00:00.000Z',
+      expires_at: '2027-01-03T06:00:00.000Z',
+      product: { id: 5, name: 'Шкарпетки С' },
+      variant: { id: 51, label: '', price_cents: 4500 },
+      buyer: buyer('sergmeo'),
+      ...over,
+    });
+
+  it('keeps the whole link where the full message lost it — the cart it happened on', () => {
+    const [g] = groupByBuyer([thing(1)]);
+    const options = { link, till: true, card };
+    // The full text was cut one letter into the line with the link.
+    expect(buyerMessage(g!, now, options)!.slice(0, VIBER_TEXT_MAX)).not.toContain('https://');
+    const text = viberMessage(g!, now, options)!;
+    expect(text.length).toBeLessThanOrEqual(VIBER_TEXT_MAX);
+    expect(text).toContain('Вітаємо, @sergmeo! Відклали для вас:\n• Шкарпетки С ×2 — 90 ₴\nТримаємо до 3 січня');
+    expect(text).toContain('Можна карткою дитячих виплат.');
+    expect(text.split('\n').at(-1)).toBe(`Доставка й оплата: ${link}`);
+  });
+
+  it('is the full message while that fits', () => {
+    const [g] = groupByBuyer([thing(1)]);
+    const options = { link: 'https://x.ua/l/abc', till: true };
+    expect(viberMessage(g!, now, options)).toBe(buyerMessage(g!, now, options));
+  });
+
+  it('holds the link whole for long carts, long names, a queue, a reminder, a broadcast and a long address', () => {
+    const queue = thing(90, { status: 'waitlist', waitlist_position: 2, expires_at: null });
+    for (const size of [1, 2, 7, 60]) {
+      for (const handle of ['a1', 'a'.repeat(24), 'a'.repeat(40)]) {
+        for (const waits of [[], [queue]]) {
+          for (const url of [link, longLink]) {
+            for (const reminder of [false, true]) {
+              for (const till of [false, true]) {
+                for (const offer of [null, { child_cards: false }, card]) {
+                  const claims = [...Array.from({ length: size }, (_, i) => thing(i + 1)), ...waits].map((c) => ({
+                    ...c,
+                    buyer: buyer(handle),
+                  }));
+                  const [g] = groupByBuyer(claims);
+                  const text = viberMessage(g!, now, { link: url, reminder, till, card: offer })!;
+                  expect(text.length).toBeLessThanOrEqual(VIBER_TEXT_MAX);
+                  expect(text.endsWith(url)).toBe(true);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('counts the goods it has no room to name', () => {
+    const [g] = groupByBuyer(Array.from({ length: 6 }, (_, i) => thing(i + 1)));
+    const text = viberMessage(g!, now, { link, till: true })!;
+    expect(text).toContain('Відклали для вас 12 речей на 540 ₴.');
+    expect(text).toContain('Тримаємо до 3 січня');
+    expect(text).not.toContain('•');
+  });
+
+  it('still asks for the delivery in words without a link, and tells a long queue', () => {
+    const many = Array.from({ length: 6 }, (_, i) => thing(i + 1));
+    const ask = viberMessage(groupByBuyer(many)[0]!, now, { till: true })!;
+    expect(ask.length).toBeLessThanOrEqual(VIBER_TEXT_MAX);
+    expect(ask.endsWith('Напишіть, будь ласка, ім’я, телефон і місто з відділенням Нової Пошти.')).toBe(true);
+    const queue = Array.from({ length: 20 }, (_, i) => thing(i + 1, { status: 'waitlist', expires_at: null }));
+    expect(viberMessage(groupByBuyer(queue)[0]!, now, { link, till: true })).toBe(
+      'Вітаємо, @sergmeo!\nУ черзі: 40 речей — напишемо, щойно звільниться.'
+    );
+  });
+
+  it('is null rather than a broken address when the link alone is over the limit', () => {
+    const [g] = groupByBuyer([thing(1)]);
+    expect(viberMessage(g!, now, { link: `https://x.ua/l/${'A'.repeat(200)}` })).toBeNull();
+  });
+
+  it('points at the link the messenger puts itself (Telegram), with no bare colon at the end', () => {
+    const [g] = groupByBuyer([thing(1)]);
+    const text = buyerMessage(g!, now, { link, till: true, linkApart: true })!;
+    expect(text).not.toContain(link);
+    expect(text.endsWith('Оформіть доставку й оплату за цим посиланням.')).toBe(true);
   });
 });

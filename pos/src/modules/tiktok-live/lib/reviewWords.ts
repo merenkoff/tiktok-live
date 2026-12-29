@@ -11,7 +11,8 @@
 // a storefront still asks for the delivery details in words.
 
 import { buyerName, claimSubject, claimTone, money, sortClaims } from './deskWords';
-import type { LiveBroadcast, LiveClaim, LiveDeskBuyer, LiveDeskOrder } from '../types';
+import { thingsWord } from './tillCart';
+import type { LiveBroadcast, LiveCardOffer, LiveClaim, LiveDeskBuyer, LiveDeskOrder } from '../types';
 
 /** One buyer of a broadcast, with their claims by what the desk does with them. */
 export interface BuyerGroup {
@@ -131,6 +132,50 @@ export interface MessageOptions {
   reminder?: boolean;
   /** ЕФ10: the goods were put aside at the till, not taken from a broadcast. */
   till?: boolean;
+  /**
+   * ЕФ10-Г: the cart offers card payment — the message says it, and names the
+   * state child payment cards only where the owner switched them on.
+   */
+  card?: LiveCardOffer | null;
+  /**
+   * The messenger puts the link itself, apart from the text (Telegram's share
+   * page): the last line then points at it instead of ending on a bare colon.
+   */
+  linkApart?: boolean;
+}
+
+/**
+ * ЕФ10-Г: the line about paying by card, said only beside the link (the card
+ * is paid on the cart's page). ОП §6.3: no sums, no buyer's bank, no
+ * «гарантовано пройде».
+ */
+export function cardLine(card: LiveCardOffer | null | undefined): string | null {
+  if (!card) return null;
+  return card.child_cards
+    ? 'Оплатити можна карткою на сайті — зокрема Дія.Карткою «Турбота про дитину» та іншими картками дитячих виплат.'
+    : 'Оплатити можна карткою на сайті.';
+}
+
+/** How a site order a cart became stands, as the desk says it (ЕФ10-Г: the card too). */
+export function orderText(o: LiveDeskOrder): { tone: 'paid' | 'wait' | 'bad' | 'plain'; text: string } {
+  if (o.card != null) {
+    if (o.card === 'paid') return { tone: 'paid', text: `${o.number} · оплачено карткою` };
+    if (o.card === 'reversed') return { tone: 'plain', text: `${o.number} · гроші повернуто на картку` };
+    // Sold another way (cash at the counter): the sale is what happened, not the card.
+    if (o.sold || o.status === 'done') {
+      return o.paid === true ? { tone: 'paid', text: `${o.number} · оплачено` } : { tone: 'plain', text: `${o.number} · ${o.status_text}` };
+    }
+    if (o.status === 'expired' || o.status === 'cancelled') {
+      return { tone: 'bad', text: `${o.number} · карткою не оплачено — замовлення ${o.status_text}` };
+    }
+    if (o.card === 'failed' || o.card === 'expired') {
+      return { tone: 'bad', text: `${o.number} · оплата карткою не пройшла — покупець може спробувати ще раз` };
+    }
+    if (o.card === 'pending') return { tone: 'wait', text: `${o.number} · банк перевіряє оплату` };
+    return { tone: 'wait', text: `${o.number} · чекає оплати карткою` };
+  }
+  if (o.paid === true) return { tone: 'paid', text: `${o.number} · оплачено` };
+  return { tone: 'plain', text: `${o.number} · ${o.status_text}` };
 }
 
 /** A message the buyer reads calls the goods by the website's name. */
@@ -177,13 +222,80 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
     );
   }
   if (holding.length > 0) {
+    if (options.link) {
+      const card = cardLine(options.card);
+      if (card) lines.push(card);
+    }
     lines.push(
       options.link
-        ? `Оформіть доставку й оплату за вашим посиланням: ${options.link}`
+        ? options.linkApart
+          ? 'Оформіть доставку й оплату за цим посиланням.'
+          : `Оформіть доставку й оплату за вашим посиланням: ${options.link}`
         : 'Напишіть, будь ласка, ім’я, телефон і місто з відділенням Нової Пошти — і ми все надішлемо.'
     );
   }
   return lines.join('\n');
+}
+
+/**
+ * How much of `viber://forward?text=` Viber takes: «in case the text is longer
+ * than 200 characters, it will be trimmed and only the first 200 will be
+ * inserted» (developers.viber.com, Share Button). A Cyrillic letter, a line
+ * break and «₴» are one character each — a real message was cut at exactly 200.
+ */
+export const VIBER_TEXT_MAX = 200;
+
+/**
+ * The buyer's message for Viber's button: the whole `buyerMessage` when it fits
+ * `VIBER_TEXT_MAX`, else a shorter one that gives up words until it does —
+ * never the link, which stood last and was the first thing Viber cut. The goods
+ * by name go first (the cart page lists them), then the card, then the buyer's
+ * name. Null when there is nothing to say, or the link alone is over the limit.
+ */
+export function viberMessage(g: BuyerGroup, now: number = Date.now(), options: MessageOptions = {}): string | null {
+  const full = buyerMessage(g, now, options);
+  if (full === null || full.length <= VIBER_TEXT_MAX) return full;
+  const holding = holdingClaims(g);
+  const word = options.reminder && holding.length > 0 ? 'Нагадуємо' : 'Вітаємо';
+  const hello = g.name.startsWith('@') ? `${word}, ${g.name}!` : `${word}!`;
+  const pieces = (list: readonly LiveClaim[]) => {
+    const n = list.reduce((sum, c) => sum + c.quantity, 0);
+    return `${n} ${thingsWord(n)}`;
+  };
+  const fit = (variants: ReadonlyArray<ReadonlyArray<string | null>>) =>
+    variants.map((lines) => lines.filter((l) => l !== null).join('\n')).find((t) => t.length <= VIBER_TEXT_MAX) ?? null;
+
+  if (holding.length === 0) {
+    const queued = `У черзі: ${pieces(g.queue)} — напишемо, щойно звільниться.`;
+    return fit([[hello, queued], [queued]]);
+  }
+
+  const from = options.till ? 'Відклали для вас' : 'З ефіру за вами';
+  const sum = holding.reduce((cents, c) => cents + claimCents(c), 0);
+  const goods = holding.map((c) => `• ${itemText(c, BUYER)}${claimCents(c) > 0 ? ` — ${money(claimCents(c))}` : ''}`);
+  const total = holding.length > 1 && sum > 0 ? `Разом: ${money(sum)}.` : null;
+  const short = `${from} ${pieces(holding)}${sum > 0 ? ` на ${money(sum)}` : ''}.`;
+  const until = g.holdUntil ? `Тримаємо до ${whenText(g.holdUntil, now)}.` : null;
+  const queue = g.queue.length > 0 ? `У черзі: ${pieces(g.queue)}.` : null;
+  if (!options.link) {
+    const ask = 'Напишіть, будь ласка, ім’я, телефон і місто з відділенням Нової Пошти.';
+    return fit([
+      [`${hello} ${from}:`, ...goods, total, until, queue, ask],
+      [`${hello} ${short}`, until, queue, ask],
+      [short, until, queue, ask],
+      [ask],
+    ]);
+  }
+  const card = options.card ? (options.card.child_cards ? 'Можна карткою дитячих виплат.' : 'Можна карткою.') : null;
+  const order = `Доставка й оплата: ${options.link}`;
+  return fit([
+    [`${hello} ${from}:`, ...goods, total, until, queue, card, order],
+    [`${hello} ${short}`, until, queue, card, order],
+    [`${hello} ${short}`, until, queue, order],
+    [short, until, queue, order],
+    [`Ваш кошик: ${options.link}`],
+    [options.link],
+  ]);
 }
 
 /** Where a buyer of the review stands with their link and order (ЕФ5). */
@@ -218,8 +330,11 @@ export function linkState(
   const unpaid = own.filter((o) => o.paid !== true);
   const pending = holdingClaims(g).length > 0;
   if (own.length > 0 && !pending) {
-    if (unpaid.length === 0) return { tone: 'paid', text: `Оплачено · ${own.map((o) => o.number).join(', ')}` };
-    return { tone: 'ordered', text: unpaid.map((o) => `Замовлення ${o.number} · ${o.status_text}`).join('; ') };
+    if (unpaid.length === 0) {
+      const byCard = own.every((o) => o.card === 'paid');
+      return { tone: 'paid', text: `Оплачено${byCard ? ' карткою' : ''} · ${own.map((o) => o.number).join(', ')}` };
+    }
+    return { tone: 'ordered', text: unpaid.map((o) => `Замовлення ${orderText(o).text}`).join('; ') };
   }
   const link = buyer?.link;
   const opened = link?.opened_at && (!link.given_at || link.opened_at >= link.given_at) ? link.opened_at : null;
