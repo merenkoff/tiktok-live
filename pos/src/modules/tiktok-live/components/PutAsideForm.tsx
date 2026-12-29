@@ -45,7 +45,7 @@ import {
   viberHref,
   type BuyerForm,
 } from '../lib/tillCart';
-import type { TillBuyerSpec, TillCartLine, TillCartResult, TillCartSummary } from '../types';
+import type { LiveCardOffer, TillBuyerSpec, TillCartLine, TillCartResult, TillCartSummary } from '../types';
 
 const NO_ANSWER =
   'Немає відповіді від сервера — товар міг відкластися. «Перевірити ще раз» не відкладе його вдруге.';
@@ -322,7 +322,13 @@ function AsideDone({ result: first, onClose }: { result: TillCartResult; onClose
           {queued}
         </p>
       )}
-      <SendToBuyer buyerId={result.buyer.id} claims={claims} link={result.link?.url ?? null} linkError={result.link_error} />
+      <SendToBuyer
+        buyerId={result.buyer.id}
+        claims={claims}
+        link={result.link?.url ?? null}
+        linkError={result.link_error}
+        card={result.card_payment ?? null}
+      />
       <button type="button" className="pos-btn-primary min-h-[52px] w-full rounded-xl text-[17px]" onClick={onClose}>
         Готово
       </button>
@@ -342,15 +348,18 @@ export function SendToBuyer({
   link,
   linkError,
   reminder = false,
+  card = null,
 }: {
   buyerId: number;
   claims: TillCartResult['claims'];
   link: string | null;
   linkError?: string | null;
   reminder?: boolean;
+  /** ЕФ10-Г: the cart offers card payment — the message says so. */
+  card?: LiveCardOffer | null;
 }) {
   const group = useMemo(() => groupByBuyer(claims).find((g) => g.buyerId === buyerId) ?? null, [claims, buyerId]);
-  const text = group ? buyerMessage(group, Date.now(), { link, reminder, till: true }) : null;
+  const text = group ? buyerMessage(group, Date.now(), { link, reminder, till: true, card }) : null;
   // The desktop till's webview opens neither `viber://` nor a new window, and
   // the host's opener is allowed only its own sites: a chip there would open
   // nothing and still stamp the link «надіслано». The copy is what works there.

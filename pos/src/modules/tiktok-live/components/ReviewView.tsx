@@ -376,7 +376,8 @@ function useSend(group: BuyerGroup, review: Review) {
       ? linkState(group, buyer, desk?.orders)
       : null;
   const reminder = linksOn && holding && !!buyer?.link.given_at;
-  const message = buyerMessage(group, Date.now(), { link: linksOn ? url : null, reminder });
+  const card = desk?.card_payment ?? null;
+  const message = buyerMessage(group, Date.now(), { link: linksOn ? url : null, reminder, card });
   const [done, setDone] = useState<'copied' | 'shared' | null>(null);
   /** The text shown to copy by hand, and the link in it — not stamped yet. */
   const [manual, setManual] = useState<{ text: string; link: string | null } | null>(null);
@@ -401,7 +402,7 @@ function useSend(group: BuyerGroup, review: Review) {
       if ('error' in answer) setError(answer.error);
       else link = answer.links[0]?.url ?? null;
     }
-    const text = buyerMessage(group, Date.now(), { link, reminder });
+    const text = buyerMessage(group, Date.now(), { link, reminder, card });
     if (!text) return;
     if (how === 'share') {
       try {

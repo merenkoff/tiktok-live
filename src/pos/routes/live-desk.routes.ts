@@ -29,7 +29,7 @@ import {
 } from '../live-desk.service.js';
 import { pool } from '../../db.js';
 import { findLiveProducts, liveFrame } from '../live-frame.service.js';
-import { buyerLinks, deskLinks } from '../live-link.service.js';
+import { buyerLinks, cardOffer, deskLinks } from '../live-link.service.js';
 import { listTillCarts, mergeBuyers, putAsideForBuyer, setClaimPrice } from '../live-till-cart.service.js';
 import { logger } from '../../logger.js';
 
@@ -197,7 +197,8 @@ export function registerLiveDeskRoutes(fastify: FastifyInstance): void {
   fastify.get('/live/carts', async (request, reply) => {
     const auth = await ensurePosAuth(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
-    return { carts: await listTillCarts(auth.storeId) };
+    const [carts, card] = await Promise.all([listTillCarts(auth.storeId), cardOffer(auth.storeId)]);
+    return { carts, card_payment: card };
   });
 
   /** Е22: «Ціна для покупця» — one unit's price on an open claim, or null for the card's. */

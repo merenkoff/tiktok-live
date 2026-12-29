@@ -16,7 +16,7 @@
 import { useState } from 'react';
 import { deskApi, deskError } from '../lib/deskApi';
 import { claimStatusText, money } from '../lib/deskWords';
-import { itemText } from '../lib/reviewWords';
+import { itemText, orderText } from '../lib/reviewWords';
 import {
   cartPieces,
   mergeDirection,
@@ -31,6 +31,14 @@ import type { LiveClaim, LiveFindItem, LiveFrame, TillCartLine, TillCartSummary 
 import { ProductSearch } from './ProductSearch';
 import { PutAsideForm, SendToBuyer } from './PutAsideForm';
 import { Sheet } from './Sheet';
+
+/** ЕФ10-Г: an order's line, by how it stands. */
+const ORDER_TONE = {
+  paid: 'text-sq-success',
+  wait: 'text-sq-warning',
+  bad: 'text-sq-danger',
+  plain: 'text-sq-secondary',
+} as const;
 
 export function CartsView({ carts }: { carts: Carts }) {
   const [making, setMaking] = useState(false);
@@ -103,6 +111,18 @@ function CartCard({ cart, carts }: { cart: TillCartSummary; carts: Carts }) {
           <ClaimLine key={claim.id} claim={claim} carts={carts} />
         ))}
       </ul>
+      {(cart.orders?.length ?? 0) > 0 && (
+        <ul className="mt-3 space-y-1" data-testid="cart-orders">
+          {cart.orders!.map((o) => {
+            const said = orderText(o);
+            return (
+              <li key={o.id} className={`text-sm ${ORDER_TONE[said.tone]}`} data-tone={said.tone}>
+                Замовлення {said.text} · {money(o.total_cents)}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {cart.same_as.map((other) => (
         <SameBuyer key={other.id} cart={cart} other={other} carts={carts} onError={setError} />
       ))}
@@ -113,6 +133,7 @@ function CartCard({ cart, carts }: { cart: TillCartSummary; carts: Carts }) {
           claims={cart.claims}
           link={cart.link?.url ?? null}
           reminder={!!cart.link?.given_at}
+          card={carts.card}
         />
       </div>
     </section>

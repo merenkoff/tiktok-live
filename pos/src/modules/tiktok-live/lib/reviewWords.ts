@@ -11,7 +11,7 @@
 // a storefront still asks for the delivery details in words.
 
 import { buyerName, claimSubject, claimTone, money, sortClaims } from './deskWords';
-import type { LiveBroadcast, LiveClaim, LiveDeskBuyer, LiveDeskOrder } from '../types';
+import type { LiveBroadcast, LiveCardOffer, LiveClaim, LiveDeskBuyer, LiveDeskOrder } from '../types';
 
 /** One buyer of a broadcast, with their claims by what the desk does with them. */
 export interface BuyerGroup {
@@ -131,6 +131,41 @@ export interface MessageOptions {
   reminder?: boolean;
   /** ЕФ10: the goods were put aside at the till, not taken from a broadcast. */
   till?: boolean;
+  /**
+   * ЕФ10-Г: the cart offers card payment — the message says it, and names the
+   * state child payment cards only where the owner switched them on.
+   */
+  card?: LiveCardOffer | null;
+}
+
+/**
+ * ЕФ10-Г: the line about paying by card, said only beside the link (the card
+ * is paid on the cart's page). ОП §6.3: no sums, no buyer's bank, no
+ * «гарантовано пройде».
+ */
+export function cardLine(card: LiveCardOffer | null | undefined): string | null {
+  if (!card) return null;
+  return card.child_cards
+    ? 'Оплатити можна карткою на сайті — зокрема Дія.Карткою «Турбота про дитину» та іншими картками дитячих виплат.'
+    : 'Оплатити можна карткою на сайті.';
+}
+
+/** How a site order a cart became stands, as the desk says it (ЕФ10-Г: the card too). */
+export function orderText(o: LiveDeskOrder): { tone: 'paid' | 'wait' | 'bad' | 'plain'; text: string } {
+  if (o.card != null) {
+    if (o.card === 'paid') return { tone: 'paid', text: `${o.number} · оплачено карткою` };
+    if (o.card === 'reversed') return { tone: 'plain', text: `${o.number} · гроші повернуто на картку` };
+    if (o.status === 'expired' || o.status === 'cancelled') {
+      return { tone: 'bad', text: `${o.number} · карткою не оплачено — замовлення ${o.status_text}` };
+    }
+    if (o.card === 'failed' || o.card === 'expired') {
+      return { tone: 'bad', text: `${o.number} · оплата карткою не пройшла — покупець може спробувати ще раз` };
+    }
+    if (o.card === 'pending') return { tone: 'wait', text: `${o.number} · банк перевіряє оплату` };
+    return { tone: 'wait', text: `${o.number} · чекає оплати карткою` };
+  }
+  if (o.paid === true) return { tone: 'paid', text: `${o.number} · оплачено` };
+  return { tone: 'plain', text: `${o.number} · ${o.status_text}` };
 }
 
 /** A message the buyer reads calls the goods by the website's name. */
@@ -177,6 +212,10 @@ export function buyerMessage(g: BuyerGroup, now: number = Date.now(), options: M
     );
   }
   if (holding.length > 0) {
+    if (options.link) {
+      const card = cardLine(options.card);
+      if (card) lines.push(card);
+    }
     lines.push(
       options.link
         ? `Оформіть доставку й оплату за вашим посиланням: ${options.link}`
@@ -218,8 +257,11 @@ export function linkState(
   const unpaid = own.filter((o) => o.paid !== true);
   const pending = holdingClaims(g).length > 0;
   if (own.length > 0 && !pending) {
-    if (unpaid.length === 0) return { tone: 'paid', text: `Оплачено · ${own.map((o) => o.number).join(', ')}` };
-    return { tone: 'ordered', text: unpaid.map((o) => `Замовлення ${o.number} · ${o.status_text}`).join('; ') };
+    if (unpaid.length === 0) {
+      const byCard = own.every((o) => o.card === 'paid');
+      return { tone: 'paid', text: `Оплачено${byCard ? ' карткою' : ''} · ${own.map((o) => o.number).join(', ')}` };
+    }
+    return { tone: 'ordered', text: unpaid.map((o) => `Замовлення ${orderText(o).text}`).join('; ') };
   }
   const link = buyer?.link;
   const opened = link?.opened_at && (!link.given_at || link.opened_at >= link.given_at) ? link.opened_at : null;

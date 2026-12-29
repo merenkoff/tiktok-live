@@ -10,13 +10,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { deskApi, deskError } from '../lib/deskApi';
-import type { TillCartSummary } from '../types';
+import type { LiveCardOffer, TillCartSummary } from '../types';
 
 export const CARTS_REFRESH_MS = 30_000;
 
 export function useCarts(active: boolean) {
   const [carts, setCarts] = useState<TillCartSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** ЕФ10-Г: card payment the carts offer — the message says so. */
+  const [card, setCard] = useState<LiveCardOffer | null>(null);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -30,9 +32,10 @@ export function useCarts(active: boolean) {
   const reload = useCallback(async () => {
     const seq = ++seqRef.current;
     try {
-      const list = await deskApi.carts();
+      const list = await deskApi.cartsView();
       if (!mountedRef.current || seq !== seqRef.current) return;
-      setCarts(list);
+      setCarts(list.carts);
+      setCard(list.card);
       setError(null);
     } catch (e) {
       if (!mountedRef.current || seq !== seqRef.current) return;
@@ -65,7 +68,7 @@ export function useCarts(active: boolean) {
     [reload]
   );
 
-  return { carts, error, reload, act };
+  return { carts, card, error, reload, act };
 }
 
 export type Carts = ReturnType<typeof useCarts>;

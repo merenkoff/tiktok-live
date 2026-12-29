@@ -67,6 +67,7 @@ import {
   type OrderStatus,
 } from './online-store/orders.service.js';
 import { ONLINE_STORE_MODULE, type ShopStore } from './online-store/settings.service.js';
+import { storefrontCard } from './acquiring/settings.service.js';
 
 type DbClient = { query: typeof pool.query };
 
@@ -205,6 +206,80 @@ export interface LiveDeskOrder {
    */
   paid: boolean;
   total_cents: number;
+  /** How the buyer chose to pay (`cod_np`, `card_online`, …). */
+  payment: string;
+  /**
+   * ЕФ10-Г: the card payment of an order paid by card on the site, as its
+   * buyer reads it (`awaiting` — not paid yet, `pending` — the bank thinks,
+   * `paid`, `failed`, `expired`, `reversed`); null for any other way to pay.
+   */
+  card: CardState | null;
+}
+
+export type CardState = 'awaiting' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
+
+/**
+ * The state of an order's card payment, for `o` — the attempt that counts is
+ * the paid or returned one, else the newest; an open attempt past its end
+ * reads `expired` (the reconcile closes it in a minute). The same rule as the
+ * buyer's own page (`cardPaymentView`).
+ */
+export const CARD_STATE_SQL = `CASE WHEN o.payment <> 'card_online' THEN NULL ELSE COALESCE((
+      SELECT CASE WHEN p.state IN ('created', 'pending') AND p.expires_at <= NOW() THEN 'expired'
+                  WHEN p.state = 'created' THEN 'awaiting'
+                  ELSE p.state END
+        FROM pos_online_payments p
+       WHERE p.order_id = o.id
+       ORDER BY (p.state IN ('paid', 'reversed')) DESC, p.id DESC
+       LIMIT 1), 'awaiting') END`;
+
+/** An order row read with `CARD_STATE_SQL AS card`, as the desk shows it. */
+export function deskOrderOf(row: Record<string, unknown>): LiveDeskOrder {
+  const status = row.status as OrderStatus;
+  const sold = row.sale_id != null;
+  const card = (row.card as CardState | null) ?? null;
+  return {
+    id: Number(row.id),
+    number: orderNumberText(Number(row.number)),
+    status,
+    status_text: STATUS_WORDS[status],
+    sold,
+    // ЕФ10-Г: a card payment is the money in, rung or not (a receipt at
+    // handover comes later); a returned one is not.
+    paid: card != null ? card === 'paid' : sold && (row.payment !== 'cod_np' || status === 'done'),
+    total_cents: Number(row.total_cents),
+    payment: String(row.payment),
+    card,
+  };
+}
+
+/**
+ * ЕФ10-Г: card payment as the storefront offers it to an ordinary buyer — on
+ * the store's real keys only (a test pair offers it to the owner's link, not
+ * to a buyer the message goes to) — or null. `child_cards`: the owner's
+ * switch for the state child payment cards (ОП §6.3).
+ */
+export interface CardOffer {
+  child_cards: boolean;
+}
+
+export async function cardOffer(storeId: number): Promise<CardOffer | null> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT s.module_remotes, o.enabled, o.payment_methods
+         FROM pos_stores s LEFT JOIN pos_online_store o ON o.store_id = s.id
+        WHERE s.id = $1`,
+      [storeId]
+    );
+    const row = rows[0];
+    if (!row?.enabled || !Array.isArray(row.payment_methods) || !row.payment_methods.includes('card_online')) return null;
+    const card = await storefrontCard(storeId, row.module_remotes);
+    return card ? { child_cards: card.child_cards } : null;
+  } catch (error) {
+    // The message only loses a line: never the desk.
+    logger.warn('Live desk: could not read card payment', { storeId, error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
 }
 
 /** What «Розбір» shows per buyer beside the goods (ЕФ5). */
@@ -225,6 +300,8 @@ export interface LiveDeskLinks {
   reserve_url: string | null;
   buyers: LiveDeskBuyer[];
   orders: LiveDeskOrder[];
+  /** ЕФ10-Г: card payment the buyer's cart offers, for the message's line about it. */
+  card_payment: CardOffer | null;
 }
 
 /** The link and order state of the buyers and orders a desk's claims name. */
@@ -234,7 +311,7 @@ export async function deskLinks(
 ): Promise<LiveDeskLinks> {
   const buyerIds = [...new Set(claims.map((c) => c.buyer?.id).filter((id): id is number => id != null))];
   const orderIds = [...new Set(claims.map((c) => c.online_order_id).filter((id): id is number => id != null))];
-  const [base, settings, buyers, orders] = await Promise.all([
+  const [base, settings, buyers, orders, card] = await Promise.all([
     shopLinkBase(storeId),
     readLiveSettings(pool, storeId),
     buyerIds.length
@@ -246,11 +323,12 @@ export async function deskLinks(
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     orderIds.length
       ? pool.query(
-          `SELECT id, number, status, sale_id, payment, total_cents
-             FROM pos_online_orders WHERE store_id = $1 AND id = ANY($2::bigint[])`,
+          `SELECT o.id, o.number, o.status, o.sale_id, o.payment, o.total_cents, ${CARD_STATE_SQL} AS card
+             FROM pos_online_orders o WHERE o.store_id = $1 AND o.id = ANY($2::bigint[])`,
           [storeId, orderIds]
         )
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    cardOffer(storeId),
   ]);
   return {
     // ЕФ8: a way the owner switched off is not offered.
@@ -262,19 +340,8 @@ export async function deskLinks(
       link: { made: row.made === true, given_at: iso(row.link_given_at), opened_at: iso(row.link_opened_at) },
       verified_at: iso(row.verified_at),
     })),
-    orders: orders.rows.map((row) => {
-      const status = row.status as OrderStatus;
-      const sold = row.sale_id != null;
-      return {
-        id: Number(row.id),
-        number: orderNumberText(Number(row.number)),
-        status,
-        status_text: STATUS_WORDS[status],
-        sold,
-        paid: sold && (row.payment !== 'cod_np' || status === 'done'),
-        total_cents: Number(row.total_cents),
-      };
-    }),
+    orders: orders.rows.map(deskOrderOf),
+    card_payment: card,
   };
 }
 

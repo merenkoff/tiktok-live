@@ -213,6 +213,8 @@ export interface LiveDesk {
   buyers?: LiveDeskBuyer[];
   /** The site orders the claims became (`status: 'ordered'`). */
   orders?: LiveDeskOrder[];
+  /** ЕФ10-Г: card payment the cart offers; absent from an older server. */
+  card_payment?: LiveCardOffer | null;
 }
 
 /** A buyer's personal link, as the desk knows it (ЕФ5). */
@@ -239,6 +241,23 @@ export interface LiveDeskOrder {
    */
   paid?: boolean;
   total_cents: number;
+  /** How the buyer chose to pay; absent from an older server. */
+  payment?: string;
+  /**
+   * ЕФ10-Г: how a card payment on the site stands; null for another way to
+   * pay, absent from an older server.
+   */
+  card?: LiveCardState | null;
+}
+
+export type LiveCardState = 'awaiting' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
+
+/**
+ * ЕФ10-Г: card payment the buyer's cart offers (on the store's real keys), or
+ * null. `child_cards` — the owner's switch for the state child payment cards.
+ */
+export interface LiveCardOffer {
+  child_cards: boolean;
 }
 
 /** `POST /live/buyers/links` (ЕФ5): a buyer's link to their cart on the storefront. */
@@ -335,6 +354,8 @@ export interface TillCartResult {
   /** Why there is no link (the storefront or the links are off), in words. */
   link_error: string | null;
   replay: boolean;
+  /** ЕФ10-Г: card payment the cart offers; absent from an older server. */
+  card_payment?: LiveCardOffer | null;
 }
 
 /** `GET /live/carts` — one buyer with something held or queued, from the broadcast or the till. */
@@ -356,4 +377,9 @@ export interface TillCartSummary {
   link: { url: string; given_at: string | null; opened_at: string | null } | null;
   /** Е20: other buyers who look like the same person — the shop joins them, or not. */
   same_as: Array<{ id: number; name: string; source: string }>;
+  /**
+   * ЕФ10-Г: the buyer's site orders of the last days, newest first — a cart
+   * that became an order stays here a while. Absent from an older server.
+   */
+  orders?: LiveDeskOrder[];
 }
