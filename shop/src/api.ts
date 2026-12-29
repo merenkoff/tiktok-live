@@ -10,6 +10,7 @@
 
 import type { BuyerOrder, LiveCart, LiveVerifyInfo, Shop, ShopDomain, ShopPage, ShopProduct } from './types.js';
 import { catalogParams, type CatalogRequest } from './catalogQuery.js';
+import { CARD_WORDS, PAYMENT_WORDS } from './words.js';
 
 export type Fetch = typeof fetch;
 
@@ -48,11 +49,35 @@ export const RESERVED_CODES: ReadonlySet<string> = new Set(['assets', 'healthz',
 export function isStoreCode(code: string): boolean {
   return CODE_RE.test(code) && !RESERVED_CODES.has(code);
 }
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A broadcast buyer's link token (ЕФ5): 24 base64url characters, as the API makes them. */
 export const LIVE_TOKEN_RE = /^[A-Za-z0-9_-]{24}$/;
 /** A buyer's own verification (ЕФ6): the page's secret, the same shape as a link token. */
 export const LIVE_SECRET_RE = LIVE_TOKEN_RE;
+
+/** The owner's test link (ОП-Д18): 24 base64url characters, as the API makes them. */
+export const PAY_TEST_RE = LIVE_TOKEN_RE;
+/** The header that shows the API whoever opened that link. */
+export const PAY_TEST_HEADER = 'x-shop-pay-test';
+/** The API may ask the acquirer to close one page and open another before it answers «Перейти до оплати». */
+const PAY_TIMEOUT_MS = 25_000;
+
+/** The test link's header, or none. */
+function testHeaders(payTest: string | null): Record<string, string> {
+  return payTest ? { [PAY_TEST_HEADER]: payTest } : {};
+}
+
+/**
+ * Only the ways to pay this storefront can draw: an unknown one would be a radio
+ * button with no words, and card payment without `card` (an API older than
+ * ОП5-А, or an acquirer this storefront does not know) has no page to go to.
+ */
+function drawable(shop: Shop | null): Shop | null {
+  if (!shop) return shop;
+  const card = shop.card && Object.prototype.hasOwnProperty.call(CARD_WORDS, shop.card.provider) ? shop.card : null;
+  const known = shop.payment_methods.filter((m) => (m === 'card_online' ? card !== null : m in PAYMENT_WORDS));
+  return { ...shop, card, payment_methods: known };
+}
 
 export class ApiError extends Error {
   constructor(
@@ -139,9 +164,31 @@ export class StorefrontApi {
     return this.request(this.url(code, path), init);
   }
 
-  private async request(url: string, init: RequestInit = {}): Promise<ApiAnswer> {
+  /** A JSON body sent to the store's API, with the owner's test link when there is one. */
+  send(code: string, path: string, body: unknown, payTest: string | null = null): Promise<ApiAnswer> {
+    return this.raw(code, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...testHeaders(payTest) },
+      body: JSON.stringify(body ?? {}),
+    });
+  }
+
+  /** «Перейти до оплати»: where the buyer goes, or a refusal in words. `press` is the button's own key. */
+  pay(code: string, uuid: string, press: string, payTest: string | null): Promise<ApiAnswer> {
+    return this.request(
+      this.url(code, `/orders/${uuid.toLowerCase()}/pay`),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...testHeaders(payTest) },
+        body: JSON.stringify({ client_uuid: press }),
+      },
+      PAY_TIMEOUT_MS
+    );
+  }
+
+  private async request(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<ApiAnswer> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await this.fetchImpl(url, {
         ...init,
@@ -163,19 +210,21 @@ export class StorefrontApi {
     }
   }
 
-  private async json<T>(code: string, path: string): Promise<T | null> {
-    const answer = await this.raw(code, path);
+  private async json<T>(code: string, path: string, headers: Record<string, string> = {}): Promise<T | null> {
+    const answer = await this.raw(code, path, { headers });
     if (answer.status === 404) return null;
     if (answer.status >= 400) throw new ApiError(`API answered ${answer.status}`, answer.status, answer.body);
     return answer.body as T;
   }
 
   /** The shop, or null when there is none (no store, no module, switched off — the API's one 404). */
-  async shop(code: string): Promise<Shop | null> {
+  async shop(code: string, payTest: string | null = null): Promise<Shop | null> {
     if (!isStoreCode(code)) return null;
+    // What the owner's test link shows is never kept: a buyer must not be given it.
+    if (payTest) return drawable(await this.json<Shop>(code, '', testHeaders(payTest)));
     const cached = this.shops.get(code);
     if (cached && this.now() - cached.at < SHOP_TTL_MS) return cached.shop;
-    const shop = await this.json<Shop>(code, '');
+    const shop = drawable(await this.json<Shop>(code, ''));
     this.shops.set(code, { at: this.now(), shop });
     return shop;
   }
@@ -242,8 +291,8 @@ export class StorefrontApi {
     return info;
   }
 
-  order(code: string, uuid: string): Promise<BuyerOrder | null> {
+  order(code: string, uuid: string, payTest: string | null = null): Promise<BuyerOrder | null> {
     if (!UUID_RE.test(uuid)) return Promise.resolve(null);
-    return this.json<BuyerOrder>(code, `/orders/${uuid.toLowerCase()}`);
+    return this.json<BuyerOrder>(code, `/orders/${uuid.toLowerCase()}`, testHeaders(payTest));
   }
 }

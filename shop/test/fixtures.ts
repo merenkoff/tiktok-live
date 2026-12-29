@@ -1,7 +1,7 @@
 // A fake POS storefront API: answers by path, records every request.
 
 import type { TemplateRegistry } from '../src/templates/types.js';
-import type { Shop, ShopProduct } from '../src/types.js';
+import type { Shop, ShopCard, ShopProduct } from '../src/types.js';
 
 /**
  * No store has a template of its own. The fixtures' store is `evelin`, which
@@ -30,6 +30,9 @@ export const SHOP: Shop = {
     { id: 2, parent_id: 1, name: 'Сукні' },
   ],
 };
+
+/** Card payment on the site through plata by mono, as the API offers it to every buyer (ОП5-А). */
+export const CARD: ShopCard = { provider: 'mono', testing: false, hold_minutes: 30, child_cards: false, old_packet: false };
 
 export const DRESS: ShopProduct = {
   id: 7,
@@ -85,6 +88,8 @@ export interface Call {
   url: string;
   method: string;
   body: string | null;
+  /** The owner's test link as the API was shown it (ОП-Д18), when it was. */
+  payTest?: string;
 }
 
 export function fakeApi(overrides: Record<string, { status: number; body: unknown } | (() => never)> = {}) {
@@ -98,8 +103,15 @@ export function fakeApi(overrides: Record<string, { status: number; body: unknow
   };
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ url: url.pathname + url.search, method: init?.method ?? 'GET', body: (init?.body as string) ?? null });
-    const answer = answers[url.pathname + url.search] ?? answers[url.pathname];
+    const payTest = new Headers(init?.headers).get('x-shop-pay-test');
+    calls.push({
+      url: url.pathname + url.search,
+      method: init?.method ?? 'GET',
+      body: (init?.body as string) ?? null,
+      ...(payTest ? { payTest } : {}),
+    });
+    // `<path>#test` — what the API answers to the owner's test link alone.
+    const answer = (payTest ? answers[`${url.pathname}#test`] : undefined) ?? answers[url.pathname + url.search] ?? answers[url.pathname];
     if (typeof answer === 'function') answer();
     const found = (answer as { status: number; body: unknown } | undefined) ?? { status: 404, body: { error: 'Магазин не знайдено' } };
     return new Response(JSON.stringify(found.body), { status: found.status, headers: { 'content-type': 'application/json' } });

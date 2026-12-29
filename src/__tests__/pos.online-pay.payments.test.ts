@@ -480,6 +480,27 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect((await buyerOrder(uuid)).card_payment.can_retry).toBe(false);
   });
 
+  it('promises no receipt where the shop registers none, and says when the order was sold another way (ОП5)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const paid = await placeOrder();
+    const order = await orderRow(paid);
+    expect((await buyerOrder(paid)).card_payment.sold).toBe(false);
+    expect((await notify(notification(await refOf(paid), { payment_id: 999003 }))).statusCode).toBe(200);
+    expect(await salesOf(order.id)).toHaveLength(1);
+    // No ПРРО: the sale has no document and never will.
+    expect((await buyerOrder(paid)).card_payment).toMatchObject({ state: 'paid', receipt: null, receipt_state: null, sold: true });
+
+    const other = await placeOrder();
+    const byTill = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: { online_order_id: (await orderRow(other)).id, payments: [{ method: 'cash', amount_cents: PRICE }] },
+    });
+    expect(byTill.statusCode, byTill.body).toBe(201);
+    expect((await buyerOrder(other)).card_payment).toMatchObject({ state: 'awaiting', can_retry: false, sold: true, receipt_state: null });
+  });
+
   it('money we did not ask for sells nothing and asks the owner', async () => {
     await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
     const uuid = await placeOrder();
