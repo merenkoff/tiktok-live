@@ -14,11 +14,13 @@ export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' |
 export type CardAttemptState = 'created' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
 
 /**
- * One attempt to pay the order by card on LiqPay's page, as the order's card
- * carries it (`payments[]`, ОП2-В). `decline` is a kind, not LiqPay's code.
+ * One attempt to pay the order by card on the acquirer's page, as the order's card
+ * carries it (`payments[]`, ОП2-В). `decline` is a kind, not the acquirer's code.
  */
 export interface CardAttempt {
   id: number;
+  /** «у кабінеті LiqPay» — where the money is returned; absent on a server that knows LiqPay alone. */
+  refund_at?: string;
   state: CardAttemptState;
   amount_cents: number;
   /** `sandbox_` keys: no money moved, no receipt. */

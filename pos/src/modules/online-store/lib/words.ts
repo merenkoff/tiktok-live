@@ -225,7 +225,7 @@ export const CARD_ATTEMPT_WORDS: Record<CardAttempt['state'], string> = {
   reversed: 'Гроші повернулися на картку',
 };
 
-/** Why the buyer's bank said no, by the server's kind (`acquiring/declines.ts`); never LiqPay's code. */
+/** Why the buyer's bank said no, by the server's kind (`acquiring/declines.ts`); never the acquirer's code. */
 export const DECLINE_WORDS: Record<string, string> = {
   card_restricted: 'цією карткою тут платити не можна',
   insufficient_funds: 'недостатньо коштів',
@@ -239,7 +239,10 @@ export const DECLINE_WORDS: Record<string, string> = {
 };
 
 /** Until ОП6 there is no refund from here: money goes back where it came from. */
-export const CARD_REFUND_TEXT = 'Повернути гроші — у кабінеті LiqPay, на ту саму картку.';
+export function cardRefundText(attempt: Pick<CardAttempt, 'refund_at'>): string {
+  // A server before plata by mono names no place: its only acquirer is LiqPay.
+  return `Повернути гроші — ${attempt.refund_at ?? 'у кабінеті LiqPay'}, на ту саму картку.`;
+}
 
 /** One attempt in one line: «Сплачено · картка 424242…42» / «Банк відхилив оплату: недостатньо коштів». */
 export function attemptText(attempt: Pick<CardAttempt, 'state' | 'decline' | 'card_mask'>): string {
@@ -252,8 +255,8 @@ export function attemptText(attempt: Pick<CardAttempt, 'state' | 'decline' | 'ca
 }
 
 /**
- * The card as LiqPay masks it (`sender_card_mask2`, «424242*42» — the first
- * six digits and the last two): «картка 424242…42». Null when there is none
+ * The card as its acquirer masks it — LiqPay «424242*42», plata by mono
+ * «444403******1902»: «картка 424242…42». Null when there is none
  * or it is not a mask of digits.
  */
 export function cardMaskText(mask: string | null): string | null {

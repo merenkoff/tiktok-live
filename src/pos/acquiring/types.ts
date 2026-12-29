@@ -11,6 +11,13 @@
 // did not sign), asks for a payment's state, and returns money to the card it
 // came from — plus a harmless probe for the owner's «Перевірити ключі».
 //
+// Acquirers differ in how the buyer gets to their page (`by`):
+//   form — we sign a form ourselves, with no network, and the browser POSTs it
+//          (LiqPay). The same attempt may be signed again with a new deadline.
+//   page — the acquirer opens a page for one payment when asked, and names its
+//          address and its own id (plata by mono). That page has one deadline,
+//          and everything asked later is asked by the acquirer's id.
+//
 // Money is whole kopecks everywhere above the adapter; the adapter alone
 // speaks the acquirer's decimal strings. Nothing above the adapter reads an
 // HTTP status or an acquirer's error code: it reads `AcquiringError.kind`,
@@ -18,7 +25,7 @@
 
 import type { DeclineKind } from './declines.js';
 
-export type AcquiringProviderId = 'liqpay';
+export type AcquiringProviderId = 'liqpay' | 'mono';
 
 /** One credential field, for the generic «keys» form the module draws (ОП4). */
 export interface AcquiringSecretKeySpec {
@@ -38,7 +45,7 @@ export interface AcquiringCallCtx {
 
 /** One attempt to pay for an order. A new attempt gets a new `ref`. */
 export interface AcquiringCheckoutInput {
-  /** Our id of this attempt — LiqPay's `order_id`. Never reused (§13.1). */
+  /** Our id of this attempt — LiqPay's `order_id`, mono's `reference`. Never reused (§13.1). */
   ref: string;
   amountCents: number;
   /** The words the buyer reads on the acquirer's page and in their statement. */
@@ -60,6 +67,23 @@ export interface AcquiringCheckout {
   action: string;
   fields: Readonly<Record<string, string>>;
   formOrigin: string;
+}
+
+/** The page an acquirer opened for one attempt (`by: 'page'`): the buyer just goes there. */
+export interface AcquiringPage {
+  url: string;
+  /** The acquirer's id of the payment: without it neither its state nor a refund can be asked. */
+  providerPaymentId: string;
+}
+
+/** What an unverified notification says it is about. Finds the attempt, proves nothing. */
+export interface AcquiringClaim {
+  ref: string;
+  providerStatus: string | null;
+  /** Whose keys the message names (`keyId`), when the acquirer says so in the message. */
+  keyId: string | null;
+  /** The decoded message, for the journal. */
+  raw: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -106,27 +130,76 @@ export interface AcquiringRefund {
   raw: Readonly<Record<string, unknown>>;
 }
 
-export interface AcquiringProvider {
+/** How the shop's own words name an acquirer (`order-payment.ts`, `settings.service.ts`). */
+export interface AcquirerWords {
+  /** «ключі LiqPay» / «токен plata by mono» — what the owner enters. */
+  keys: string;
+  /** «LiqPay повідомив» — who told us. */
+  told: string;
+  /** «в LiqPay» — whom we asked. */
+  asked: string;
+  /** «у кабінеті LiqPay» — where the owner looks at a payment and returns money. */
+  cabinet: string;
+}
+
+interface AcquiringProviderBase {
   readonly id: AcquiringProviderId;
   readonly title: string;
+  readonly words: AcquirerWords;
   readonly secretKeys: readonly AcquiringSecretKeySpec[];
-
-  /** Pure: no network. Throws `not_configured` without keys, `rejected` on input it cannot send. */
-  checkout(creds: AcquiringCredentials, input: AcquiringCheckoutInput): AcquiringCheckout;
+  /**
+   * The acquirer's keys do not say whether they are test ones, so the owner
+   * must: a test payment taken for a real one would give goods away.
+   */
+  readonly asksTesting: boolean;
 
   /**
-   * The acquirer's notification, as the request body carried it. Throws
-   * `auth_rejected` when it is not signed with this store's key — the caller
-   * must then change nothing.
+   * Which keys these are — kept on every attempt, compared, never used to call.
+   * Not a secret: an id the acquirer publishes, or a fingerprint of the secret.
    */
-  readNotification(creds: AcquiringCredentials, body: unknown): AcquiringEvent;
+  keyId(creds: AcquiringCredentials): string;
 
-  /** The payment of attempt `ref`, or null when the acquirer has none. */
-  status(ctx: AcquiringCallCtx, ref: string): Promise<AcquiringEvent | null>;
+  /** What an unverified notification claims to be about; null when it cannot be read. */
+  claim(message: unknown): AcquiringClaim | null;
+
+  /**
+   * The acquirer's notification, as its route read the request. Throws
+   * `auth_rejected` when it is not signed for this store — the caller must
+   * then change nothing — and `unavailable` when that cannot be told now.
+   */
+  readNotification(
+    creds: AcquiringCredentials,
+    message: unknown,
+    signal: AbortSignal
+  ): AcquiringEvent | Promise<AcquiringEvent>;
+
+  /**
+   * The payment of attempt `ref`, or null when the acquirer has none.
+   * `paymentId` is the acquirer's own id, where the attempt has one.
+   */
+  status(ctx: AcquiringCallCtx, ref: string, paymentId?: string | null): Promise<AcquiringEvent | null>;
 
   /** Return `amountCents` of attempt `ref` to the card it was paid with. */
-  refund(ctx: AcquiringCallCtx, ref: string, amountCents: number): Promise<AcquiringRefund>;
+  refund(ctx: AcquiringCallCtx, ref: string, amountCents: number, paymentId?: string | null): Promise<AcquiringRefund>;
 
   /** Are the keys right? Resolves, or throws `auth_rejected` / `unavailable`. Changes nothing. */
   probe(creds: AcquiringCredentials, signal: AbortSignal): Promise<void>;
 }
+
+/** The buyer's browser POSTs a form we sign. */
+export interface FormAcquiringProvider extends AcquiringProviderBase {
+  readonly by: 'form';
+  /** Pure: no network. Throws `not_configured` without keys, `rejected` on input it cannot send. */
+  checkout(creds: AcquiringCredentials, input: AcquiringCheckoutInput): AcquiringCheckout;
+}
+
+/** The acquirer opens a page for the payment. */
+export interface PageAcquiringProvider extends AcquiringProviderBase {
+  readonly by: 'page';
+  /** Open the page of attempt `input.ref`. A call that failed handed out no address, so nobody can pay by it. */
+  openPage(ctx: AcquiringCallCtx, input: AcquiringCheckoutInput): Promise<AcquiringPage>;
+  /** Close an unpaid page. False — the acquirer refused: a payment on it has begun, or it is closed already. */
+  closePage(ctx: AcquiringCallCtx, paymentId: string): Promise<boolean>;
+}
+
+export type AcquiringProvider = FormAcquiringProvider | PageAcquiringProvider;

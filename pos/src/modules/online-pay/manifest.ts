@@ -7,7 +7,7 @@
 // the server is `/online-pay/settings`, phases ОП2-А and ОП4-А).
 //
 // The owner's and on the web only: one page in the cabinet beside
-// «Інтернет-магазин» — the LiqPay keys, the switch, when the receipt is made,
+// «Інтернет-магазин» — the acquirer (LiqPay or plata by mono) and its keys, the switch, when the receipt is made,
 // the test link and the state child payment cards. The till, the tablet and the
 // desktop never draw it: what card payment changes in an order is the
 // `online-store` module's (ОП4-В).

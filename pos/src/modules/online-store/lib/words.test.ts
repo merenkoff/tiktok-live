@@ -7,6 +7,7 @@ import {
   attemptText,
   cardBadge,
   cardMaskText,
+  cardRefundText,
   canCancel,
   canRelease,
   canRestore,
@@ -159,7 +160,16 @@ describe('card payment on the website (ОП4-В)', () => {
     expect(attemptText(attempt({ state: 'reversed' }))).toBe('Гроші повернулися на картку · картка 424242…42');
   });
 
+  it('says where the money is returned, by who took it', () => {
+    expect(cardRefundText({ refund_at: 'у бізнес-кабінеті monobank' })).toBe(
+      'Повернути гроші — у бізнес-кабінеті monobank, на ту саму картку.'
+    );
+    // A server before plata by mono names no place.
+    expect(cardRefundText({})).toBe('Повернути гроші — у кабінеті LiqPay, на ту саму картку.');
+  });
+
   it('shows a mask only when it is one', () => {
+    expect(cardMaskText('444403******1902')).toBe('картка 444403…1902');
     expect(cardMaskText('400000*63')).toBe('картка 400000…63');
     expect(cardMaskText(null)).toBeNull();
     expect(cardMaskText('4242')).toBeNull();

@@ -9,11 +9,18 @@
 // Rules that are easy to get backwards:
 // - the keys never leave the server: the view says `secrets_set` and a masked
 //   public key, and nothing here logs a key or an object that could hold one;
-// - the keys are a PAIR: a save that names one names both, and «***» (a form
-//   echoing the mask) keeps the stored pair;
-// - `testing` is the server's word, from the keys: both `sandbox_…` is a test
-//   pair, neither is a real one, one of each is refused — so a test key can
-//   never pass for a real one. A test pair is offered on the storefront ONLY to
+// - a store has ONE acquirer at a time — LiqPay or plata by mono — and changes
+//   it only together with the new one's keys: the old keys are gone with it, so
+//   a payment begun with them is no longer checked and lands on the owner's
+//   «Потребує уваги» (`keys_changed`, `unchecked`), as with any replaced keys;
+// - LiqPay's keys are a PAIR: a save that names one names both, and «***» (a
+//   form echoing the mask) keeps the stored pair. mono's is one token;
+// - `testing` is the server's word where the keys say it — LiqPay's: both
+//   `sandbox_…` is a test pair, neither is a real one, one of each is refused.
+//   Nothing in mono's token or answers says it is a test one, so the owner must
+//   say it with every new token (`asksTesting`); a save that does not is
+//   refused, never guessed — a test payment taken for a real one would give
+//   goods away. A test pair is offered on the storefront ONLY to
 //   whoever brings its test link (`test_token`, ОП-Д18): buyers never pay
 //   LiqPay's test, where no money moves;
 // - new keys are unproved: `checked_at` is cleared and the switch goes off —
@@ -34,7 +41,8 @@
 //   «пакунок малюка» cards only beside it and with the day the shop was
 //   confirmed on their list. Neither day may be later than today on the
 //   store's calendar: an answer nobody gave yet proves nothing. The note belongs to the contract with the bank,
-//   not to the keys: new keys keep it. A switch whose MCC a later edition of
+//   not to the keys: new keys keep it, another acquirer — another bank, another
+//   MCC — drops it. A switch whose MCC a later edition of
 //   the appendix drops reads as off, its note kept.
 
 import crypto from 'node:crypto';
@@ -46,7 +54,8 @@ import { activeRegisters } from '../fiscal/routing.js';
 import { childCardList, childCardMcc, isChildCardMcc } from './child-cards.js';
 import { AcquiringError } from './errors.js';
 import { liqpayProvider } from './providers/liqpay/index.js';
-import type { AcquiringCredentials, AcquiringProvider, AcquiringProviderId } from './types.js';
+import { monoProvider } from './providers/mono/index.js';
+import type { AcquiringCredentials, AcquiringProvider, AcquiringProviderId, AcquiringSecretKeySpec } from './types.js';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
@@ -55,7 +64,10 @@ export const ONLINE_PAY_MODULE = 'online-pay';
 /** …and the one it works on: the website's orders. */
 const ONLINE_STORE_MODULE = 'online-store';
 
-const PROVIDERS: Readonly<Record<AcquiringProviderId, AcquiringProvider>> = { liqpay: liqpayProvider };
+const PROVIDERS: Readonly<Record<AcquiringProviderId, AcquiringProvider>> = {
+  liqpay: liqpayProvider,
+  mono: monoProvider,
+};
 const DEFAULT_PROVIDER: AcquiringProviderId = 'liqpay';
 
 const SANDBOX_PREFIX = 'sandbox_';
@@ -116,15 +128,26 @@ export interface AcquiringPrograms {
   old_packet_listed_on?: string;
 }
 
+/** One acquirer the owner may choose, and the keys its form asks for. */
+export interface AcquirerChoice {
+  id: AcquiringProviderId;
+  title: string;
+  keys: readonly AcquiringSecretKeySpec[];
+  /** The form must ask whether the keys are test ones: they do not say it themselves. */
+  asks_testing: boolean;
+}
+
 export interface AcquiringSettingsView {
   provider: AcquiringProviderId;
   title: string;
+  /** Every acquirer this server speaks to; the module draws its choice and its key form from it. */
+  acquirers: AcquirerChoice[];
   /** The owner's switch, as stored. */
   enabled: boolean;
   secrets_set: boolean;
-  /** «sandbox_i…4f» — enough to recognise a pair, never enough to use it. */
+  /** «sandbox_i…4f», «uX…9k» for mono's token — enough to recognise the keys, never enough to use them. */
   public_key: string | null;
-  /** Both keys are `sandbox_…`: payments are LiqPay's test, no money, no receipt. */
+  /** Test keys (both `sandbox_…`, or a token the owner called a test one): no money, no receipt. */
   testing: boolean;
   /**
    * With a test pair only: the secret of the test link — the storefront offers
@@ -209,6 +232,51 @@ function cleanKey(raw: unknown, what: string): string {
   if (key.length > MAX_KEY_LENGTH) throw new AcquiringInputError(`${what}: задовгий.`);
   if (/\s/.test(key)) throw new AcquiringInputError(`${what}: у ключі не буває пробілів.`);
   return key;
+}
+
+/** mono's `token` of a save, by the pair's rules: absent or «***» = keep, null or blank = clear. */
+export function tokenPatch(raw: unknown): { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; token: string } {
+  if (raw === undefined || (typeof raw === 'string' && raw.trim() === MASK_PLACEHOLDER)) return { kind: 'keep' };
+  if (raw === null || (typeof raw === 'string' && raw.trim() === '')) return { kind: 'clear' };
+  return { kind: 'set', token: cleanKey(raw, 'Токен') };
+}
+
+type CredsPatch = { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; creds: AcquiringCredentials; testing: boolean };
+
+/**
+ * The keys of a save for `provider`. A field of the other acquirer is refused
+ * when it carries a value — a LiqPay key saved while mono is chosen must not
+ * vanish silently — and its null still means «take the keys away».
+ */
+function credsPatch(provider: AcquiringProviderId, body: AcquiringPatch): CredsPatch {
+  const pair = keysPatch(body);
+  const token = tokenPatch(body.token);
+  const [own, other] = provider === 'mono' ? [token, pair] : [pair, token];
+  if (other.kind === 'set') {
+    throw new AcquiringInputError(
+      `Ці ключі — не від «${PROVIDERS[provider].title}». Спершу оберіть, через кого приймати оплату.`
+    );
+  }
+  if (own.kind === 'clear' || (own.kind === 'keep' && other.kind === 'clear')) return { kind: 'clear' };
+  if (own.kind !== 'set') return { kind: 'keep' };
+  if ('token' in own) {
+    if (typeof body.testing !== 'boolean') {
+      throw new AcquiringInputError(
+        'Вкажіть, який це токен: справжній (web.monobank.ua) чи тестовий (api.monobank.ua). Сам токен цього не каже.'
+      );
+    }
+    return { kind: 'set', creds: { token: own.token }, testing: body.testing };
+  }
+  return {
+    kind: 'set',
+    creds: { public_key: own.publicKey, private_key: own.privateKey },
+    testing: testingOfPair(own.publicKey, own.privateKey),
+  };
+}
+
+function sameCreds(a: AcquiringCredentials | null, b: AcquiringCredentials): boolean {
+  if (!a) return false;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => a[key] === b[key]);
 }
 
 type KeysPatch = { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; publicKey: string; privateKey: string };
@@ -308,12 +376,12 @@ export function normalizePrograms(raw: unknown, today?: string): AcquiringProgra
   if (out.child_cards) {
     if (!out.mcc) {
       throw new AcquiringInputError(
-        'Щоб приймати картки дитячих виплат, оберіть MCC магазину зі списку додатка 1 до Порядку № 1751 — той, що встановив банк-еквайр (для LiqPay — ПриватБанк), — і вкажіть, коли його перевірили.'
+        'Щоб приймати картки дитячих виплат, оберіть MCC магазину зі списку додатка 1 до Порядку № 1751 — той, що встановив банк-еквайр (для LiqPay — ПриватБанк, для plata by mono — monobank), — і вкажіть, коли його перевірили.'
       );
     }
     if (!isChildCardMcc(out.mcc)) {
       throw new AcquiringInputError(
-        `MCC ${out.mcc} немає в додатку 1 до Порядку № 1751: картки дитячих виплат у магазині з ним не пройдуть. Дізнайтеся в банку-еквайра (для LiqPay — у ПриватБанку), який MCC стоїть у магазину; якщо він інший, попросіть установити код зі списку.`
+        `MCC ${out.mcc} немає в додатку 1 до Порядку № 1751: картки дитячих виплат у магазині з ним не пройдуть. Дізнайтеся в банку-еквайра (для LiqPay — у ПриватБанку, для plata by mono — у monobank), який MCC стоїть у магазину; якщо він інший, попросіть установити код зі списку.`
       );
     }
     if (!out.mcc_checked_on) {
@@ -418,7 +486,7 @@ export async function acquiringBlock(
   return null;
 }
 
-function decrypt(storeId: number, row: StoredRow): { publicKey: string; privateKey: string } | null {
+function decrypt(storeId: number, row: StoredRow): AcquiringCredentials | null {
   if (!row.secrets) return null;
   let bag: Record<string, string>;
   try {
@@ -427,8 +495,12 @@ function decrypt(storeId: number, row: StoredRow): { publicKey: string; privateK
     // A rotated or missing POS_SECRETS_KEY: the keys are as good as absent.
     return null;
   }
-  if (!bag.public_key || !bag.private_key) return null;
-  return { publicKey: bag.public_key, privateKey: bag.private_key };
+  const creds: Record<string, string> = {};
+  for (const { key } of PROVIDERS[row.provider].secretKeys) {
+    if (!bag[key]) return null;
+    creds[key] = bag[key];
+  }
+  return creds;
 }
 
 export async function getAcquiringView(storeId: number): Promise<AcquiringSettingsView> {
@@ -442,9 +514,15 @@ export async function getAcquiringView(storeId: number): Promise<AcquiringSettin
   return {
     provider,
     title: PROVIDERS[provider].title,
+    acquirers: Object.values(PROVIDERS).map((p) => ({
+      id: p.id,
+      title: p.title,
+      keys: p.secretKeys,
+      asks_testing: p.asksTesting,
+    })),
     enabled,
     secrets_set: Boolean(row?.secrets),
-    public_key: keys ? maskPublicKey(keys.publicKey) : null,
+    public_key: keys ? maskPublicKey(keys[PROVIDERS[provider].secretKeys[0].key]!) : null,
     testing,
     test_token: testing && keys ? (row?.testToken ?? null) : null,
     checked_at: row?.checked_at ? row.checked_at.toISOString() : null,
@@ -474,7 +552,7 @@ export async function acquiringForStore(storeId: number): Promise<{
   if (!keys) return null;
   return {
     provider: PROVIDERS[row.provider],
-    creds: { public_key: keys.publicKey, private_key: keys.privateKey },
+    creds: keys,
     testing: row.testing,
     receiptAt: row.receiptAt,
   };
@@ -497,7 +575,7 @@ export async function storedAcquiring(storeId: number): Promise<{
   if (!keys) return null;
   return {
     provider: PROVIDERS[row.provider],
-    creds: { public_key: keys.publicKey, private_key: keys.privateKey },
+    creds: keys,
     receiptAt: row.receiptAt,
   };
 }
@@ -545,22 +623,31 @@ export async function storefrontCard(
   return { child_cards: childCards, old_packet: childCards && row.programs.old_packet === true };
 }
 
-function encryptPair(storeId: number, provider: AcquiringProviderId, publicKey: string, privateKey: string): Buffer {
+function encryptCreds(storeId: number, provider: AcquiringProviderId, creds: AcquiringCredentials): Buffer {
   if (!isSecretsKeyConfigured()) {
     throw new AcquiringSecretsUnavailableError(
       'Сервер не може зберегти ключі: не налаштовано шифрування (POS_SECRETS_KEY).'
     );
   }
-  return encryptSecrets(storeId, aadProvider(provider), { public_key: publicKey, private_key: privateKey });
+  return encryptSecrets(storeId, aadProvider(provider), creds as Record<string, string>);
 }
 
 export interface AcquiringPatch {
+  /** The acquirer the keys beside it are of; absent — the store's own. */
+  provider?: unknown;
   public_key?: unknown;
   private_key?: unknown;
+  /** mono's one key… */
+  token?: unknown;
+  /** …and whether it is a test one, which only the owner knows. */
+  testing?: unknown;
   enabled?: unknown;
   receipt_at?: unknown;
   programs?: unknown;
 }
+
+const MCC_FORGOTTEN =
+  'Еквайр інший, тому відмітку про MCC і картки дитячих виплат знято: MCC встановлює банк. Дізнайтеся його в нового банку й відмітьте знову.';
 
 const KEYS_SAVED_OFF =
   'Нові ключі збережено. Оплату вимкнено, доки їх не перевірено: натисніть «Перевірити ключі», потім увімкніть оплату.';
@@ -577,7 +664,12 @@ export async function saveAcquiring(
   staffId: number,
   body: AcquiringPatch
 ): Promise<AcquiringSettingsView> {
-  const keys = keysPatch(body);
+  if (body.provider !== undefined && (typeof body.provider !== 'string' || !ownKey(PROVIDERS, body.provider))) {
+    throw new AcquiringInputError('Невідомий еквайр. Оберіть LiqPay або plata by mono.');
+  }
+  // The keys themselves are read under the lock: which acquirer they must be of
+  // is the stored row's word when the save names none.
+  const wanted = body.provider as AcquiringProviderId | undefined;
   const programs =
     body.programs === undefined
       ? undefined
@@ -588,7 +680,9 @@ export async function saveAcquiring(
   if (body.receipt_at !== undefined && !(RECEIPT_AT as readonly unknown[]).includes(body.receipt_at)) {
     throw new AcquiringInputError('Коли чек: «payment» (одразу після оплати) або «handover» (при відвантаженні).');
   }
-  if (keys.kind === 'keep' && programs === undefined && body.enabled === undefined && body.receipt_at === undefined) {
+  const nothingAsked =
+    keysPatch(body).kind === 'keep' && tokenPatch(body.token).kind === 'keep' && wanted === undefined;
+  if (nothingAsked && programs === undefined && body.enabled === undefined && body.receipt_at === undefined) {
     return getAcquiringView(storeId);
   }
 
@@ -602,7 +696,18 @@ export async function saveAcquiring(
       [storeId]
     );
     const current = await readRow(client, storeId, true);
-    const provider = current?.provider ?? DEFAULT_PROVIDER;
+    const before = current?.provider ?? DEFAULT_PROVIDER;
+    const provider = wanted ?? before;
+    const keys = credsPatch(provider, body);
+    // Another acquirer comes with its keys or not at all: the stored envelope is
+    // the old one's and could not be read under the new name.
+    if (provider !== before && keys.kind !== 'set') {
+      throw new AcquiringInputError(
+        `Щоб приймати оплату через «${PROVIDERS[provider].title}», введіть ${PROVIDERS[provider].words.keys}.`
+      );
+    }
+    // The MCC noted was the old bank's word; the new one gives its own.
+    const noteDropped = provider !== before && programs === undefined && Object.keys(current?.programs ?? {}).length > 0;
     let secrets: Buffer | null = current?.secrets ?? null;
     let testing = current?.testing ?? false;
     let testToken: string | null = current?.testToken ?? null;
@@ -612,14 +717,13 @@ export async function saveAcquiring(
     let keysChanged = false;
 
     if (keys.kind === 'set') {
-      const pairTesting = testingOfPair(keys.publicKey, keys.privateKey);
-      const stored = current ? decrypt(storeId, current) : null;
-      const same = stored?.publicKey === keys.publicKey && stored?.privateKey === keys.privateKey;
+      const stored = current && provider === before ? decrypt(storeId, current) : null;
+      const same = sameCreds(stored, keys.creds) && testing === keys.testing;
       if (!same) {
-        secrets = encryptPair(storeId, provider, keys.publicKey, keys.privateKey);
-        testing = pairTesting;
-        // A new test pair gets a new test link; real keys have none.
-        testToken = pairTesting ? newTestToken() : null;
+        secrets = encryptCreds(storeId, provider, keys.creds);
+        testing = keys.testing;
+        // New test keys get a new test link; real keys have none.
+        testToken = keys.testing ? newTestToken() : null;
         checkedAt = null;
         keysChanged = true;
         // Say it whenever payment was on or asked to be: the switch moves without the owner touching it.
@@ -634,12 +738,13 @@ export async function saveAcquiring(
       enabled = false;
     }
     if (testing && !testToken) testToken = newTestToken();
+    if (noteDropped) notice = notice ? `${notice} ${MCC_FORGOTTEN}` : MCC_FORGOTTEN;
 
     // «On» asked for, or kept, with keys that cannot carry it: refuse — except
     // that new keys switch off by themselves above, and that is not a refusal.
     if (body.enabled === true && !keysChanged) {
       if (!secrets) {
-        throw new AcquiringConflictError('Спершу введіть ключі LiqPay.', 'keys_missing');
+        throw new AcquiringConflictError(`Спершу введіть ${PROVIDERS[provider].words.keys}.`, 'keys_missing');
       }
       if (!checkedAt) {
         throw new AcquiringConflictError(
@@ -667,7 +772,7 @@ export async function saveAcquiring(
         testToken,
         checkedAt,
         receiptAt,
-        programs === undefined ? null : JSON.stringify(programs),
+        programs !== undefined ? JSON.stringify(programs) : provider !== before ? '{}' : null,
         staffId,
       ]
     );
@@ -682,6 +787,11 @@ export async function saveAcquiring(
   return notice ? { ...view, notice } : view;
 }
 
+const REJECTED_WORDS: Readonly<Record<AcquiringProviderId, string>> = {
+  liqpay: 'LiqPay не прийняв ці ключі. Перевірте, що обидва скопійовано з одного магазину в кабінеті LiqPay.',
+  mono: 'monobank не прийняв цей токен. Скопіюйте його ще раз: справжній — у бізнес-кабінеті web.monobank.ua, тестовий — на api.monobank.ua.',
+};
+
 const KEYS_CHANGED_WORDS = 'Ключі змінилися, поки йшла перевірка. Натисніть «Перевірити ключі» ще раз.';
 
 /**
@@ -694,7 +804,8 @@ const KEYS_CHANGED_WORDS = 'Ключі змінилися, поки йшла п�
  */
 export async function checkKeys(storeId: number, staffId: number): Promise<AcquiringSettingsView> {
   const row = await readRow(pool, storeId);
-  if (!row?.secrets) throw new AcquiringConflictError('Спершу введіть ключі LiqPay.', 'keys_missing');
+  const provider = PROVIDERS[row?.provider ?? DEFAULT_PROVIDER];
+  if (!row?.secrets) throw new AcquiringConflictError(`Спершу введіть ${provider.words.keys}.`, 'keys_missing');
   const keys = decrypt(storeId, row);
   if (!keys) {
     throw new AcquiringSecretsUnavailableError(
@@ -702,12 +813,8 @@ export async function checkKeys(storeId: number, staffId: number): Promise<Acqui
     );
   }
   const probed = row.secrets;
-  const provider = PROVIDERS[row.provider];
   try {
-    await provider.probe(
-      { public_key: keys.publicKey, private_key: keys.privateKey },
-      AbortSignal.timeout(PROBE_TIMEOUT_MS)
-    );
+    await provider.probe(keys, AbortSignal.timeout(PROBE_TIMEOUT_MS));
   } catch (error) {
     if (error instanceof AcquiringError && error.kind === 'auth_rejected') {
       const rejected = await pool.query(
@@ -717,10 +824,7 @@ export async function checkKeys(storeId: number, staffId: number): Promise<Acqui
         [storeId, staffId, probed]
       );
       if (rejected.rowCount === 0) throw new AcquiringConflictError(KEYS_CHANGED_WORDS, 'keys_changed');
-      throw new AcquiringConflictError(
-        'LiqPay не прийняв ці ключі. Перевірте, що обидва скопійовано з одного магазину в кабінеті LiqPay.',
-        'keys_rejected'
-      );
+      throw new AcquiringConflictError(REJECTED_WORDS[provider.id], 'keys_rejected');
     }
     throw error;
   }
