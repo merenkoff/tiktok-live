@@ -45,7 +45,9 @@ export interface MonoMessage {
 
 /** mono's invoice states (`invoice/status`, read 2026-12-29) → ours. */
 export const MONO_STATES: Readonly<Record<string, AcquiringState>> = {
-  created: 'pending',
+  // Sent the moment the page opens, before the buyer has typed anything: read
+  // as `pending`, it took «Перейти до оплати» from whoever left without paying.
+  created: 'created',
   processing: 'pending',
   // Never asked for (`paymentType: hold`); if it came, the money is not the shop's yet.
   hold: 'pending',

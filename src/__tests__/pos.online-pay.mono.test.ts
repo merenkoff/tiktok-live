@@ -229,6 +229,29 @@ describe.skipIf(!hasDb)('card payment on the website — plata by mono', () => {
     expect(card.json().payments[0]).toMatchObject({ provider: 'mono', refund_at: 'у бізнес-кабінеті monobank' });
   });
 
+  it('lets a buyer who left the page unpaid go back to it: mono writes «created» the moment it opens', async () => {
+    await cardReady();
+    const uuid = await placeOrder();
+    const first = (await pay(uuid)).json();
+    const id = (await attempts(uuid))[0].provider_payment_id;
+    expect((await notify(id)).statusCode).toBe(200);
+    expect((await attempts(uuid))[0]).toMatchObject({ state: 'created', attention: null });
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'awaiting', can_retry: true });
+    expect((await pay(uuid)).json().action).toBe(first.action);
+
+    // The bank is looking at a payment now: no second one meanwhile, and a late «created» takes nothing back.
+    mono.invoices.get(id)!.status = 'processing';
+    expect((await notify(id)).statusCode).toBe(200);
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'pending', can_retry: false });
+    expect((await post(mono.notification({ ...mono.invoices.get(id), status: 'created' }))).statusCode).toBe(200);
+    expect((await attempts(uuid))[0].state).toBe('pending');
+
+    mono.settle(id);
+    expect((await notify(id)).statusCode).toBe(200);
+    expect((await attempts(uuid))[0].state).toBe('paid');
+    expect((await orderRow(uuid)).sale_id).not.toBeNull();
+  });
+
   it('trusts neither another key nor another invoice, though mono itself signed it', async () => {
     await cardReady();
     const uuid = await placeOrder();

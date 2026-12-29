@@ -88,6 +88,7 @@ export interface AcquiringClaim {
 
 /**
  * Where a payment stands, as far as the buyer's money goes.
+ *   created  — the acquirer's page is open and nobody has paid on it yet;
  *   pending  — not finished: being checked, waiting for 3-D Secure, or a state
  *              this adapter does not know (never guessed into money);
  *   paid     — the money is the shop's;
@@ -95,7 +96,7 @@ export interface AcquiringClaim {
  *              (also on a `pending` card refusal the buyer may retry on the same page);
  *   reversed — the money went back to the card.
  */
-export type AcquiringState = 'pending' | 'paid' | 'failed' | 'reversed';
+export type AcquiringState = 'created' | 'pending' | 'paid' | 'failed' | 'reversed';
 
 export interface AcquiringEvent {
   /** Our `ref` of the attempt. */
