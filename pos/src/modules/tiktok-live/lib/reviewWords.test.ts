@@ -12,11 +12,63 @@ import {
   isOpenGroup,
   itemText,
   linkState,
+  orderText,
   waitlistGroups,
   whenText,
 } from './reviewWords';
 import { money } from './deskWords';
 import type { LiveClaim } from '../types';
+
+
+describe('card payment in the message and on the desk (ЕФ10-Г)', () => {
+  const now = Date.parse('2026-12-02T18:30:00.000Z');
+  const link = 'https://shop.the-live.shop/evelin/l/abc';
+
+  it('says the cart can be paid by card only beside the link, and names the child cards on the owner’s switch only', () => {
+    const [g] = groupByBuyer([claim(1, { expires_at: '2026-12-02T19:30:00.000Z' })]);
+    const plain = buyerMessage(g!, now, { link, card: { child_cards: false } })!.split('\n');
+    expect(plain.at(-2)).toBe('Оплатити можна карткою на сайті.');
+    expect(plain.at(-1)).toContain(link);
+    const child = buyerMessage(g!, now, { link, card: { child_cards: true } })!;
+    expect(child).toContain('Дія.Карткою «Турбота про дитину» та іншими картками дитячих виплат');
+    // No link — nowhere to pay by card from the message.
+    expect(buyerMessage(g!, now, { card: { child_cards: true } })).not.toContain('карткою');
+    expect(buyerMessage(g!, now, { link, card: null })).not.toContain('карткою');
+  });
+
+  it('words an order by how its card stands', () => {
+    const o = (over: object) => ({
+      id: 1,
+      number: 'І-9',
+      status: 'new',
+      status_text: 'нове',
+      sold: false,
+      paid: false,
+      total_cents: 1,
+      payment: 'card_online',
+      card: 'awaiting' as const,
+      ...over,
+    });
+    expect(orderText(o({}))).toEqual({ tone: 'wait', text: 'І-9 · чекає оплати карткою' });
+    expect(orderText(o({ card: 'pending' })).text).toBe('І-9 · банк перевіряє оплату');
+    expect(orderText(o({ card: 'failed' })).tone).toBe('bad');
+    expect(orderText(o({ status: 'expired', status_text: 'протерміноване' })).text).toBe(
+      'І-9 · карткою не оплачено — замовлення протерміноване'
+    );
+    expect(orderText(o({ card: 'paid', paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено карткою' });
+    expect(orderText(o({ card: 'reversed' })).text).toBe('І-9 · гроші повернуто на картку');
+    // Sold another way — the buyer paid cash at the counter: the sale says it.
+    expect(orderText(o({ sold: true, paid: true }))).toEqual({ tone: 'paid', text: 'І-9 · оплачено' });
+    expect(orderText(o({ card: 'failed', status: 'done', status_text: 'виконане', sold: true, paid: true })).text).toBe('І-9 · оплачено');
+    // Another way to pay, or an older server: as before.
+    expect(orderText(o({ payment: 'cod_np', card: null }))).toEqual({ tone: 'plain', text: 'І-9 · нове' });
+    expect(orderText(o({ payment: undefined, card: undefined, paid: true })).text).toBe('І-9 · оплачено');
+
+    const [ordered] = groupByBuyer([claim(1, { status: 'ordered', online_order_id: 1 })]);
+    expect(linkState(ordered!, undefined, [o({ card: 'paid', paid: true })], now)).toEqual({ tone: 'paid', text: 'Оплачено карткою · І-9' });
+    expect(linkState(ordered!, undefined, [o({})], now).text).toBe('Замовлення І-9 · чекає оплати карткою');
+  });
+});
 
 function claim(id: number, overrides: Partial<LiveClaim> = {}): LiveClaim {
   return {

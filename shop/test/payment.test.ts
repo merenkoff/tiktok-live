@@ -4,6 +4,8 @@
 // what the address says, that nobody is told to pay twice, and that the owner's
 // test link reaches the API on every call and no buyer's cache.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { paymentGo, qrSvg } from '../src/payment.js';
@@ -346,6 +348,63 @@ describe('before the order', () => {
       expect(page).not.toContain('barter');
       expect(page).toContain('value="cod_np" checked');
     }
+  });
+});
+
+// ЕФ10-Г (TechDocs/POS_LIVE_DESK.md §21.12): the cart of a broadcast or of the
+// till is the same checkout, so the card comes there with ОП5 — and the owner's
+// test link reaches the API with the cart's order too.
+describe('the broadcast cart (ЕФ10-Г)', () => {
+  const TOKEN = 'Till_cart-0123456789abcd';
+  const CART = {
+    buyer: { name: 'Оля', asks_handle: false, contact_known: true },
+    items: [
+      {
+        claim_id: 21, product_id: 7, variant_id: 70, name: 'Сукня', label: '98', quantity: 1,
+        price_cents: 60000, compare_at_cents: 69000, image_url: null, thumb_url: null,
+      },
+    ],
+    total_cents: 60000,
+    live: false,
+    hold_until: '2026-12-30T16:00:00.000Z',
+    waitlist: [],
+    orders: [],
+  };
+  const LIVE = `${S}/live/${TOKEN}`;
+
+  it('offers the card on the cart, with the words about the hold, and the script goes on to pay after a card order', async () => {
+    const { server } = app({ [LIVE]: { status: 200, body: CART } });
+    const page = (await server.inject({ url: `/evelin/l/${TOKEN}` })).body;
+    expect(page).toContain(`data-live-token="${TOKEN}"`);
+    expect(page).toMatch(/value="card_online" checked> <span>plata by mono/);
+    expect(page).toContain('data-card-words="Після підтвердження відкриється сторінка оплати plata by mono.');
+    // One submit handler for the site's checkout and the cart: a card order goes on to `/order/<uuid>/pay`.
+    const script = readFileSync(fileURLToPath(new URL('../public/shop.js', import.meta.url)), 'utf8');
+    const submit = script.slice(script.indexOf("var url = formLive ? root + '/api/live/'"));
+    expect(submit.indexOf("payload.payment === 'card_online'")).toBeGreaterThan(0);
+    expect(submit.indexOf('goPay(key)')).toBeGreaterThan(submit.indexOf("payload.payment === 'card_online'"));
+  });
+
+  it('offers no card on the cart where the shop does not', async () => {
+    const { server } = app({ [S]: { status: 200, body: SHOP }, [LIVE]: { status: 200, body: CART } });
+    expect((await server.inject({ url: `/evelin/l/${TOKEN}` })).body).not.toContain('card_online');
+  });
+
+  it('carries the owner\'s test link with the cart and its order, and only for them', async () => {
+    const { server, calls } = app({
+      [S]: { status: 200, body: SHOP },
+      [`${S}#test`]: { status: 200, body: { ...PAYS, card: { ...CARD, testing: true } } },
+      [LIVE]: { status: 200, body: CART },
+      [`${LIVE}/orders`]: { status: 201, body: {} },
+    });
+    const cookie = `shop_pay_test=${TEST}`;
+    const opened = await server.inject({ url: `/evelin/l/${TOKEN}`, headers: { cookie } });
+    expect(opened.body).toContain('value="card_online"');
+    expect(opened.body).toContain('Тестова оплата');
+    expect((await server.inject({ url: `/evelin/l/${TOKEN}` })).body).not.toContain('card_online');
+    calls.length = 0;
+    await server.inject({ method: 'POST', url: `/evelin/api/live/${TOKEN}/orders`, headers: { cookie }, payload: { a: 1 } });
+    expect(calls.find((c) => c.url.endsWith(`/live/${TOKEN}/orders`))?.payTest).toBe(TEST);
   });
 });
 

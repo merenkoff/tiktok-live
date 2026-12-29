@@ -9,9 +9,10 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@host/test/utils';
-import type { LiveClaim, LiveFrame, TillCartResult, TillCartSummary } from '../types';
+import type { LiveCardOffer, LiveClaim, LiveFrame, TillCartResult, TillCartSummary } from '../types';
 
 const carts = vi.fn<[], Promise<TillCartSummary[]>>();
+let cardOffer: LiveCardOffer | null = null;
 const setPrice = vi.fn(async (_id: number, _p: number | null) => ({}) as LiveClaim);
 const merge = vi.fn(async (_b: number, _i: number) => ({}));
 const find = vi.fn(async () => [{ product_id: 5, name: 'Сукня', image_url: null, thumb_url: null, codes: ['A12'], match: 'code', code: 'A12' }]);
@@ -25,6 +26,7 @@ vi.mock('../lib/deskApi', async () => {
     deskApi: {
       ...real.deskApi,
       carts: () => carts(),
+      cartsView: async () => ({ carts: await carts(), card: cardOffer }),
       setPrice: (id: number, p: number | null) => setPrice(id, p),
       merge: (b: number, i: number) => merge(b, i),
       find: () => find(),
@@ -90,11 +92,46 @@ function View() {
 }
 
 beforeEach(() => {
+  cardOffer = null;
   carts.mockReset();
   carts.mockResolvedValue([CART]);
   setPrice.mockClear();
   merge.mockClear();
   putAside.mockReset();
+});
+
+describe('«Кошики»: card payment (ЕФ10-Г)', () => {
+  it('keeps an ordered cart with how its card stands', async () => {
+    carts.mockResolvedValue([
+      {
+        ...CART,
+        claims: [claim(1, { status: 'ordered', online_order_id: 30 })],
+        same_as: [],
+        orders: [
+          { id: 30, number: 'І-30', status: 'new', status_text: 'нове', sold: false, paid: false, total_cents: 60000, payment: 'card_online', card: 'awaiting' },
+          { id: 29, number: 'І-29', status: 'expired', status_text: 'протерміноване', sold: false, paid: false, total_cents: 60000, payment: 'card_online', card: 'failed' },
+          { id: 28, number: 'І-28', status: 'new', status_text: 'нове', sold: true, paid: true, total_cents: 40000, payment: 'card_online', card: 'paid' },
+        ],
+      },
+    ]);
+    renderWithProviders(<View />);
+    const list = await screen.findByTestId('cart-orders');
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Замовлення І-30 · чекає оплати карткою');
+    expect(rows[0]).toHaveAttribute('data-tone', 'wait');
+    expect(rows[1]).toHaveTextContent('Замовлення І-29 · карткою не оплачено — замовлення протерміноване');
+    expect(rows[2]).toHaveTextContent('Замовлення І-28 · оплачено карткою');
+  });
+
+  it('says in the message the cart can be paid by card, child cards only on the owner’s switch', async () => {
+    cardOffer = { child_cards: true };
+    renderWithProviders(<View />);
+    const viber = await screen.findByTestId('aside-viber');
+    const said = () => decodeURIComponent(viber.getAttribute('href') ?? '');
+    await waitFor(() => expect(said()).toContain('Оплатити можна карткою на сайті — зокрема Дія.Карткою «Турбота про дитину»'));
+    // The link stays the message's last line.
+    expect(said().trim().endsWith('https://shop.example/evelin/l/abc')).toBe(true);
+  });
 });
 
 describe('«Кошики» (ЕФ10-Б)', () => {

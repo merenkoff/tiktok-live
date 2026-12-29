@@ -14,6 +14,7 @@ import type {
   LiveBuyerLink,
   LiveBuyerMarks,
   LiveBuyerRef,
+  LiveCardOffer,
   LiveClaim,
   LiveDesk,
   LiveFindItem,
@@ -91,6 +92,12 @@ export const deskApi = {
     deskRequest<TillCartResult>('post', '/live/carts', body),
   /** ЕФ10: «Кошики» — every buyer with something held or queued. */
   carts: () => deskRequest<{ carts: TillCartSummary[] }>('get', '/live/carts').then((r) => r.carts),
+  /** «Кошики» with card payment as the carts offer it (ЕФ10-Г; null from an older server). */
+  cartsView: () =>
+    deskRequest<{ carts: TillCartSummary[]; card_payment?: LiveCardOffer | null }>('get', '/live/carts').then((r) => ({
+      carts: r.carts,
+      card: r.card_payment ?? null,
+    })),
   /** ЕФ10, Е22: one unit's price for this buyer; null — the card's. */
   setPrice: (claimId: number, priceCents: number | null) =>
     deskRequest<LiveClaim>('post', `/live/claims/${claimId}/price`, { price_cents: priceCents }),
