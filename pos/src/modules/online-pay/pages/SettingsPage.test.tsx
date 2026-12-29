@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeAuthResponse, renderWithProviders } from '@host/test/utils';
 import { useAuthStore } from '@pos/platform';
-import { view } from '../lib/fixtures';
+import { ACQUIRERS, view } from '../lib/fixtures';
 import type { AcquiringView } from '../lib/types';
 
 const posRequest = vi.fn();
@@ -185,5 +185,48 @@ describe('«Оплата карткою на сайті»', () => {
     await userEvent.click(within(await screen.findByTestId('online-pay-clear')).getByRole('button', { name: 'Прибрати' }));
     await waitFor(() => expect(writes()).toEqual([['patch', '/online-pay/settings', { public_key: null, private_key: null }]]));
     expect(await screen.findByText('Ключі прибрано, оплату вимкнено.')).toBeInTheDocument();
+  });
+
+  it('shows no choice of an acquirer on a server that knows LiqPay alone', async () => {
+    serve(view());
+    await openPage();
+    expect(screen.queryByTestId('online-pay-acquirer')).toBeNull();
+    expect(screen.queryByLabelText('Токен (X-Token)')).toBeNull();
+  });
+
+  it('moves the store to plata by mono: the token, what it is, and what the move takes away', async () => {
+    const was = view({
+      acquirers: ACQUIRERS,
+      secrets_set: true,
+      public_key: 'i1…01',
+      checked_at: '2026-12-28T10:00:00Z',
+      enabled: true,
+      ready: true,
+    });
+    const now = view({ acquirers: ACQUIRERS, provider: 'mono', title: 'plata by mono', secrets_set: true, notice: 'Токен plata by mono збережено.' });
+    serve(was, (method, path) => {
+      if (method === 'patch' && path === '/online-pay/settings') return now;
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    const block = screen.getByTestId('online-pay-keys');
+    await userEvent.click(within(block).getByLabelText('plata by mono'));
+    expect(within(block).queryByLabelText('Публічний ключ (public_key)')).toBeNull();
+    expect(block).toHaveTextContent('Після збереження ключі LiqPay буде прибрано, оплата вимкнеться до перевірки');
+    expect(block).toHaveTextContent('Не вмикайте фіскалізацію для цього еквайрингу в monobank');
+
+    const token = within(block).getByLabelText('Токен (X-Token)');
+    expect(token).toHaveAttribute('type', 'password');
+    await userEvent.type(token, 'tok-real');
+    const save = within(block).getByRole('button', { name: 'Зберегти ключі' });
+    expect(save).toBeDisabled();
+    await userEvent.click(within(block).getByLabelText(/^Справжній/));
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+
+    await waitFor(() => expect(screen.getByText('Токен plata by mono збережено.')).toBeInTheDocument());
+    expect(writes()).toEqual([['patch', '/online-pay/settings', { provider: 'mono', token: 'tok-real', testing: false }]]);
+    expect(within(block).getByLabelText('Токен (X-Token)')).toHaveValue('');
+    expect(screen.getByTestId('online-pay-summary')).toHaveTextContent('ключі не перевірено');
   });
 });

@@ -37,7 +37,7 @@ import { serverMessage } from '../lib/hostPlatform';
 import { useReceiptPrint } from '../lib/useReceiptPrint';
 import {
   attemptText,
-  CARD_REFUND_TEXT,
+  cardRefundText,
   canCancel,
   canRelease,
   canRestore,
@@ -155,7 +155,7 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
   const attempts = order.payments ?? [];
   // The paid ones are in the block below; an order nobody tried to pay has no block.
   const cardState = cardBadge(order);
-  const cardPaid = attempts.some((a) => a.state === 'paid' && !a.testing);
+  const cardPaid = attempts.find((a) => a.state === 'paid' && !a.testing);
 
   return (
     <Frame frame={frame}>
@@ -266,7 +266,7 @@ export function OrderPage({ frame }: { frame: OrdersFrame }) {
               </li>
             ))}
           </ul>
-          {cardPaid && <p className="mt-2 text-[13px] text-sq-muted">{CARD_REFUND_TEXT}</p>}
+          {cardPaid && <p className="mt-2 text-[13px] text-sq-muted">{cardRefundText(cardPaid)}</p>}
         </section>
       )}
 

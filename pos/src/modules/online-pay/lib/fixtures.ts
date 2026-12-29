@@ -4,7 +4,7 @@
 
 // Test data: a settings view as the server answers it, with a short appendix.
 
-import type { AcquiringView, ChildCardList } from './types';
+import type { AcquirerChoice, AcquiringView, ChildCardList } from './types';
 
 export const LIST: ChildCardList = {
   act: 'додаток 1 до Порядку № 1751',
@@ -17,6 +17,12 @@ export const LIST: ChildCardList = {
     { mcc: '5661', title: 'Взуттєві магазини: спеціалізоване дитяче взуття' },
   ],
 };
+
+/** The acquirers as a server with plata by mono lists them. */
+export const ACQUIRERS: AcquirerChoice[] = [
+  { id: 'liqpay', title: 'LiqPay', keys: [], asks_testing: false },
+  { id: 'mono', title: 'plata by mono', keys: [], asks_testing: true },
+];
 
 export function view(over: Partial<AcquiringView> = {}): AcquiringView {
   return {

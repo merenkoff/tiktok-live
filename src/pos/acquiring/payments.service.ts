@@ -5,10 +5,16 @@
 // src/pos/acquiring/payments.service.ts — paying an online order by card
 // (track ОП, phase ОП2-Б; TechDocs/POS_ONLINE_PAYMENT.md §15.3).
 //
-//   startPayment    — the buyer's «Оплатити»: the form for LiqPay's page. One
-//                     live attempt per order (the same `ref` again), a new one
-//                     after a final failure; every press gives the buyer 30
+//   startPayment    — the buyer's «Оплатити»: the way to the acquirer's page.
+//                     One live attempt per order (the same `ref` again), a new
+//                     one after a final failure; every press gives the buyer 30
 //                     minutes from that moment, five presses an order (ОП-Д15).
+//                     LiqPay's form is signed here, inside the transaction. A
+//                     page mono opens (`by: 'page'`) is asked for AFTER the
+//                     attempt is committed, never while a database connection
+//                     is held; it has one deadline, so a press hands out the
+//                     same page while it has time left (`PAGE_MIN_LEFT_MS`) and
+//                     closes it for a new attempt when it has not.
 //   handleNotification / applyEvent
 //                   — what LiqPay says about an attempt, signed with the
 //                     store's key, applied ONCE: the order locked, then the
@@ -26,7 +32,8 @@
 //   cardPaymentView / orderPayments
 //                   — what the buyer's order page and the owner's card read.
 //
-// LiqPay's own facts this rests on (sandbox run of ОП1, §13.7): `success` may
+// «LiqPay» below stands for whichever acquirer the attempt was made with,
+// except where a fact of LiqPay's own is named. LiqPay's facts this rests on (sandbox run of ОП1, §13.7): `success` may
 // come twice after our 200; `try_again` sends no notification; the same
 // `order_id` may be paid after a decline; the buyer's return to `result_url`
 // proves nothing; every notification carries the payer's name and address,
@@ -46,12 +53,18 @@ import {
 import type { ShopStore } from '../online-store/settings.service.js';
 import { shopLinkBase } from '../live-link.service.js';
 import { publicBaseUrl } from '../public-menu/urls.js';
-import { decodeData } from './providers/liqpay/client.js';
 import { AcquiringError } from './errors.js';
+import { getAcquiringProvider } from './providers/index.js';
 import { stripPersonal } from './personal.js';
 import { acquiringForStore, storedAcquiring } from './settings.service.js';
 import { FAILED_WATCH_MINUTES, MAX_PRESSES } from './order-payment.js';
-import type { AcquiringCheckout, AcquiringEvent } from './types.js';
+import type {
+  AcquiringCheckout,
+  AcquiringCheckoutInput,
+  AcquiringEvent,
+  AcquiringProviderId,
+  PageAcquiringProvider,
+} from './types.js';
 import type { AttemptState } from './order-payment.js';
 
 type Db = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
@@ -97,9 +110,12 @@ function noteStorePress(storeId: number, now = Date.now()): void {
   storePresses.set(storeId, recent);
 }
 
-/** What the payment page POSTs to the acquirer (ОП-Д11) and until when. */
+/**
+ * How the payment page sends the buyer to the acquirer (ОП-Д11) and until when:
+ * a form it POSTs, or — `GET`, no fields — a page the acquirer opened.
+ */
 export interface PaymentForm {
-  method: 'POST';
+  method: 'POST' | 'GET';
   action: string;
   fields: Readonly<Record<string, string>>;
   /** The one origin the payment page adds to its CSP `form-action`. */
@@ -107,8 +123,8 @@ export interface PaymentForm {
   expires_at: string;
 }
 
-export function notifyUrl(): string {
-  return `${publicBaseUrl()}/api/pos/public/acquiring/liqpay/notify`;
+export function notifyUrl(provider: AcquiringProviderId): string {
+  return `${publicBaseUrl()}/api/pos/public/acquiring/${provider}/notify`;
 }
 
 function newRef(id: number): string {
@@ -128,6 +144,33 @@ function formOf(checkout: AcquiringCheckout, expiresAt: Date): PaymentForm {
   };
 }
 
+function pageOf(url: string, expiresAt: Date): PaymentForm {
+  return { method: 'GET', action: url, fields: {}, form_origin: new URL(url).origin, expires_at: expiresAt.toISOString() };
+}
+
+/** An opened page with less than this left is closed for a new one: the buyer needs time to pay. */
+export const PAGE_MIN_LEFT_MS = 10 * 60 * 1000;
+const PAGE_TIMEOUT_MS = 10_000;
+
+// Presses of one order wait for each other where the acquirer is asked for a
+// page: two at once would open two, and either could be paid. In process
+// memory: right for the one-replica API (POS_SINGLE_INSTANCE.md).
+const orderTurns = new Map<string, Promise<unknown>>();
+
+async function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const before = orderTurns.get(key) ?? Promise.resolve();
+  const mine = before.then(run, run);
+  const settled = mine.catch(() => undefined);
+  orderTurns.set(key, settled);
+  try {
+    return await mine;
+  } finally {
+    if (orderTurns.get(key) === settled) orderTurns.delete(key);
+  }
+}
+
+type Acquirer = NonNullable<Awaited<ReturnType<typeof acquiringForStore>>>;
+
 /**
  * The buyer pressed «Оплатити» on their order's page. `store` is what the
  * storefront offers THIS request (test keys only to the owner's link).
@@ -142,6 +185,85 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
   if (!acquirer || !store.settings.payment_methods.includes('card_online')) {
     throw conflict('Оплата карткою зараз недоступна. Зв’яжіться з магазином.', 'card_unavailable', {});
   }
+  const { provider } = acquirer;
+  if (provider.by === 'form') return pressPay(store, acquirer, uuid, pressUuid);
+  return inTurn(`${store.id}:${uuid}`, async () => {
+    await closeSpentPages(store.id, acquirer, provider, uuid, pressUuid);
+    return pressPay(store, acquirer, uuid, pressUuid);
+  });
+}
+
+/**
+ * Before a new press: the order's page that is about to run out, and one whose
+ * card was refused, are closed at the acquirer, so the press opens a page with
+ * the full time and only one can be paid. The acquirer refusing to close one
+ * (a payment on it has begun) leaves it as it is; a retried press (`pressUuid`
+ * known) and one past the order's limit close nothing.
+ */
+async function closeSpentPages(
+  storeId: number,
+  acquirer: Acquirer,
+  provider: PageAcquiringProvider,
+  uuid: string,
+  pressUuid: string
+): Promise<void> {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.state, p.provider_payment_id
+       FROM pos_online_payments p
+       JOIN pos_online_orders o ON o.id = p.order_id
+      WHERE o.store_id = $1 AND o.client_uuid = $2
+        AND p.provider = $3 AND p.public_key = $4 AND p.testing = $5
+        AND p.page_url IS NOT NULL AND p.provider_payment_id IS NOT NULL AND p.expires_at > NOW()
+        AND (p.state = 'failed'
+             OR (p.state IN ('created', 'pending') AND p.expires_at < NOW() + ($6 || ' milliseconds')::interval))
+        AND (SELECT count(*) FILTER (WHERE e.data->>'client_uuid' = $7) = 0 AND count(*) < $8
+               FROM pos_online_payment_events e
+               JOIN pos_online_payments q ON q.id = e.payment_id
+              WHERE q.order_id = p.order_id AND e.source = 'checkout')`,
+    [
+      storeId,
+      uuid,
+      provider.id,
+      provider.keyId(acquirer.creds),
+      acquirer.testing,
+      String(PAGE_MIN_LEFT_MS),
+      pressUuid,
+      MAX_PRESSES,
+    ]
+  );
+  for (const row of rows) {
+    const paymentId = Number(row.id);
+    let closed: boolean;
+    try {
+      closed = await provider.closePage(
+        { creds: acquirer.creds, signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) },
+        String(row.provider_payment_id)
+      );
+    } catch (error) {
+      logger.warn('Online pay: a page was not closed', {
+        storeId,
+        paymentId,
+        kind: error instanceof AcquiringError ? error.kind : 'unknown',
+      });
+      continue;
+    }
+    if (closed && row.state !== 'failed') {
+      await pool.query(
+        `UPDATE pos_online_payments SET state = 'expired', updated_at = NOW()
+          WHERE id = $1 AND state IN ('created', 'pending')`,
+        [paymentId]
+      );
+    }
+  }
+}
+
+/** One press: the attempt it is about, recorded, and the way to the acquirer's page. */
+async function pressPay(store: ShopStore, acquirer: Acquirer, uuid: string, pressUuid: string): Promise<PaymentForm> {
+  const { provider } = acquirer;
+  const keyId = provider.keyId(acquirer.creds);
+  // Set where the acquirer must still be asked for the page, once the attempt is committed.
+  let toOpen: { provider: PageAcquiringProvider; attemptId: number; input: AcquiringCheckoutInput; fresh: boolean } | null = null;
+  let form: PaymentForm | null = null;
 
   const client = await pool.connect();
   try {
@@ -159,7 +281,7 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
     }
 
     const attempts = await client.query(
-      `SELECT id, ref, state, amount_cents, expires_at, testing, public_key
+      `SELECT id, ref, state, amount_cents, expires_at, testing, public_key, provider, page_url
          FROM pos_online_payments WHERE order_id = $1 ORDER BY id DESC FOR UPDATE`,
       [orderId]
     );
@@ -190,10 +312,17 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
     );
     if (replay.rows[0]) {
       const attempt = attempts.rows.find((a) => Number(a.id) === Number(replay.rows[0].payment_id));
-      if (attempt && (attempt.state === 'created' || attempt.state === 'pending')) {
+      if (attempt && (attempt.state === 'created' || attempt.state === 'pending') && attempt.provider === provider.id) {
         const expiresAt = new Date(attempt.expires_at);
-        await client.query('COMMIT');
-        return formOf(await checkoutFor(store, acquirer, order, String(attempt.ref), Number(attempt.amount_cents), expiresAt), expiresAt);
+        if (provider.by === 'form') {
+          await client.query('COMMIT');
+          const input = await checkoutInput(store, provider.id, order, String(attempt.ref), Number(attempt.amount_cents), expiresAt);
+          return formOf(provider.checkout(acquirer.creds, input), expiresAt);
+        }
+        if (attempt.page_url && expiresAt.getTime() > Date.now()) {
+          await client.query('COMMIT');
+          return pageOf(String(attempt.page_url), expiresAt);
+        }
       }
     }
 
@@ -208,7 +337,7 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
     }
     checkStorePress(store.id);
 
-    const expiresAt = new Date(Date.now() + CARD_HOLD_MINUTES * 60 * 1000);
+    let expiresAt = new Date(Date.now() + CARD_HOLD_MINUTES * 60 * 1000);
     // One live attempt: one LiqPay has not closed and the clock has not run
     // out on. An attempt made with other keys (a test one once the keys became
     // real, or keys the owner replaced) is not reused: its notification will
@@ -217,8 +346,9 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
       (a) =>
         (a.state === 'created' || a.state === 'pending') &&
         new Date(a.expires_at).getTime() > Date.now() &&
+        a.provider === provider.id &&
         a.testing === acquirer.testing &&
-        (a.public_key == null || a.public_key === acquirer.creds.public_key)
+        (a.public_key == null || a.public_key === keyId)
     );
     let attemptId: number;
     let ref: string;
@@ -227,6 +357,8 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
       attemptId = Number(live.id);
       ref = String(live.ref);
       amount = Number(live.amount_cents);
+      // An open page keeps the deadline it was opened with; anything else gets a new one.
+      if (provider.by === 'page' && live.page_url) expiresAt = new Date(live.expires_at);
       await client.query(`UPDATE pos_online_payments SET expires_at = $2, updated_at = NOW() WHERE id = $1`, [
         attemptId,
         expiresAt,
@@ -251,13 +383,13 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
           attemptId,
           store.id,
           orderId,
-          acquirer.provider.id,
+          provider.id,
           ref,
           pressUuid,
           amount,
           acquirer.testing,
           expiresAt,
-          acquirer.creds.public_key,
+          keyId,
         ]
       );
     }
@@ -278,35 +410,81 @@ export async function startPayment(store: ShopStore, rawUuid: unknown, body: { c
       data: { client_uuid: pressUuid, expires_at: expiresAt.toISOString() },
       outcome: live ? 'renewed' : 'issued',
     });
-    const form = formOf(await checkoutFor(store, acquirer, order, ref, amount, expiresAt), expiresAt);
+    const input = await checkoutInput(store, provider.id, order, ref, amount, expiresAt);
+    if (provider.by === 'form') form = formOf(provider.checkout(acquirer.creds, input), expiresAt);
+    else if (live?.page_url) form = pageOf(String(live.page_url), expiresAt);
+    // No page yet: a new attempt, or one whose opening was cut short by a restart — nobody has that page's address.
+    else toOpen = { provider, attemptId, input, fresh: !live };
     await client.query('COMMIT');
-    noteStorePress(store.id);
-    return form;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
   } finally {
     client.release();
   }
+  if (toOpen) form = await openPage(store.id, acquirer, toOpen);
+  noteStorePress(store.id);
+  return form!;
 }
 
-async function checkoutFor(
+/**
+ * Ask the acquirer for the attempt's page. A failure hands out no address, so
+ * nobody can pay by whatever it may have opened: the press leaves nothing —
+ * its record goes, and with a fresh attempt the attempt too — and uses up none
+ * of the order's five.
+ */
+async function openPage(
+  storeId: number,
+  acquirer: Acquirer,
+  opening: { provider: PageAcquiringProvider; attemptId: number; input: AcquiringCheckoutInput; fresh: boolean }
+): Promise<PaymentForm> {
+  const { provider, attemptId, input, fresh } = opening;
+  try {
+    const page = await provider.openPage(
+      { creds: acquirer.creds, signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) },
+      input
+    );
+    await pool.query(
+      `UPDATE pos_online_payments SET page_url = $2, provider_payment_id = $3, updated_at = NOW() WHERE id = $1`,
+      [attemptId, page.url, page.providerPaymentId]
+    );
+    return pageOf(page.url, input.expiresAt!);
+  } catch (error) {
+    await pool.query(
+      `DELETE FROM pos_online_payment_events
+        WHERE id = (SELECT max(id) FROM pos_online_payment_events WHERE payment_id = $1 AND source = 'checkout')`,
+      [attemptId]
+    );
+    if (fresh) {
+      await pool.query(`DELETE FROM pos_online_payments WHERE id = $1 AND page_url IS NULL AND state = 'created'`, [attemptId]);
+    }
+    logger.warn('Online pay: the acquirer opened no page', {
+      storeId,
+      kind: error instanceof AcquiringError ? error.kind : 'unknown',
+    });
+    throw error;
+  }
+}
+
+async function checkoutInput(
   store: ShopStore,
-  acquirer: NonNullable<Awaited<ReturnType<typeof acquiringForStore>>>,
+  provider: AcquiringProviderId,
   order: Record<string, unknown>,
   ref: string,
   amountCents: number,
   expiresAt: Date
-): Promise<AcquiringCheckout> {
+): Promise<AcquiringCheckoutInput> {
   const base = (await shopLinkBase(store.id)) ?? `${publicBaseUrl()}`;
-  return acquirer.provider.checkout(acquirer.creds, {
+  return {
     ref,
     amountCents,
     description: `Замовлення І-${Number(order.number)}, ${store.name}`,
-    serverUrl: notifyUrl(),
-    resultUrl: `${base}/order/${String(order.client_uuid)}`,
+    serverUrl: notifyUrl(provider),
+    // `paid=1` only tells the storefront that the buyer comes from the payment
+    // page (ОП-Д31): it says «Перевіряємо оплату» meanwhile. It proves nothing.
+    resultUrl: `${base}/order/${String(order.client_uuid)}?paid=1`,
     expiresAt,
-  });
+  };
 }
 
 export class PaymentInputError extends Error {}
@@ -371,36 +549,35 @@ async function recordUntrusted(row: EventRow, now = Date.now()): Promise<void> {
 }
 
 export interface NotificationResult {
-  /** What LiqPay is answered: 200 — we have it (or it can never be applied); 400 — not LiqPay's. */
-  http: 200 | 400;
+  /**
+   * What the acquirer is answered: 200 — we have it (or it can never be
+   * applied); 400 — not the acquirer's; 503 — whether it is cannot be told now
+   * (mono did not give its key), so let it send the message again.
+   */
+  http: 200 | 400 | 503;
   outcome: string;
   /** A sale this made, whose receipt the caller registers after answering. */
   saleId: number | null;
   storeId: number | null;
 }
 
-function readField(body: unknown, key: string): string {
-  const value = body && typeof body === 'object' ? (body as Record<string, unknown>)[key] : undefined;
-  return typeof value === 'string' ? value : '';
-}
+/** How long a notification waits for the acquirer's key before it is answered 503. */
+const VERIFY_TIMEOUT_MS = 8_000;
 
 /**
- * LiqPay's server-to-server notification (`data` + `signature`). The store is
- * the attempt's: found by `order_id`, then the message is checked with THAT
- * store's key. Nothing changes for a message we cannot trust.
+ * An acquirer's server-to-server notification, as the route of `provider` read
+ * it. The store is the attempt's: found by our `ref`, then the message is
+ * checked with THAT store's key. Nothing changes for a message we cannot trust.
  */
-export async function handleNotification(body: unknown): Promise<NotificationResult> {
-  const data = readField(body, 'data');
-  const decoded = data ? decodeData(data) : null;
-  const ref = decoded && typeof decoded.order_id === 'string' ? decoded.order_id : null;
-  const status = decoded && typeof decoded.status === 'string' ? decoded.status : null;
-  if (!decoded || !ref) {
-    return { http: 400, outcome: 'unreadable', saleId: null, storeId: null };
-  }
+export async function handleNotification(provider: AcquiringProviderId, message: unknown): Promise<NotificationResult> {
+  const claim = getAcquiringProvider(provider).claim(message);
+  if (!claim) return { http: 400, outcome: 'unreadable', saleId: null, storeId: null };
+  const { ref, providerStatus: status, raw: decoded } = claim;
 
   const found = await pool.query(
-    `SELECT id, store_id, state, public_key FROM pos_online_payments WHERE ref = $1`,
-    [ref]
+    `SELECT id, store_id, state, public_key, provider_payment_id
+       FROM pos_online_payments WHERE ref = $1 AND provider = $2`,
+    [ref, provider]
   );
   const attempt = found.rows[0];
   if (!attempt) {
@@ -439,9 +616,23 @@ export async function handleNotification(body: unknown): Promise<NotificationRes
 
   let event: AcquiringEvent;
   try {
-    event = stored.provider.readNotification(stored.creds, body);
+    if (stored.provider.id !== provider) {
+      // The store has moved to another acquirer: there is no key to check this with.
+      throw new AcquiringError('Повідомлення еквайра, ключів якого в магазину вже немає', 'auth_rejected');
+    }
+    event = await stored.provider.readNotification(stored.creds, message, AbortSignal.timeout(VERIFY_TIMEOUT_MS));
+    if (stored.provider.by === 'page' && event.providerPaymentId !== attempt.provider_payment_id) {
+      // mono may sign every merchant's messages with one key, so somebody else's
+      // own paid invoice that names our `ref` and our address would verify. Only
+      // the invoice WE opened for this attempt is this attempt's money.
+      throw new AcquiringError('Повідомлення про рахунок, якого ми не відкривали', 'auth_rejected');
+    }
   } catch (error) {
     const kind = error instanceof AcquiringError ? error.kind : 'unknown';
+    if (kind === 'unavailable') {
+      logger.warn('Online pay: a notification could not be checked now', { storeId });
+      return { http: 503, outcome: 'unverified', saleId: null, storeId };
+    }
     const row: EventRow = {
       paymentId: null,
       storeId,
@@ -462,8 +653,8 @@ export async function handleNotification(body: unknown): Promise<NotificationRes
       kind === 'auth_rejected' &&
       (attempt.state === 'created' || attempt.state === 'pending') &&
       attempt.public_key != null &&
-      decoded.public_key === attempt.public_key &&
-      attempt.public_key !== stored.creds.public_key
+      (claim.keyId === null || claim.keyId === attempt.public_key) &&
+      attempt.public_key !== stored.provider.keyId(stored.creds)
     ) {
       await setAttention(pool, paymentId, 'keys_changed');
     }
@@ -795,7 +986,7 @@ async function expireAttempt(
 export async function reconcilePayments(opts: { storeId?: number; minAgeMs?: number } = {}): Promise<ReconcileResult> {
   const result: ReconcileResult = { checked: 0, applied: 0, expired: 0, sales: [] };
   const { rows } = await pool.query(
-    `SELECT id, store_id, ref, state, expires_at, public_key
+    `SELECT id, store_id, ref, state, expires_at, public_key, provider, provider_payment_id
        FROM pos_online_payments
       WHERE state IN ('created', 'pending', 'failed', 'expired')
         AND created_at < NOW() - ($1 || ' milliseconds')::interval
@@ -857,7 +1048,10 @@ async function reconcileOne(
 
   if (!keysOf.has(attempt.storeId)) keysOf.set(attempt.storeId, await storedAcquiring(attempt.storeId));
   const stored = keysOf.get(attempt.storeId) ?? null;
-  const sameKeys = stored != null && (row.public_key == null || row.public_key === stored.creds.public_key);
+  const sameKeys =
+    stored != null &&
+    stored.provider.id === row.provider &&
+    (row.public_key == null || row.public_key === stored.provider.keyId(stored.creds));
   if (!sameKeys) {
     if (open && pastEnd > EXPIRY_GRACE_MS && (await expireAttempt(attempt, 'unchecked'))) result.expired += 1;
     return;
@@ -867,11 +1061,12 @@ async function reconcileOne(
   try {
     event = await stored.provider.status(
       { creds: stored.creds, signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) },
-      attempt.ref
+      attempt.ref,
+      row.provider_payment_id as string | null
     );
     result.checked += 1;
   } catch (error) {
-    logger.warn('Online pay: LiqPay did not answer about an attempt', {
+    logger.warn('Online pay: the acquirer did not answer about an attempt', {
       storeId: attempt.storeId,
       paymentId: attempt.id,
       kind: error instanceof AcquiringError ? error.kind : 'unknown',

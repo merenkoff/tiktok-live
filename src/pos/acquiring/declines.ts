@@ -10,8 +10,8 @@
 //   card_restricted    — this card may not pay here: a restriction set on the
 //                        card, a type or country refused, a transaction «not
 //                        allowed». The likely kind for a child-support card
-//                        whose rules the shop's MCC does not meet — LiqPay has
-//                        no code of its own for that (§4.2), so the words say
+//                        whose rules the shop's MCC does not meet — no acquirer has
+//                        a code of its own for that (§4.2), so the words say
 //                        it as a POSSIBLE reason.
 //   insufficient_funds — not enough money.
 //   card_limit         — a limit on the card: daily, per operation, internet.
@@ -98,4 +98,72 @@ export function liqpayDecline(code: unknown): DeclineKind {
   if (code == null) return 'other';
   const key = String(code).trim();
   return Object.prototype.hasOwnProperty.call(LIQPAY_DECLINES, key) ? LIQPAY_DECLINES[key] : 'other';
+}
+
+/**
+ * monobank acquiring's `errCode`s of a failed payment, from «Помилки в процесі
+ * оплати» (https://monobank.ua/api-docs/acquiring/dev/errors/payment, read
+ * 2026-12-29). Only the codes about the card, its bank or the buyer's own steps:
+ * the shop's settings, routing and mono's own faults (67, 73, 74, 98, 1000 …)
+ * are nothing a buyer can act on and fall to `other`. mono names no code for a
+ * shop whose MCC a child payment card does not allow; 57, 82 and 1411 are the
+ * likely ones, which is a guess until a real card is tried.
+ */
+export const MONO_DECLINES: Readonly<Record<string, DeclineKind>> = {
+  '40': 'card_restricted', // Карта втрачена. Витрати обмежені
+  '41': 'card_restricted',
+  '50': 'card_restricted', // Витрати по карті обмежені
+  '56': 'card_restricted', // Тип карти не підтримує подібні оплати
+  '57': 'card_restricted', // Транзакція не підтримується
+  '58': 'card_restricted', // Витрати по карті обмежені на покупку
+  '82': 'card_restricted', // Транзакція не дозволена з такими умовами проведення
+  '1405': 'card_restricted', // Платіжна система обмежила перекази
+  '1411': 'card_restricted', // Цей вид операцій з гривневих карток тимчасово обмежений
+  '1439': 'card_restricted', // Недопустима операція для використання за програмою єВідновлення
+  '59': 'insufficient_funds', // На картці недостатньо коштів
+  '60': 'card_limit', // Перевищено ліміт кількості видаткових операцій
+  '61': 'card_limit', // Перевищено інтернет-ліміт
+  '62': 'card_limit', // Ліміт неправильних вводів PIN-коду
+  '63': 'card_limit',
+  '83': 'card_limit', // Перевищені ліміти спроб оплати з карт
+  '51': 'card_expired', // Закінчився строк дії
+  '52': 'card_invalid', // Номер картки вказано невірно
+  '80': 'card_invalid', // Неправильний CVV код
+  '81': 'card_invalid', // Неправильний CVV2 код
+  '1014': 'card_invalid', // Потрібно вказати повні реквізити карти
+  '1080': 'card_invalid', // Термін дії карти вказаний невірно
+  '1200': 'card_invalid', // Обов'язкова наявність CVV коду
+  '1419': 'card_invalid', // Термін дії карти вказаний невірно
+  '84': 'secure_check', // Неправильне значення перевірочного числа 3D Secure
+  '1034': 'secure_check', // 3-D Secure перевірку не пройдено
+  '1035': 'secure_check',
+  '1045': 'secure_check',
+  '1054': 'secure_check',
+  '1421': 'secure_check',
+  '1422': 'secure_check', // Виникла помилка на етапі 3-D Secure
+  '1425': 'secure_check',
+  '1429': 'secure_check',
+  '1458': 'secure_check', // Операция відхилена на кроці 3DS
+  '8004': 'secure_check', // Проблеми з проведенням 3-D Secure
+  '8001': 'timed_out', // Минув термін дії посилання на оплату
+  '6': 'bank_declined', // Операцію заблоковано банком-емітентом
+  '55': 'bank_declined', // Операцію відхилено банком-емітентом
+  '68': 'bank_declined', // Відмова з боку МПС
+  '71': 'bank_declined',
+  '72': 'bank_declined',
+  '75': 'bank_declined',
+  '1165': 'bank_declined',
+  '1193': 'bank_declined',
+  '1406': 'bank_declined', // Карта заблокована ризик-менеджментом
+  '1407': 'bank_declined', // Операцію заблоковано ризик-менеджментом
+  '1408': 'bank_declined',
+  '1413': 'bank_declined',
+  '1428': 'bank_declined',
+};
+
+/** The kind of a mono decline code; `other` for none or one not in the table. */
+export function monoDecline(code: unknown): DeclineKind {
+  if (code == null) return 'other';
+  const key = String(code).trim();
+  return Object.prototype.hasOwnProperty.call(MONO_DECLINES, key) ? MONO_DECLINES[key] : 'other';
 }

@@ -3,7 +3,7 @@
 // Commercial use requires a separate agreement: mer.sergei@gmail.com
 
 // The three calls of the page (src/pos/routes/online-pay.routes.ts): read,
-// save what changed, prove the stored keys against LiqPay.
+// save what changed, prove the stored keys against the acquirer.
 
 import { posRequest } from './hostPlatform';
 import type { AcquiringPatch, AcquiringView } from './types';
