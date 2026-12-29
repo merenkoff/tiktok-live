@@ -211,6 +211,18 @@ describe('ДПС check — payments, head and units', () => {
     expect(check.CHECKPAY).toEqual([{ PAYFORMCD: 306, PAYFORMNM: 'Переказ за QR-кодом (IBAN)', SUM: 100 }]);
   });
 
+  it('names a card paid on the website «Інтернет еквайринг», and any other card «КАРТКА» (ОП3)', () => {
+    const { check } = buildSaleCheck(
+      sale({ payments: [{ method: 'card', amountCents: 10000, means: 'internet_acquiring' }] }),
+      { taxes: [] }
+    );
+    // The code waits for Cashalot's answer (ОП-Д22); the name does not.
+    expect(check.CHECKPAY).toEqual([{ PAYFORMCD: 1, PAYFORMNM: 'Інтернет еквайринг', SUM: 100 }]);
+    expect(buildSaleCheck(sale({ payments: [{ method: 'card', amountCents: 10000 }] }), { taxes: [] }).check.CHECKPAY).toEqual([
+      { PAYFORMCD: 1, PAYFORMNM: 'КАРТКА', SUM: 100 },
+    ]);
+  });
+
   it('refuses payments that do not cover the check, or cash on a check already paid', () => {
     expect(() => buildSaleCheck(sale({ payments: [{ method: 'cash', amountCents: 9000 }] }), { taxes: [] })).toThrow(/менше/);
     expect(() => buildSaleCheck(sale({ payments: [{ method: 'card', amountCents: 11000 }] }), { taxes: [] })).toThrow(/більші/);

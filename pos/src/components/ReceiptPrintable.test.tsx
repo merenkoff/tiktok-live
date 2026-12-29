@@ -192,6 +192,17 @@ describe('ReceiptPrintable', () => {
     expect(screen.queryByText('Готівкові кошти')).toBeNull();
   });
 
+  it('names a card paid on the website «Інтернет еквайринг» (ОП3)', () => {
+    render(
+      <ReceiptPrintable
+        receipt={receipt({ payments: [{ method: 'card', amount_cents: 10000, means: 'internet_acquiring' }] })}
+      />
+    );
+    expect(screen.getByText('БЕЗГОТІВКОВА')).toBeInTheDocument();
+    expect(screen.getByText('Інтернет еквайринг')).toBeInTheDocument();
+    expect(screen.queryByText('Картка')).toBeNull();
+  });
+
   it('prints «ЗАОКРУГЛЕННЯ» after the VAT line and the rounded «ДО СПЛАТИ» (Положення № 13 розд. II п. 9)', () => {
     const { container } = render(
       <ReceiptPrintable

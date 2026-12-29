@@ -87,6 +87,13 @@ describe('mapSellPayload — sale', () => {
     expect(payload.goods[0].is_return).toBeUndefined();
   });
 
+  it('labels a card paid on the website, and no other payment (ОП3)', () => {
+    const site = mapSellPayload(saleDoc({ payments: [{ method: 'card', amountCents: 18000, means: 'internet_acquiring' }] }));
+    expect(site.payments).toEqual([{ type: 'CASHLESS', value: 18000, label: 'Інтернет еквайринг' }]);
+    const till = mapSellPayload(saleDoc({ payments: [{ method: 'card', amountCents: 18000 }] }));
+    expect(till.payments).toEqual([{ type: 'CASHLESS', value: 18000 }]);
+  });
+
   it('maps card and qr payments both to CASHLESS', () => {
     const card = mapSellPayload(saleDoc({ payments: [{ method: 'card', amountCents: 18000 }] }));
     const qr = mapSellPayload(saleDoc({ payments: [{ method: 'qr', amountCents: 18000 }] }));

@@ -297,6 +297,17 @@ describe('buildReceiptPayload — Положення № 13 layout (TechDocs/prr
     ).toBe('А');
   });
 
+  it('carries the means of a card paid on the website, and adds nothing to any other payment (ОП3)', () => {
+    const site = makeSaleDetail({
+      payments: [{ id: 200, method: 'card', amount_cents: 45000, means: 'internet_acquiring' }],
+    });
+    expect(buildReceiptPayload(site, DEMO).payments).toEqual([
+      { method: 'card', amount_cents: 45000, means: 'internet_acquiring' },
+    ]);
+    const till = makeSaleDetail({ payments: [{ id: 200, method: 'card', amount_cents: 45000 }] });
+    expect(buildReceiptPayload(till, DEMO).payments).toEqual([{ method: 'card', amount_cents: 45000 }]);
+  });
+
   it('computes the change for a cash overpayment (рядок 25)', () => {
     const sale = makeSaleDetail({
       total_cents: 45000,

@@ -21,6 +21,13 @@ describe('paymentWords', () => {
     expect(paymentWords(method)).toEqual({ form, means });
   });
 
+  it('a card paid on the website is «Інтернет еквайринг», any other card «Картка»', () => {
+    expect(paymentWords('card', 'internet_acquiring')).toEqual({ form: 'БЕЗГОТІВКОВА', means: 'Інтернет еквайринг' });
+    expect(paymentWords('card', null).means).toBe('Картка');
+    expect(paymentWords('card', 'something_newer').means).toBe('Картка');
+    expect(paymentWords('cash', 'internet_acquiring').means).toBe('Готівкові кошти');
+  });
+
   it('prints only the three forms the regulation names', () => {
     for (const [method] of CASES) {
       expect(['ГОТІВКА', 'БЕЗГОТІВКОВА', 'ІНШЕ']).toContain(paymentWords(method).form);

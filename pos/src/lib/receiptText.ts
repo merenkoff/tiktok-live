@@ -150,7 +150,7 @@ export function receiptLines(receipt: ReceiptData, cols: number = RECEIPT_COLUMN
 
   // Рядок 18 (form, sum, currency), then рядок 19 (the means) on its own line.
   for (const p of receipt.payments) {
-    const words = paymentWords(p.method);
+    const words = paymentWords(p.method, p.means);
     pushRow(words.form, withCurrency(money(p.amount_cents)), { bold: true });
     push(words.means);
   }

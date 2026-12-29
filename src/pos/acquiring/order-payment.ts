@@ -34,6 +34,13 @@ export const FAILED_WATCH_MINUTES = 15;
 
 export type AttemptState = 'created' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
 
+/**
+ * What `pos_payments.means` says of the attempt's payment on its sale (160,
+ * §16) — for every acquirer alike: the receipt names the kind of payment, not
+ * who took it.
+ */
+export const ONLINE_PAYMENT_MEANS = 'internet_acquiring';
+
 const LIVE_ORDER: readonly string[] = ['new', 'confirmed', 'packed'];
 
 export interface PaidAttempt {

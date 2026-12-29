@@ -331,7 +331,11 @@ export function buildReceiptPayload(
     subtotal_cents: sale.subtotal_cents,
     discount_cents: sale.cart_discount_cents ?? null,
     total_cents: sale.total_cents,
-    payments: sale.payments.map((p) => ({ method: p.method, amount_cents: p.amount_cents })),
+    payments: sale.payments.map((p) => ({
+      method: p.method,
+      amount_cents: p.amount_cents,
+      ...(p.means ? { means: p.means } : {}),
+    })),
     // A sale asks to be rated; a refund (below) never does.
     feedback_url: store.feedback_url ?? null,
   };

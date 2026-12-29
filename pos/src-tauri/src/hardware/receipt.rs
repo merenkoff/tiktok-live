@@ -44,6 +44,10 @@ pub struct ReceiptItem {
 pub struct ReceiptPayment {
     pub method: String,
     pub amount_cents: i64,
+    /// Рядок 19 where `method` does not say it: `internet_acquiring`, a card
+    /// paid on the store's website. Absent otherwise and from an older host.
+    #[serde(default)]
+    pub means: Option<String>,
 }
 
 /// A refund prints as its own document referencing the sale it undoes.
@@ -262,8 +266,12 @@ fn with_currency(cents: i64) -> String {
 /// «БЕЗГОТІВКОВА», «ІНШЕ» — and under it the means of payment, which the
 /// regulation does not word; we print what Cashalot prints in its examples.
 /// The same table lives in `pos/src/lib/paymentWords.ts` for the HTML and
-/// phone receipts.
-fn payment_form(method: &str) -> (&'static str, String) {
+/// phone receipts. `means` is the server's word where the method does not say
+/// it — a card paid on the website; one this build does not know changes nothing.
+fn payment_form(method: &str, means: Option<&str>) -> (&'static str, String) {
+    if method == "card" && means == Some("internet_acquiring") {
+        return ("БЕЗГОТІВКОВА", "Інтернет еквайринг".into());
+    }
     match method {
         "cash" => ("ГОТІВКА", "Готівкові кошти".into()),
         "card" => ("БЕЗГОТІВКОВА", "Картка".into()),
@@ -495,7 +503,7 @@ fn build_ticket_with(
     // Рядок 18 (the form, its sum, the currency), then рядок 19 (the means)
     // on its own line, once per payment.
     for payment in &receipt.payments {
-        let (form, means) = payment_form(&payment.method);
+        let (form, means) = payment_form(&payment.method, payment.means.as_deref());
         printer.bold(true).map_err(|e| e.to_string())?;
         printer
             .writeln(&two_col(width, form, &with_currency(payment.amount_cents)))
@@ -760,7 +768,7 @@ mod tests {
             subtotal_cents: 10000,
             discount_cents: None,
             total_cents: 10000,
-            payments: vec![ReceiptPayment { method: "cash".into(), amount_cents: 10000 }],
+            payments: vec![ReceiptPayment { method: "cash".into(), amount_cents: 10000, means: None }],
             ..Default::default()
         }
     }
@@ -1119,7 +1127,7 @@ mod tests {
         let mut receipt = base();
         receipt.items[0].tax_symbol = Some("А".into());
         receipt.vat_lines = vec![ReceiptVatLine { symbol: "А".into(), rate: 20.0, amount_cents: 1667, name: None }];
-        receipt.payments = vec![ReceiptPayment { method: "cash".into(), amount_cents: 15000 }];
+        receipt.payments = vec![ReceiptPayment { method: "cash".into(), amount_cents: 15000, means: None }];
         receipt.change_cents = Some(5000);
         let bytes = build_ticket(&receipt, CHARS_58MM).unwrap();
         assert!(contains(&bytes, &win1251("100.00 А")));
@@ -1141,8 +1149,8 @@ mod tests {
     fn a_mixed_payment_prints_a_form_and_a_means_for_each_part() {
         let mut receipt = base();
         receipt.payments = vec![
-            ReceiptPayment { method: "card".into(), amount_cents: 6000 },
-            ReceiptPayment { method: "qr".into(), amount_cents: 4000 },
+            ReceiptPayment { method: "card".into(), amount_cents: 6000, means: None },
+            ReceiptPayment { method: "qr".into(), amount_cents: 4000, means: None },
         ];
         let bytes = build_ticket(&receipt, CHARS_80MM).unwrap();
         assert!(contains(&bytes, &win1251("60.00 ГРН")));
@@ -1157,10 +1165,31 @@ mod tests {
 
     #[test]
     fn payment_words_follow_the_regulation_and_cashalots_examples() {
-        assert_eq!(payment_form("cash"), ("ГОТІВКА", "Готівкові кошти".to_string()));
-        assert_eq!(payment_form("card"), ("БЕЗГОТІВКОВА", "Картка".to_string()));
-        assert_eq!(payment_form("qr"), ("БЕЗГОТІВКОВА", "Переказ за QR-кодом".to_string()));
-        assert_eq!(payment_form("voucher"), ("ІНШЕ", "voucher".to_string()));
+        assert_eq!(payment_form("cash", None), ("ГОТІВКА", "Готівкові кошти".to_string()));
+        assert_eq!(payment_form("card", None), ("БЕЗГОТІВКОВА", "Картка".to_string()));
+        assert_eq!(payment_form("qr", None), ("БЕЗГОТІВКОВА", "Переказ за QR-кодом".to_string()));
+        assert_eq!(payment_form("voucher", None), ("ІНШЕ", "voucher".to_string()));
+    }
+
+    #[test]
+    fn a_card_paid_on_the_website_is_internet_acquiring() {
+        let site = Some("internet_acquiring");
+        assert_eq!(payment_form("card", site), ("БЕЗГОТІВКОВА", "Інтернет еквайринг".to_string()));
+        assert_eq!(payment_form("card", Some("something_newer")).1, "Картка");
+        assert_eq!(payment_form("cash", site).1, "Готівкові кошти");
+
+        // As the host sends it, and as a host built before it does.
+        let sent: ReceiptPayment =
+            serde_json::from_str(r#"{"method":"card","amount_cents":45000,"means":"internet_acquiring"}"#).unwrap();
+        let older: ReceiptPayment = serde_json::from_str(r#"{"method":"card","amount_cents":45000}"#).unwrap();
+        assert!(older.means.is_none());
+
+        let mut receipt = base();
+        receipt.payments = vec![sent];
+        let bytes = build_ticket(&receipt, CHARS_58MM).unwrap();
+        assert!(contains(&bytes, &win1251("450.00 ГРН")));
+        assert!(contains(&bytes, &win1251("Інтернет еквайринг")));
+        assert!(!contains(&bytes, &win1251("Картка")));
     }
 
     #[test]
@@ -1171,7 +1200,7 @@ mod tests {
         receipt.subtotal_cents = 22123;
         receipt.total_cents = 22123;
         receipt.rounding_cents = Some(-23);
-        receipt.payments = vec![ReceiptPayment { method: "cash".into(), amount_cents: 50000 }];
+        receipt.payments = vec![ReceiptPayment { method: "cash".into(), amount_cents: 50000, means: None }];
         receipt.change_cents = Some(27900);
         let bytes = build_ticket(&receipt, CHARS_58MM).unwrap();
         assert!(contains(&bytes, &win1251("ЗАОКРУГЛЕННЯ")));
@@ -1309,9 +1338,9 @@ mod tests {
 
     #[test]
     fn card_and_qr_are_cashless() {
-        assert_eq!(payment_form("card").0, "БЕЗГОТІВКОВА");
-        assert_eq!(payment_form("qr").0, "БЕЗГОТІВКОВА");
-        assert_eq!(payment_form("cash").0, "ГОТІВКА");
-        assert_eq!(payment_form("bonus"), ("ІНШЕ", "bonus".to_string()));
+        assert_eq!(payment_form("card", None).0, "БЕЗГОТІВКОВА");
+        assert_eq!(payment_form("qr", None).0, "БЕЗГОТІВКОВА");
+        assert_eq!(payment_form("cash", None).0, "ГОТІВКА");
+        assert_eq!(payment_form("bonus", None), ("ІНШЕ", "bonus".to_string()));
     }
 }
