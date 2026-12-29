@@ -220,6 +220,9 @@ function cover(ctx: PageCtx): Html {
 </section>`;
 }
 
+/** What a broadcast without codes is, in place of «пишете код»: nobody reads one there. */
+const NO_CODES = 'Показуємо речі наживо. Напишіть у чаті ефіру, що сподобалось, — із замовленням допоможемо.';
+
 /** While a broadcast is on it takes the cover: the shop's own heading stays, small, as the running head. */
 function coverOnAir(ctx: PageCtx, air: Air): Html {
   return html`<section class="ev-cover ev-cover-air" aria-label="Ефір">
@@ -228,10 +231,10 @@ function coverOnAir(ctx: PageCtx, air: Air): Html {
     <span class="ev-lyasse" aria-hidden="true"></span>
     <p class="ev-kicker">казка наживо</p>
     <h2>${DOT} Зараз ефір у TikTok</h2>
-    <p>Пишіть у чаті ефіру код речі — і ми тримаємо її за вами. Свої речі знайдете в резервах.</p>
+    <p>${air.codes ? 'Пишіть у чаті ефіру код речі — і ми тримаємо її за вами. Свої речі знайдете в резервах.' : NO_CODES}</p>
     <div class="ev-live-links">
       ${air.room ? html`<a class="ev-btn ev-btn-air" href="${air.room}" rel="noopener">Дивитися ефір</a>` : ''}
-      ${air.reserves ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви з ефіру</a>` : ''}
+      ${air.finds ? html`<a class="ev-btn ev-btn-quiet" href="${ctx.root}/live">Мої резерви з ефіру</a>` : ''}
     </div>
   </div>
 </section>`;
@@ -272,7 +275,7 @@ function community(ctx: PageCtx, air: Air, links: Channel[]): Html | string {
     <span class="ev-channel-sign">${CHANNEL_ICON.tiktok}</span>
     <div class="ev-tt-text">
       <h3>Ефіри в TikTok</h3>
-      <p>Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.</p>
+      <p>${air.on && !air.codes ? NO_CODES : 'Показуємо речі в ефірі: пишете в чаті код — і ми тримаємо річ за вами.'}</p>
       ${status ? html`<p class="ev-status">${status}</p>` : ''}${details?.markup}
       <div class="ev-live-links">
         ${buttons}

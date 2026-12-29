@@ -134,9 +134,9 @@ describe.skipIf(!hasDb)('«Мої резерви з ефіру» (ЕФ6)', () =>
   it('exists only where the store broadcasts, and says whether a broadcast is on', async () => {
     expect((await info(quiet.slug)).statusCode).toBe(404);
     expect((await start({ handle: 'mama_ivy', phone: '0675554433' }, quiet.slug)).statusCode).toBe(404);
-    expect((await info()).json()).toEqual({ live: false, codes: true, nick_cart: false });
+    expect((await info()).json()).toEqual({ live: false, on_air: false, codes: true, nick_cart: false });
     await openBroadcast(store.storeId, null);
-    expect((await info()).json()).toEqual({ live: true, codes: true, nick_cart: false });
+    expect((await info()).json()).toEqual({ live: true, on_air: true, codes: true, nick_cart: false });
   });
 
   it('stays for «Кошик за ніком» when the code is off, and then gives no code (ЕФ10)', async () => {
@@ -147,10 +147,12 @@ describe.skipIf(!hasDb)('«Мої резерви з ефіру» (ЕФ6)', () =>
     );
     try {
       await openBroadcast(store.storeId, null);
-      expect((await info()).json()).toEqual({ live: true, codes: false, nick_cart: true });
+      expect((await info()).json()).toEqual({ live: true, on_air: true, codes: false, nick_cart: true });
       expect((await start({ handle: 'mama_ivy', phone: '0675554433' })).statusCode).toBe(404);
       await pool.query(`UPDATE pos_live_settings SET nick_cart = FALSE WHERE store_id = $1`, [store.storeId]);
-      expect((await info()).statusCode).toBe(404);
+      // No way in is left: the storefront has no page, yet still learns of the broadcast.
+      expect((await info()).json()).toEqual({ live: true, on_air: true, codes: false, nick_cart: false });
+      expect((await start({ handle: 'mama_ivy', phone: '0675554433' })).statusCode).toBe(404);
     } finally {
       await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
     }

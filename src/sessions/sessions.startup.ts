@@ -9,6 +9,7 @@ import { sessionManager } from './sessions.manager.js';
 import { TikTokInstance } from '../tiktok/tiktok.instance.js';
 import { TelegramInstance } from '../telegram/telegram.instance.js';
 import { catalogStoreForNickname, openBroadcast } from '../pos/live-desk.service.js';
+import { goOnAir } from '../pos/live-air.js';
 // import * as usersService from '../users/users.service.js';
 
 /**
@@ -37,6 +38,9 @@ export async function startUserSession(userId: number): Promise<void> {
 
       // Set in manager
       sessionManager.setTikTokManager(userId, tiktokInstance);
+
+      // Whether or not a desk opens below, the store's site says a broadcast is on.
+      goOnAir(activeSession.session.id, activeSession.settings.tiktok_username);
 
       // A store that sells this account's broadcast from its catalogue gets
       // the comments as claims on its desk (track ЕФ, ЕФ2). Without one — or

@@ -11,6 +11,7 @@ import * as sessionsService from './sessions.service.js';
 import * as usersService from '../users/users.service.js';
 import { liveNovaPoshtaCredentials } from '../pos/delivery/settings.service.js';
 import { endBroadcast } from '../pos/live-desk.service.js';
+import { goOffAir } from '../pos/live-air.js';
 
 export interface ActiveSession {
   user: User;
@@ -98,6 +99,9 @@ export class SessionManager extends EventEmitter {
       if (!active) {
         throw new Error(`No active session for user ${user_id}`);
       }
+
+      // First, so nothing that fails below leaves the site saying «Зараз ефір».
+      goOffAir(active.session.id);
 
       // Stop managers
       if (active.tiktokManager) {

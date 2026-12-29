@@ -40,6 +40,7 @@
 import { randomBytes, randomInt } from 'crypto';
 import { pool } from '../db.js';
 import { logger } from '../logger.js';
+import { isOnAir } from './live-air.js';
 import { namesSaleCode, upsertBuyer, type LiveBuyerInput } from './live-desk.service.js';
 import { LINK_TOKEN_RE } from './live-link.service.js';
 import { isUniqueViolation, normalizeBuyerPhone, OnlineOrderError } from './online-store/orders.service.js';
@@ -141,17 +142,28 @@ function ownKey(obj: unknown, key: string): boolean {
 
 /** What `/<code>/live` needs before anyone types: is there a broadcast to write in. */
 export interface LiveVerifyInfo {
+  /** A broadcast whose chat is read for the store's codes (its desk is open). */
   live: boolean;
+  /**
+   * The store's TikTok account is broadcasting, with a desk or without one (no
+   * «код продажу», two stores on one account). The site says «Зараз ефір» by
+   * this one and offers a code for the chat by `live` alone.
+   */
+  on_air: boolean;
   /** Ф16: the code in the chat is a way in (`path_reserves`). */
   codes: boolean;
   /** ЕФ10, Е19: the owner switched «Кошик за ніком без коду» on. */
   nick_cart: boolean;
 }
 
-/** Null when the store does not broadcast (no `tiktok-live`): the page is a 404 then. */
+/**
+ * Null when the store does not broadcast (no `tiktok-live`). With both ways in
+ * switched off the storefront has no `/live` page, but it still asks here
+ * whether a broadcast is on.
+ */
 export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo | null> {
   const { rows } = await pool.query(
-    `SELECT s.module_remotes, COALESCE(ls.path_reserves, TRUE) AS path_reserves,
+    `SELECT s.module_remotes, s.live_tiktok_username, COALESCE(ls.path_reserves, TRUE) AS path_reserves,
             COALESCE(ls.nick_cart, FALSE) AS nick_cart,
             EXISTS (SELECT 1 FROM pos_live_broadcasts b WHERE b.store_id = s.id AND b.ended_at IS NULL) AS live
        FROM pos_stores s
@@ -161,12 +173,13 @@ export async function liveVerifyInfo(store: ShopStore): Promise<LiveVerifyInfo |
   );
   const row = rows[0];
   if (!row || !ownKey(row.module_remotes, LIVE_MODULE)) return null;
-  const codes = row.path_reserves !== false;
-  const nickCart = row.nick_cart === true;
-  // ЕФ8: the owner switched this way off — and with no «Кошик за ніком» (ЕФ10)
-  // either, the page is not there.
-  if (!codes && !nickCart) return null;
-  return { live: row.live === true, codes, nick_cart: nickCart };
+  const live = row.live === true;
+  return {
+    live,
+    on_air: live || isOnAir(row.live_tiktok_username),
+    codes: row.path_reserves !== false,
+    nick_cart: row.nick_cart === true,
+  };
 }
 
 export interface LiveVerifyStart {
@@ -189,6 +202,13 @@ export async function startLiveVerification(store: ShopStore, body: Record<strin
   }
   const phone = normalizeBuyerPhone(body.phone);
   if (!phone) throw new OnlineOrderError('Вкажіть номер телефону.', 400, 'bad_phone');
+  if (!info.live && info.on_air) {
+    throw new OnlineOrderError(
+      'Цей ефір іде без кодів. Напишіть у чаті, що хочете взяти, — із замовленням допоможе продавчиня.',
+      409,
+      'no_codes'
+    );
+  }
   if (!info.live) {
     throw new OnlineOrderError(
       'Ефір зараз не йде. Код пишуть у чаті ефіру — поверніться, коли ефір почнеться, або попросіть продавчиню надіслати вам посилання.',

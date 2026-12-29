@@ -18,7 +18,7 @@
 // page stays one for everybody, with no cookie and no word from the server.
 
 import { html, jsonForScript, raw, type Html } from '../../html.js';
-import { canonical, preloadPicture, refreshTag, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
+import { broadcastOn, canonical, hasReservePage, preloadPicture, refreshTag, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import { payTestBar, type PaymentStage } from '../../payment.js';
 import type { LiveVerifyInfo } from '../../types.js';
 import { paymentWords } from '../../words.js';
@@ -71,6 +71,14 @@ export function kindOf(opts: Pick<LayoutOpts, 'kind' | 'ogType' | 'path'>): Page
  */
 export interface Air {
   on: boolean;
+  /**
+   * The broadcast's chat is read for the goods' codes. Without it («коди
+   * продажу» are not set up) a broadcast is on all the same, but no page may
+   * tell a buyer to write a code there.
+   */
+  codes: boolean;
+  /** «Мої резерви» can open a cart now: by a code in that chat, or by the nick alone. */
+  finds: boolean;
   /** The API answered whether a broadcast is on. Without its word the page says neither «ефір» nor «ефіру немає». */
   known: boolean;
   /** `/live` — «Мої резерви з ефіру» — exists for this shop. */
@@ -82,7 +90,16 @@ export interface Air {
 export function airOf(ctx: PageCtx): Air {
   const info = ctx.blocks.live as LiveVerifyInfo | null | undefined;
   const shown = ctx.demo === 'live';
-  return { on: shown || info?.live === true, known: shown || !!info, reserves: shown || !!info, room: roomOf(ctx.shop) };
+  const reserves = shown || (!!info && hasReservePage(info));
+  const codes = shown || info?.live === true;
+  return {
+    on: shown || (!!info && broadcastOn(info)),
+    codes,
+    finds: reserves && (codes || info?.nick_cart === true),
+    known: shown || !!info,
+    reserves,
+    room: roomOf(ctx.shop),
+  };
 }
 
 /** What the frame's own parts are drawn with: the page, the broadcast, the channels. */

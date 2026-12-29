@@ -865,9 +865,21 @@ function nickBox(ctx: PageCtx, note?: NickCartNote): Html {
 </form>`;
 }
 
+/** «Мої резерви» is a page only while the owner keeps a way into it: the chat code, or the nick. */
+export function hasReservePage(info: LiveVerifyInfo): boolean {
+  return info.codes !== false || info.nick_cart === true;
+}
+
+/** A broadcast is on — with codes or without (an older API says only `live`). */
+export function broadcastOn(info: LiveVerifyInfo): boolean {
+  return info.on_air ?? info.live;
+}
+
 export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo, nick?: NickCartNote): Html {
   // An older API says neither: the code is on, the nick is not.
   const codes = info.codes !== false;
+  // A broadcast with no codes: nobody reads one, so none is promised or given.
+  const noCodes = !info.live && broadcastOn(info);
   const byNick = info.nick_cart === true ? nickBox(ctx, nick) : '';
   const form = !codes
     ? ''
@@ -884,6 +896,8 @@ export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo, nick?: NickC
   <p class="warn" data-reserve-error role="alert" hidden></p>
   <button type="submit" class="btn big" data-reserve-submit>Отримати код</button>
 </form>`
+    : noCodes
+    ? html`<p class="box" data-reserve-no-codes>Зараз іде ефір без кодів: напишіть у чаті, що хочете взяти, — із замовленням допоможе продавець. Якщо продавець уже надіслав вам посилання на кошик, відкрийте його.</p>`
     : html`<p class="box" data-reserve-off>Зараз ефіру немає. Код можна отримати, поки йде ефір, — тоді оновіть цю сторінку. Якщо продавець уже надіслав вам посилання на кошик, відкрийте його.</p>`;
   return frameOf(ctx)(ctx, {
     title: `Мої резерви з ефіру — ${ctx.shop.name}`,
@@ -892,8 +906,8 @@ export function liveReservePage(ctx: PageCtx, info: LiveVerifyInfo, nick?: NickC
     noindex: true,
     body: html`<div class="reserve" data-live-reserve>
 <h1>Мої резерви з ефіру</h1>
-<p>Пишете в чаті ефіру код речі — і ми тримаємо її за вами. Тут ви знайдете свої речі й оформите замовлення.</p>${
-  byNick ? html`\n${byNick}${codes ? html`\n<h2 class="reserve-or">Або кодом у чаті ефіру</h2>` : ''}` : ''
+<p>${noCodes ? '' : 'Пишете в чаті ефіру код речі — і ми тримаємо її за вами. '}Тут ви знайдете свої речі й оформите замовлення.</p>${
+  byNick ? html`\n${byNick}${codes && !noCodes ? html`\n<h2 class="reserve-or">Або кодом у чаті ефіру</h2>` : ''}` : ''
 }
 <section class="box" data-reserve-known hidden>
   <p>На цьому пристрої вже відкривали ваш кошик з ефіру.</p>

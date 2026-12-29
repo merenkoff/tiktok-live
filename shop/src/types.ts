@@ -204,9 +204,12 @@ export interface BuyerOrder {
   card_payment?: CardPayment | null;
 }
 
-/** `GET …/live-verify` (ЕФ6): the store keeps reservations by code; is a broadcast on now. */
+/** `GET …/live-verify` (ЕФ6): is a broadcast on now, and which ways to their cart the store gives buyers. */
 export interface LiveVerifyInfo {
+  /** Its chat is read for codes: a code may be asked for now. */
   live: boolean;
+  /** A broadcast is on, with codes or without; absent from an older API (= `live`). */
+  on_air?: boolean;
   /** Ф16: the code in the chat is a way in; absent from an older API (= on). */
   codes?: boolean;
   /** ЕФ10, Е19: «Кошик за ніком без коду» is on; absent from an older API. */

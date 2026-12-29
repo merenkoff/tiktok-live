@@ -455,8 +455,11 @@ describe.skipIf(!hasDb)('the broadcast buyer’s link and cart (ЕФ5)', () => {
       expect(refused.json().code).toBe('path_off');
       const desk = (await app.inject({ method: 'GET', url: '/api/pos/live/desk', headers: auth(store.sellerToken) })).json();
       expect(desk).toMatchObject({ links: false, reserve_url: null });
-      const page = await app.inject({ method: 'GET', url: `/api/pos/public/shop/${store.slug}/live-verify` });
-      expect(page.statusCode).toBe(404);
+      // The broadcast itself is still said (§16.1); with no way in, the storefront has no page and no code is given.
+      const verify = `/api/pos/public/shop/${store.slug}/live-verify`;
+      expect((await app.inject({ method: 'GET', url: verify })).json()).toEqual({ live: true, on_air: true, codes: false, nick_cart: false });
+      const code = await app.inject({ method: 'POST', url: verify, payload: { handle: 'mama_ivy', phone: '0675554433' } });
+      expect(code.statusCode).toBe(404);
     } finally {
       await pool.query(`DELETE FROM pos_live_settings WHERE store_id = $1`, [store.storeId]);
     }
