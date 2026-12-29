@@ -113,7 +113,13 @@ export function skuSeries(rows: SkuSeriesRow[]): SkuSeries[] {
     // A series with nothing live left (last season's) still continues itself.
     const live = entries.filter((entry) => !entry.row.archived);
     const numbering = live.length > 0 ? live : entries;
-    const top = numbering[0]!;
+    // One number can stand on two live goods in two widths («0000380» and
+    // «00000380», a zero too many): the width the shop mostly writes wins, not
+    // whichever row the query returned first.
+    const uses = (width: number) => numbering.filter((entry) => entry.digits.length === width).length;
+    const top = numbering
+      .filter((entry) => entry.value === numbering[0]!.value)
+      .reduce((a, b) => (uses(b.digits.length) > uses(a.digits.length) ? b : a));
     const width = top.digits.length;
     // `padStart` only pads — a series that outgrows its width (0999 → 1000)
     // widens instead of being truncated back into a collision.

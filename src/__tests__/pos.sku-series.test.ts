@@ -48,6 +48,12 @@ describe('skuSeries', () => {
     expect(skuSeries(rows('0017', '0002', '0009'))[0]!.next).toBe('0018');
   });
 
+  it('keeps the usual width when the highest number is written twice, once with a zero too many', () => {
+    for (const twins of [['00000380', '0000380'], ['0000380', '00000380']]) {
+      expect(skuSeries(rows('0000379', ...twins))[0]).toMatchObject({ last: '0000380', next: '0000381' });
+    }
+  });
+
   it('counts in whole numbers no matter how long the article is', () => {
     // `sku` is VARCHAR(64); through Number the last digits would be lost and
     // the suggestion would land on an article that already exists.
