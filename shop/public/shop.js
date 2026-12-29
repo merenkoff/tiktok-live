@@ -7,6 +7,8 @@
 // - An order's client_uuid is made once and kept until a definite answer, so
 //   a submit that got no answer is sent again as the SAME order, never twice.
 // - Nothing a store or a buyer typed is put into the page as HTML.
+// - A card is never typed here: an order paid by card goes on to its payment
+//   page, whose own page (`…/order/<uuid>/pay`) leads to the acquirer.
 (function () {
   'use strict';
   var body = document.body;
@@ -84,6 +86,20 @@
     });
   }
   updateCount();
+
+  // ── the way to the acquirer's page (ОП5) ──────────────────────
+  // «Переходимо до оплати…» with a form (LiqPay) sends it by itself; its button stays for a page without this script.
+  var payGo = document.querySelector('[data-pay-go]');
+  if (payGo) { payGo.submit(); return; }
+  /** Straight from a new order to its payment (ОП-Д30): the same form the order's page has. */
+  function goPay(orderUuid) {
+    var f = el('form', { method: 'post', action: root + '/order/' + orderUuid + '/pay' }, [
+      el('input', { type: 'hidden', name: 'client_uuid', value: uuid() }),
+    ]);
+    f.hidden = true;
+    document.body.appendChild(f);
+    f.submit();
+  }
 
   // ── the product page ──────────────────────────────────────────
   var pick = document.querySelector('[data-pick]');
@@ -473,8 +489,18 @@
         });
         if (first) first.checked = true;
       }
+      syncPayment();
       if (city && byPost) loadWarehouses();
     }
+    // Paid by card, the goods are held for minutes and the payment page opens next: the form says so while it is chosen.
+    var holdBox = form.querySelector('[data-hold]');
+    var holdWords = holdBox ? holdBox.textContent : '';
+    function syncPayment() {
+      if (!holdBox) return;
+      var chosen = form.querySelector('input[name="payment"]:checked');
+      holdBox.textContent = chosen && chosen.value === 'card_online' ? holdBox.getAttribute('data-card-words') : holdWords;
+    }
+    form.querySelectorAll('input[name="payment"]').forEach(function (r) { r.addEventListener('change', syncPayment); });
     form.querySelectorAll('input[name="delivery"]').forEach(function (r) { r.addEventListener('change', syncDelivery); });
 
     function suggestions(listNode, items, caption, onPick) {
@@ -607,6 +633,7 @@
       form.querySelectorAll('input[name="payment"]').forEach(function (r) {
         if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
       });
+      syncPayment();
     }
     if (FORM_KEY) {
       restoreLiveForm();
@@ -658,6 +685,11 @@
           if (res.status === 200 || res.status === 201) {
             dropOrderKey();
             if (!formLive) saveCart([]);
+            if (payload.payment === 'card_online') {
+              submit.textContent = 'Переходимо до оплати…';
+              goPay(key);
+              return;
+            }
             window.location.href = root + '/order/' + key;
             return;
           }

@@ -129,9 +129,15 @@ export interface CardPaymentView {
    * What becomes of the receipt of a paid order (ОП5-А), null for one not paid:
    * `registered`; `registering` — sold, the ПРРО has not answered yet; `handover`
    * — the shop sells the order, with its receipt, when it hands it over; `none`
-   * — a test payment, which has none.
+   * — a test payment, which has none. Null too for a sale the ПРРО was never
+   * asked about (a shop without one): nobody will register a receipt for it.
    */
   receipt_state: 'registered' | 'registering' | 'handover' | 'none' | null;
+  /**
+   * The order has a sale. Beside a card that is not paid: the shop took the
+   * money another way, so the page asks for none.
+   */
+  sold: boolean;
 }
 
 /**
@@ -148,8 +154,9 @@ export async function cardPaymentView(
             (SELECT count(*)::int FROM pos_online_payment_events e
                JOIN pos_online_payments q ON q.id = e.payment_id
               WHERE q.order_id = $1 AND e.source = 'checkout') AS presses,
-            r.fiscal_code, r.tax_url, r.status AS fiscal_doc
+            r.fiscal_code, r.tax_url, r.status AS fiscal_doc, s.fiscal_status
        FROM pos_online_payments p
+       LEFT JOIN pos_sales s ON s.id = p.sale_id
        LEFT JOIN pos_fiscal_receipts r ON r.sale_id = p.sale_id AND r.doc_type = 'sale'
       WHERE p.order_id = $1
       ORDER BY (p.state IN ('paid', 'reversed')) DESC, p.id DESC
@@ -191,9 +198,12 @@ export async function cardPaymentView(
           ? 'none'
           : row.fiscal_doc === 'done'
             ? 'registered'
-            : row.sale_id != null
-              ? 'registering'
-              : 'handover',
+            : row.sale_id == null
+              ? 'handover'
+              : row.fiscal_status === 'none'
+                ? null
+                : 'registering',
+    sold: order.sale_id != null,
   };
 }
 

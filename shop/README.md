@@ -26,3 +26,11 @@ the root — `rewriteUrl` moves it under the internal `/_h/<host>` prefix, and e
 send pages there (302) and every canonical link points at it. Domains are written only on the super admin's store page,
 tab «Інтернет-магазин»; DNS and the certificate are Railway's and Cloudflare's. Railway: a service whose root directory is `shop/`, built from
 `shop/Dockerfile`. A store's own look is `src/theme.ts`.
+
+Card payment on the site (track ОП, ОП5; `src/payment.ts`): the order's page has «Перейти до оплати», a plain form to
+`/<code>/order/<uuid>/pay`. That page asks the API where the buyer goes and leads there — by its own refresh to plata by
+mono's address, or by a form to LiqPay, whose origin only this page's `form-action` allows. An address outside
+`ACQUIRER_ORIGINS` / `PAGE_HOSTS` is never followed. The buyer comes back to `/order/<uuid>?paid=1`, which asks the API
+again every 5 s for a minute. `?pay_test=<token>` (the owner's test link from the module) keeps a day's cookie on this
+store's pages; every call then carries `x-shop-pay-test`, and nothing of it is cached. Deploy after the API that answers
+`card` (ОП5-А): before it, card payment is simply not offered.

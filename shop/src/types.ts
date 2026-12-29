@@ -3,7 +3,20 @@
 // storefront is its own app and reads the wire, never the server's source.
 
 export type DeliveryMethod = 'np_warehouse' | 'np_postomat' | 'pickup';
-export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' | 'pay_on_pickup';
+export type PaymentMethod = 'cod_np' | 'iban_bank' | 'card_or_payment_account' | 'pay_on_pickup' | 'card_online';
+
+/** Card payment on the website as offered to this request (ОП5-А). */
+export interface ShopCard {
+  /** Whose page it is paid on. */
+  provider: 'liqpay' | 'mono';
+  /** The owner's own trial by the test link: nothing is charged. */
+  testing: boolean;
+  /** How many minutes an unpaid order holds its goods. */
+  hold_minutes: number;
+  /** The storefront may say the state child payment cards are accepted, and the old «пакунок малюка» ones. */
+  child_cards: boolean;
+  old_packet: boolean;
+}
 
 export interface ShopCategory {
   id: number;
@@ -44,6 +57,8 @@ export interface Shop {
   delivery_methods: DeliveryMethod[];
   payment_methods: PaymentMethod[];
   hold_hours: number;
+  /** Null while card payment is not offered; absent from an API older than ОП5-А — then it is not offered here either. */
+  card?: ShopCard | null;
   /** Who sells, and the public offer (migration 158). Absent from an older API, null while not filled in. */
   seller?: { name: string; tax_id: string | null; address: string | null } | null;
   offer?: string | null;
@@ -146,6 +161,32 @@ export interface ShopPage {
   facets?: CatalogFacets | null;
 }
 
+/** The kinds of a refused card (`src/pos/acquiring/declines.ts` there). */
+export type DeclineKind =
+  | 'card_restricted'
+  | 'insufficient_funds'
+  | 'card_limit'
+  | 'card_expired'
+  | 'card_invalid'
+  | 'secure_check'
+  | 'timed_out'
+  | 'bank_declined'
+  | 'other';
+
+/** The card payment of an order as its buyer reads it. */
+export interface CardPayment {
+  state: 'awaiting' | 'pending' | 'paid' | 'failed' | 'expired' | 'reversed';
+  decline: DeclineKind | null;
+  /** «Перейти до оплати» may be pressed (again). */
+  can_retry: boolean;
+  expires_at: string | null;
+  receipt: { fiscal_number: string | null; tax_url: string | null } | null;
+  /** What becomes of a paid order's receipt; null for one not paid, and for a shop that registers none. */
+  receipt_state?: 'registered' | 'registering' | 'handover' | 'none' | null;
+  /** The shop has sold the order — another way, when the card is not paid. Absent from an older API. */
+  sold?: boolean;
+}
+
 export interface BuyerOrder {
   client_uuid: string;
   number: string;
@@ -159,6 +200,8 @@ export interface BuyerOrder {
   delivery: { method: DeliveryMethod; city_name: string | null; warehouse_name: string | null };
   ttn: string | null;
   items: Array<{ name: string; label: string; quantity: number; unit_price_cents: number }>;
+  /** Only for `card_online`. */
+  card_payment?: CardPayment | null;
 }
 
 /** `GET …/live-verify` (ЕФ6): the store keeps reservations by code; is a broadcast on now. */
