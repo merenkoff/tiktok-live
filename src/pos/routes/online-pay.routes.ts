@@ -9,8 +9,9 @@
 // arrives through `module_remotes`, so the gate is its key there (with the
 // online store it pays for) — every route answers 404 without it.
 //
-//   LiqPay    — `POST /public/acquiring/liqpay/notify`, its notification
-//               about a payment; the store is the one whose attempt it names.
+//   acquirers — `POST /public/acquiring/liqpay/notify` and `…/mono/notify`,
+//               the notification about a payment; the store is the one whose
+//               attempt it names.
 //               Applied whatever the switch says now: a payment the buyer
 //               finished is recorded even if card payment was switched off.
 //   the owner — the acquirer's keys, the proof they work, the switch and the
@@ -32,9 +33,9 @@ import {
   onlinePayConnected,
   saveAcquiring,
 } from '../acquiring/settings.service.js';
-import { handleNotification, registerReceiptLater } from '../acquiring/payments.service.js';
+import { handleNotification, registerReceiptLater, type NotificationResult } from '../acquiring/payments.service.js';
 
-function refused(reply: FastifyReply, error: unknown) {
+function refused(reply: FastifyReply, error: unknown, title = 'Еквайр') {
   if (error instanceof AcquiringInputError) return reply.code(400).send({ error: error.message });
   if (error instanceof AcquiringConflictError) {
     return reply.code(409).send({ error: error.message, code: error.code });
@@ -49,11 +50,16 @@ function refused(reply: FastifyReply, error: unknown) {
       code: error.providerCode,
     });
     return reply.code(502).send({
-      error: 'LiqPay не відповів на перевірку. Спробуйте ще раз за хвилину.',
+      error: `${title} не відповідає на перевірку. Спробуйте ще раз за хвилину.`,
       code: 'acquirer_unavailable',
     });
   }
   throw error;
+}
+
+function answered(reply: FastifyReply, result: NotificationResult) {
+  if (result.saleId !== null && result.storeId !== null) registerReceiptLater(result.storeId, result.saleId);
+  return reply.code(result.http).send({ ok: result.http === 200 });
 }
 
 export async function registerOnlinePayRoutes(fastify: FastifyInstance): Promise<void> {
@@ -72,9 +78,20 @@ export async function registerOnlinePayRoutes(fastify: FastifyInstance): Promise
       }
     );
     scope.post('/public/acquiring/liqpay/notify', { bodyLimit: 16384 }, async (request, reply) => {
-      const result = await handleNotification(request.body);
-      if (result.saleId !== null && result.storeId !== null) registerReceiptLater(result.storeId, result.saleId);
-      return reply.code(result.http).send({ ok: result.http === 200 });
+      return answered(reply, await handleNotification('liqpay', request.body));
+    });
+  });
+
+  // mono's: JSON whose exact bytes are signed in `X-Sign`, so they are kept as
+  // they came and read only after the signature is — in a `register` of its own
+  // for the same reason. mono sends it up to three times until a 200.
+  await fastify.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 65536 }, (_request, body, done) => done(null, body));
+    scope.post('/public/acquiring/mono/notify', { bodyLimit: 65536 }, async (request, reply) => {
+      const sign = request.headers['x-sign'];
+      const message = { raw: request.body, signature: typeof sign === 'string' ? sign : null };
+      return answered(reply, await handleNotification('mono', message));
     });
   });
 
@@ -96,8 +113,11 @@ export async function registerOnlinePayRoutes(fastify: FastifyInstance): Promise
     const body = (request.body ?? {}) as Record<string, unknown>;
     try {
       return await saveAcquiring(auth.storeId, auth.staffId, {
+        provider: body.provider,
         public_key: body.public_key,
         private_key: body.private_key,
+        token: body.token,
+        testing: body.testing,
         enabled: body.enabled,
         receipt_at: body.receipt_at,
         programs: body.programs,
@@ -107,15 +127,15 @@ export async function registerOnlinePayRoutes(fastify: FastifyInstance): Promise
     }
   });
 
-  // Prove the stored keys: LiqPay is asked the status of a payment nobody
-  // made, so nothing is created. Save the keys first, then check them.
+  // Prove the stored keys: LiqPay is asked the status of a payment nobody made,
+  // mono — the merchant's own details; nothing is created. Save the keys first, then check them.
   fastify.post('/online-pay/settings/check', { bodyLimit: 1024 }, async (request, reply) => {
     const auth = await ensurePosOwner(request, reply);
     if (!auth || !(await gate(auth.storeId, reply))) return;
     try {
       return await checkKeys(auth.storeId, auth.staffId);
     } catch (error) {
-      return refused(reply, error);
+      return refused(reply, error, (await getAcquiringView(auth.storeId)).title);
     }
   });
 }

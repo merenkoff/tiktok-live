@@ -54,11 +54,22 @@ const PROFILE = {
 
 type Handler = (method: string, path: string, body?: unknown) => unknown;
 
+/**
+ * What `GET /online-pay/settings` answers (ОП4-В): by default the module is not
+ * connected (404), so the page shows no «Карткою на сайті».
+ */
+let cardView: unknown = null;
+function cardAnswer(): unknown {
+  if (cardView === null) throw { response: { status: 404, data: { error: 'Not found' } } };
+  return cardView;
+}
+
 /** Answers the two reads; `onWrite` answers the writes (default: echo). */
 function serve(onWrite?: Handler, profile: Record<string, unknown> = PROFILE) {
   posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
     if (method === 'get' && path === '/online-store/settings') return SETTINGS;
     if (method === 'get' && path === '/store/profile') return profile;
+    if (method === 'get' && path === '/online-pay/settings') return cardAnswer();
     if (onWrite) return onWrite(method, path, body);
     if (path === '/online-store/settings') return { ...SETTINGS, ...body };
     if (path === '/store/profile') return { ...profile, ...body };
@@ -88,6 +99,7 @@ const bar = () => screen.getByTestId('online-store-save-bar');
 describe('«Інтернет-магазин» — one save for the settings and the contacts', () => {
   beforeEach(() => {
     posRequest.mockReset();
+    cardView = null;
   });
 
   it('has one «Зберегти», which sends only the contacts that changed and shows the address the server built', async () => {
@@ -240,6 +252,7 @@ function supported(handle: Handler, tiktok: string | null = null) {
   posRequest.mockImplementation(async (method: string, url: string, body?: object) => {
     if (url === '/online-store/settings') return { ...SETTINGS, storefront_supported: true, ...body };
     if (url === '/store/profile' && method === 'get') return { ...PROFILE, tiktok };
+    if (url === '/online-pay/settings' && method === 'get') return cardAnswer();
     return handle(method, url, body);
   });
 }
@@ -247,6 +260,7 @@ function supported(handle: Handler, tiktok: string | null = null) {
 describe('storefront in the shared save bar', () => {
   beforeEach(() => {
     posRequest.mockReset();
+    cardView = null;
   });
 
   it('does not request content on a legacy host', async () => {
@@ -368,4 +382,85 @@ describe('storefront in the shared save bar', () => {
       expect(reads).toBe(outcome === 'offline' ? 3 : 2);
     }
   );
+});
+
+describe('«Карткою на сайті» (ОП4-В)', () => {
+  beforeEach(() => {
+    posRequest.mockReset();
+    cardView = null;
+  });
+
+  it('is not offered without the «Оплата карткою на сайті» module', async () => {
+    serve();
+    await openPage();
+    expect(screen.queryByTestId('online-store-card-online')).not.toBeInTheDocument();
+  });
+
+  it('with the module ready, is ticked and saved with the other ways to pay', async () => {
+    cardView = { ready: true, blocked: null };
+    serve();
+    await openPage();
+    const box = await screen.findByLabelText('Карткою на сайті');
+    expect(screen.queryByTestId('online-store-card-online-off')).not.toBeInTheDocument();
+    await userEvent.click(box);
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(writes('/online-store/settings')).toHaveLength(1));
+    expect(writes('/online-store/settings')[0][2]).toMatchObject({ payment_methods: ['cod_np', 'card_online'] });
+  });
+
+  it('says why it is not offered yet, links to its page, and shows the server’s refusal as it is', async () => {
+    cardView = { ready: false, blocked: { code: 'second_register', text: 'Оплата карткою не працює з другою касою.' } };
+    serve((method, path) => {
+      if (path === '/online-store/settings') {
+        throw { response: { status: 400, data: { error: 'Оплата карткою не працює з другою касою.' } } };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    const off = await screen.findByTestId('online-store-card-online-off');
+    expect(off).toHaveTextContent('Спершу підключіть оплату: Оплата карткою не працює з другою касою.');
+    expect(screen.getByRole('link', { name: '«Оплата карткою»' })).toHaveAttribute('href', '/admin/online-pay');
+    await userEvent.click(screen.getByLabelText('Карткою на сайті'));
+    expect(off).toHaveTextContent('Зараз не пропонується покупцям');
+    await userEvent.click(saveButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Оплата карткою не працює з другою касою.');
+  });
+
+  it('on test keys can be ticked, but says that buyers do not see it', async () => {
+    cardView = { ready: true, testing: true, blocked: null };
+    serve();
+    await openPage();
+    const off = await screen.findByTestId('online-store-card-online-off');
+    expect(off).toHaveTextContent('Зараз не пропонується покупцям: ключі LiqPay тестові');
+    await userEvent.click(screen.getByLabelText('Карткою на сайті'));
+    expect(off).toHaveTextContent('Зараз не пропонується покупцям: ключі LiqPay тестові');
+    expect(screen.getByRole('link', { name: '«Оплата карткою»' })).toBeInTheDocument();
+  });
+
+  it('keeps an already chosen card payment visible when the module is gone, saying buyers do not see it', async () => {
+    serve();
+    posRequest.mockImplementation(async (method: string, path: string, body?: Record<string, unknown>) => {
+      if (method === 'get' && path === '/online-store/settings') return { ...SETTINGS, payment_methods: ['cod_np', 'card_online'] };
+      if (method === 'get' && path === '/store/profile') return PROFILE;
+      if (method === 'get' && path === '/online-pay/settings') return cardAnswer();
+      if (path === '/online-store/settings') return { ...SETTINGS, ...body };
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    await openPage();
+    expect(await screen.findByLabelText('Карткою на сайті')).toBeChecked();
+    expect(screen.getByTestId('online-store-card-online-off')).toHaveTextContent(
+      'Зараз не пропонується покупцям: модуль «Оплата карткою на сайті» не підключено.'
+    );
+    expect(screen.queryByRole('link', { name: '«Оплата карткою»' })).not.toBeInTheDocument();
+  });
+
+  it('asks for another way to pay besides the card, and no transfer details for it', async () => {
+    cardView = { ready: true, blocked: null };
+    serve();
+    await openPage();
+    await userEvent.click(await screen.findByLabelText('Карткою на сайті'));
+    expect(screen.queryByText(/Реквізити для переказу/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Накладений платіж (Нова Пошта)'));
+    expect(screen.getByText(/Залиште ще один спосіб оплати, крім картки на сайті/)).toBeInTheDocument();
+  });
 });

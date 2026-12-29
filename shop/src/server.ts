@@ -24,10 +24,11 @@
 // never learns where the API lives.
 
 import { MAX_VALUES, readListFilters, withApplied, type CatalogRequest, type ListFilters } from './catalogQuery.js';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { ApiError, CODE_RE, isStoreCode, LIVE_SECRET_RE, LIVE_TOKEN_RE, StorefrontApi } from './api.js';
+import { ApiError, CODE_RE, isStoreCode, LIVE_SECRET_RE, LIVE_TOKEN_RE, PAY_TEST_RE, StorefrontApi, UUID_RE } from './api.js';
 import { buildManifest } from './assets.js';
 import { hostOf, isSharedHost, type ShopConfig } from './config.js';
 import type { Html } from './html.js';
@@ -43,11 +44,13 @@ import {
   missingPage,
   offerPage,
   orderPage,
+  payGoPage,
   productPage,
   searchPage,
   unavailablePage,
   type PageCtx,
 } from './pages.js';
+import { ASK_TIMES, paymentGo, type OrderVisit, type PayTest } from './payment.js';
 import { robotsTxt, sitemapXml } from './seo.js';
 import { REGISTRY, lookOf, templateFor } from './templates/index.js';
 import type { Blocks, PageSet, StoreTemplate, TemplateRegistry } from './templates/types.js';
@@ -66,6 +69,7 @@ const BASE_PAGES: PageSet = {
   liveCartPage,
   liveReservePage,
   orderPage,
+  payGoPage,
   infoPage,
   offerPage,
   missingPage,
@@ -81,6 +85,12 @@ const LOOK_COOKIE_RE = new RegExp(`(?:^|;\\s*)${LOOK_COOKIE}=([a-z0-9-]{1,24})(?
 const DEMO_COOKIE = 'shop_demo';
 const DEMO_RE = /^[a-z]{1,12}$/;
 const DEMO_COOKIE_RE = new RegExp(`(?:^|;\\s*)${DEMO_COOKIE}=([a-z]{1,12})(?:;|$)`);
+/**
+ * The cookie that keeps the owner's test link for card payment (`?pay_test=<token>`,
+ * ОП-Д32) for a day, on this store's pages only; `?pay_test=off` drops it.
+ */
+const PAY_TEST_COOKIE = 'shop_pay_test';
+const PAY_TEST_COOKIE_RE = new RegExp(`(?:^|;\\s*)${PAY_TEST_COOKIE}=([A-Za-z0-9_-]{24})(?:;|$)`);
 /** How long a store's sitemap is kept: each one walks up to 40 catalogue pages. */
 const SITEMAP_TTL_MS = 60 * 60_000;
 /** Products the cart may ask about at once — an order takes at most 30 lines. */
@@ -92,8 +102,13 @@ const STORE_PREFIXES = ['/:code', `${OWN}/:host`] as const;
 /** Paths that are the same on every host and never rewritten. */
 const HOST_WIDE = /^\/(?:healthz|assets\/)/;
 
+/** What one page adds to its policy: the acquirer its form goes to (ОП-Д11). */
+export interface PageCsp {
+  formAction?: string;
+}
+
 /** The page's policy; a store's template may add its own sources (its fonts are `'self'` already). */
-export function csp(apiBase: string, template?: StoreTemplate): string {
+export function csp(apiBase: string, template?: StoreTemplate, page?: PageCsp): string {
   const extra = (list: string[] | undefined) => (list?.length ? ` ${list.join(' ')}` : '');
   const add = template?.csp;
   return [
@@ -105,7 +120,7 @@ export function csp(apiBase: string, template?: StoreTemplate): string {
     `connect-src 'self'${extra(add?.connect)}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    `form-action 'self'${extra(page?.formAction ? [page.formAction] : undefined)}`,
   ].join('; ');
 }
 
@@ -227,14 +242,16 @@ export function buildServer(options: BuildOptions): FastifyInstance {
   const now = options.now ?? Date.now;
   /** The template a page was drawn with, for its CSP. */
   const drawnWith = new WeakMap<FastifyReply, StoreTemplate>();
-  /** Pages drawn as a previewed look: never cached anywhere. */
+  /** What one page adds to the policy itself. */
+  const pageCsp = new WeakMap<FastifyReply, PageCsp>();
+  /** Pages drawn as a previewed look, or for the owner's payment trial: never cached anywhere. */
   const previewing = new WeakSet<FastifyReply>();
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (String(reply.getHeader('content-type') ?? '').startsWith('text/html')) {
-      reply.header('Content-Security-Policy', csp(config.apiBase, drawnWith.get(reply)));
+      reply.header('Content-Security-Policy', csp(config.apiBase, drawnWith.get(reply), pageCsp.get(reply)));
     }
     return payload;
   });
@@ -270,18 +287,20 @@ export function buildServer(options: BuildOptions): FastifyInstance {
    * The store and its addresses, or null after answering itself: 404 for no
    * such store or domain, 503 when the API does not answer, and — when
    * `follow` is set, for a page — 302 to the store's primary domain when the
-   * page was asked anywhere else.
+   * page was asked anywhere else. `payTest` is the owner's test link: the shop
+   * is then read as the API shows it to that link, past the cache.
    */
   async function where(
     request: FastifyRequest,
     reply: FastifyReply,
     follow = true,
-    asked: Asked = askedOf(request)
+    asked: Asked = askedOf(request),
+    payTest: string | null = null
   ): Promise<Where | null> {
     try {
       if (asked.host !== undefined) {
         const domain = await api.domain(asked.host);
-        const shop = domain ? await api.shop(domain.code) : null;
+        const shop = domain ? await api.shop(domain.code, payTest) : null;
         if (!domain || !shop) {
           await send(reply, bareNotFound(), 404, 'no-store');
           return null;
@@ -299,7 +318,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
           host: asked.host,
         };
       }
-      const shop = isStoreCode(asked.code) ? await api.shop(asked.code) : null;
+      const shop = isStoreCode(asked.code) ? await api.shop(asked.code, payTest) : null;
       if (!shop) {
         await send(reply, bareNotFound(), 404, 'no-store');
         return null;
@@ -389,12 +408,37 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     return kept;
   }
 
+  /** The owner's test link a request carries: in its address, else in the cookie. */
+  function payTestOf(request: FastifyRequest): string | null {
+    const asked = (request.query as { pay_test?: unknown } | undefined)?.pay_test;
+    if (asked === 'off') return null;
+    if (typeof asked === 'string' && PAY_TEST_RE.test(asked)) return asked;
+    return PAY_TEST_COOKIE_RE.exec(String(request.headers.cookie ?? ''))?.[1] ?? null;
+  }
+
+  /**
+   * What the test link means on this store's page, its cookie kept or dropped.
+   * The strip goes by the API's word (`card.testing`), never by the link: once
+   * the owner has put the real keys in, an old link must not say «гроші не
+   * списуються».
+   */
+  function payTestFor(request: FastifyRequest, reply: FastifyReply, at: Where, token: string | null): PayTest | null {
+    const asked = (request.query as { pay_test?: unknown } | undefined)?.pay_test;
+    const attrs = `Path=${at.root || '/'}; SameSite=Lax; HttpOnly${config.publicBase.startsWith('https:') ? '; Secure' : ''}`;
+    if (asked === 'off') reply.header('Set-Cookie', `${PAY_TEST_COOKIE}=; Max-Age=0; ${attrs}`);
+    if (!token) return null;
+    const state: PayTest = !at.shop.card ? 'stale' : at.shop.card.testing ? 'on' : 'real';
+    if (state === 'on' && asked === token) reply.header('Set-Cookie', `${PAY_TEST_COOKIE}=${token}; Max-Age=86400; ${attrs}`);
+    return state;
+  }
+
   /**
    * A page: resolve the store (following its primary domain) and what it draws
    * with, read what its frame needs on every page (`data.frame`), then draw.
    */
   async function storeOf(request: FastifyRequest, reply: FastifyReply, asked?: Asked): Promise<PageCtx | null> {
-    const at = await where(request, reply, true, asked);
+    const token = payTestOf(request);
+    const at = await where(request, reply, true, asked, token);
     if (!at) return null;
     const look = lookFor(request, reply, at.shop.code);
     const template = templateFor(registry, at.shop.code, look);
@@ -402,6 +446,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     if (look) previewing.add(reply);
     const ctx = ctxOf(at, template, look);
     ctx.demo = demoFor(request, reply, look);
+    ctx.payTest = payTestFor(request, reply, at, token);
+    if (ctx.payTest || (request.query as { pay_test?: unknown } | undefined)?.pay_test) previewing.add(reply);
     await readBlocks(ctx, template.data?.frame?.(api, at.shop));
     return ctx;
   }
@@ -726,12 +772,69 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       const ctx = await storeOf(request, reply);
       if (!ctx) return;
       try {
-        const order = await api.order(ctx.shop.code, (request.params as { uuid: string }).uuid);
+        const order = await api.order(ctx.shop.code, (request.params as { uuid: string }).uuid, payTestOf(request));
         if (!order) return send(reply, pagesOf(ctx).missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
-        return send(reply, pagesOf(ctx).orderPage(ctx, order), 200, 'no-store');
+        const query = request.query as { paid?: unknown; n?: unknown };
+        const visit: OrderVisit = {
+          press: randomUUID(),
+          returned: query.paid === '1',
+          asked: Math.min(positiveInt(query.n) ?? 0, ASK_TIMES),
+        };
+        return send(reply, pagesOf(ctx).orderPage(ctx, order, visit), 200, 'no-store');
       } catch (error) {
         return failed(reply, error);
       }
+    });
+
+    // ОП5: «Перейти до оплати» — a plain form, so no script is needed. The API
+    // opens (or finds) the payment and says where; this page leads there. A
+    // refusal is said on the order's page, in the API's words, with a new key.
+    app.post(`${prefix}/order/:uuid/pay`, { bodyLimit: 1024 }, async (request, reply) => {
+      const ctx = await storeOf(request, reply);
+      if (!ctx) return;
+      const uuid = (request.params as { uuid: string }).uuid.toLowerCase();
+      if (!UUID_RE.test(uuid)) return send(reply, pagesOf(ctx).missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
+      const press = String((request.body as { client_uuid?: unknown } | undefined)?.client_uuid ?? '');
+      const payTest = payTestOf(request);
+      try {
+        let status = 503;
+        let refused = 'Оплата карткою зараз недоступна. Спробуйте за хвилину.';
+        try {
+          const answer = await api.pay(ctx.shop.code, uuid, press, payTest);
+          if (answer.status === 404) return send(reply, pagesOf(ctx).missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
+          if (answer.status >= 200 && answer.status < 300) {
+            const go = paymentGo(answer.body);
+            if (go) {
+              if (go.kind === 'form') pageCsp.set(reply, { formAction: go.origin });
+              return send(reply, pagesOf(ctx).payGoPage(ctx, uuid, go), 200, 'no-store');
+            }
+            app.log.error({ action: String((answer.body as { action?: unknown } | null)?.action ?? '').slice(0, 80) }, 'storefront: not an acquirer we know');
+          } else {
+            const said = (answer.body as { error?: unknown } | null)?.error;
+            if (answer.status < 500 || typeof said === 'string') status = answer.status;
+            if (typeof said === 'string') refused = said;
+          }
+        } catch (error) {
+          app.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'storefront: payment not opened');
+        }
+        const order = await api.order(ctx.shop.code, uuid, payTest);
+        if (!order) return send(reply, pagesOf(ctx).missingPage(ctx, 'Замовлення не знайдено'), 404, 'no-store');
+        // Already paid, and the like, is what the page itself says.
+        const paid = order.card_payment?.state === 'paid';
+        const visit: OrderVisit = { press: randomUUID(), returned: false, asked: 0, ...(paid ? {} : { refused }) };
+        return send(reply, pagesOf(ctx).orderPage(ctx, order, visit), paid ? 200 : status, 'no-store');
+      } catch (error) {
+        return failed(reply, error);
+      }
+    });
+
+    // The same address read (a reload, a press on the store's other address): back to the order.
+    app.get(`${prefix}/order/:uuid/pay`, async (request, reply) => {
+      const at = await where(request, reply, false);
+      if (!at) return;
+      const query = request.url.includes('?') ? request.url.slice(request.url.indexOf('?')) : '';
+      const uuid = (request.params as { uuid: string }).uuid;
+      return reply.header('Cache-Control', 'no-store').redirect(`${at.root}/order/${encodeURIComponent(uuid)}${query}`, 303);
     });
 
     app.get(`${prefix}/sitemap.xml`, async (request, reply) => {
@@ -761,13 +864,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
     app.post(`${prefix}/api/orders`, async (request, reply) => {
       const code = await codeFor(request, reply);
       if (!code) return;
-      return relay(reply, () =>
-        api.raw(code, '/orders', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(request.body ?? {}),
-        })
-      );
+      return relay(reply, () => api.send(code, '/orders', request.body, payTestOf(request)));
     });
 
     app.post(`${prefix}/api/live/:token/orders`, async (request, reply) => {
@@ -775,13 +872,7 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!code) return;
       const token = (request.params as { token: string }).token;
       if (!LIVE_TOKEN_RE.test(token)) return reply.code(404).send({ error: 'Посилання не знайдено' });
-      return relay(reply, () =>
-        api.raw(code, `/live/${token}/orders`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(request.body ?? {}),
-        })
-      );
+      return relay(reply, () => api.send(code, `/live/${token}/orders`, request.body, payTestOf(request)));
     });
 
     /** ЕФ6: a code for the broadcast chat, against the nick and phone the buyer typed. */

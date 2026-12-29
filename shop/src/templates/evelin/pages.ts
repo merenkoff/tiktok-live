@@ -32,7 +32,7 @@ import {
 import { filterCount, isFiltered, listParams, type CatalogSort, type ListFilters, type ShopLabel } from '../../catalogQuery.js';
 import type { PageSet } from '../types.js';
 import type { Shop, ShopCategory, ShopPage, ShopPhoto, ShopProduct, ShopVariant } from '../../types.js';
-import { DELIVERY_WORDS, PAYMENT_WORDS, goodsCount, plural } from '../../words.js';
+import { DELIVERY_WORDS, goodsCount, paymentWords, plural } from '../../words.js';
 import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js';
 import { BRAND, airOf, cardPay, type Air } from './frame.js';
 import { broadcastDetails, dispatch } from './content.js';
@@ -367,7 +367,7 @@ function sizeHelp(variants: ShopVariant[]): Html | string {
 function deliveryBlock(ctx: PageCtx): Html {
   const { shop } = ctx;
   const delivery = shop.delivery_methods.map((m) => DELIVERY_WORDS[m]).filter(Boolean);
-  const payment = shop.payment_methods.map((m) => PAYMENT_WORDS[m]).filter(Boolean);
+  const payment = shop.payment_methods.map((m) => paymentWords(shop, m)).filter(Boolean);
   // The shop's own terms open right here, word for word: the page adds no promise of its own.
   const row = (name: string, ways: string, terms: string | undefined): Html | '' => {
     const line = html`<strong>${name}${ways ? ':' : ''}</strong>${ways ? ` ${ways}` : ''}`;

@@ -6,7 +6,7 @@
 // list, the card and the till's strip say the same thing, and a test can
 // read them.
 
-import type { DeliveryMethod, OnlineOrder, OrderStatus, PaymentMethod } from './types';
+import type { CardAttempt, DeliveryMethod, OnlineOrder, OrderStatus, PaymentMethod } from './types';
 
 export const STATUS_WORDS: Record<OrderStatus, string> = {
   new: 'Нове',
@@ -23,17 +23,26 @@ export const PAYMENT_WORDS: Record<PaymentMethod, string> = {
   iban_bank: 'Переказ на рахунок',
   card_or_payment_account: 'Переказ на картку',
   pay_on_pickup: 'Оплата в магазині при самовивозі',
+  card_online: 'Карткою на сайті',
 };
 
 /** Paid when the goods are handed over — no details for the buyer (the server's `PAID_ON_HANDOVER`). */
 export const PAID_ON_HANDOVER: readonly PaymentMethod[] = ['cod_np', 'pay_on_pickup'];
 
-/** What the payment means for the receipt (§7.2 of the plan, the ДПС's own answers). */
+/** Paid by a transfer the buyer makes: the store's details are needed (the server's `PAID_BY_TRANSFER`). */
+export const PAID_BY_TRANSFER: readonly PaymentMethod[] = ['iban_bank', 'card_or_payment_account'];
+
+/**
+ * What the payment means for the receipt (§7.2 of the plan, the ДПС's own
+ * answers). `card_online` is read only when no real payment stands on the
+ * order (`paidCardAttempt` is null): the money, if any, came another way.
+ */
 export const PAYMENT_RECEIPT_HINT: Record<PaymentMethod, string> = {
   cod_np: 'Чек пробивається до відправлення посилки — продайте замовлення перед тим, як віддати його Новій Пошті.',
   iban_bank: 'Переказ на банківський рахунок — чек ПРРО не потрібен; продаж усе одно списує товар.',
   card_or_payment_account: 'Переказ на картку — потрібен чек ПРРО: продайте замовлення, щойно гроші надійшли.',
   pay_on_pickup: 'Покупець платить у магазині — продайте замовлення на касі, коли віддаєте товар.',
+  card_online: 'Продавайте, лише якщо гроші вже у вас, — і оберіть, як ви їх отримали.',
 };
 
 export const DELIVERY_WORDS: Record<DeliveryMethod, string> = {
@@ -202,4 +211,89 @@ export function liveSourceText(order: Pick<OnlineOrder, 'source' | 'live_buyer'>
   const b = order.live_buyer;
   const who = b?.handle ? `@${b.handle.replace(/^@/, '')}` : (b?.nickname ?? null);
   return who ? `З ефіру · ${who}` : 'З ефіру';
+}
+
+// ── Card payment on the website (track ОП, ОП4-В) ───────────────────
+
+/** Where one attempt stands, in the shop's words. */
+export const CARD_ATTEMPT_WORDS: Record<CardAttempt['state'], string> = {
+  created: 'Покупець відкрив сторінку оплати',
+  pending: 'Оплата в процесі',
+  paid: 'Сплачено',
+  failed: 'Банк відхилив оплату',
+  expired: 'Час на оплату минув',
+  reversed: 'Гроші повернулися на картку',
+};
+
+/** Why the buyer's bank said no, by the server's kind (`acquiring/declines.ts`); never the acquirer's code. */
+export const DECLINE_WORDS: Record<string, string> = {
+  card_restricted: 'цією карткою тут платити не можна',
+  insufficient_funds: 'недостатньо коштів',
+  card_limit: 'ліміт картки',
+  card_expired: 'термін дії картки минув',
+  card_invalid: 'неправильні дані картки',
+  secure_check: 'картка не пройшла підтвердження 3-D Secure',
+  timed_out: 'час на підтвердження минув',
+  bank_declined: 'банк не назвав причини',
+  other: 'причину не названо',
+};
+
+/** Until ОП6 there is no refund from here: money goes back where it came from. */
+export function cardRefundText(attempt: Pick<CardAttempt, 'refund_at'>): string {
+  // A server before plata by mono names no place: its only acquirer is LiqPay.
+  return `Повернути гроші — ${attempt.refund_at ?? 'у кабінеті LiqPay'}, на ту саму картку.`;
+}
+
+/** One attempt in one line: «Сплачено · картка 424242…42» / «Банк відхилив оплату: недостатньо коштів». */
+export function attemptText(attempt: Pick<CardAttempt, 'state' | 'decline' | 'card_mask'>): string {
+  const base = CARD_ATTEMPT_WORDS[attempt.state] ?? attempt.state;
+  if (attempt.state === 'failed' && attempt.decline) {
+    return `${base}: ${DECLINE_WORDS[attempt.decline] ?? DECLINE_WORDS.other}`;
+  }
+  const mask = cardMaskText(attempt.card_mask);
+  return mask && (attempt.state === 'paid' || attempt.state === 'reversed') ? `${base} · ${mask}` : base;
+}
+
+/**
+ * The card as its acquirer masks it — LiqPay «424242*42», plata by mono
+ * «444403******1902»: «картка 424242…42». Null when there is none
+ * or it is not a mask of digits.
+ */
+export function cardMaskText(mask: string | null): string | null {
+  const trimmed = mask?.trim() ?? '';
+  if (!/^\d[\d*\s]*\d$/.test(trimmed) || !trimmed.includes('*')) return null;
+  return `картка ${trimmed.replace(/\s+/g, '').replace(/\*+/g, '…')}`;
+}
+
+/**
+ * The real (not test) paid attempt no sale has taken yet: the receipt is the
+ * till's at handover (ОП-Д19), and the till sells exactly this card payment.
+ */
+export function paidCardAttempt(order: Pick<OnlineOrder, 'payments' | 'sale_id'>): CardAttempt | null {
+  if (order.sale_id != null) return null;
+  return order.payments?.find((a) => a.state === 'paid' && !a.testing && a.sale_id == null) ?? null;
+}
+
+/** Why a card order has no website money for the till to take — the first line of its sale. */
+export function unpaidCardText(order: Pick<OnlineOrder, 'payments'>): string {
+  const attempts = order.payments ?? [];
+  if (attempts.some((a) => a.state === 'reversed' && !a.testing)) return 'Гроші за оплату на сайті повернулися покупцю.';
+  if (attempts.some((a) => a.state === 'paid' && a.testing)) {
+    return 'Оплата на сайті була тестовою — грошей магазин не отримав.';
+  }
+  return 'Замовлення не оплачено карткою на сайті.';
+}
+
+/** What the list says beside a card order's payment; null for any other order. */
+export function cardBadge(
+  order: Pick<OnlineOrder, 'card' | 'payment' | 'status' | 'sale_id'>
+): { text: string; tone: 'paid' | 'returned' | 'waiting' } | null {
+  if (order.payment !== 'card_online' || !order.card) return null;
+  if (order.card.paid) return { text: order.card.testing ? 'Сплачено карткою · тест' : 'Сплачено карткою', tone: 'paid' };
+  // The website takes no second payment after a reversal, so it waits for nothing.
+  if (order.card.reversed) return { text: 'Гроші повернуто', tone: 'returned' };
+  // A confirmed or packed order can still be paid (the server's LIVE_ORDER),
+  // and whoever packs it must see that the money has not come.
+  if (order.sale_id == null && ['new', 'confirmed', 'packed'].includes(order.status)) return { text: 'Чекає оплати карткою', tone: 'waiting' };
+  return null;
 }

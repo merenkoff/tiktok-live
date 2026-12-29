@@ -32,9 +32,20 @@ export interface ChildCardList {
   codes: ChildCardMcc[];
 }
 
+/** One acquirer the server speaks to (`AcquirerChoice`). */
+export interface AcquirerChoice {
+  id: string;
+  title: string;
+  keys: Array<{ key: string; label: string; kind: 'text' | 'password'; hint?: string }>;
+  /** The keys do not say whether they are test ones: the owner must. */
+  asks_testing: boolean;
+}
+
 export interface AcquiringView {
   provider: string;
   title: string;
+  /** Absent on a server that knows LiqPay alone. */
+  acquirers?: AcquirerChoice[];
   enabled: boolean;
   secrets_set: boolean;
   public_key: string | null;
@@ -52,6 +63,10 @@ export interface AcquiringView {
 
 /** A save: absent fields keep what is stored (the server's rule). */
 export interface AcquiringPatch {
+  /** Only when it changes, and only together with its keys. */
+  provider?: string;
+  token?: string | null;
+  testing?: boolean;
   public_key?: string | null;
   private_key?: string | null;
   enabled?: boolean;

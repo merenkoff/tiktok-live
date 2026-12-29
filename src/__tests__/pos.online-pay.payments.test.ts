@@ -267,7 +267,7 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(data.amount).toBe('450.00');
     expect(data.public_key).toBe(REAL_PUB);
     expect(String(data.server_url)).toMatch(/\/api\/pos\/public\/acquiring\/liqpay\/notify$/);
-    expect(String(data.result_url)).toMatch(new RegExp(`/order/${uuid}$`));
+    expect(String(data.result_url)).toMatch(new RegExp(`/order/${uuid}\\?paid=1$`));
     expect(String(data.description)).toMatch(/^Замовлення І-\d+, /);
     expect(data).not.toHaveProperty('rro_info');
 
@@ -354,6 +354,7 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(view.card_payment.state).toBe('paid');
     expect(view.card_payment.can_retry).toBe(false);
     expect(view.card_payment.receipt).not.toBeNull();
+    expect(view.card_payment.receipt_state).toBe('registered');
     expect((await pay(uuid)).json().code).toBe('already_paid');
 
     // The payer's name, phone and address are nowhere in our journal.
@@ -411,8 +412,11 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     const [attempt] = await attempts(order.id);
     expect(attempt.state).toBe('paid');
     expect(attempt.testing).toBe(true);
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'paid', receipt_state: 'none' });
     expect(await salesOf(order.id)).toHaveLength(0);
     expect((await buyerOrder(uuid)).card_payment.state).toBe('paid');
+    const card = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${order.id}`, headers: owner() });
+    expect(card.json().card).toEqual({ paid: true, testing: true, reversed: false });
   });
 
   it('with the receipt at handover, a payment sells nothing and the till sells it as that card payment (ОП-Д19)', async () => {
@@ -420,7 +424,13 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     const uuid = await placeOrder();
     const order = await orderRow(uuid);
     const ref = await refOf(uuid);
+    const listed = async () =>
+      (await app.inject({ method: 'GET', url: '/api/pos/online-orders?status=active', headers: owner() }))
+        .json()
+        .orders.find((o: { id: number }) => o.id === Number(order.id));
+    expect((await listed()).card).toEqual({ paid: false, testing: false, reversed: false });
     expect((await notify(notification(ref, { payment_id: 999001 }))).statusCode).toBe(200);
+    expect((await listed()).card).toEqual({ paid: true, testing: false, reversed: false });
 
     expect(await salesOf(order.id)).toHaveLength(0);
     const held = await orderRow(uuid);
@@ -444,6 +454,42 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(sold.json().staff_name ?? '').not.toBe('Сайт');
   });
 
+  it('an order whose money went back is not one that waits for a payment (ОП4-В)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV }, { receipt_at: 'handover' });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await notify(notification(ref, { payment_id: 999002 }))).statusCode).toBe(200);
+    // Paid, and sold only when it is handed over: its receipt comes with the goods.
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'paid', receipt: null, receipt_state: 'handover' });
+    expect((await notify(notification(ref, { payment_id: 999002, status: 'reversed' }))).statusCode).toBe(200);
+    const read = await app.inject({ method: 'GET', url: `/api/pos/online-orders/${order.id}`, headers: owner() });
+    expect(read.json().card).toEqual({ paid: false, testing: false, reversed: true });
+    // …and the site takes no second payment of it.
+    expect((await buyerOrder(uuid)).card_payment.can_retry).toBe(false);
+  });
+
+  it('promises no receipt where the shop registers none, and says when the order was sold another way (ОП5)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const paid = await placeOrder();
+    const order = await orderRow(paid);
+    expect((await buyerOrder(paid)).card_payment.sold).toBe(false);
+    expect((await notify(notification(await refOf(paid), { payment_id: 999003 }))).statusCode).toBe(200);
+    expect(await salesOf(order.id)).toHaveLength(1);
+    // No ПРРО: the sale has no document and never will.
+    expect((await buyerOrder(paid)).card_payment).toMatchObject({ state: 'paid', receipt: null, receipt_state: null, sold: true });
+
+    const other = await placeOrder();
+    const byTill = await app.inject({
+      method: 'POST',
+      url: '/api/pos/sales/complete',
+      headers: auth(store.sellerToken),
+      payload: { online_order_id: (await orderRow(other)).id, payments: [{ method: 'cash', amount_cents: PRICE }] },
+    });
+    expect(byTill.statusCode, byTill.body).toBe(201);
+    expect((await buyerOrder(other)).card_payment).toMatchObject({ state: 'awaiting', can_retry: false, sold: true, receipt_state: null });
+  });
+
   it('money we did not ask for sells nothing and asks the owner', async () => {
     await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
     const uuid = await placeOrder();
@@ -454,6 +500,22 @@ describe.skipIf(!hasDb)('card payment on the website — paying an order (ОП2-
     expect(attempt.state).toBe('created');
     expect(attempt.attention).toBe('amount_mismatch');
     expect(await salesOf(order.id)).toHaveLength(0);
+  });
+
+  it('a card refused while the page stays open may be tried again at once, on the same attempt (ОП5-А)', async () => {
+    await cardReady({ pub: REAL_PUB, priv: REAL_PRIV });
+    const uuid = await placeOrder();
+    const order = await orderRow(uuid);
+    const ref = await refOf(uuid);
+    expect((await buyerOrder(uuid)).card_payment.receipt_state).toBeNull();
+    // The bank is still checking: nothing to press.
+    expect((await notify(notification(ref, { status: 'processing' }))).statusCode).toBe(200);
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'pending', decline: null, can_retry: false });
+    // What the reconcile hears of a declined card (`try_again` sends no notification).
+    await pool.query(`UPDATE pos_online_payments SET decline = 'insufficient_funds' WHERE order_id = $1`, [order.id]);
+    expect((await buyerOrder(uuid)).card_payment).toMatchObject({ state: 'pending', decline: 'insufficient_funds', can_retry: true });
+    expect(decodeData((await pay(uuid)).json().fields.data)!.order_id).toBe(ref);
+    expect(await attempts(order.id)).toHaveLength(1);
   });
 
   it('a decline is said to the buyer, who may press again for a new attempt', async () => {

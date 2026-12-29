@@ -16,6 +16,8 @@
 // ОП-Д13) is never money: the till sells such an order as if unpaid.
 
 import type { DeclineKind } from './declines.js';
+import { getAcquiringProvider } from './providers/index.js';
+import type { AcquirerWords, AcquiringProviderId } from './types.js';
 
 type Queryable = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 type Db = Queryable;
@@ -38,7 +40,7 @@ export interface PaidAttempt {
   id: number;
   ref: string;
   amountCents: number;
-  /** LiqPay's payment id — the sale's `provider_ref`; our `ref` when LiqPay gave none. */
+  /** The acquirer's payment id — the sale's `provider_ref`; our `ref` when it gave none. */
   providerRef: string;
 }
 
@@ -123,6 +125,19 @@ export interface CardPaymentView {
   expires_at: string | null;
   /** The receipt, once the ПРРО registered it. */
   receipt: { fiscal_number: string | null; tax_url: string | null } | null;
+  /**
+   * What becomes of the receipt of a paid order (ОП5-А), null for one not paid:
+   * `registered`; `registering` — sold, the ПРРО has not answered yet; `handover`
+   * — the shop sells the order, with its receipt, when it hands it over; `none`
+   * — a test payment, which has none. Null too for a sale the ПРРО was never
+   * asked about (a shop without one): nobody will register a receipt for it.
+   */
+  receipt_state: 'registered' | 'registering' | 'handover' | 'none' | null;
+  /**
+   * The order has a sale. Beside a card that is not paid: the shop took the
+   * money another way, so the page asks for none.
+   */
+  sold: boolean;
 }
 
 /**
@@ -135,12 +150,13 @@ export async function cardPaymentView(
   offered: boolean
 ): Promise<CardPaymentView> {
   const { rows } = await db.query(
-    `SELECT p.state, p.decline, p.expires_at, p.sale_id,
+    `SELECT p.state, p.decline, p.expires_at, p.sale_id, p.testing,
             (SELECT count(*)::int FROM pos_online_payment_events e
                JOIN pos_online_payments q ON q.id = e.payment_id
               WHERE q.order_id = $1 AND e.source = 'checkout') AS presses,
-            r.fiscal_code, r.tax_url, r.status AS fiscal_doc
+            r.fiscal_code, r.tax_url, r.status AS fiscal_doc, s.fiscal_status
        FROM pos_online_payments p
+       LEFT JOIN pos_sales s ON s.id = p.sale_id
        LEFT JOIN pos_fiscal_receipts r ON r.sale_id = p.sale_id AND r.doc_type = 'sale'
       WHERE p.order_id = $1
       ORDER BY (p.state IN ('paid', 'reversed')) DESC, p.id DESC
@@ -155,6 +171,7 @@ export async function cardPaymentView(
     else if (row.state === 'created') state = 'awaiting';
     else state = row.state as BuyerPaymentState;
   }
+  const decline = state === 'failed' || state === 'pending' ? ((row?.decline as DeclineKind | null) ?? null) : null;
   const live = LIVE_ORDER.includes(order.status) && order.sale_id == null;
   const lapsed = order.reserved_until != null && new Date(order.reserved_until as string).getTime() <= Date.now();
   const canRetry =
@@ -162,22 +179,42 @@ export async function cardPaymentView(
     live &&
     !(order.status === 'new' && lapsed) &&
     order.reserve_released_at == null &&
-    (state === 'awaiting' || state === 'failed' || state === 'expired') &&
+    // A card refused while its page is still open (LiqPay's `try_again`) may be
+    // tried again at once; an attempt the bank is still checking may not.
+    (state === 'awaiting' || state === 'failed' || state === 'expired' || (state === 'pending' && decline != null)) &&
     Number(row?.presses ?? 0) < MAX_PRESSES;
   return {
     state,
-    decline: state === 'failed' || state === 'pending' ? ((row?.decline as DeclineKind | null) ?? null) : null,
+    decline,
     can_retry: canRetry,
     // Only while the attempt is still open by the clock too: a past time is no deadline.
     expires_at: row && (state === 'awaiting' || state === 'pending') ? new Date(row.expires_at).toISOString() : null,
     receipt:
       row?.fiscal_doc === 'done' ? { fiscal_number: row.fiscal_code ?? null, tax_url: row.tax_url ?? null } : null,
+    receipt_state:
+      state !== 'paid'
+        ? null
+        : row.testing
+          ? 'none'
+          : row.fiscal_doc === 'done'
+            ? 'registered'
+            : row.sale_id == null
+              ? 'handover'
+              : row.fiscal_status === 'none'
+                ? null
+                : 'registering',
+    sold: order.sale_id != null,
   };
 }
 
 /** One attempt as the owner's order card shows it (§15.4). */
 export interface OrderPaymentRow {
   id: number;
+  /** Whose page it was paid on, and its name: the money goes back through the same one. */
+  provider: string;
+  provider_title: string;
+  /** «у кабінеті LiqPay» — where the owner returns it until ОП6. */
+  refund_at: string;
   state: AttemptState;
   amount_cents: number;
   testing: boolean;
@@ -194,13 +231,16 @@ export interface OrderPaymentRow {
 
 export async function orderPayments(db: Db, storeId: number, orderId: number): Promise<OrderPaymentRow[]> {
   const { rows } = await db.query(
-    `SELECT id, state, amount_cents, testing, decline, card_mask, pay_type, expires_at, paid_at, sale_id,
+    `SELECT id, provider, state, amount_cents, testing, decline, card_mask, pay_type, expires_at, paid_at, sale_id,
             attention, attention_seen_at, created_at
        FROM pos_online_payments WHERE store_id = $1 AND order_id = $2 ORDER BY id`,
     [storeId, orderId]
   );
   return rows.map((r) => ({
     id: Number(r.id),
+    provider: String(r.provider),
+    provider_title: acquirerOf(r.provider)?.title ?? String(r.provider),
+    refund_at: wordsOf(r.provider).cabinet,
     state: r.state as AttemptState,
     amount_cents: Number(r.amount_cents),
     testing: r.testing === true,
@@ -218,30 +258,52 @@ export async function orderPayments(db: Db, storeId: number, orderId: number): P
 
 // ── «Потребує уваги» (ОП2-В) ────────────────────────────────────────
 
-/**
- * Why an attempt waits for the owner, in her words. A code the server sets
- * (`pos_online_payments.attention`) and the sentence every screen shows; a
- * code this list does not know is shown by the generic sentence, never hidden.
- */
-export const ATTENTION_TEXT: Readonly<Record<string, string>> = {
-  amount_mismatch: 'LiqPay повідомив про іншу суму, ніж у замовленні. Продажу не зроблено — звірте платіж у кабінеті LiqPay.',
-  order_missing: 'Оплату отримано, а замовлення вже немає. Звірте платіж у кабінеті LiqPay.',
-  already_sold: 'Замовлення вже було продано на касі, а покупець ще й оплатив карткою на сайті — поверніть одну з оплат.',
-  double_paid: 'Покупець оплатив замовлення двічі — поверніть одну з оплат у кабінеті LiqPay.',
-  paid_closed_order: 'Замовлення оплатили, коли воно вже було скасоване чи прострочене. Перевірте, чи є товар, і зв’яжіться з покупцем.',
-  sale_refused: 'Оплату отримано, але продаж не вдалося записати. Продайте замовлення на касі — гроші покупця вже взято, каса їх не попросить.',
-  receipt_pending: 'Оплату й продаж записано, а чек у ПРРО досі не зареєстровано. Перевірте зміну й ПРРО.',
-  reversed: 'Гроші за цю оплату повернулись на картку покупця.',
-  keys_changed: 'LiqPay повідомив про оплату, розпочату до заміни ключів, — звірте її в кабінеті LiqPay.',
-  offline_sale_payment: 'Каса без мережі взяла оплату за замовлення, яке покупець уже оплатив карткою на сайті, — поверніть одну з оплат.',
-  unchecked: 'Не вдалося дізнатися в LiqPay, чи оплачено цю спробу. Звірте її в кабінеті LiqPay.',
-  handover_waiting: 'Замовлення оплачено карткою на сайті, але досі не продано на касі — продайте його, коли видаєте чи відправляєте.',
+function acquirerOf(id: unknown) {
+  try {
+    return getAcquiringProvider(id as AcquiringProviderId);
+  } catch {
+    // An attempt of an acquirer this server no longer speaks to.
+    return null;
+  }
+}
+
+const SOME_ACQUIRER: AcquirerWords = {
+  keys: 'ключі еквайра',
+  told: 'Еквайр повідомив',
+  asked: 'в еквайра',
+  cabinet: 'у кабінеті еквайра',
 };
 
-const ATTENTION_FALLBACK = 'Оплата потребує вашої уваги — звірте її в кабінеті LiqPay.';
+function wordsOf(provider: unknown): AcquirerWords {
+  return acquirerOf(provider)?.words ?? SOME_ACQUIRER;
+}
 
-export function attentionText(code: string): string {
-  return Object.prototype.hasOwnProperty.call(ATTENTION_TEXT, code) ? ATTENTION_TEXT[code] : ATTENTION_FALLBACK;
+/**
+ * Why an attempt waits for the owner, in her words. A code the server sets
+ * (`pos_online_payments.attention`) and the sentence every screen shows, naming
+ * the acquirer the attempt was made with; a code this list does not know is
+ * shown by the generic sentence, never hidden.
+ */
+const ATTENTION_TEXT: Readonly<Record<string, (a: AcquirerWords) => string>> = {
+  amount_mismatch: (a) => `${a.told} про іншу суму, ніж у замовленні. Продажу не зроблено — звірте платіж ${a.cabinet}.`,
+  order_missing: (a) => `Оплату отримано, а замовлення вже немає. Звірте платіж ${a.cabinet}.`,
+  already_sold: () => 'Замовлення вже було продано на касі, а покупець ще й оплатив карткою на сайті — поверніть одну з оплат.',
+  double_paid: (a) => `Покупець оплатив замовлення двічі — поверніть одну з оплат ${a.cabinet}.`,
+  paid_closed_order: () => 'Замовлення оплатили, коли воно вже було скасоване чи прострочене. Перевірте, чи є товар, і зв’яжіться з покупцем.',
+  sale_refused: () => 'Оплату отримано, але продаж не вдалося записати. Продайте замовлення на касі — гроші покупця вже взято, каса їх не попросить.',
+  receipt_pending: () => 'Оплату й продаж записано, а чек у ПРРО досі не зареєстровано. Перевірте зміну й ПРРО.',
+  reversed: () => 'Гроші за цю оплату повернулись на картку покупця.',
+  keys_changed: (a) => `${a.told} про оплату, розпочату до заміни ключів, — звірте її ${a.cabinet}.`,
+  offline_sale_payment: () => 'Каса без мережі взяла оплату за замовлення, яке покупець уже оплатив карткою на сайті, — поверніть одну з оплат.',
+  unchecked: (a) => `Не вдалося дізнатися ${a.asked}, чи оплачено цю спробу. Звірте її ${a.cabinet}.`,
+  handover_waiting: () => 'Замовлення оплачено карткою на сайті, але досі не продано на касі — продайте його, коли видаєте чи відправляєте.',
+};
+
+export function attentionText(code: string, provider: unknown): string {
+  const words = wordsOf(provider);
+  return Object.prototype.hasOwnProperty.call(ATTENTION_TEXT, code)
+    ? ATTENTION_TEXT[code](words)
+    : `Оплата потребує вашої уваги — звірте її ${words.cabinet}.`;
 }
 
 /** One attempt on «Потребує уваги», as the order carries it. */
@@ -256,7 +318,7 @@ export interface PaymentAttention {
  * order's own select (`o` is `pos_online_orders`), so every answer that
  * carries an order carries it.
  */
-export const PAYMENT_ATTENTION_SQL = `(SELECT json_agg(json_build_object('payment_id', p.id, 'code', p.attention) ORDER BY p.id)
+export const PAYMENT_ATTENTION_SQL = `(SELECT json_agg(json_build_object('payment_id', p.id, 'code', p.attention, 'provider', p.provider) ORDER BY p.id)
      FROM pos_online_payments p
     WHERE p.order_id = o.id AND p.attention IS NOT NULL AND p.attention_seen_at IS NULL)`;
 
@@ -266,9 +328,9 @@ export const PAYMENT_ATTENTION_EXISTS_SQL = `EXISTS (SELECT 1 FROM pos_online_pa
 
 export function paymentAttentionOf(value: unknown): PaymentAttention[] {
   if (!Array.isArray(value)) return [];
-  return value.map((row: { payment_id: unknown; code: unknown }) => {
+  return value.map((row: { payment_id: unknown; code: unknown; provider?: unknown }) => {
     const code = String(row.code);
-    return { payment_id: Number(row.payment_id), code, text: attentionText(code) };
+    return { payment_id: Number(row.payment_id), code, text: attentionText(code, row.provider) };
   });
 }
 
@@ -285,17 +347,19 @@ export async function markPaymentAttentionSeenTx(db: Db, orderId: number): Promi
 
 // ── the till's refusal (ОП2-В) ──────────────────────────────────────
 
-export const ONLINE_PAYMENT_REFUSAL =
-  'Цей чек оплачено карткою на сайті — касою його не повернути й не скасувати. Гроші повертаються на ту саму картку в кабінеті LiqPay.';
+export function onlinePaymentRefusal(provider: string): string {
+  return `Цей чек оплачено карткою на сайті — касою його не повернути й не скасувати. Гроші повертаються на ту саму картку ${wordsOf(provider).cabinet}.`;
+}
 
 /**
- * Was sale `saleId` paid by the buyer's card on the website — the payment the
- * attempt itself put on it? A till's own payment for such an order (an offline
+ * The acquirer whose page took sale `saleId`'s money — the buyer's card on the
+ * website, the payment the attempt itself put on it — or null. A till's own
+ * payment for such an order (an offline
  * sale in cash, `offline_sale_payment`) is not: that one the till returns.
  */
-export async function paidOnlineSale(db: Db, storeId: number, saleId: number): Promise<boolean> {
+export async function paidOnlineSale(db: Db, storeId: number, saleId: number): Promise<string | null> {
   const { rows } = await db.query(
-    `SELECT 1
+    `SELECT p.provider
        FROM pos_online_payments p
        JOIN pos_payments sp ON sp.sale_id = p.sale_id AND sp.method = 'card'
                           AND sp.provider_ref = COALESCE(p.provider_payment_id, p.ref)
@@ -303,7 +367,7 @@ export async function paidOnlineSale(db: Db, storeId: number, saleId: number): P
       LIMIT 1`,
     [storeId, saleId]
   );
-  return rows.length > 0;
+  return rows[0] ? String(rows[0].provider) : null;
 }
 
 /**

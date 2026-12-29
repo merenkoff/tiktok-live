@@ -5,7 +5,8 @@
 // «Оплата карткою на сайті» — the owner's page (ОП4-Б,
 // TechDocs/POS_ONLINE_PAYMENT.md §17.3). Five blocks, each with its own
 // «Зберегти», each sending only its own field:
-//   1. the LiqPay keys (write-only) and «Перевірити ключі»;
+//   1. the acquirer — LiqPay or plata by mono, where the server knows both — and
+//      its keys (write-only), saved together, and «Перевірити ключі»;
 //   2. the switch, with the server's `blocked` sentence;
 //   3. when the receipt is made (`receipt_at`, ОП-Д19);
 //   4. the test link, with test keys only (ОП-Д18);
@@ -21,10 +22,14 @@ import { Sheet } from '../components/Sheet';
 import { useLeaveGuard } from '../lib/useLeaveGuard';
 import { checkKeys, getSettings, saveSettings } from '../lib/settingsApi';
 import { serverMessage, storeCode } from '../lib/hostPlatform';
+import { wordsOf } from '../lib/acquirers';
 import {
-  BLOCK_WORDS,
   RECEIPT_WORDS,
+  acquirersOf,
+  blockWords,
+  canSaveKeys,
   canSwitchOn,
+  clearPatch,
   dirtyBlocks,
   draftOf,
   keysHint,
@@ -62,6 +67,9 @@ function rebase(before: AcquiringView, next: AcquiringView, draft: Draft, saved:
   const dirty = new Set(dirtyBlocks(before, draft));
   const keep = (block: Block) => block !== saved && dirty.has(block);
   return {
+    provider: keep('keys') ? draft.provider : fresh.provider,
+    token: keep('keys') ? draft.token : fresh.token,
+    tokenTesting: keep('keys') ? draft.tokenTesting : fresh.tokenTesting,
     publicKey: keep('keys') ? draft.publicKey : fresh.publicKey,
     privateKey: keep('keys') ? draft.privateKey : fresh.privateKey,
     enabled: keep('enabled') ? draft.enabled : fresh.enabled,
@@ -116,7 +124,7 @@ export function SettingsPage() {
       setView(next);
       const words =
         next.notice ??
-        (kind === 'check' ? 'LiqPay прийняв ключі.' : kind === 'clear' ? 'Ключі прибрано, оплату вимкнено.' : 'Збережено.');
+        (kind === 'check' ? wordsOf(next.provider).acceptedNow : kind === 'clear' ? 'Ключі прибрано, оплату вимкнено.' : 'Збережено.');
       setSaid((s) => ({ ...s, [kind === 'clear' ? 'keys' : kind]: words }));
       return true;
     } catch (e) {
@@ -127,7 +135,8 @@ export function SettingsPage() {
     }
   }
 
-  const save = (block: Block) => (draft ? run(block, () => saveSettings(patchOf(block, draft)), block) : Promise.resolve(false));
+  const save = (block: Block) =>
+    draft && view ? run(block, () => saveSettings(patchOf(block, draft, view.provider)), block) : Promise.resolve(false);
 
   async function copyLink(link: string) {
     try {
@@ -140,12 +149,15 @@ export function SettingsPage() {
   }
 
   const code = storeCode();
+  const acquirers = view ? acquirersOf(view) : [];
+  const chosen = wordsOf(draft?.provider ?? 'liqpay');
+  const changing = Boolean(view && draft && draft.provider !== view.provider);
 
   return (
     <div className="max-w-3xl text-sq-text">
       <PageHeader
         title="Оплата карткою на сайті"
-        subtitle="Покупець платить карткою на сторінці LiqPay одразу після замовлення. Гроші приходять на рахунок магазину."
+        subtitle={`Покупець платить карткою на ${view ? wordsOf(view.provider).page : 'сторінці банку'} одразу після замовлення. Гроші приходять на рахунок магазину.`}
       />
       {loadError && <Alert>{loadError}</Alert>}
       {!view && !loadError && <p className="text-sq-muted">Завантаження…</p>}
@@ -162,12 +174,37 @@ export function SettingsPage() {
 
           {/* 1. Keys */}
           <section className="sq-card p-4" data-testid="online-pay-keys">
-            <h2 className="font-semibold text-sq-heading">Ключі LiqPay</h2>
-            <p className="mt-1 text-[14px] text-sq-secondary">
-              {view.public_key && <span className="font-mono text-sq-text">{view.public_key}</span>}
-              {view.public_key ? ' · ' : ''}
-              {keysState(view)}
-            </p>
+            {acquirers.length > 1 && (
+              <fieldset className="mb-4" data-testid="online-pay-acquirer">
+                <legend className="mb-1 font-semibold text-sq-heading">Через кого приймати оплату</legend>
+                {acquirers.map((a) => (
+                  <label key={a.id} className="flex min-h-[44px] items-center gap-3">
+                    <input
+                      type="radio"
+                      name="online-pay-acquirer"
+                      checked={draft.provider === a.id}
+                      disabled={busy !== null}
+                      onChange={() => edit({ provider: a.id }, 'keys')}
+                    />
+                    <span>{a.title}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <h2 className="font-semibold text-sq-heading">{chosen.heading}</h2>
+            {changing ? (
+              <p className="mt-1 text-[14px] text-sq-secondary">
+                {chosen.none}
+                {view.secrets_set &&
+                  ` Після збереження ${wordsOf(view.provider).keys} буде прибрано, оплата вимкнеться до перевірки, а MCC для карток дитячих виплат треба буде дізнатися в нового банку.`}
+              </p>
+            ) : (
+              <p className="mt-1 text-[14px] text-sq-secondary">
+                {view.public_key && <span className="font-mono text-sq-text">{view.public_key}</span>}
+                {view.public_key ? ' · ' : ''}
+                {keysState(view)}
+              </p>
+            )}
             <form
               noValidate
               className="mt-3 space-y-3"
@@ -176,35 +213,81 @@ export function SettingsPage() {
                 void save('keys');
               }}
             >
-              <label className="block">
-                <span className="block text-[13px] text-sq-muted mb-1">Публічний ключ (public_key)</span>
-                <input
-                  className="sq-input w-full font-mono"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={draft.publicKey}
-                  placeholder={view.secrets_set ? 'Порожньо — лишити збережений' : 'sandbox_i… або i…'}
-                  onChange={(e) => edit({ publicKey: e.target.value }, 'keys')}
-                />
-              </label>
-              <label className="block">
-                <span className="block text-[13px] text-sq-muted mb-1">Приватний ключ (private_key)</span>
-                <input
-                  className="sq-input w-full font-mono"
-                  type="password"
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  value={draft.privateKey}
-                  placeholder={view.secrets_set ? 'Порожньо — лишити збережений' : ''}
-                  onChange={(e) => edit({ privateKey: e.target.value }, 'keys')}
-                />
-              </label>
+              {draft.provider === 'mono' ? (
+                <>
+                  <label className="block">
+                    <span className="block text-[13px] text-sq-muted mb-1">Токен (X-Token)</span>
+                    <input
+                      className="sq-input w-full font-mono"
+                      type="password"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      value={draft.token}
+                      placeholder={view.secrets_set && !changing ? 'Порожньо — лишити збережений' : ''}
+                      onChange={(e) => edit({ token: e.target.value }, 'keys')}
+                    />
+                  </label>
+                  {draft.token.trim() && (
+                    <fieldset>
+                      <legend className="text-[13px] text-sq-muted">Який це токен</legend>
+                      <label className="flex min-h-[44px] items-center gap-3">
+                        <input
+                          type="radio"
+                          name="online-pay-token"
+                          checked={draft.tokenTesting === false}
+                          onChange={() => edit({ tokenTesting: false }, 'keys')}
+                        />
+                        <span>Справжній, з web.monobank.ua</span>
+                      </label>
+                      <label className="flex min-h-[44px] items-center gap-3">
+                        <input
+                          type="radio"
+                          name="online-pay-token"
+                          checked={draft.tokenTesting === true}
+                          onChange={() => edit({ tokenTesting: true }, 'keys')}
+                        />
+                        <span>Тестовий, з api.monobank.ua: гроші не списуються</span>
+                      </label>
+                    </fieldset>
+                  )}
+                  <p className="text-[13px] text-sq-muted">
+                    Чек пробиває ваш ПРРО з цієї каси. Не вмикайте фіскалізацію для цього еквайрингу в monobank, інакше на
+                    одну оплату буде два чеки.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <label className="block">
+                    <span className="block text-[13px] text-sq-muted mb-1">Публічний ключ (public_key)</span>
+                    <input
+                      className="sq-input w-full font-mono"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={draft.publicKey}
+                      placeholder={view.secrets_set && !changing ? 'Порожньо — лишити збережений' : 'sandbox_i… або i…'}
+                      onChange={(e) => edit({ publicKey: e.target.value }, 'keys')}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-[13px] text-sq-muted mb-1">Приватний ключ (private_key)</span>
+                    <input
+                      className="sq-input w-full font-mono"
+                      type="password"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      value={draft.privateKey}
+                      placeholder={view.secrets_set && !changing ? 'Порожньо — лишити збережений' : ''}
+                      onChange={(e) => edit({ privateKey: e.target.value }, 'keys')}
+                    />
+                  </label>
+                </>
+              )}
               {keysHint(draft) && <p className="text-[13px] text-sq-danger">{keysHint(draft)}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
                   className="pos-btn-primary min-h-[44px] rounded-xl px-5"
-                  disabled={busy !== null || !dirty.includes('keys')}
+                  disabled={busy !== null || !dirty.includes('keys') || !canSaveKeys(draft)}
                 >
                   {busy === 'keys' ? 'Зберігаємо…' : 'Зберегти ключі'}
                 </button>
@@ -251,7 +334,7 @@ export function SettingsPage() {
               <span className="font-semibold text-sq-heading">Пропонувати оплату карткою на сайті</span>
             </label>
             {!canSwitchOn(view) && (
-              <p className="mt-2 text-[14px] text-sq-muted">Увімкнути можна після того, як LiqPay прийме ключі.</p>
+              <p className="mt-2 text-[14px] text-sq-muted">{wordsOf(view.provider).switchAfter}</p>
             )}
             {view.blocked && <p className="mt-2 text-[14px] text-sq-danger">{view.blocked.text}</p>}
             <p className="mt-2 text-[13px] text-sq-muted">
@@ -441,14 +524,14 @@ export function SettingsPage() {
 
           {dirty.length > 0 && (
             <p className="text-[14px] text-sq-secondary" data-testid="online-pay-unsaved">
-              Не збережено: {dirty.map((b) => BLOCK_WORDS[b]).join(', ')}
+              Не збережено: {blockWords(dirty, draft)}
             </p>
           )}
         </div>
       )}
 
-      {askClear && (
-        <Sheet title="Прибрати ключі LiqPay?" onClose={() => setAskClear(false)} testId="online-pay-clear">
+      {askClear && view && (
+        <Sheet title={wordsOf(view.provider).clearTitle} onClose={() => setAskClear(false)} testId="online-pay-clear">
           <p className="mb-5 text-[14px] text-sq-secondary">
             Оплата карткою на сайті вимкнеться. Щоб увімкнути її знову, доведеться ввести ключі й перевірити їх.
           </p>
@@ -458,7 +541,7 @@ export function SettingsPage() {
               className="pos-btn-primary min-h-[48px] rounded-xl px-6"
               onClick={() => {
                 setAskClear(false);
-                void run('clear', () => saveSettings({ public_key: null, private_key: null }), 'keys');
+                void run('clear', () => saveSettings(clearPatch(view)), 'keys');
               }}
             >
               Прибрати
@@ -473,7 +556,7 @@ export function SettingsPage() {
       {leaveTo !== null && (
         <Sheet title="Піти без збереження?" onClose={() => setLeaveTo(null)} testId="online-pay-leave">
           <p className="mb-5 text-[14px] text-sq-secondary">
-            Не збережено: {dirty.map((b) => BLOCK_WORDS[b]).join(', ')}. У кожного блоку своя кнопка «Зберегти».
+            Не збережено: {draft ? blockWords(dirty, draft) : ''}. У кожного блоку своя кнопка «Зберегти».
           </p>
           <div className="flex flex-col gap-2">
             <button type="button" className="pos-btn-primary min-h-[48px] rounded-xl px-6" onClick={() => setLeaveTo(null)}>

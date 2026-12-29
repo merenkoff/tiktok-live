@@ -37,7 +37,7 @@ import { normalizeModifierIds } from '../modifiers.service.js';
 import { ExciseError } from '../excise.js';
 import * as printQueue from '../receipt-print.service.js';
 import { pool } from '../../db.js';
-import { ONLINE_PAYMENT_REFUSAL, paidOnlineSale } from '../acquiring/order-payment.js';
+import { onlinePaymentRefusal, paidOnlineSale } from '../acquiring/order-payment.js';
 import { logger } from '../../logger.js';
 import { RemoteKitchenConflict, RemoteKitchenNotFound, parsePhoneAgreement } from '../remote-kitchen.service.js';
 import { errorMessage, readDeviceId } from './_shared.js';
@@ -909,13 +909,15 @@ export function registerCheckoutRoutes(fastify: FastifyInstance): void {
 /**
  * A receipt the buyer paid by card on the website (track ОП, ОП2-В) is not
  * the till's to refund, exchange or cancel: the money goes back to that card
- * through LiqPay (ОП6), never as the till's cash. The sentence rides in
+ * through the acquirer (ОП6), never as the till's cash. The sentence rides in
  * `error` too — the refund dialog prints `error` first.
  */
 async function refuseOnlinePaid(reply: FastifyReply, storeId: number, saleId: number): Promise<boolean> {
   if (!Number.isSafeInteger(saleId) || saleId <= 0) return false;
-  if (!(await paidOnlineSale(pool, storeId, saleId))) return false;
-  reply.code(409).send({ error: ONLINE_PAYMENT_REFUSAL, code: 'online_payment', message: ONLINE_PAYMENT_REFUSAL });
+  const provider = await paidOnlineSale(pool, storeId, saleId);
+  if (provider === null) return false;
+  const words = onlinePaymentRefusal(provider);
+  reply.code(409).send({ error: words, code: 'online_payment', message: words });
   return true;
 }
 

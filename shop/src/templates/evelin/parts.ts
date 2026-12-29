@@ -77,15 +77,21 @@ const by = (links: Channel[], key: Channel['key']) => links.find((l) => l.key ==
 export function lastPage(info: FrameInfo): Html | string {
   const { air, links, kind } = info;
   if (kind === 'checkout' || !links.length) return '';
-  const words: { title?: string; text?: string } =
-    kind === 'order' && by(links, 'viber')
+  // An order whose card has not been charged yet: no parcel and no «молодець» while the bank thinks or has refused (ОП5).
+  const open = kind === 'order' && (info.payment === 'checking' || info.payment === 'unpaid');
+  const words: { title?: string; text?: string } = open
+    ? { title: 'Ми поруч', text: 'Якщо щось не так з оплатою, напишіть нам.' }
+    : kind === 'order' && by(links, 'viber')
       ? { title: 'Залишаймося на зв’язку', text: 'Отримаєте посилку — покажіть обновку в нашій групі у Viber.' }
       : kind === 'live' && !air.on && by(links, 'tiktok') && by(links, 'telegram')
         ? { title: 'Щоб не пропустити наступний ефір', text: 'Ефіри — у TikTok, новини магазину — в Telegram.' }
         : {};
   // A one-letter word stays with the next one (a no-break space), so the line never ends on it.
-  const line =
-    kind === 'order'
+  const line = open
+    ? info.payment === 'checking'
+      ? 'Казка триває: банк підтверджує оплату…'
+      : ''
+    : kind === 'order'
       ? 'От і казці кінець, а хто замовив — молодець!'
       : air.on
         ? 'Далі буде — просто зараз, в ефірі'
@@ -94,7 +100,7 @@ export function lastPage(info: FrameInfo): Html | string {
   <h2 id="ev-social">${words.title ?? 'Ми в мережах'}</h2>
   ${words.text ? html`<p>${words.text}</p>` : html`<p class="ev-lede-usual">Ефіри, новинки й відгуки покупців — у наших каналах.</p>`}
   ${channelCards(links, air)}
-  <p class="ev-signoff">${line}</p>
+  ${line ? html`<p class="ev-signoff">${line}</p>` : ''}
 </section></div>
 `;
 }
