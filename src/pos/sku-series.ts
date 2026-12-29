@@ -25,16 +25,29 @@ export type SkuSeriesRow = {
   productName: string;
   /** True when this article's product carries the tag the caller asked about. */
   inTag?: boolean;
+  /**
+   * In the archive (the variant or its whole card). Such an article is still
+   * taken, but it no longer says how the shop numbers its goods.
+   */
+  archived?: boolean;
 };
 
 export type SkuSeries = {
   /** Everything before the digits, verbatim — `''` for «0001», `'т'` for «т001». */
   prefix: string;
-  /** Digits in the highest article, so «0042» suggests «0043» and not «43». */
+  /** Digits in `last`, so «0042» suggests «0043» and not «43». */
   width: number;
+  /** The highest article on live goods — the archive's only when nothing in the series is live. */
   last: string;
+  /** The first number after `last` that no article of the series holds, archived ones included. */
   next: string;
-  /** Articles in this series across the whole store, archived ones included. */
+  /**
+   * The archive's articles past `next`, written as this series would write
+   * them, lowest first. A matrix numbers many variants on from `next`, and has
+   * to step over these or the whole batch is refused.
+   */
+  taken: string[];
+  /** Articles in the numbering `last` leads: the live ones, or all of an archived series. */
   count: number;
   /** How many of them sit under the tag the caller asked about. */
   inTag: number;
@@ -58,6 +71,9 @@ const SAMPLE_LIMIT = 3;
  */
 const SERIES_LIMIT = 8;
 
+/** A batch creates at most 200 variants, so no more taken numbers than that are worth sending. */
+const TAKEN_LIMIT = 200;
+
 /**
  * Group articles into series and say what the next number in each would be.
  *
@@ -67,6 +83,12 @@ const SERIES_LIMIT = 8;
  * folding them together would suggest a number that is already taken — and
  * showing them apart is the only way the owner ever finds out the two got
  * mixed.
+ *
+ * The numbering is read off the LIVE goods; the archive only marks numbers as
+ * taken. It used to lead as well, and one slip then steered the shop for good:
+ * «0000109110», typed once and archived since, made «Наступний» offer
+ * «0000109112» while the goods on sale had reached «0000379» — and archiving
+ * the culprit, the one thing the owner could do about it, changed nothing.
  */
 export function skuSeries(rows: SkuSeriesRow[]): SkuSeries[] {
   const groups = new Map<string, { digits: string; value: bigint; row: SkuSeriesRow }[]>();
@@ -88,11 +110,28 @@ export function skuSeries(rows: SkuSeriesRow[]): SkuSeries[] {
     // Highest first: the newest numbers are the ones worth showing as samples,
     // and the top one decides both the width and what comes next.
     entries.sort((a, b) => (a.value === b.value ? 0 : a.value < b.value ? 1 : -1));
-    const top = entries[0]!;
+    // A series with nothing live left (last season's) still continues itself.
+    const live = entries.filter((entry) => !entry.row.archived);
+    const numbering = live.length > 0 ? live : entries;
+    const top = numbering[0]!;
     const width = top.digits.length;
+    // `padStart` only pads — a series that outgrows its width (0999 → 1000)
+    // widens instead of being truncated back into a collision.
+    const write = (value: bigint) => prefix + String(value).padStart(width, '0');
+
+    // By value, not by spelling: «00500» in the archive also rules out
+    // «0000500», which a person reads as the same number.
+    const ahead = new Set(entries.map((entry) => entry.value).filter((value) => value > top.value));
+    let next = top.value + 1n;
+    while (ahead.has(next)) next += 1n;
+    const taken = [...ahead]
+      .filter((value) => value > next)
+      .sort((a, b) => (a < b ? -1 : 1))
+      .slice(0, TAKEN_LIMIT)
+      .map(write);
 
     const samples: string[] = [];
-    for (const entry of entries) {
+    for (const entry of numbering) {
       const name = entry.row.productName.trim();
       if (!name || samples.includes(name)) continue;
       samples.push(name);
@@ -103,11 +142,10 @@ export function skuSeries(rows: SkuSeriesRow[]): SkuSeries[] {
       prefix,
       width,
       last: top.row.sku,
-      // `padStart` only pads — a series that outgrows its width (0999 → 1000)
-      // widens instead of being truncated back into a collision.
-      next: prefix + String(top.value + 1n).padStart(width, '0'),
-      count: entries.length,
-      inTag: entries.reduce((n, entry) => n + (entry.row.inTag ? 1 : 0), 0),
+      next: write(next),
+      taken,
+      count: numbering.length,
+      inTag: numbering.reduce((n, entry) => n + (entry.row.inTag ? 1 : 0), 0),
       samples,
     });
   }

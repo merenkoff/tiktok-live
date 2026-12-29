@@ -87,6 +87,15 @@ describe('VariantMatrix — articles', () => {
     expect(skus()).toEqual(['0043', '0044', '0045']);
   });
 
+  it('counts the rows on past the numbers the archive holds', async () => {
+    skuSeries.mockResolvedValue([series({ taken: ['0044', '0046'] })]);
+    const { user } = setup();
+    await threeRows(user);
+    await user.click(screen.getByRole('button', { name: 'Наступний' }));
+
+    expect(skus()).toEqual(['0043', '0045', '0047']);
+  });
+
   it('lists the series when the shop has several, and numbers from the one picked', async () => {
     skuSeries.mockResolvedValue([
       series(),

@@ -270,8 +270,17 @@ export interface ArticlePlan {
  * number counted on from `start`, in order, stepping over a number some row
  * claimed by hand — so striking a row out or retyping one leaves no gap and no
  * pair. An empty `start` numbers nothing: only the rows typed by hand get one.
+ *
+ * `taken` are the archive's articles further on (`SkuSeries.taken`): counting on
+ * steps over them, or one of them would refuse the whole batch. `start` itself
+ * is never moved — an owner who typed a taken number is told so by the server,
+ * not quietly given another.
  */
-export function planArticles(start: string, own: ReadonlyArray<string | undefined>): ArticlePlan {
+export function planArticles(
+  start: string,
+  own: ReadonlyArray<string | undefined>,
+  taken: readonly string[] = []
+): ArticlePlan {
   const typed = own.map((sku) => (sku ?? '').trim());
   const first = start.trim();
   const repeats = (sku: string) => `Артикул «${sku}» повторюється — у кожного варіанта має бути свій`;
@@ -298,12 +307,13 @@ export function planArticles(start: string, own: ReadonlyArray<string | undefine
     return { skus: typed.map((sku) => sku || first), problem: null };
   }
 
+  const archived = new Set(taken);
   let step = 0;
   const skus = typed.map((sku) => {
     if (sku) return sku;
-    // `seen` is finite and every step is a new article, so this ends.
+    // Both sets are finite and every step is a new article, so this ends.
     let next = articleAfter(first, step)!;
-    while (seen.has(next)) {
+    while (seen.has(next) || (step > 0 && archived.has(next))) {
       step += 1;
       next = articleAfter(first, step)!;
     }

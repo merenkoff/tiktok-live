@@ -7,7 +7,7 @@
 // GET /variants/sku-series — the shop's own article numbering read back out of
 // the articles it has given out. `pos.sku-series.test.ts` pins the grouping;
 // what is tested here is everything only a real database can answer: that
-// archived articles still count as taken, that one store never sees another's
+// archived articles are taken without leading the numbering, that one store never sees another's
 // numbering, and that the tag hint reaches the SQL.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -29,6 +29,7 @@ type SeriesRow = {
   prefix: string;
   last: string;
   next: string;
+  taken: string[];
   count: number;
   inTag: number;
   samples: string[];
@@ -48,14 +49,18 @@ describe.skipIf(!hasDb)('GET /variants/sku-series', () => {
     await setEnabledModules(store.storeId, ['products']);
     await setEnabledModules(other.storeId, ['products']);
 
-    // The digits series. `0042` is archived: its article is still taken, so
-    // the next number must be 0043 and not 0018.
+    // The digits series. The archive holds 0018 (a variant of a live card) and
+    // 0019 (a whole card, its variant's own flag untouched): both are taken,
+    // so the next number is 0020 — and 0042, far ahead, does not lead.
     await seedProduct(store.storeId, { name: 'Сукня', sku: '0001' });
     await seedProduct(store.storeId, { name: 'Джинси', sku: '0017' });
-    const archived = await seedProduct(store.storeId, { name: 'Пальто', sku: '0042' });
-    await pool.query(`UPDATE pos_variants SET is_active = FALSE WHERE id = $1`, [
-      archived.variantId,
+    const variant = await seedProduct(store.storeId, { name: 'Шарф', sku: '0018' });
+    const card = await seedProduct(store.storeId, { name: 'Берет', sku: '0019' });
+    const far = await seedProduct(store.storeId, { name: 'Пальто', sku: '0042' });
+    await pool.query(`UPDATE pos_variants SET is_active = FALSE WHERE id = ANY($1)`, [
+      [variant.variantId, far.variantId],
     ]);
+    await pool.query(`UPDATE pos_products SET is_active = FALSE WHERE id = $1`, [card.productId]);
 
     // The «т» series, filed under a tag of its own.
     const shirt = await seedProduct(store.storeId, { name: 'Футболка', sku: 'т014' });
@@ -92,9 +97,10 @@ describe.skipIf(!hasDb)('GET /variants/sku-series', () => {
     return res.json().series as SeriesRow[];
   }
 
-  it('continues past an archived article, whose number is still taken', async () => {
+  it('continues the live goods and steps over the numbers the archive holds', async () => {
     const digits = (await read()).find((s) => s.prefix === '');
-    expect(digits).toMatchObject({ last: '0042', next: '0043' });
+    expect(digits).toMatchObject({ last: '0017', next: '0020', taken: ['0042'], count: 2 });
+    expect([...digits!.samples].sort()).toEqual(['Джинси', 'Сукня']);
   });
 
   it('leaves an article with interleaved digits out of every series', async () => {
