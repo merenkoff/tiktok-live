@@ -9,8 +9,9 @@
 import { AcquiringError } from '../errors.js';
 import type { AcquiringProvider, AcquiringProviderId } from '../types.js';
 import { liqpayProvider } from './liqpay/index.js';
+import { monoProvider } from './mono/index.js';
 
-const BUILT_IN: AcquiringProvider[] = [liqpayProvider];
+const BUILT_IN: AcquiringProvider[] = [liqpayProvider, monoProvider];
 
 const providers = new Map<AcquiringProviderId, AcquiringProvider>();
 

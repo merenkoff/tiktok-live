@@ -341,6 +341,9 @@ export const POS_MIGRATIONS = [
   // What an acquirer asks a website to say (track ОП, TechDocs/POS_ONLINE_PAYMENT.md
   // §18): the seller, the public offer, and «лише товари з фото й описом».
   '158_pos_shop_seller_offer.sql',
+  // plata by mono beside LiqPay (track ОП, TechDocs/POS_ONLINE_PAYMENT_MONO.md):
+  // the page an acquirer opened for an attempt; one store's offer names it.
+  '159_pos_online_payment_page.sql',
 ] as const;
 
 export function readMigration(file: string): string {

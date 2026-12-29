@@ -4,10 +4,15 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  acquirersOf,
+  blockWords,
+  canSaveKeys,
   canSwitchOn,
+  clearPatch,
   dirtyBlocks,
   draftOf,
   keysHint,
+  keysState,
   mccOptions,
   patchOf,
   programsHint,
@@ -15,7 +20,7 @@ import {
   summaryText,
   testLink,
 } from './draft';
-import { LIST, view } from './fixtures';
+import { ACQUIRERS, LIST, view } from './fixtures';
 
 describe('the page draft', () => {
   it('starts with the keys empty and everything else as stored', () => {
@@ -82,5 +87,52 @@ describe('the page draft', () => {
     expect(programsHint({ ...base, mcc: '5641' }, LIST)).toMatch(/дату/);
     expect(programsHint({ ...base, mcc: '5641', checkedOn: '2026-12-20', oldPacket: true }, LIST)).toMatch(/31\.12\.2025/);
     expect(programsHint({ ...base, mcc: '5641', checkedOn: '2026-12-20' }, LIST)).toBeNull();
+  });
+});
+
+describe('plata by mono beside LiqPay', () => {
+  const both = (over: Parameters<typeof view>[0] = {}) => view({ acquirers: ACQUIRERS, ...over });
+
+  it('offers what the server knows, and LiqPay alone on a server before mono', () => {
+    expect(acquirersOf(both()).map((a) => a.title)).toEqual(['LiqPay', 'plata by mono']);
+    expect(acquirersOf(view()).map((a) => a.title)).toEqual(['LiqPay']);
+  });
+
+  it('saves the token only with the owner\'s word on what it is, and names the acquirer only when it changes', () => {
+    const v = both();
+    const d = { ...draftOf(v), provider: 'mono' };
+    // The choice alone is unsaved but cannot be saved: a store has no acquirer without its keys.
+    expect(dirtyBlocks(v, d)).toEqual(['keys']);
+    expect(canSaveKeys(d)).toBe(false);
+    const typed = { ...d, token: ' tok-1 ' };
+    expect(keysHint(typed)).toMatch(/справжній чи тестовий/);
+    expect(canSaveKeys(typed)).toBe(false);
+    const said = { ...typed, tokenTesting: true };
+    expect(keysHint(said)).toBeNull();
+    expect(canSaveKeys(said)).toBe(true);
+    expect(patchOf('keys', said, 'liqpay')).toEqual({ provider: 'mono', token: 'tok-1', testing: true });
+    expect(patchOf('keys', said, 'mono')).toEqual({ token: 'tok-1', testing: true });
+  });
+
+  it('does not send what was typed for the other acquirer', () => {
+    const v = both({ provider: 'mono' });
+    const d = { ...draftOf(v), publicKey: 'i1', privateKey: 'p1' };
+    expect(dirtyBlocks(v, d)).toEqual([]);
+    expect(patchOf('keys', { ...d, provider: 'liqpay' }, 'mono')).toEqual({
+      provider: 'liqpay',
+      public_key: 'i1',
+      private_key: 'p1',
+    });
+  });
+
+  it('speaks of a token, not of a pair of keys', () => {
+    const mono = both({ provider: 'mono' });
+    expect(summaryText(mono)).toMatch(/немає токена plata by mono/);
+    expect(blockWords(['keys', 'enabled'], draftOf(mono))).toBe('токен plata by mono, перемикач оплати');
+    expect(keysState(both({ provider: 'mono', secrets_set: true, testing: true, checked_at: '2026-12-29T10:00:00Z' }))).toMatch(
+      /^Тестовий токен .* monobank прийняв його 29\.12\.2026/
+    );
+    expect(clearPatch(mono)).toEqual({ token: null });
+    expect(clearPatch(both())).toEqual({ public_key: null, private_key: null });
   });
 });
