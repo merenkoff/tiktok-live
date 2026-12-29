@@ -105,8 +105,14 @@
   // «Переходимо до оплати…» with a form (LiqPay) sends it by itself; its button stays for a page without this script.
   var payGo = document.querySelector('[data-pay-go]');
   if (payGo) { payGo.submit(); return; }
-  /** Straight from a new order to its payment (ОП-Д30): the same form the order's page has. */
+  /**
+   * Straight from a new order to its payment (ОП-Д30): the same form the order's
+   * page has. This page becomes the order's in the browser's history first:
+   * «назад» from the acquirer must find the order and its «Перейти до оплати»,
+   * not a checkout whose cart the order has already emptied.
+   */
   function goPay(orderUuid) {
+    try { window.history.replaceState(null, '', root + '/order/' + orderUuid); } catch (e) { /* «назад» finds the checkout */ }
     var f = el('form', { method: 'post', action: root + '/order/' + orderUuid + '/pay' }, [
       el('input', { type: 'hidden', name: 'client_uuid', value: uuid() }),
     ]);
@@ -504,6 +510,7 @@
     var lines = [];
     /** The order is on its way: what the form holds is the server's to answer now. */
     var sending = false;
+    var paying = false;
 
     function fail(text) { errorBox.hidden = !text; errorBox.textContent = text || ''; }
     /** A mistake is said under its own field: the form is long, and its foot is another screen on a phone. */
@@ -714,10 +721,11 @@
       });
     } else form.querySelector('.total').insertAdjacentElement('afterend', sumNote);
     // Back from the order, or from the payment page, to a form the browser kept
-    // whole: its button still says «Надсилаємо…» of an order long made.
+    // whole: its button still says «Надсилаємо…» of an order long made. After
+    // `goPay` the address is the order's, so what is read anew is the order.
     window.addEventListener('pageshow', function (event) {
       if (!event.persisted || !sending) return;
-      if (formLive) reloadLive(); else window.location.reload();
+      if (formLive && !paying) reloadLive(); else window.location.reload();
     });
 
     // What the buyer typed outlives the page — a reload, a look into the cart, a
@@ -845,6 +853,7 @@
             if (!formLive) saveCart([]);
             if (payload.payment === 'card_online') {
               submit.textContent = 'Переходимо до оплати…';
+              paying = true;
               goPay(key);
               return;
             }
