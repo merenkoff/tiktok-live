@@ -594,16 +594,15 @@ describe('the cart made at the till', () => {
   });
 
   // Review of #675: a cart opened by nick has a key for a day — the device must
-  // not keep it in place of the buyer's own link; and «Зберегти нік» keeps what
-  // was typed into the checkout, as «Прибрати» does.
-  it('marks a cart opened by a day key, and the script keeps the buyer’s link and the typed form', async () => {
+  // not keep it in place of the buyer's own link. (What was typed into the
+  // checkout outlives «Зберегти нік» and «Прибрати» — checkout-script.test.ts.)
+  it('marks a cart opened by a day key, and the script keeps the buyer’s link', async () => {
     const own = (await app(cart(TILL_CART)).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
     expect(own).not.toContain('data-live-day-key');
     const day = (await app(cart({ ...TILL_CART, buyer: { ...TILL_CART.buyer, day_key: true } })).server.inject({ url: `/evelin/l/${TOKEN}` })).body;
     expect(day).toContain(`<div data-live data-live-token="${TOKEN}" data-live-day-key>`);
     const script = readFileSync(fileURLToPath(new URL('../public/shop.js', import.meta.url)), 'utf8');
     expect(script).toContain("if (!liveBox.hasAttribute('data-live-day-key')) write(LIVE_CART_KEY, liveToken);");
-    expect(script).toContain("document.querySelectorAll('[data-live-remove-form], [data-live-handle]')");
   });
 
   it('draws neither for a buyer the shop knows, nor the channels for a shop without any', async () => {
