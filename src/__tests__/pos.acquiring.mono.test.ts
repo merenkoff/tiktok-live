@@ -150,7 +150,9 @@ describe('mono: what it says about a payment', () => {
       rrn: '0601', authCode: '662476', cardMask: '444403******1902', payType: 'apple', decline: null,
     });
     expect(eventOf({ ...base, status: 'reversed', finalAmount: 0 })).toMatchObject({ state: 'reversed', refundedCents: 45000 });
-    for (const status of ['created', 'processing', 'hold', 'something_new']) {
+    // The page is open and nobody has paid: no payment is under way yet.
+    expect(eventOf({ ...base, status: 'created' }).state).toBe('created');
+    for (const status of ['processing', 'hold', 'something_new']) {
       expect(eventOf({ ...base, status }).state, status).toBe('pending');
     }
     expect(eventOf({ ...base, status: 'failure', errCode: '59' })).toMatchObject({ state: 'failed', decline: 'insufficient_funds', errorCode: '59' });
