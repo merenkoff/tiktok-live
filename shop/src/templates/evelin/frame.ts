@@ -20,6 +20,7 @@
 import { html, jsonForScript, raw, type Html } from '../../html.js';
 import { broadcastOn, canonical, hasReservePage, preloadPicture, refreshTag, topCategories, type LayoutOpts, type PageCtx } from '../../pages.js';
 import { payTestBar, type PaymentStage } from '../../payment.js';
+import { hasAbout } from './extra.js';
 import type { LiveVerifyInfo } from '../../types.js';
 import { paymentWords } from '../../words.js';
 import { channels, roomOf, type Channel } from './channels.js';
@@ -195,7 +196,9 @@ ${previewBar(ctx)}${payTestBar(ctx)}<header class="ev-top">
               info.air.on ? raw(' <span class="ev-dot" aria-hidden="true"></span>') : ''
             }</a>`
           : ''}
-        <a href="${root}/info"${info.kind === 'info' ? raw(' aria-current="page"') : ''}>Доставка, оплата й повернення</a>
+        <a href="${root}/size-chart"${opts.path === '/size-chart' ? raw(' aria-current="page"') : ''}>Таблиця розмірів</a>
+        <a href="${root}/info"${info.kind === 'info' ? raw(' aria-current="page"') : ''}>Доставка, оплата й повернення</a>${hasAbout(shop) ? html`
+        <a href="${root}/about"${opts.path === '/about' ? raw(' aria-current="page"') : ''}>Про нас</a>` : ''}
         ${shop.phone ? html`<a href="tel:${phoneDigits}">${shop.phone}</a>` : ''}
         ${contents(info, shop.storefront?.live ? info.air.room : null)}
       </nav>
@@ -229,6 +232,8 @@ ${lastPage(info)}<footer class="ev-foot">
       ${shop.email ? html`<a href="mailto:${shop.email}">${shop.email}</a>` : ''}
       ${shop.address ? html`<span>${shop.address}</span>` : ''}
       <a href="${root}/info">Доставка, оплата й повернення</a>
+      <a href="${root}/size-chart">Таблиця розмірів</a>${hasAbout(shop) ? html`
+      <a href="${root}/about">Про нас</a>` : ''}
       ${info.air.reserves ? html`<a href="${root}/live">Мої резерви з ефіру</a>` : ''}
     </div>${shop.seller || shop.offer
       ? html`

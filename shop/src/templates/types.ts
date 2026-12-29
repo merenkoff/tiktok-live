@@ -13,6 +13,7 @@
 import type { StorefrontApi } from '../api.js';
 import type * as base from '../pages.js';
 import type { CatalogSort } from '../catalogQuery.js';
+import type { Html } from '../html.js';
 import type { Shop, ShopProduct } from '../types.js';
 
 /** The pages a template may draw itself; one it leaves out is the base one. */
@@ -56,6 +57,18 @@ export interface TemplateData {
   product?: (api: StorefrontApi, shop: Shop, product: ShopProduct) => Blocks;
 }
 
+/** Addresses only a template's store may have; for every other store they are «Сторінку не знайдено», as any unknown one. */
+export const EXTRA_PATHS = ['/about', '/size-chart'] as const;
+export type ExtraPath = (typeof EXTRA_PATHS)[number];
+
+/** A page the base set has no counterpart of. */
+export interface ExtraPage {
+  /** Whether the store has it now (its text is written); absent — always. */
+  on?: (shop: Shop) => boolean;
+  data?: (api: StorefrontApi, shop: Shop) => Blocks;
+  page: (ctx: base.PageCtx) => Html;
+}
+
 export interface StoreTemplate {
   /** `base`, `evelin`, `evelin-a`… — also the folder of its files: `public/t/<id>/`. */
   id: string;
@@ -78,6 +91,8 @@ export interface StoreTemplate {
    */
   catalog?: { defaultSort: CatalogSort };
   pages: Partial<PageSet>;
+  /** Pages of its own, in the sitemap while they are on. */
+  extra?: Partial<Record<ExtraPath, ExtraPage>>;
 }
 
 /**

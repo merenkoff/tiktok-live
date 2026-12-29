@@ -54,7 +54,7 @@ import {
 import { ASK_TIMES, paymentGo, type OrderVisit, type PayTest } from './payment.js';
 import { robotsTxt, sitemapXml } from './seo.js';
 import { REGISTRY, lookOf, templateFor } from './templates/index.js';
-import type { Blocks, PageSet, StoreTemplate, TemplateRegistry } from './templates/types.js';
+import { EXTRA_PATHS, type Blocks, type PageSet, type StoreTemplate, type TemplateRegistry } from './templates/types.js';
 import { themeCss, themeFor } from './theme.js';
 import type { Shop, ShopProduct } from './types.js';
 
@@ -582,8 +582,8 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       try {
         const listing = listingOf(ctx, request.query);
         if (listing) listing.tag = extraTags(ctx.shop, listing.tag);
-        // Words, or — for a template that reads filters — a shelf's «Усі»: the owner's tick or the markdowns.
-        const asks = q || listing?.label || listing?.sale;
+        // Words, or — for a template that reads filters — a shelf's «Усі» (the owner's tick, the markdowns) or a size.
+        const asks = q || listing?.label || listing?.sale || listing?.size.length;
         const found = asks
           ? await api.catalog(ctx.shop.code, {
               ...(q ? { q } : {}),
@@ -627,6 +627,17 @@ export function buildServer(options: BuildOptions): FastifyInstance {
       if (!ctx.shop.offer) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
       return send(reply, pagesOf(ctx).offerPage(ctx), 200, 'public, max-age=60');
     });
+
+    for (const path of EXTRA_PATHS) {
+      app.get(`${prefix}${path}`, async (request, reply) => {
+        const ctx = await storeOf(request, reply);
+        if (!ctx) return;
+        const extra = ctx.template.extra?.[path];
+        if (!extra || extra.on?.(ctx.shop) === false) return send(reply, pagesOf(ctx).missingPage(ctx, 'Сторінку не знайдено'), 404);
+        await readBlocks(ctx, extra.data?.(api, ctx.shop));
+        return send(reply, extra.page(ctx));
+      });
+    }
 
     app.get(`${prefix}/cart`, async (request, reply) => {
       const ctx = await storeOf(request, reply);
@@ -850,7 +861,9 @@ export function buildServer(options: BuildOptions): FastifyInstance {
         let xml: string;
         if (cached && now() - cached.at < SITEMAP_TTL_MS) xml = cached.xml;
         else {
-          xml = await sitemapXml(api, at.shop, at.canonicalBase);
+          const { extra = {} } = templateFor(registry, at.shop.code);
+          const own = EXTRA_PATHS.filter((path) => extra[path] && (extra[path].on?.(at.shop) ?? true));
+          xml = await sitemapXml(api, at.shop, at.canonicalBase, own);
           sitemaps.set(key, { at: now(), xml });
         }
         return reply.header('Cache-Control', 'public, max-age=3600').type('application/xml; charset=utf-8').send(xml);

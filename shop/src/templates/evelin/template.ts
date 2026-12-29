@@ -21,7 +21,8 @@
 // everybody.
 //
 // The files: `frame.ts` (every page's frame, the base pages included),
-// `pages.ts` (the home page, the lists, the product card), `parts.ts` (the
+// `pages.ts` (the home page, the lists, the product card), `extra.ts` (the size
+// chart and «Про нас»), `parts.ts` (the
 // broadcast and the channels, wherever they are drawn), `channels.ts`,
 // `data.ts`; the stylesheets are the base of the look, the book's own and the
 // night's, in that order — the night's last. The other three variants, and the
@@ -29,6 +30,7 @@
 
 import type { StoreTemplate } from '../types.js';
 import { shelfOf, similarOf } from './data.js';
+import { EVELIN_EXTRA } from './extra.js';
 import { evelinLayout } from './frame.js';
 import { EVELIN_PAGES } from './pages.js';
 
@@ -56,4 +58,5 @@ export const EVELIN: StoreTemplate = {
   // Newest first, sold-out last (ПШ-Д35); the list pages read the buyer's filters.
   catalog: { defaultSort: 'new' },
   pages: EVELIN_PAGES,
+  extra: EVELIN_EXTRA,
 };
