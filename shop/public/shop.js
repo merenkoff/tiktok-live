@@ -6,6 +6,9 @@
 //   the server before the order, and the server prices the order itself.
 // - An order's client_uuid is made once and kept until a definite answer, so
 //   a submit that got no answer is sent again as the SAME order, never twice.
+// - An order is sent for the sum on the screen: the cart is read once more right
+//   before, and a price that changed is shown and confirmed again.
+// - What the buyer typed into the checkout is kept in this tab until the order is made.
 // - Nothing a store or a buyer typed is put into the page as HTML.
 // - A card is never typed here: an order paid by card goes on to its payment
 //   page, whose own page (`…/order/<uuid>/pay`) leads to the acquirer.
@@ -45,7 +48,13 @@
     memory[key] = value;
     try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked: this page keeps it */ }
   }
-  function cart() { var c = read(CART_KEY, []); return Array.isArray(c) ? c : []; }
+  /** Only lines that can be ordered: whatever else the storage holds must not stop the page. */
+  function cart() {
+    var c = read(CART_KEY, []);
+    return (Array.isArray(c) ? c : []).filter(function (l) {
+      return l && l.variant_id > 0 && l.product_id > 0 && l.quantity > 0;
+    });
+  }
   function saveCart(lines) { write(CART_KEY, lines); updateCount(); }
 
   function uah(cents) {
@@ -86,6 +95,11 @@
     });
   }
   updateCount();
+  /** What follows the cart on this page: another tab changed it, or the browser put the page back as it was. */
+  var onCart = [];
+  function cartChanged() { updateCount(); onCart.forEach(function (run) { run(); }); }
+  window.addEventListener('storage', function (event) { if (event.key === CART_KEY || event.key === null) cartChanged(); });
+  window.addEventListener('pageshow', function (event) { if (event.persisted) cartChanged(); });
 
   // ── the way to the acquirer's page (ОП5) ──────────────────────
   // «Переходимо до оплати…» with a form (LiqPay) sends it by itself; its button stays for a page without this script.
@@ -151,7 +165,9 @@
     var asked = cart();
     if (asked.length === 0) return Promise.resolve({ lines: [], problems: [] });
     var ids = asked.map(function (l) { return l.product_id; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
-    return getJson(root + '/api/cart?products=' + ids.join(',')).then(function (res) {
+    return getJson(root + '/api/cart?products=' + ids.join(',')).catch(function () {
+      throw new Error('Немає зв’язку з магазином.');
+    }).then(function (res) {
       if (res.status !== 200) throw new Error((res.body && res.body.error) || 'Магазин не відповів.');
       var byVariant = {};
       (res.body.products || []).forEach(function (p) {
@@ -159,12 +175,18 @@
       });
       var problems = [];
       var kept = [];
+      // The server reads so many products at a time and names those that are gone:
+      // one it says nothing of is only not read, and stays as it is.
+      var missing = res.body.missing || [];
+      var known = function (l) {
+        return missing.indexOf(l.product_id) >= 0 || (res.body.products || []).some(function (p) { return p.id === l.product_id; });
+      };
       // The cart as it is NOW: a tap made while this request was out (a line
       // removed, one more added) stays; only prices and names come from here.
       cart().forEach(function (l) {
-        if (ids.indexOf(l.product_id) < 0) { kept.push(l); return; }
+        if (ids.indexOf(l.product_id) < 0 || !known(l)) { kept.push(l); return; }
         var found = byVariant[l.variant_id];
-        if (!found) { problems.push(l.name + (l.label ? ' · ' + l.label : '') + ' — більше не продається'); return; }
+        if (!found) { problems.push(l.name + (l.label ? ' · ' + l.label : '') + ' — більше не продається, тож ми прибрали це з кошика'); return; }
         l.price_cents = found.variant.price_cents;
         l.name = found.product.name;
         l.label = found.variant.label;
@@ -185,7 +207,10 @@
     var totalBox = cartBox.querySelector('[data-cart-total]');
     var warn = cartBox.querySelector('[data-cart-warn]');
     var next = cartBox.querySelector('[data-cart-next]');
+    warn.setAttribute('role', 'status');
     function draw(lines, problems) {
+      // The list is drawn anew: whoever works it from the keyboard stays on the same button.
+      var at = list.contains(document.activeElement) ? document.activeElement.getAttribute('data-act') : null;
       list.textContent = '';
       empty.hidden = lines.length > 0;
       var total = 0;
@@ -193,9 +218,11 @@
       lines.forEach(function (l) {
         total += l.price_cents * l.quantity;
         if (l.available === false) blocked = true;
-        var minus = el('button', { type: 'button', 'aria-label': 'Менше', text: '−' });
-        var plus = el('button', { type: 'button', 'aria-label': 'Більше', text: '+' });
-        var remove = el('button', { type: 'button', class: 'remove', text: 'Прибрати' });
+        var what = l.name + (l.label ? ' · ' + l.label : '');
+        var minus = el('button', { type: 'button', 'aria-label': 'Менше: ' + what, 'data-act': 'less-' + l.variant_id, text: '−' });
+        var plus = el('button', { type: 'button', 'aria-label': 'Більше: ' + what, 'data-act': 'more-' + l.variant_id, text: '+' });
+        var remove = el('button', { type: 'button', class: 'remove', 'aria-label': 'Прибрати: ' + what, 'data-act': 'drop-' + l.variant_id, text: 'Прибрати' });
+        plus.disabled = l.quantity >= MAX_QTY;
         function change(delta) {
           var all = cart();
           var it = all.find(function (x) { return x.variant_id === l.variant_id; });
@@ -211,7 +238,7 @@
           el('span', { class: 'line-main' }, [
             l.image ? el('img', { src: l.image, alt: '', width: '56', height: '56' }) : null,
             el('span', null, [
-              el('span', { text: l.name }),
+              el('a', { class: 'line-name', href: root + '/p/' + l.product_id, text: l.name }),
               l.label ? el('span', { class: 'muted', text: ' · ' + l.label }) : null,
               l.available === false ? el('span', { class: 'warn', text: ' — немає в наявності' }) : null,
               el('br'),
@@ -230,6 +257,12 @@
       warn.hidden = problems.length === 0;
       warn.textContent = problems.join('. ') + (problems.length ? '.' : '');
       next.hidden = lines.length === 0 || blocked;
+      if (at) {
+        var again = list.querySelector('[data-act="' + at + '"]');
+        // The line is gone, or its «+» is at the limit: the next thing to do on the page.
+        if (!again || again.disabled) again = list.querySelector('button:not([disabled])') || empty.querySelector('a');
+        if (again) again.focus();
+      }
     }
     var loadSeq = 0;
     function load() {
@@ -242,6 +275,7 @@
       });
     }
     load();
+    onCart.push(load);
   }
 
   // ── the order's key ───────────────────────────────────────────
@@ -254,11 +288,15 @@
   function readOrderKey() {
     try { var raw = window.sessionStorage.getItem(ORDER_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return keyMemory; }
   }
-  function orderKey(payload) {
-    var sig = JSON.stringify(payload);
+  /** The key this very order was sent with and got no answer to; null — it was not sent, or was answered. */
+  function sentKey(payload) {
     var stored = readOrderKey();
-    if (stored && stored.key && stored.sig === sig) return stored.key;
-    var fresh = { key: uuid(), sig: sig };
+    return stored && stored.key && stored.sig === JSON.stringify(payload) ? stored.key : null;
+  }
+  function orderKey(payload) {
+    var sent = sentKey(payload);
+    if (sent) return sent;
+    var fresh = { key: uuid(), sig: JSON.stringify(payload) };
     keyMemory = fresh;
     try { window.sessionStorage.setItem(ORDER_KEY, JSON.stringify(fresh)); } catch (e) { /* this page keeps it */ }
     return fresh.key;
@@ -461,14 +499,51 @@
     var whList = form.querySelector('[data-warehouse-list]');
     var city = null;
     var warehouse = null;
+    var whTimer = 0;
+    var whSeq = 0;
     var lines = [];
+    /** The order is on its way: what the form holds is the server's to answer now. */
+    var sending = false;
 
     function fail(text) { errorBox.hidden = !text; errorBox.textContent = text || ''; }
+    /** A mistake is said under its own field: the form is long, and its foot is another screen on a phone. */
+    function wrong(input, text) {
+      right(input);
+      var id = 'wrong-' + input.name;
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', id);
+      input.closest('label').insertAdjacentElement('afterend', el('p', { class: 'warn wrong', id: id, role: 'alert', text: text }));
+    }
+    function right(input) {
+      var said = document.getElementById('wrong-' + input.name);
+      if (said) said.parentNode.removeChild(said);
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+    }
+    function lead(input, text) {
+      wrong(input, text);
+      input.focus();
+      if (input.scrollIntoView) input.scrollIntoView({ block: 'center' });
+    }
+    form.addEventListener('input', function (event) { if (event.target.hasAttribute('aria-invalid')) right(event.target); });
+
+    // The sum is the goods' alone; whoever has a parcel sent is told so beside it.
+    var sumNote = el('p', { class: 'muted' }, [
+      document.createTextNode('Сума без доставки. '),
+      el('a', { href: root + '/info', target: '_blank', rel: 'noopener', text: 'Умови доставки' }),
+    ]);
     function method() { var m = form.querySelector('input[name="delivery"]:checked'); return m ? m.value : ''; }
-    function syncDelivery() {
+    /** `known` — the office comes back with the form: its list is not asked for. */
+    function syncDelivery(known) {
       var byPost = method() !== 'pickup';
       npBox.hidden = !byPost;
       if (pickupBox) pickupBox.hidden = byPost;
+      sumNote.hidden = !byPost;
+      // A list asked for the way chosen before must not come back under this one.
+      whSeq++;
+      clearTimeout(whTimer);
+      right(cityInput);
+      right(whInput);
       warehouse = null;
       whInput.value = '';
       whList.textContent = '';
@@ -490,7 +565,7 @@
         if (first) first.checked = true;
       }
       syncPayment();
-      if (city && byPost) loadWarehouses();
+      if (city && byPost && !known) loadWarehouses();
     }
     // Paid by card, the goods are held for minutes and the payment page opens next: the form says so while it is chosen.
     var holdBox = form.querySelector('[data-hold]');
@@ -501,41 +576,58 @@
       holdBox.textContent = chosen && chosen.value === 'card_online' ? holdBox.getAttribute('data-card-words') : holdWords;
     }
     form.querySelectorAll('input[name="payment"]').forEach(function (r) { r.addEventListener('change', syncPayment); });
-    form.querySelectorAll('input[name="delivery"]').forEach(function (r) { r.addEventListener('change', syncDelivery); });
+    form.querySelectorAll('input[name="delivery"]').forEach(function (r) { r.addEventListener('change', function () { syncDelivery(); }); });
 
     function suggestions(listNode, items, caption, onPick) {
       listNode.textContent = '';
       items.forEach(function (item) {
         var b = el('button', { type: 'button', text: caption(item) });
-        b.addEventListener('click', function () { listNode.textContent = ''; onPick(item); });
+        b.addEventListener('click', function () { listNode.textContent = ''; onPick(item); keepForm(); });
         listNode.appendChild(el('li', null, [b]));
       });
     }
+    function nothing(listNode, text) {
+      listNode.textContent = '';
+      listNode.appendChild(el('li', { class: 'muted', role: 'status', text: text }));
+    }
+    /** Enter in a field with a list under it goes to the list; it does not send the form. */
+    function enterTo(input, listNode) {
+      input.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter') return;
+        var first = listNode.querySelector('button');
+        if (first) { event.preventDefault(); first.focus(); }
+      });
+    }
+    enterTo(cityInput, cityList);
+    enterTo(whInput, whList);
+    var NO_POST = 'Немає зв’язку з Новою Поштою. Спробуйте ще раз.';
     var cityTimer = 0;
     var citySeq = 0;
     cityInput.addEventListener('input', function () {
       city = null; warehouse = null;
       whInput.disabled = true; whInput.value = ''; whList.textContent = '';
+      right(whInput);
       clearTimeout(cityTimer);
+      // Answers to what was typed before — another city's offices above all — are nobody's now.
+      var seq = ++citySeq;
+      whSeq++;
       var q = cityInput.value.trim();
       if (q.length < 2) { cityList.textContent = ''; return; }
-      var seq = ++citySeq;
       cityTimer = setTimeout(function () {
         getJson(root + '/api/np/cities?q=' + encodeURIComponent(q)).then(function (res) {
           if (seq !== citySeq) return;
-          if (res.status !== 200) { fail(res.body.error || 'Нова Пошта не відповіла.'); return; }
-          suggestions(cityList, res.body.cities || [], function (c) { return c.name; }, function (c) {
+          if (res.status !== 200) { cityList.textContent = ''; wrong(cityInput, res.body.error || 'Нова Пошта не відповіла.'); return; }
+          if (!(res.body.cities || []).length) { nothing(cityList, 'Такого міста не знайшли — перевірте назву'); return; }
+          suggestions(cityList, res.body.cities, function (c) { return c.name; }, function (c) {
             city = c;
             cityInput.value = c.name;
             whInput.disabled = false;
             whInput.focus();
             loadWarehouses();
           });
-        }).catch(function () { if (seq === citySeq) fail('Немає зв’язку з Новою Поштою. Спробуйте ще раз.'); });
+        }).catch(function () { if (seq === citySeq) wrong(cityInput, NO_POST); });
       }, 300);
     });
-    var whTimer = 0;
-    var whSeq = 0;
     function loadWarehouses() {
       if (!city) return;
       var seq = ++whSeq;
@@ -543,14 +635,17 @@
       if (whInput.value.trim() && !warehouse) params.set('q', whInput.value.trim());
       getJson(root + '/api/np/warehouses?' + params).then(function (res) {
         if (seq !== whSeq) return;
-        if (res.status !== 200) { fail(res.body.error || 'Нова Пошта не відповіла.'); return; }
+        if (res.status !== 200) { whList.textContent = ''; wrong(whInput, res.body.error || 'Нова Пошта не відповіла.'); return; }
         var found = res.body.warehouses || [];
-        if (found.length === 0) { whList.textContent = ''; whList.appendChild(el('li', { class: 'muted', text: 'Нічого не знайдено' })); return; }
+        if (found.length === 0) { nothing(whList, 'Нічого не знайдено'); return; }
         suggestions(whList, found, function (w) { return w.name; }, function (w) {
+          whSeq++;
+          clearTimeout(whTimer);
           warehouse = w;
           whInput.value = w.name;
+          right(whInput);
         });
-      }).catch(function () { if (seq === whSeq) fail('Немає зв’язку з Новою Поштою. Спробуйте ще раз.'); });
+      }).catch(function () { if (seq === whSeq) wrong(whInput, NO_POST); });
     }
     whInput.addEventListener('input', function () {
       warehouse = null;
@@ -558,42 +653,80 @@
       whTimer = setTimeout(loadWarehouses, 300);
     });
 
+    /** What the summary shows: which goods, how many, at what price — an order is sent for this and nothing else. */
+    function told(list) { return JSON.stringify(list.map(function (l) { return [l.variant_id, l.quantity, l.price_cents]; })); }
+    function sumOf(list) { return list.reduce(function (s, l) { return s + l.price_cents * l.quantity; }, 0); }
+    /** The buyer already sent this cart and heard nothing: their own order may be what holds the goods. */
+    function unanswered() {
+      var stored = readOrderKey();
+      if (!stored || !stored.sig) return false;
+      try { return JSON.stringify(JSON.parse(stored.sig).items) === JSON.stringify(orderItems()); } catch (e) { return false; }
+    }
+    function orderItems() { return cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; }); }
     function drawSummary(problems) {
       summary.textContent = '';
+      var blocked = lines.some(function (l) { return l.available === false; }) && !unanswered();
+      submit.disabled = sending || blocked || lines.length === 0;
+      if (blocked) fail(problems.join('. ') + '. Приберіть у кошику те, чого немає.');
+      else if (unanswered()) {
+        if (!sending && errorBox.hidden) fail('Попереднє надсилання лишилося без відповіді. Натисніть «Підтвердити замовлення» ще раз: те саме замовлення не задвоїться.');
+      } else if (problems.length) fail(problems.join('. ') + '.');
       if (lines.length === 0) {
         summary.appendChild(el('p', null, [document.createTextNode('Кошик порожній. '), el('a', { href: root + '/', text: 'До каталогу' })]));
-        submit.disabled = true;
         return;
       }
       var ul = el('ul', { class: 'lines' });
-      var total = 0;
       lines.forEach(function (l) {
-        total += l.price_cents * l.quantity;
         ul.appendChild(el('li', null, [
-          el('span', { text: l.name + (l.label ? ' · ' + l.label : '') + ' × ' + l.quantity }),
+          el('span', null, [
+            document.createTextNode(l.name + (l.label ? ' · ' + l.label : '') + ' × ' + l.quantity),
+            l.available === false && blocked ? el('span', { class: 'warn', text: ' — немає в наявності' }) : null,
+          ]),
           el('span', { text: uah(l.price_cents * l.quantity) }),
         ]));
       });
       summary.appendChild(el('h2', { text: 'Ваше замовлення' }));
       summary.appendChild(ul);
-      summary.appendChild(el('p', { class: 'total' }, [el('span', { text: 'Разом' }), el('strong', { text: uah(total) })]));
+      summary.appendChild(el('p', { class: 'total' }, [el('span', { text: 'Разом' }), el('strong', { text: uah(sumOf(lines)) })]));
+      summary.appendChild(sumNote);
       summary.appendChild(el('p', { class: 'muted' }, [el('a', { href: root + '/cart', text: 'Змінити кошик' })]));
-      var blocked = lines.some(function (l) { return l.available === false; });
-      submit.disabled = blocked;
-      if (problems.length) fail(problems.join('. ') + '. Приберіть їх у кошику.');
+    }
+    var summarySeq = 0;
+    /** The site's cart, read anew into the summary; `after` runs once it is drawn. */
+    function loadSummary(after) {
+      var seq = ++summarySeq;
+      return refreshCart().then(function (r) {
+        if (seq !== summarySeq) return;
+        lines = r.lines;
+        drawSummary(r.problems);
+        if (after) after(r);
+      }, function (e) { if (seq === summarySeq) throw e; });
     }
     if (!formLive) {
       lines = cart();
       drawSummary([]);
-      refreshCart().then(function (r) { lines = r.lines; drawSummary(r.problems); }).catch(function (e) { fail(e.message); });
-    }
-    syncDelivery();
+      loadSummary().catch(function (e) { fail(e.message); });
+      onCart.push(function () {
+        if (sending) return;
+        lines = cart();
+        drawSummary([]);
+        loadSummary().catch(function (e) { fail(e.message); });
+      });
+    } else form.querySelector('.total').insertAdjacentElement('afterend', sumNote);
+    // Back from the order, or from the payment page, to a form the browser kept
+    // whole: its button still says «Надсилаємо…» of an order long made.
+    window.addEventListener('pageshow', function (event) {
+      if (!event.persisted || !sending) return;
+      if (formLive) reloadLive(); else window.location.reload();
+    });
 
-    // A broadcast cart reloads when its holds changed under it (stale_cart) or
-    // the buyer took one out («Прибрати»).
-    // What the buyer typed survives the reload — in this tab only, read once.
-    var FORM_KEY = formLive ? ORDER_KEY + ':form' : null;
-    function keepLiveForm() {
+    // What the buyer typed outlives the page — a reload, a look into the cart, a
+    // broadcast cart whose holds changed under it (stale_cart), «Прибрати» — in
+    // this tab only, until the order is made.
+    var FORM_KEY = ORDER_KEY + ':form';
+    function keepForm() {
+      if (sending) return;
+      if (formLive) liveFormTouched = true;
       var data = new FormData(form);
       var kept = {
         name: String(data.get('name') || ''),
@@ -606,11 +739,11 @@
       };
       try { window.sessionStorage.setItem(FORM_KEY, JSON.stringify(kept)); } catch (e) { /* typed again by hand */ }
     }
-    function restoreLiveForm() {
+    function dropForm() { try { window.sessionStorage.removeItem(FORM_KEY); } catch (e) { /* nothing */ } }
+    function restoreForm() {
       var kept = null;
       try {
         var raw = window.sessionStorage.getItem(FORM_KEY);
-        window.sessionStorage.removeItem(FORM_KEY);
         kept = raw ? JSON.parse(raw) : null;
       } catch (e) { return; }
       if (!kept || typeof kept !== 'object') return;
@@ -620,44 +753,41 @@
         if (input && typeof kept[field] === 'string') input.value = kept[field];
       });
       form.querySelectorAll('input[name="delivery"]').forEach(function (r) { if (r.value === kept.delivery) r.checked = true; });
-      syncDelivery();
       if (method() !== 'pickup' && kept.city && typeof kept.city.ref === 'string' && typeof kept.city.name === 'string') {
         city = { ref: kept.city.ref, name: kept.city.name };
         cityInput.value = city.name;
         whInput.disabled = false;
-        if (kept.warehouse && typeof kept.warehouse.ref === 'string' && typeof kept.warehouse.name === 'string') {
-          warehouse = { ref: kept.warehouse.ref, name: kept.warehouse.name };
-          whInput.value = warehouse.name;
-        }
+      }
+      var office = kept.delivery === method() && kept.warehouse && typeof kept.warehouse.ref === 'string' && typeof kept.warehouse.name === 'string';
+      syncDelivery(!!office);
+      if (city && office) {
+        warehouse = { ref: kept.warehouse.ref, name: kept.warehouse.name };
+        whInput.value = warehouse.name;
       }
       form.querySelectorAll('input[name="payment"]').forEach(function (r) {
         if (r.value === kept.payment && !r.closest('label').hidden) r.checked = true;
       });
       syncPayment();
     }
-    if (FORM_KEY) {
-      restoreLiveForm();
-      // ЕФ9: «Прибрати» is a form of its own that posts natively and comes back
-      // to the cart — what the buyer typed so far comes back with it. So is
-      // «Зберегти нік» (ЕФ10).
-      document.querySelectorAll('[data-live-remove-form], [data-live-handle]').forEach(function (f) {
-        f.addEventListener('submit', function () { if (liveFormTouched) keepLiveForm(); });
-      });
-    }
+    syncDelivery();
+    restoreForm();
+    form.addEventListener('input', keepForm);
+    form.addEventListener('change', keepForm);
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
+      if (sending) return;
       liveFormTouched = true;
       fail('');
       var data = new FormData(form);
       var name = String(data.get('name') || '').trim();
       var phone = String(data.get('phone') || '').trim();
       var m = method();
-      if (name.length < 2) return fail('Вкажіть ім’я та прізвище отримувача.');
-      if (phone.replace(/\D/g, '').length < 9) return fail('Вкажіть номер телефону, наприклад 067 123 45 67.');
+      if (name.length < 2) return lead(form.elements.namedItem('name'), 'Вкажіть ім’я та прізвище отримувача.');
+      if (phone.replace(/\D/g, '').length < 9) return lead(form.elements.namedItem('phone'), 'Вкажіть номер телефону, наприклад 067 123 45 67.');
       if (m !== 'pickup') {
-        if (!city) return fail('Оберіть місто зі списку.');
-        if (!warehouse) return fail(m === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
+        if (!city) return lead(cityInput, 'Оберіть місто зі списку.');
+        if (!warehouse) return lead(whInput, m === 'np_postomat' ? 'Оберіть поштомат зі списку.' : 'Оберіть відділення зі списку.');
       }
       if (!formLive && cart().length === 0) return fail('Кошик порожній.');
       var payload = {
@@ -673,17 +803,45 @@
         payload.claim_ids = claimIds;
         // Its sum too: a price changed meanwhile is a changed cart.
         payload.shown_total_cents = Number(form.getAttribute('data-shown-total'));
-      } else payload.items = cart().map(function (l) { return { variant_id: l.variant_id, quantity: l.quantity }; });
-      var key = orderKey(payload);
-      payload.client_uuid = key;
+      } else payload.items = orderItems();
+      sending = true;
       submit.disabled = true;
       submit.textContent = 'Надсилаємо…';
+      // A replay of an order that got no answer goes as it is: its own reserve may
+      // be what makes the goods «немає» now, and the server answers with that order.
+      if (formLive || sentKey(payload)) return send(payload);
+      var shown = told(lines);
+      var before = sumOf(lines);
+      loadSummary(function (r) {
+        // Goods the buyer's own unanswered order may hold are the server's to judge.
+        if (told(lines) === shown && (!r.problems.length || unanswered())) return send(payload);
+        ready();
+        drawSummary(r.problems);
+        if (!r.problems.length) {
+          fail(sumOf(lines) === before
+            ? 'Кошик змінився. Перевірте його й підтвердьте ще раз.'
+            : 'Ціна змінилася: було ' + uah(before) + ', тепер ' + uah(sumOf(lines)) + '. Перевірте суму й підтвердьте ще раз.');
+        }
+      }).catch(function (e) {
+        ready();
+        fail(e.message + ' Замовлення ще не надіслано — натисніть «Підтвердити замовлення» ще раз.');
+      });
+    });
+    function ready() {
+      sending = false;
+      submit.disabled = false;
+      submit.textContent = 'Підтвердити замовлення';
+    }
+    function send(payload) {
+      var key = orderKey(payload);
+      payload.client_uuid = key;
       var url = formLive ? root + '/api/live/' + formLive + '/orders' : root + '/api/orders';
       fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
         .then(function (res) {
           if (res.status === 200 || res.status === 201) {
             dropOrderKey();
+            dropForm();
             if (!formLive) saveCart([]);
             if (payload.payment === 'card_online') {
               submit.textContent = 'Переходимо до оплати…';
@@ -699,19 +857,18 @@
           // The holds changed under the page (the seller added or cancelled
           // something, or a hold ran out): show the cart as it is now.
           if (formLive && res.body && res.body.code === 'stale_cart') {
-            keepLiveForm();
             setTimeout(reloadLive, 2500);
             return;
           }
-          submit.disabled = false;
-          submit.textContent = 'Підтвердити замовлення';
+          ready();
+          // Somebody was first, or the shop took the goods down: the summary says so too.
+          if (!formLive && res.status === 409) loadSummary().catch(function () { /* the refusal is on the screen */ });
         })
         .catch(function () {
           // No answer: the same key goes again, so it can never become a second order.
           fail('Немає зв’язку. Натисніть ще раз — замовлення не задвоїться.');
-          submit.disabled = false;
-          submit.textContent = 'Підтвердити замовлення';
+          ready();
         });
-    });
+    }
   }
 })();
