@@ -287,5 +287,7 @@ describe('«Відкласти для покупця» (ЕФ10-Б)', () => {
     expect(screen.queryByTestId('aside-telegram')).not.toBeInTheDocument();
     expect(screen.getByTestId('aside-copy')).toBeInTheDocument();
     expect(screen.getByTestId('aside-desktop-hint')).toHaveTextContent('Скопіюйте повідомлення');
+    // The link alone can be taken there too.
+    expect(screen.getByRole('button', { name: 'Скопіювати посилання' })).toBeInTheDocument();
   });
 });
