@@ -223,7 +223,15 @@ export const POS_API_CLIENT_VERSION = 2;
 //     Track ДК's terminal modules (#611, #612) were to bump to 28 as well:
 //     whichever merges first bumps, the others add their reason here under
 //     the same number while no 28 build is published.
-export const PLATFORM_VERSION = 28;
+// 29 (2026-12-28): Ingenico's «B-POS Light» protocol for the card terminal
+//     slot (track ДК, TechDocs/POS_CARD_TERMINAL_UKRSIBBANK.md) — UKRSIBBANK
+//     publishes it, and other acquirers' Ingenico terminals may run it too.
+//     The barrel exports `bposTerminal` / `bposTerminalInterrupt` (the Tauri
+//     commands `bpos_terminal` / `bpos_terminal_interrupt`) and the types
+//     `BposTerminalOp` / `BposTerminalReply` / `BposFields`. Not 28: POS
+//     Release 2.12.0 shipped 28 without these commands, so the
+//     `ukrsib-terminal` module, built for 29, must not load on a 28 host.
+export const PLATFORM_VERSION = 29;
 
 /**
  * Build version of this bundle — the host web/cashier build, or a module-remote
