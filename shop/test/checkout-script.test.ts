@@ -9,7 +9,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StorefrontApi } from '../src/api.js';
 import { buildServer } from '../src/server.js';
-import { DRESS, fakeApi, NO_TEMPLATES, SHOP } from './fixtures.js';
+import { CARD, DRESS, fakeApi, NO_TEMPLATES, SHOP } from './fixtures.js';
 
 const SCRIPT = readFileSync(fileURLToPath(new URL('../public/shop.js', import.meta.url)), 'utf8');
 const CONFIG = { apiBase: 'https://api.example.test', publicBase: 'https://shop.example.test', port: 0 };
@@ -224,6 +224,21 @@ describe('an order is sent for the sum on the screen', () => {
     expect(page.left()).toBe(2);
   });
 
+  it('leaves the order, not the emptied checkout, behind the payment page for «назад»', async () => {
+    const b = buyer({ [S]: { status: 200, body: { ...SHOP, payment_methods: ['card_online', 'cod_np'], card: CARD } } });
+    const page = await b.open('/checkout');
+    await page.fill();
+    page.$('[name="payment"][value="card_online"]').click();
+    const steps = page.window.history.length;
+    await page.send();
+    const key = b.orders()[0].client_uuid;
+    expect(page.ordered()).toBe(true);
+    expect(page.window.location.pathname).toBe(`/evelin/order/${key}`);
+    // In place of the checkout, not after it.
+    expect(page.window.history.length).toBe(steps);
+    expect(page.$<HTMLFormElement>('form[action$="/pay"]').getAttribute('action')).toBe(`/evelin/order/${key}/pay`);
+  });
+
   it('makes one order of an impatient double tap', async () => {
     const b = buyer();
     const page = await b.open('/checkout');
@@ -304,6 +319,22 @@ describe('the broadcast cart', () => {
     expect(b.orders()[0]).not.toHaveProperty('items');
     // The site's own cart is another order's.
     expect(JSON.parse(again.window.localStorage.getItem('shop:cart:evelin')!)).toHaveLength(1);
+  });
+
+  it('leaves the order behind the payment page too, and reads it anew without a mark of its own reload', async () => {
+    const b = buyer({
+      [S]: { status: 200, body: { ...SHOP, payment_methods: ['card_online', 'cod_np'], card: CARD } },
+      [`${S}/live/${TOKEN}`]: { status: 200, body: CART }, [`${S}/live/${TOKEN}/orders`]: { status: 201, body: {} },
+    });
+    const page = await b.open(`/l/${TOKEN}`);
+    await page.fill();
+    page.$('[name="payment"][value="card_online"]').click();
+    await page.send();
+    expect(page.window.location.pathname).toBe(`/evelin/order/${b.orders()[0].client_uuid}`);
+    const [left, kept] = [page.left(), page.window.sessionStorage.length];
+    page.window.dispatchEvent(Object.assign(new page.window.Event('pageshow'), { persisted: true }));
+    // A mark left here would make the buyer's next look into the cart no «відкрито».
+    expect([page.left(), page.window.sessionStorage.length]).toEqual([left + 1, kept]);
   });
 });
 
