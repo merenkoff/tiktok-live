@@ -27,11 +27,12 @@ const FORMS: Readonly<Record<FiscalDocPayment['method'], DpsPayForm>> = {
 
 /**
  * The buyer's card on the website. The name is Cashalot's own (its blog of
- * 28.02.2025) and Checkbox's. The CODE is not written down anywhere we could
- * read, so Cashalot's support is asked (ОП-Д22): until they answer it is 1, the
- * bank card the buyer did pay with. Their answer changes this one line.
+ * 28.02.2025) and Checkbox's. The CODE is Cashalot support's answer of
+ * 2026-12-30 (ОП-Д22, TechDocs/POS_ONLINE_PAYMENT.md §16.10): the ДПС has no
+ * approved list, and for internet acquiring Cashalot itself uses 304 with the
+ * name «Інтернет еквайринг» — no PAYSYS block, there being no terminal.
  */
-const INTERNET_ACQUIRING: DpsPayForm = { PAYFORMCD: 1, PAYFORMNM: 'Інтернет еквайринг' };
+const INTERNET_ACQUIRING: DpsPayForm = { PAYFORMCD: 304, PAYFORMNM: 'Інтернет еквайринг' };
 
 export function payForm(method: FiscalDocPayment['method'], means?: FiscalDocPayment['means']): DpsPayForm {
   if (method === 'card' && means === 'internet_acquiring') return INTERNET_ACQUIRING;

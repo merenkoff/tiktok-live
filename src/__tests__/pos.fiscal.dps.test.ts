@@ -216,8 +216,8 @@ describe('ДПС check — payments, head and units', () => {
       sale({ payments: [{ method: 'card', amountCents: 10000, means: 'internet_acquiring' }] }),
       { taxes: [] }
     );
-    // The code waits for Cashalot's answer (ОП-Д22); the name does not.
-    expect(check.CHECKPAY).toEqual([{ PAYFORMCD: 1, PAYFORMNM: 'Інтернет еквайринг', SUM: 100 }]);
+    // Cashalot support's code for internet acquiring (ОП-Д22, answer of 2026-12-30).
+    expect(check.CHECKPAY).toEqual([{ PAYFORMCD: 304, PAYFORMNM: 'Інтернет еквайринг', SUM: 100 }]);
     expect(buildSaleCheck(sale({ payments: [{ method: 'card', amountCents: 10000 }] }), { taxes: [] }).check.CHECKPAY).toEqual([
       { PAYFORMCD: 1, PAYFORMNM: 'КАРТКА', SUM: 100 },
     ]);
