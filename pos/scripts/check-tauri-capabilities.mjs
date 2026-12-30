@@ -50,6 +50,8 @@ const EXPECTED_COMMANDS = [
   'privat_terminal',
   'privat_terminal_interrupt',
   'prune_module_remotes',
+  'ssi_terminal',
+  'ssi_terminal_interrupt',
   'sync_module_remote',
   'window_close',
   'window_is_fullscreen',
