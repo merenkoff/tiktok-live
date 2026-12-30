@@ -37,6 +37,7 @@ import { CHANNEL_ICON, channels, tiktokPage, type Channel } from './channels.js'
 import { BRAND, airOf, cardPay, type Air } from './frame.js';
 import { broadcastDetails, dispatch } from './content.js';
 import { choiceOf, sameColour, sizeValues, unsized } from './choice.js';
+import { HOW_TO_CHOOSE } from './extra.js';
 import { DOT } from './parts.js';
 import { AGE_FOLDER, SIZE_FOLDER, TYPE_FOLDER, children, leadTag } from './categories.js';
 
@@ -352,7 +353,7 @@ export function homePage(ctx: PageCtx, page: ShopPage): Html {
 }
 
 /** The size help under the sizes: each size of this product with the age it fits (the till's ladder). */
-function sizeHelp(variants: ShopVariant[]): Html | string {
+function sizeHelp(ctx: PageCtx, variants: ShopVariant[]): Html | string {
   const rows = new Map<string, string>();
   for (const v of variants) if (v.size && v.size_hint && !rows.has(v.size)) rows.set(v.size, v.size_hint);
   if (rows.size === 0) return '';
@@ -361,9 +362,10 @@ function sizeHelp(variants: ShopVariant[]): Html | string {
   const column = heights === 0 ? 'Приблизно на вік' : heights === rows.size ? 'Приблизно на зріст' : 'Приблизно відповідає';
   return html`<details class="ev-sizehelp">
   <summary>Як підібрати розмір</summary>
-  <p>Обирайте за зростом дитини. Якщо між розмірами — беріть більший, на виріст.</p>
+  <p>${HOW_TO_CHOOSE}</p>
   <table><thead><tr><th scope="col">Розмір</th><th scope="col">${column}</th></tr></thead>
   <tbody>${[...rows].map(([size, hint]) => html`<tr><td>${size}</td><td>${hint}</td></tr>`)}</tbody></table>
+  <p><a href="${ctx.root}/size-chart">Уся таблиця розмірів</a></p>
 </details>`;
 }
 
@@ -490,7 +492,7 @@ export function productPage(ctx: PageCtx, product: ShopProduct): Html {
         <div class="chips-row">${thumb ? html`<a class="ev-swatch" href="#photo-${shot + 1}"><img src="${thumb}" alt="Фото: ${g.colour}" width="44" height="55"></a>` : ''}${g.variants.map((v) => variantChip(v, only, unsized(v, g), v.sku?.trim() || null))}</div>
       </fieldset>`;
       })}
-      ${sizeHelp(choice.groups.flatMap((g) => g.variants))}
+      ${sizeHelp(ctx, choice.groups.flatMap((g) => g.variants))}
       <div class="ev-addbar">
         <p class="avail" role="status"><span data-chosen></span><span data-avail>${product.available ? 'Оберіть розмір' : 'Зараз немає в наявності'}</span></p>
         <p class="added" role="status" data-added hidden>Додано. <a href="${ctx.root}/cart">Перейти в кошик</a></p>
@@ -686,7 +688,9 @@ export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html
     const { label: _label, ...rest } = listing;
     shown = rest;
   }
-  const heading = list ? LIST_WORDS[list] : 'Пошук';
+  // A row of the size chart opens the goods of its size: named by it, and the size stays an ordinary filter to change.
+  const size = !q && !list && page ? (listing?.size ?? []) : [];
+  const heading = list ? LIST_WORDS[list] : size.length ? `Розмір ${size.join(', ')}` : 'Пошук';
   return frameOf(ctx)(ctx, {
     title: q ? `«${q}» — пошук — ${ctx.shop.name}` : `${heading} — ${ctx.shop.name}`,
     path: '/search',
@@ -698,7 +702,7 @@ export function searchPage(ctx: PageCtx, q: string, page: ShopPage | null): Html
   <button type="submit" class="ev-btn">Шукати</button>
 </form>
 ${page
-  ? html`<p class="ev-found">${list ? goodsCount(page.total) : `Знайдено: ${goodsCount(page.total)}`}</p>${listBody(
+  ? html`<p class="ev-found">${list || size.length ? goodsCount(page.total) : `Знайдено: ${goodsCount(page.total)}`}</p>${listBody(
       ctx,
       page,
       '/search',

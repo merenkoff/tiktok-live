@@ -29,8 +29,9 @@ export function robotsTxt(sitemaps: string[] = [], opts: { ownDomain?: boolean }
 /** Pages of the catalogue the sitemap walks at most — 48 products each. */
 const MAX_PAGES = 40;
 
-export async function sitemapXml(api: StorefrontApi, shop: Shop, base: string): Promise<string> {
-  const urls: string[] = [`${base}/`, `${base}/info`, ...(shop.offer ? [`${base}/offer`] : [])];
+/** `extra` — the pages only this store's template has. */
+export async function sitemapXml(api: StorefrontApi, shop: Shop, base: string, extra: readonly string[] = []): Promise<string> {
+  const urls: string[] = [`${base}/`, `${base}/info`, ...(shop.offer ? [`${base}/offer`] : []), ...extra.map((path) => `${base}${path}`)];
   for (const c of shop.categories) urls.push(`${base}/c/${c.id}`);
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const found = await api.catalog(shop.code, { page });

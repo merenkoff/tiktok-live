@@ -111,6 +111,10 @@ body.ev{background:var(--ev-bg);color:var(--ev-text);font-family:var(--ev-body);
 .ev-sizehelp table{width:100%;border-collapse:collapse;margin-top:8px}
 .ev-sizehelp th,.ev-sizehelp td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--ev-rule)}
 .ev-sizehelp th{font-weight:600;color:var(--ev-sub);font-size:13px}
+.ev-chart{max-width:560px}
+.ev-chart td,.ev-chart tbody th{padding:0 4px;height:44px}
+.ev-chart tbody th{color:inherit;font-size:inherit}
+.ev-chart td a{display:block;padding:10px 0}
 .ev-addbar{position:sticky;bottom:0;z-index:5;margin:0 -16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--ev-bg) 94%,transparent);backdrop-filter:blur(6px)}
 .ev-addbar .btn.big{max-width:none}
 .ev-addbar p{margin:0 0 8px}
